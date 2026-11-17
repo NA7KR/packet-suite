@@ -17,10 +17,13 @@ const dataDir = path.join(tmp, 'data');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const WEB_PORT = 18080;
+const RIG_PORT = 14532;
 const salt = require('crypto').randomBytes(16);
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   mycall: 'N0CALL', dataDir, theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: true,
+  ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, myGrid: 'CN84', txLevel: 0.05, watchdogMin: 6 },
+  rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG_PORT, qsy: true },
   web: {
     enabled: true, port: WEB_PORT, bindAll: false, username: 'N0CALL',
     passwordSalt: salt.toString('hex'), passwordHash: require('crypto').scryptSync('test-pass-123', salt, 32).toString('hex'),
@@ -37,6 +40,27 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
 // The radio's audio input, for FT8: Chromium plays this WAV (4 FT8 stations, 15 s, looping) as the microphone.
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-file-for-fake-audio-capture', path.join(__dirname, '..', 'test-fixtures', 'ft8-4signals.wav'));
+app.commandLine.appendSwitch('mute-audio'); // transmit tests must not play FT8 through the speakers
+
+// A fake Hamlib rigctld: the "radio" for transmit tests.
+const rigLog = [];
+let rigFreq = 14_074_000;
+require('net').createServer(sock => {
+  let buf = '';
+  sock.on('data', d => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const c = buf.slice(0, i); buf = buf.slice(i + 1);
+      rigLog.push({ c, at: Date.now() });
+      if (c === 'f') sock.write(`${rigFreq}\n`);
+      else if (c.startsWith('F ')) { rigFreq = Number(c.slice(2)); sock.write('RPRT 0\n'); }
+      else if (c.startsWith('T ') || c.startsWith('M ')) sock.write('RPRT 0\n');
+      else sock.write('RPRT -11\n');
+    }
+  });
+  sock.on('error', () => {});
+}).listen(RIG_PORT, '127.0.0.1');
 
 const fake = require('./fake-bbs.js');
 fake.startTelnet(2323);
@@ -46,6 +70,9 @@ require('../dist/main/main.js');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fail = msg => { console.error('SMOKE FAIL:', msg); app.exit(1); };
+// never hang: anything that throws ends the run
+process.on('uncaughtException', e => fail(e.stack || String(e)));
+setTimeout(() => fail('timed out'), 420_000).unref();
 const waitFor = async (cond, ms = 20000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await cond()) return true;
   return false;
@@ -58,6 +85,9 @@ app.whenReady().then(async () => {
   win.show();
   win.focus();
   const shot = async name => {
+    // another window may have taken focus; make sure this one has painted its current state
+    win.show(); win.focus(); win.webContents.invalidate();
+    await sleep(250);
     try { fs.writeFileSync(path.join(shots, name), (await win.webContents.capturePage()).toPNG()); }
     catch (e) { console.log(`(screenshot ${name} skipped: ${e.message})`); }
   };
@@ -257,6 +287,36 @@ app.whenReady().then(async () => {
     await shot('11-ft8.png');
     const all = fs.readdirSync(path.join(dataDir, 'FT8')).filter(f => f.startsWith('ALL '));
     if (!all.length) return fail('ft8: no ALL.TXT log written');
+
+    // ---- transmit: the radio is a fake rigctld; double-click a CQ and watch PTT and timing
+    if (!(await waitFor(async () => (await js(`document.querySelector('.tx-rig').textContent`)).includes('14.074'), 8000))) {
+      return fail('ft8 tx: dial frequency not read from the radio: ' + await js(`document.querySelector('.tx-rig').textContent`));
+    }
+    // band change moves the radio
+    await js(`(() => { const b = document.querySelector('select.band'); b.value = '7074000'; b.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(() => rigFreq === 7_074_000, 5000))) return fail('ft8 tx: radio not moved to 7.074 MHz');
+    await js(`(() => { const b = document.querySelector('select.band'); b.value = '14074000'; b.dispatchEvent(new Event('change')); })()`);
+    // wait for a fresh decode of K1ABC's CQ and answer it right away, as an operator would
+    const before = rigLog.length;
+    if (!(await waitFor(async () => (await js(`(() => { const r = [...document.querySelectorAll('.ft8-row')].reverse().find(r => r.textContent.includes('CQ DX K1ABC FN42')); return r ? (r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true) : false; })()`)), 30000))) {
+      return fail('ft8 tx: no CQ to answer');
+    }
+    const st = await js(`window.packet.ft8TxState()`);
+    if (!st.enabled || st.dxCall !== 'K1ABC' || st.msgs[st.next] !== 'K1ABC N0CALL CN84') return fail('ft8 tx: not armed to call K1ABC: ' + JSON.stringify(st));
+    const keyed = () => rigLog.slice(before).filter(e => e.c.startsWith('T '));
+    // the next slot of the right parity can be up to 30 s away
+    if (!(await waitFor(() => keyed().some(e => e.c === 'T 1'), 45000))) return fail('ft8 tx: PTT never keyed');
+    const on = keyed().find(e => e.c === 'T 1').at;
+    if (on % 15000 > 300) return fail(`ft8 tx: keyed ${on % 15000} ms into the slot (want near the start)`);
+    const banner = await js(`document.querySelector('.tx-banner').textContent`);
+    if (!banner.includes('K1ABC N0CALL CN84')) return fail('ft8 tx: no TX banner: ' + banner);
+    await shot('12-ft8-tx.png');
+    if (!(await waitFor(() => keyed().some(e => e.c === 'T 0'), 20000))) return fail('ft8 tx: PTT never released');
+    const offAt = keyed().find(e => e.c === 'T 0').at;
+    const secs = (offAt - on) / 1000;
+    if (secs < 12 || secs > 14.5) return fail(`ft8 tx: keyed for ${secs.toFixed(1)} s (FT8 is 12.6 s of audio)`);
+    console.log(`ft8 tx OK — called K1ABC: PTT on ${on % 15000} ms into the slot for ${secs.toFixed(1)} s; dial read and set via Hamlib`);
+    await js(`[...document.querySelectorAll('.tx-buttons button')].find(b => b.textContent === 'Halt TX').click()`);
     await js(`[...document.querySelectorAll('.ft8-bar button')].find(b => b.textContent === 'Stop').click()`);
   }
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));

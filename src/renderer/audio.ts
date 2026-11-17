@@ -3,11 +3,13 @@
  * it to the main process. Runs with no user gesture (autoplay policy relaxed
  * for this window only).
  */
+interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
 interface AudioBridge {
   samples(buf: ArrayBuffer, endMs: number): void;
   status(s: { running: boolean; device?: string; error?: string }): void;
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices'; label?: string }) => void): void;
+  played(id: number, error?: string): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay'; label?: string } | PlayCmd) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -69,7 +71,57 @@ async function start(label?: string) {
   }
 }
 
+// ---------------------------------------------------------------- transmit audio
+
+let out: { ctx: AudioContext; label: string; rate: number } | null = null;
+let playing: { src: AudioBufferSourceNode; id: number } | null = null;
+
+async function outputCtx(rate: number, label = '') {
+  if (out && out.label === label && out.rate === rate && out.ctx.state !== 'closed') return out.ctx;
+  if (out) await out.ctx.close().catch(() => undefined);
+  const ctx = new AudioContext({ sampleRate: rate, latencyHint: 'playback' });
+  if (label) {
+    const { outputs } = await listDevices();
+    const dev = outputs.find(d => d.label === label);
+    if (!dev) throw new Error(`Audio output "${label}" not found`);
+    await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(dev.id);
+  }
+  out = { ctx, label, rate };
+  return ctx;
+}
+
+function stopPlay() {
+  if (!playing) return;
+  const p = playing;
+  playing = null;
+  try { p.src.stop(); } catch { /* not started */ }
+  bridge.played(p.id);
+}
+
+async function play(c: PlayCmd) {
+  stopPlay();
+  try {
+    const ctx = await outputCtx(c.rate, c.label);
+    await ctx.resume();
+    const buf = ctx.createBuffer(1, c.samples.length, c.rate);
+    buf.copyToChannel(new Float32Array(c.samples), 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    // Start at the wall-clock moment asked for, allowing for the device's output delay.
+    const lead = (c.startMs - Date.now()) / 1000 - (ctx.outputLatency || ctx.baseLatency || 0);
+    playing = { src, id: c.id };
+    src.onended = () => { if (playing?.id === c.id) { playing = null; bridge.played(c.id); } };
+    src.start(ctx.currentTime + Math.max(0, lead));
+  } catch (e) {
+    playing = null;
+    bridge.played(c.id, (e as Error).message);
+  }
+}
+
 bridge.onCommand(async c => {
+  if (c.cmd === 'play') { await play(c); return; }
+  if (c.cmd === 'stopPlay') { stopPlay(); return; }
   if (c.cmd === 'start') await start(c.label);
   else if (c.cmd === 'stop') { await stop(); bridge.status({ running: false }); }
   else if (c.cmd === 'devices') {

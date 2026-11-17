@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
-import type { AppInfo, AudioDevices, DigiMode, SendRequest, Settings } from '../shared/types';
+import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
 import { Core } from './core';
 import { WebServer } from './web';
@@ -62,9 +62,25 @@ ipcMain.on('audio:devices', (_e, d: AudioDevices) => {
   w.forEach(f => f(d));
 });
 
+const playWaiting = new Map<number, (err?: string) => void>();
+let playId = 0;
+ipcMain.on('audio:played', (_e, id: number, error?: string) => {
+  const f = playWaiting.get(id);
+  playWaiting.delete(id);
+  f?.(error);
+});
+
 core.audio = {
   start: label => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label })); },
   stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
+  play: (samples, rate, startMs, label) => new Promise<void>((resolve, reject) => {
+    const id = ++playId;
+    const ms = (samples.length / rate) * 1000 + Math.max(0, startMs - Date.now());
+    const guard = setTimeout(() => { playWaiting.delete(id); resolve(); }, ms + 5000);
+    playWaiting.set(id, err => { clearTimeout(guard); if (err) reject(new Error(err)); else resolve(); });
+    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label }));
+  }),
+  stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
   devices: () => new Promise(resolve => {
     devicesWaiting.push(resolve);
     audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
@@ -174,6 +190,9 @@ ipcMain.handle('ft8:stop', () => core.ft8Stop());
 ipcMain.handle('ft8:status', () => core.ft8Status());
 ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number }) => core.ft8Set(p));
 ipcMain.handle('audio:list', () => core.audioDevices());
+ipcMain.handle('ft8:tx', (_e, c: Ft8TxCommand) => core.ft8Tx(c));
+ipcMain.handle('ft8:txState', () => core.ft8TxState());
+ipcMain.handle('hamlib:models', () => core.hamlibModels());
 
 ipcMain.handle('app:info',(): AppInfo => ({
   version: app.getVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,

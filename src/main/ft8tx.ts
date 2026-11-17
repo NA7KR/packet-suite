@@ -1,0 +1,467 @@
+/*
+ * FT8 transmit: messages, the standard QSO sequence, tone generation and the
+ * slot-timed transmit controller.
+ *
+ * Tones come from WSJT-X's ft8code (it does the message packing and LDPC
+ * encoding for every message type); the audio is synthesised here with the
+ * same Gaussian frequency shaping WSJT-X uses (BT = 2.0).
+ */
+import { EventEmitter } from 'node:events';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
+import type { Rig } from './rig';
+
+// ---------------------------------------------------------------- messages
+
+export const fmtReport = (snr: number) => {
+  const n = Math.max(-30, Math.min(49, Math.round(snr)));
+  return `${n < 0 ? '-' : '+'}${String(Math.abs(n)).padStart(2, '0')}`;
+};
+
+const grid4 = (g?: string) => (g ?? '').toUpperCase().slice(0, 4);
+
+/** Tx1..Tx6, as WSJT-X lays them out. */
+export function standardMessages(me: string, myGrid: string | undefined, dx: string, report: number): string[] {
+  const g = grid4(myGrid);
+  const r = fmtReport(report);
+  const d = dx || 'DX';
+  return [
+    `${d} ${me} ${g}`.trim(),
+    `${d} ${me} ${r}`,
+    `${d} ${me} R${r}`,
+    `${d} ${me} RR73`,
+    `${d} ${me} 73`,
+    `CQ ${me} ${g}`.trim(),
+  ];
+}
+
+export interface Parsed {
+  to: string;
+  from: string;
+  /** grid, report (-12), R-report (R-12), RRR, RR73, 73, or '' */
+  extra: string;
+  cq: boolean;
+}
+
+const isGrid = (w: string) => /^[A-R]{2}\d{2}$/i.test(w) && w.toUpperCase() !== 'RR73';
+const isCall = (w: string) => /\d/.test(w) && /[A-Z]/i.test(w) && w.length >= 3;
+
+export function parseMsg(msg: string): Parsed | null {
+  const w = msg.trim().toUpperCase().split(/\s+/);
+  if (w[0] === 'CQ') {
+    // CQ CALL GRID | CQ DX CALL GRID | CQ POTA CALL GRID
+    const i = w[1] && !isCall(w[1]) && w.length > 2 ? 2 : 1;
+    return w[i] ? { to: 'CQ', from: w[i].replace(/[<>]/g, ''), extra: w[i + 1] ?? '', cq: true } : null;
+  }
+  if (w.length < 2) return null;
+  return { to: w[0].replace(/[<>]/g, ''), from: w[1].replace(/[<>]/g, ''), extra: w.slice(2).join(' '), cq: false };
+}
+
+export type SeqAction =
+  | { kind: 'none' }
+  | { kind: 'send'; next: number; dx?: string; grid?: string; report?: number; rstRcvd?: string }
+  | { kind: 'done'; send?: number; rstRcvd?: string };
+
+/**
+ * The automatic sequence: what to send next after hearing `d`, given what we last sent.
+ * `sent` is the index (0–5) of our last message; `dx` the station we're working ('' when calling CQ).
+ */
+export function sequence(me: string, dx: string, sent: number, d: Ft8Decode): SeqAction {
+  const p = parseMsg(d.msg);
+  if (!p || p.cq || p.to !== me.toUpperCase()) return { kind: 'none' };
+  if (dx && p.from !== dx.toUpperCase()) return { kind: 'none' }; // someone else calling us mid-QSO
+  const x = p.extra;
+  if (!dx || sent === 5) {
+    // answering our CQ
+    if (isGrid(x) || x === '') return { kind: 'send', next: 1, dx: p.from, grid: isGrid(x) ? x : '', report: d.snr };
+    if (/^[+-]\d\d$/.test(x)) return { kind: 'send', next: 2, dx: p.from, report: d.snr, rstRcvd: x };
+    return { kind: 'none' };
+  }
+  if (/^[+-]\d\d$/.test(x)) return { kind: 'send', next: 2, report: d.snr, rstRcvd: x }; // their report → R+report
+  if (/^R[+-]\d\d$/.test(x)) return { kind: 'done', send: 3, rstRcvd: x.slice(1) }; // R-report → RR73, QSO done
+  if (x === 'RRR' || x === 'RR73') return { kind: 'done', send: 4 }; // → 73
+  if (x === '73') return { kind: 'done' };
+  if (isGrid(x) && (sent === 1 || sent === 0)) return { kind: 'send', next: 1, report: d.snr };
+  return { kind: 'none' };
+}
+
+/** Double-clicking a decode: who to work and where to start. */
+export function callFor(me: string, d: Ft8Decode): { dx: string; grid: string; next: number; rstRcvd?: string } | null {
+  const p = parseMsg(d.msg);
+  if (!p) return null;
+  if (p.cq) return { dx: p.from, grid: isGrid(p.extra) ? p.extra : '', next: 0 };
+  if (p.to === me.toUpperCase()) {
+    const x = p.extra;
+    if (/^[+-]\d\d$/.test(x)) return { dx: p.from, grid: '', next: 2, rstRcvd: x };
+    if (/^R[+-]\d\d$/.test(x)) return { dx: p.from, grid: '', next: 3, rstRcvd: x.slice(1) };
+    if (x === 'RRR' || x === 'RR73') return { dx: p.from, grid: '', next: 4 };
+    return { dx: p.from, grid: isGrid(x) ? x : '', next: 1 };
+  }
+  return isCall(p.from) ? { dx: p.from, grid: isGrid(p.extra) ? p.extra : '', next: 0 } : null;
+}
+
+// ---------------------------------------------------------------- tones and audio
+
+/** WSJT-X's ft8code next to jt9. */
+export function findFt8code(jt9: string | null): string | null {
+  const cands = [
+    jt9 ? path.join(path.dirname(jt9), process.platform === 'win32' ? 'ft8code.exe' : 'ft8code') : '',
+    '/usr/bin/ft8code', '/usr/local/bin/ft8code',
+  ].filter(Boolean);
+  return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
+}
+
+export interface Encoded { tones: number[]; decoded: string; kind: string }
+
+const toneCache = new Map<string, Encoded>();
+
+/** 79 channel tones (0–7) for a message, and how ft8code understood it. */
+export function encodeFt8(ft8code: string, msg: string): Promise<Encoded> {
+  const key = msg.toUpperCase();
+  const hit = toneCache.get(key);
+  if (hit) return Promise.resolve(hit);
+  return new Promise((resolve, reject) => {
+    execFile(ft8code, [key], { windowsHide: true, timeout: 5000 }, (err, out) => {
+      if (err && !out) { reject(err); return; }
+      const text = String(out);
+      const lines = text.split(/\r?\n/);
+      const row = lines.find(l => /^\s*1\.\s/.test(l)) ?? '';
+      // " 1. CQ NA7KR CN84        CQ NA7KR CN84        1.  Standard msg"
+      const cols = row.replace(/^\s*1\.\s+/, '').split(/\s{2,}/);
+      const i = lines.findIndex(l => /Channel symbols/i.test(l));
+      const digits = lines.slice(i + 1).join('').replace(/\D/g, '').slice(0, 79);
+      if (i < 0 || digits.length !== 79) { reject(new Error(`ft8code could not encode "${msg}"`)); return; }
+      const enc = { tones: [...digits].map(Number), decoded: (cols[1] ?? key).trim(), kind: (cols[3] ?? cols[2] ?? '').trim() };
+      toneCache.set(key, enc);
+      resolve(enc);
+    });
+  });
+}
+
+function erf(x: number): number {
+  // Abramowitz & Stegun 7.1.26
+  const s = Math.sign(x); x = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return s * y;
+}
+
+/** GFSK waveform for FT8 tones (6.25 baud, 6.25 Hz spacing), like WSJT-X gen_ft8wave. */
+export function ft8Wave(tones: number[], f0: number, rate = 48000, amplitude = 0.5): Float32Array {
+  const nsym = tones.length;
+  const nsps = Math.round(rate * 0.16);
+  const bt = 2.0;
+  const c = Math.PI * Math.sqrt(2 / Math.log(2));
+  const pulse = new Float64Array(3 * nsps);
+  for (let i = 0; i < 3 * nsps; i++) {
+    const t = (i - 1.5 * nsps) / nsps;
+    pulse[i] = 0.5 * (erf(c * bt * (t + 0.5)) - erf(c * bt * (t - 0.5)));
+  }
+  const peak = (2 * Math.PI) / nsps; // hmod = 1
+  const dphi = new Float64Array((nsym + 2) * nsps);
+  for (let j = 0; j < nsym; j++) for (let i = 0; i < 3 * nsps; i++) dphi[j * nsps + i] += peak * pulse[i] * tones[j];
+  // dummy symbols at both ends keep the first and last tones steady
+  for (let i = 0; i < 2 * nsps; i++) {
+    dphi[i] += peak * tones[0] * pulse[nsps + i];
+    dphi[nsym * nsps + i] += peak * tones[nsym - 1] * pulse[i];
+  }
+  const ofs = (2 * Math.PI * f0) / rate;
+  const n = nsym * nsps;
+  const out = new Float32Array(n);
+  let phi = 0;
+  for (let k = 0; k < n; k++) {
+    out[k] = amplitude * Math.sin(phi);
+    phi = (phi + dphi[nsps + k] + ofs) % (2 * Math.PI);
+  }
+  const ramp = Math.round(nsps / 8);
+  for (let i = 0; i < ramp; i++) {
+    const g = (1 - Math.cos((Math.PI * i) / ramp)) / 2;
+    out[i] *= g;
+    out[n - 1 - i] *= g;
+  }
+  return out;
+}
+
+export function toneWave(f: number, seconds: number, rate = 48000, amplitude = 0.5): Float32Array {
+  const n = Math.round(seconds * rate);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = amplitude * Math.sin((2 * Math.PI * f * i) / rate);
+  return out;
+}
+
+// ---------------------------------------------------------------- controller
+
+export interface TxDeps {
+  me(): string;
+  myGrid(): string | undefined;
+  ft8code(): string | null;
+  rig(): Rig | null;
+  rigLabel(): string;
+  /** play at wall time startMs; resolves when done (or stopped) */
+  play(samples: Float32Array, rate: number, startMs: number): Promise<void>;
+  stopPlay(): void;
+  level(): number;
+  watchdogMin(): number;
+  autoLog(): boolean;
+  dialHz(): number;
+  log(q: Ft8Qso): Promise<string>;
+  now?: () => number;
+}
+
+const SLOT = 15000;
+const RATE_OUT = 48000;
+
+/** Events: 'state' (Ft8TxState), 'logged' ({qso, where}), 'error' (text). */
+export class Ft8Tx extends EventEmitter {
+  st: Ft8TxState = {
+    enabled: false, transmitting: false, tuning: false, parity: 0, txFreq: 1500,
+    dxCall: '', dxGrid: '', report: -10, msgs: [], next: 5, freeText: '', rig: '',
+  };
+  private timer: NodeJS.Timeout | null = null;
+  private lastTxSlot = 0;
+  private callingSince = 0;
+  private qso: { rstSent?: string; rstRcvd?: string; timeOn?: number; logged?: boolean } = {};
+  private stopTune: (() => void) | null = null;
+  private readonly now: () => number;
+
+  constructor(private d: TxDeps) {
+    super();
+    this.now = d.now ?? Date.now;
+    this.remake();
+  }
+
+  state(): Ft8TxState { return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs] }; }
+  private changed() { this.emit('state', this.state()); }
+
+  private remake() {
+    this.st.msgs = standardMessages(this.d.me() || 'MYCALL', this.d.myGrid(), this.st.dxCall, this.st.report);
+  }
+
+  start() {
+    if (!this.timer) this.timer = setInterval(() => this.tick(), 100);
+  }
+
+  stop() {
+    this.halt();
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  set(p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>>) {
+    if (p.dxCall !== undefined && p.dxCall.toUpperCase() !== this.st.dxCall) { this.qso = {}; this.callingSince = this.now(); }
+    Object.assign(this.st, p);
+    this.st.dxCall = this.st.dxCall.toUpperCase();
+    this.st.dxGrid = this.st.dxGrid.toUpperCase();
+    this.st.txFreq = Math.max(200, Math.min(3000, Math.round(this.st.txFreq)));
+    this.remake();
+    this.changed();
+  }
+
+  enable(on: boolean) {
+    if (on) {
+      const err = this.cannotTransmit();
+      if (err) { this.emit('error', err); return; }
+      this.callingSince = this.now();
+    }
+    this.st.enabled = on;
+    this.changed();
+  }
+
+  private cannotTransmit(): string | null {
+    if (!this.d.me()) return 'Set your callsign in Settings before transmitting';
+    if (!this.d.ft8code()) return 'WSJT-X ft8code not found — it comes with WSJT-X, next to jt9';
+    return null;
+  }
+
+  /** Stop transmitting now and disarm. */
+  halt() {
+    this.st.enabled = false;
+    this.d.stopPlay();
+    this.stopTune?.();
+    if (this.st.transmitting || this.st.tuning) this.d.rig()?.ptt(false).catch(() => undefined);
+    this.st.transmitting = false;
+    this.st.tuning = false;
+    this.changed();
+  }
+
+  /** Steady carrier at the TX frequency for adjusting drive (up to 30 s). */
+  async tune(on: boolean) {
+    if (!on) { this.halt(); return; }
+    if (this.st.transmitting || this.st.tuning) return;
+    this.st.tuning = true;
+    this.changed();
+    let stopped = false;
+    this.stopTune = () => { stopped = true; };
+    try {
+      await this.d.rig()?.ptt(true);
+      await this.d.play(toneWave(this.st.txFreq, 30, RATE_OUT, this.d.level()), RATE_OUT, this.now() + 150);
+    } catch (e) {
+      this.emit('error', `Tune: ${(e as Error).message}`);
+    } finally {
+      await this.d.rig()?.ptt(false).catch(() => undefined);
+      this.stopTune = null;
+      this.st.tuning = false;
+      if (!stopped) this.changed();
+      else this.changed();
+    }
+  }
+
+  /** Answer a decode the user double-clicked. */
+  callStation(dec: Ft8Decode) {
+    const me = this.d.me();
+    const c = callFor(me, dec);
+    if (!c) return;
+    const slotIdx = Math.floor(dec.slot / SLOT);
+    this.qso = { rstRcvd: c.rstRcvd, timeOn: this.now() };
+    this.st.dxCall = c.dx.toUpperCase();
+    this.st.dxGrid = c.grid.toUpperCase();
+    this.st.report = dec.snr;
+    this.st.next = c.next;
+    this.st.freeText = '';
+    this.st.parity = ((slotIdx + 1) % 2) as 0 | 1; // transmit in the other slot
+    this.callingSince = this.now();
+    this.remake();
+    this.enable(true);
+  }
+
+  callCq() {
+    this.st.dxCall = '';
+    this.st.dxGrid = '';
+    this.st.next = 5;
+    this.st.freeText = '';
+    this.qso = {};
+    this.remake();
+    this.enable(true);
+  }
+
+  /** New decodes: follow the QSO. */
+  onDecodes(decodes: Ft8Decode[]) {
+    const me = this.d.me();
+    if (!me) return;
+    const sent = this.st.next;
+    for (const dec of decodes) {
+      // keep the report current for the station we're working
+      const p = parseMsg(dec.msg);
+      if (p && this.st.dxCall && p.from === this.st.dxCall) this.st.report = dec.snr;
+      const a = sequence(me, this.st.dxCall, sent, dec);
+      if (a.kind === 'none') continue;
+      if (a.kind === 'send') {
+        if (a.dx) { this.st.dxCall = a.dx; this.qso = { timeOn: this.now() }; }
+        if (a.grid !== undefined && a.grid) this.st.dxGrid = a.grid;
+        if (a.report !== undefined) this.st.report = a.report;
+        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
+        this.st.next = a.next;
+        if (a.dx) this.st.parity = ((Math.floor(dec.slot / SLOT) + 1) % 2) as 0 | 1;
+        this.callingSince = this.now();
+      } else {
+        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
+        if (a.send !== undefined) {
+          this.st.next = a.send;
+          this.callingSince = this.now();
+          // They need our RR73 / 73 (again, if they missed it): make sure it goes out.
+          if (sent >= 2) this.st.enabled = true;
+        } else { this.st.enabled = false; this.complete(); } // their 73: done
+      }
+      this.st.freeText = '';
+      this.remake();
+      this.changed();
+      break;
+    }
+  }
+
+  private complete() {
+    if (!this.st.dxCall || this.qso.logged) return;
+    this.qso.logged = true;
+    const now = this.now();
+    const q: Ft8Qso = {
+      call: this.st.dxCall, grid: this.st.dxGrid || undefined,
+      rstSent: this.qso.rstSent ?? fmtReport(this.st.report), rstRcvd: this.qso.rstRcvd,
+      freqHz: this.d.dialHz() + this.st.txFreq, mode: 'FT8', timeOn: this.qso.timeOn ?? now, timeOff: now,
+      myCall: this.d.me(), myGrid: this.d.myGrid(),
+    };
+    if (this.st.pendingLog?.call === q.call) return; // already waiting
+    if (this.d.autoLog()) this.logQso(q).catch(e => this.emit('error', `Log: ${(e as Error).message}`));
+    else { this.st.pendingLog = q; this.changed(); }
+  }
+
+  async logQso(q = this.st.pendingLog) {
+    if (!q) return;
+    const where = await this.d.log(q);
+    if (this.st.pendingLog === q) this.st.pendingLog = undefined;
+    this.emit('logged', { qso: q, where });
+    this.changed();
+  }
+
+  dismissLog() { this.st.pendingLog = undefined; this.changed(); }
+
+  /** audio made ahead of our next slot, so keying isn't delayed by encoding */
+  private prepared: { slot: number; msg: string; freq: number; wave: Float32Array } | null = null;
+
+  private nextMsg() { return (this.st.freeText || this.st.msgs[this.st.next]).toUpperCase(); }
+
+  private async prepare(slot: number) {
+    const msg = this.nextMsg();
+    const freq = this.st.txFreq;
+    if (this.prepared?.slot === slot && this.prepared.msg === msg && this.prepared.freq === freq) return;
+    const code = this.d.ft8code();
+    if (!code) return;
+    const enc = await encodeFt8(code, msg);
+    this.prepared = { slot, msg, freq, wave: ft8Wave(enc.tones, freq, RATE_OUT, this.d.level()) };
+  }
+
+  private tick() {
+    if (!this.st.enabled || this.st.transmitting || this.st.tuning) return;
+    const now = this.now();
+    const slot = Math.floor(now / SLOT) * SLOT;
+    const upcoming = slot + SLOT;
+    if ((upcoming / SLOT) % 2 === this.st.parity && upcoming - now < 1500) this.prepare(upcoming).catch(() => undefined);
+    if ((slot / SLOT) % 2 !== this.st.parity || slot === this.lastTxSlot) return;
+    if (now - slot > 2500) return; // too late to start in this slot
+    const wd = this.d.watchdogMin();
+    if (wd > 0 && now - this.callingSince > wd * 60_000) {
+      this.st.enabled = false;
+      this.emit('error', `Stopped calling: no progress in ${wd} minutes (watchdog)`);
+      this.changed();
+      return;
+    }
+    this.lastTxSlot = slot;
+    this.transmit(slot).catch(e => {
+      this.emit('error', `Transmit: ${(e as Error).message}`);
+      this.d.rig()?.ptt(false).catch(() => undefined);
+      this.st.transmitting = false;
+      this.changed();
+    });
+  }
+
+  private async transmit(slot: number) {
+    const msg = this.nextMsg();
+    const sentIdx = this.st.freeText ? -1 : this.st.next;
+    const code = this.d.ft8code();
+    if (!code) throw new Error('ft8code not found');
+    const enc = await encodeFt8(code, msg);
+    if (enc.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${enc.decoded}" (${enc.kind})`);
+    const p = this.prepared;
+    const ready = p && p.slot === slot && p.msg === msg && p.freq === this.st.txFreq ? p.wave : null;
+    this.prepared = null;
+    const wave = ready ?? ft8Wave(enc.tones, this.st.txFreq, RATE_OUT, this.d.level());
+    this.st.transmitting = true;
+    this.st.lastSent = msg;
+    if (sentIdx === 1 || sentIdx === 2) this.qso.rstSent = fmtReport(this.st.report);
+    this.changed();
+    const rig = this.d.rig();
+    await rig?.ptt(true);
+    // FT8 signals start 0.5 s into the slot (DT = 0)
+    await this.d.play(wave, RATE_OUT, Math.max(slot + 500, this.now() + 200));
+    await rig?.ptt(false);
+    this.st.transmitting = false;
+    // RR73 or 73 sent: the QSO is complete. Stop; if they repeat their
+    // R-report (missed our RR73), the sequencer re-arms and sends it again.
+    if (sentIdx === 3 || sentIdx === 4) {
+      this.complete();
+      this.st.enabled = false;
+    }
+    this.changed();
+  }
+}

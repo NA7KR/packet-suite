@@ -126,6 +126,9 @@ const api: PacketApi = {
   ft8Set: p => call('ft8Set', p),
   audioDevices: () => call('audioDevices'),
   onFt8: cb => { listeners.ft8.push(cb as Listener); },
+  ft8Tx: c => call('ft8Tx', c),
+  ft8TxState: () => call('ft8TxState'),
+  hamlibModels: () => call('hamlibModels'),
 };
 
 (window as unknown as { packet: PacketApi }).packet = api;

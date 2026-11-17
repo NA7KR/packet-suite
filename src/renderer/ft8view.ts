@@ -3,7 +3,7 @@
  * waterfall, and band activity. Works the same in the desktop app and in a
  * browser (all data comes through window.packet).
  */
-import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, PacketApi } from '../shared/types';
+import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8TxState, PacketApi } from '../shared/types';
 import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
@@ -66,9 +66,91 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   g.fillStyle = '#080c1c';
   g.fillRect(0, 0, canvas.width, canvas.height);
   const marks = h('div', { class: 'wf-marks' });
+  const txMark = h('div', { class: 'wf-tx', title: 'Your transmit frequency' });
   const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
     h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
-  const wf = h('div', { class: 'wf-wrap' }, canvas, marks, axis);
+  const wf = h('div', { class: 'wf-wrap', title: 'Click to set your transmit frequency' }, canvas, marks, txMark, axis);
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
+    api.ft8Tx({ a: 'set', p: { txFreq: hz } });
+  });
+
+  // ---------------- transmit panel
+  let tx: Ft8TxState | null = null;
+  const rigLine = h('div', { class: 'tx-rig note' });
+  const txBanner = h('div', { class: 'tx-banner' });
+  const dxCall = h('input', { placeholder: 'DX call', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const dxGrid = h('input', { placeholder: 'Grid', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const report = h('input', { type: 'number', min: -30, max: 49, title: 'Report you send' }) as HTMLInputElement;
+  const msgList = h('div', { class: 'tx-msgs' });
+  const freeText = h('input', { placeholder: 'Free text (sent instead, max 13 chars)', maxlength: 13, style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const txFreq = h('input', { type: 'number', min: 200, max: 3000, title: 'Transmit audio frequency, Hz (or click the waterfall)' }) as HTMLInputElement;
+  const parity = h('select', { title: 'Which 15-second slots you transmit in' },
+    h('option', { value: 0 }, 'Even (1st)'), h('option', { value: 1 }, 'Odd (2nd)')) as HTMLSelectElement;
+  const enableBtn = h('button', { class: 'tx-enable' }, 'Enable TX') as HTMLButtonElement;
+  const haltBtn = h('button', { class: 'danger' }, 'Halt TX') as HTMLButtonElement;
+  const tuneBtn = h('button', { title: 'Send a steady tone to adjust drive level' }, 'Tune') as HTMLButtonElement;
+  const cqBtn = h('button', {}, 'Call CQ') as HTMLButtonElement;
+  const logCard = h('div', { class: 'tx-log' });
+  const set = (p: Parameters<PacketApi['ft8Tx']>[0]) => api.ft8Tx(p).catch(e => toast((e as Error).message, 'err'));
+  const onChange = (el: HTMLInputElement | HTMLSelectElement, f: () => void) => el.addEventListener('change', f);
+  onChange(dxCall, () => set({ a: 'set', p: { dxCall: dxCall.value.trim() } }));
+  onChange(dxGrid, () => set({ a: 'set', p: { dxGrid: dxGrid.value.trim() } }));
+  onChange(report, () => set({ a: 'set', p: { report: Number(report.value) } }));
+  onChange(freeText, () => set({ a: 'set', p: { freeText: freeText.value.trim().toUpperCase() } }));
+  onChange(txFreq, () => set({ a: 'set', p: { txFreq: Number(txFreq.value) } }));
+  onChange(parity, () => set({ a: 'set', p: { parity: Number(parity.value) as 0 | 1 } }));
+  enableBtn.onclick = () => set({ a: 'enable', on: !tx?.enabled });
+  haltBtn.onclick = () => set({ a: 'halt' });
+  tuneBtn.onclick = () => set({ a: 'tune', on: !tx?.tuning });
+  cqBtn.onclick = () => set({ a: 'cq' });
+  const txPanel = h('aside', { class: 'ft8-tx' },
+    h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
+    txBanner,
+    h('div', { class: 'tx-dx' }, dxCall, dxGrid, report),
+    msgList,
+    freeText,
+    h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
+    h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
+    logCard,
+    h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
+
+  const renderTx = () => {
+    const t = tx;
+    if (!t) return;
+    const focus = document.activeElement;
+    if (focus !== dxCall) dxCall.value = t.dxCall;
+    if (focus !== dxGrid) dxGrid.value = t.dxGrid;
+    if (focus !== report) report.value = String(t.report);
+    if (focus !== freeText) freeText.value = t.freeText;
+    if (focus !== txFreq) txFreq.value = String(t.txFreq);
+    parity.value = String(t.parity);
+    msgList.replaceChildren(...t.msgs.map((m, i) => h('button', {
+      type: 'button', class: `tx-msg${i === t.next && !t.freeText ? ' next' : ''}`,
+      title: i === t.next ? 'Sent next' : 'Click to send this next',
+      onclick: () => set({ a: 'set', p: { next: i, freeText: '' } }),
+    }, h('b', {}, `Tx${i + 1}`), m)));
+    enableBtn.textContent = t.enabled ? 'TX enabled' : 'Enable TX';
+    enableBtn.classList.toggle('armed', t.enabled);
+    tuneBtn.classList.toggle('armed', t.tuning);
+    tuneBtn.textContent = t.tuning ? 'Tuning…' : 'Tune';
+    txBanner.textContent = t.transmitting ? `TX  ${t.lastSent ?? ''}` : t.tuning ? `TUNE  ${t.txFreq} Hz` : '';
+    txBanner.classList.toggle('on', t.transmitting || t.tuning);
+    view.classList.toggle('transmitting', t.transmitting || t.tuning);
+    rigLine.textContent = t.rigError ? `⚠ ${t.rigError}` : `${t.rig}${t.dialFromRig ? ' · ' + fmtMHz(t.dialFromRig) + ' MHz' : ''}`;
+    rigLine.classList.toggle('err-note', !!t.rigError);
+    if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
+    txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
+    const q = t.pendingLog;
+    logCard.replaceChildren(...(q ? [
+      h('div', {}, `QSO with ${q.call}${q.grid ? ' (' + q.grid + ')' : ''} complete · sent ${q.rstSent ?? '?'} · rcvd ${q.rstRcvd ?? '?'}`),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: () => set({ a: 'log' }) }, 'Log QSO'),
+        h('button', { class: 'ghost', onclick: () => set({ a: 'dismissLog' }) }, 'Discard')),
+    ] : []));
+    logCard.classList.toggle('show', !!q);
+  };
 
   // ---------------- band activity
   const list = h('div', { class: 'ft8-list' });
@@ -85,13 +167,16 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       startBtn),
     statusLine,
     wf,
-    h('div', { class: 'ft8-head' },
-      h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message')),
-    list,
-    h('div', { class: 'ft8-foot' },
-      selected,
-      h('label', { class: 'check' }, cqBox, 'CQ only'),
-      h('button', { class: 'ghost', onclick: () => { list.replaceChildren(); lastSlot = 0; } }, 'Clear')),
+    h('div', { class: 'ft8-main' },
+      h('div', { class: 'ft8-rx' },
+        h('div', { class: 'ft8-head' },
+          h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message')),
+        list,
+        h('div', { class: 'ft8-foot' },
+          selected,
+          h('label', { class: 'check' }, cqBox, 'CQ only'),
+          h('button', { class: 'ghost', onclick: () => { list.replaceChildren(); lastSlot = 0; } }, 'Clear'))),
+      txPanel),
   );
 
   // ---------------- rendering
@@ -149,7 +234,8 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
         me && words.includes(me) ? 'me' : '',
         d.doubtful ? 'doubtful' : ''].join(' ');
       const row = h('div', {
-        class: cls, title: d.doubtful ? 'Low confidence decode' : '',
+        class: cls, title: d.doubtful ? 'Low confidence decode' : 'Double-click to call',
+        ondblclick: () => { set({ a: 'call', decode: d }); },
         onclick: () => {
           list.querySelectorAll('.ft8-row.sel').forEach(r => r.classList.remove('sel'));
           row.classList.add('sel');
@@ -190,6 +276,9 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     if (e.type === 'decodes') addDecodes(e.decodes, true);
     else if (e.type === 'spectrum') drawRow(e.row);
     else if (e.type === 'status') { status = { ...e.status, recent: undefined }; renderStatus(); }
+    else if (e.type === 'tx') { tx = e.tx; renderTx(); }
+    else if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
+    else if (e.type === 'logged') toast(`Logged ${e.qso.call} → ${e.where}`, 'ok');
     else if (e.type === 'level') {
       const pct = Math.max(0, Math.min(100, ((e.db + 70) / 70) * 100));
       levelBar.style.width = `${pct}%`;
@@ -216,6 +305,8 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       addDecodes(status.recent ?? [], false);
       status.recent = undefined;
       renderStatus();
+      tx = await api.ft8TxState();
+      renderTx();
     },
   };
 }

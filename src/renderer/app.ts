@@ -700,13 +700,101 @@ async function editSettings() {
   const jt9Path = h('input', { value: f8.jt9Path ?? '', placeholder: 'found automatically if WSJT-X is installed' }) as HTMLInputElement;
   const depth = h('select', {}, ...[1, 2, 3].map(n => h('option', { value: n, selected: f8.depth === n }, ['Fast', 'Normal', 'Deep'][n - 1]))) as HTMLSelectElement;
   const saveWav = h('input', { type: 'checkbox', checked: f8.saveWav }) as HTMLInputElement;
+  const myGrid = h('input', { value: f8.myGrid ?? '', placeholder: 'e.g. CN84kw', maxlength: 6, style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const audioOut = h('select', {}, h('option', { value: f8.outputLabel ?? '' }, f8.outputLabel || 'Default output')) as HTMLSelectElement;
+  api.audioDevices().then(d => {
+    const labels = d.outputs.map(i => i.label).filter(l => l && l !== 'Default');
+    const cur = f8.outputLabel ?? '';
+    audioOut.replaceChildren(h('option', { value: '' }, 'Default output'),
+      ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
+      ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
+  });
+  const txLevel = h('input', { type: 'range', min: 1, max: 100, value: Math.round((f8.txLevel ?? 0.3) * 100) }) as HTMLInputElement;
+  const watchdog = h('input', { type: 'number', min: 0, max: 60, value: f8.watchdogMin ?? 6 }) as HTMLInputElement;
+  const autoLog = h('input', { type: 'checkbox', checked: !!f8.autoLog }) as HTMLInputElement;
   const digiSection = [
     h('div', { class: 'full section-title' }, 'FT8 / FT4'),
-    field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
+    field('My grid', myGrid, '', 'Sent with CQ and when calling'),
     field('Decode depth', depth),
-    field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it'),
+    field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
+    field('Radio audio output', audioOut, '', 'Transmit audio goes here'),
+    field('Transmit level', txLevel, '', 'Set it so ALC barely moves; use Tune on the FT8 screen'),
+    field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
+    field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
+    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (Packet Terminal/FT8)'),
   ];
+
+  // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio
+  const rs = { ...(s.rig ?? { kind: 'vox' as const }) };
+  const rigBox = h('div', { class: 'full rig-box' });
+  const rigIn: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  const rigInput = (k: string, attrs: Attrs, val: unknown) => {
+    const el = h('input', { ...attrs, value: val === undefined || val === null ? '' : String(val) }) as HTMLInputElement;
+    rigIn[k] = el;
+    return el;
+  };
+  const readRig = () => {
+    const v = (k: string) => rigIn[k]?.value.trim();
+    if (rigIn.host) rs.host = v('host') || undefined;
+    if (rigIn.port) rs.port = Number(v('port')) || undefined;
+    if (rigIn.model) rs.model = Number((v('model') ?? '').split(' ')[0]) || undefined;
+    if (rigIn.device) rs.device = v('device') || undefined;
+    if (rigIn.baud) rs.baud = Number(v('baud')) || undefined;
+    if (rigIn.pttType) rs.pttType = (v('pttType') as typeof rs.pttType) || 'CAT';
+    if (rigIn.pttDevice) rs.pttDevice = v('pttDevice') || undefined;
+    if (rigIn.rigctldPath) rs.rigctldPath = v('rigctldPath') || undefined;
+    if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
+  };
+  let models: { id: number; name: string }[] = [];
+  const serialPorts = api.listSerialPorts();
+  const drawRig = async () => {
+    for (const k of Object.keys(rigIn)) delete rigIn[k];
+    const kinds = h('div', { class: 'kinds three' }, ...(['vox', 'hrd', 'hamlib'] as const).map(k => h('button', {
+      type: 'button', class: rs.kind === k ? 'sel' : '',
+      onclick: () => { readRig(); rs.kind = k; rs.port = undefined; drawRig(); },
+    }, { vox: 'VOX (no CAT)', hrd: 'Ham Radio Deluxe', hamlib: 'Hamlib' }[k])));
+    const kids: (HTMLElement | null)[] = [field('Radio control', kinds, 'full')];
+    if (rs.kind === 'hrd') {
+      kids.push(field('HRD host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
+        field('Port', rigInput('port', { type: 'number', placeholder: '7809' }, rs.port), '', 'HRD Rig Control → Tools → Remote'));
+    }
+    if (rs.kind === 'hamlib') {
+      const start = h('input', { type: 'checkbox', checked: !!rs.hamlibStart }) as HTMLInputElement;
+      start.onchange = () => { readRig(); rs.hamlibStart = start.checked; drawRig(); };
+      kids.push(h('label', { class: 'check full' }, start, 'Start rigctld for my radio (otherwise connect to one already running)'));
+      if (rs.hamlibStart) {
+        if (!models.length) models = await api.hamlibModels();
+        const list = h('datalist', { id: 'hamlib-models' }, ...models.map(m => h('option', { value: `${m.id} ${m.name}` })));
+        const cur = models.find(m => m.id === rs.model);
+        const ports = await serialPorts;
+        const devList = h('datalist', { id: 'rig-ports' }, ...ports.map(p => h('option', { value: p.path }, p.friendlyName || p.manufacturer || '')));
+        const ptt = h('select', {}, ...(['CAT', 'RTS', 'DTR'] as const).map(p => h('option', { value: p, selected: (rs.pttType ?? 'CAT') === p }, p))) as HTMLSelectElement;
+        rigIn.pttType = ptt;
+        kids.push(
+          field('Radio model', rigInput('model', { list: 'hamlib-models', placeholder: models.length ? 'type to search, e.g. IC-7300' : 'rigctld not found' }, cur ? `${cur.id} ${cur.name}` : rs.model), 'full'),
+          list, devList,
+          field('CAT port', rigInput('device', { list: 'rig-ports', placeholder: 'COM4 or /dev/ttyUSB0' }, rs.device)),
+          field('Baud', rigInput('baud', { type: 'number', placeholder: '19200' }, rs.baud)),
+          field('PTT', ptt),
+          field('PTT port (RTS/DTR)', rigInput('pttDevice', { list: 'rig-ports', placeholder: 'same as CAT if empty' }, rs.pttDevice)),
+          field('rigctld', rigInput('rigctldPath', { placeholder: 'found automatically (WSJT-X or Hamlib)' }, rs.rigctldPath), 'full'));
+      } else {
+        kids.push(field('rigctld host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
+          field('Port', rigInput('port', { type: 'number', placeholder: '4532' }, rs.port)));
+      }
+    }
+    if (rs.kind !== 'vox') {
+      const qsy = h('input', { type: 'checkbox', checked: rs.qsy !== false }) as HTMLInputElement;
+      rigIn.qsy = qsy;
+      kids.push(h('label', { class: 'check full' }, qsy, 'Change the radio\'s frequency when I pick a band'));
+    } else {
+      kids.push(h('div', { class: 'full note' }, 'The radio transmits when it hears the audio. Frequency is not read or set.'));
+    }
+    rigBox.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
+  };
+  drawRig();
+  const rigSection = [h('div', { class: 'full section-title' }, 'Radio'), rigBox];
 
   // Web access (managed from the desktop app only)
   const w = s.web ?? { enabled: false, port: 8073, bindAll: false, username: '' };
@@ -751,6 +839,7 @@ async function editSettings() {
       field('Text after each part', foot, 'full'),
       field('Template', preset, 'full'),
       ...digiSection,
+      ...rigSection,
       ...webSection,
       h('div', { class: 'full note' }, api.isWeb ? 'Packet Terminal · web interface' : `Packet Terminal ${info.version} · ${info.platform}`),
     ),
@@ -769,7 +858,13 @@ async function editSettings() {
     s.sevenPlusHead = head.value;
     s.sevenPlusFoot = foot.value;
     s.dataDir = dataDir.value;
-    s.ft8 = { ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked };
+    s.ft8 = {
+      ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
+      myGrid: myGrid.value.trim().toUpperCase() || undefined, outputLabel: audioOut.value || undefined,
+      txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
+    };
+    readRig();
+    s.rig = { ...rs };
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
       s.web = {

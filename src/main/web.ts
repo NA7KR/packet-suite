@@ -310,6 +310,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'ft8Status': return c.ft8Status();
       case 'ft8Set': return c.ft8Set(a[0] as Parameters<Core['ft8Set']>[0]);
       case 'audioDevices': return c.audioDevices();
+      case 'ft8Tx': return c.ft8Tx(a[0] as Parameters<Core['ft8Tx']>[0]);
+      case 'ft8TxState': return c.ft8TxState();
+      case 'hamlibModels': return c.hamlibModels();
       case 'appInfo': return{ version: '', platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }

@@ -9,10 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type {
-  AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status,
+  AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
+import { Ft8Tx, findFt8code } from './ft8tx';
+import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
+import { adifRecord } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
@@ -29,6 +32,9 @@ export interface AudioAdapter {
   start(label?: string): void;
   stop(): void;
   devices(): Promise<AudioDevices>;
+  /** play to the output device `label`, starting at wall time startMs; resolves when done */
+  play(samples: Float32Array, rate: number, startMs: number, label?: string): Promise<void>;
+  stopPlay(): void;
 }
 
 /**
@@ -59,9 +65,101 @@ export class Core extends EventEmitter {
     this.ft8.on('spectrum', (row: Uint8Array) => ev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }));
     this.ft8.on('level', (db: number) => { if (++this.levelN % 5 === 0) ev({ type: 'level', db }); });
     this.ft8.on('status', (status: Ft8Status) => ev({ type: 'status', status }));
+
+    this.tx = new Ft8Tx({
+      me: () => getSettings().mycall,
+      myGrid: () => f().myGrid,
+      ft8code: () => findFt8code(findJt9(f().jt9Path)),
+      rig: () => this.rig,
+      rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
+      play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel) : Promise.reject(new Error('Audio is not available')),
+      stopPlay: () => this.audio?.stopPlay(),
+      level: () => f().txLevel ?? 0.3,
+      watchdogMin: () => f().watchdogMin ?? 6,
+      autoLog: () => !!f().autoLog,
+      dialHz: () => this.ft8.dialHz,
+      log: q => this.logQso(q),
+    });
+    this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigError: this.rigError, dialFromRig: this.rigDial } }));
+    this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
+    this.tx.on('logged', ({ qso, where }: { qso: Ft8Qso; where: string }) => ev({ type: 'logged', qso, where }));
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.tx.onDecodes(decodes));
   }
 
   private levelN = 0;
+  readonly tx: Ft8Tx;
+  private rig: Rig | null = null;
+  private rigError?: string;
+  private rigDial?: number;
+  private rigPoll: NodeJS.Timeout | null = null;
+
+  private async openRig() {
+    this.closeRig();
+    const rs = getSettings().rig ?? { kind: 'vox' as const };
+    const rig = makeRig(rs);
+    try {
+      await rig.open();
+      this.rig = rig;
+      this.rigError = undefined;
+      rig.on('close', (why?: string) => {
+        if (this.rig !== rig) return;
+        this.rig = null;
+        this.rigError = `Radio connection lost${why ? ': ' + why : ''}`;
+        this.tx.halt();
+      });
+      if (rs.kind !== 'vox') {
+        await rig.setDataMode().catch(() => undefined);
+        const poll = async () => {
+          const hz = await rig.getFreq().catch(() => null);
+          if (hz && hz !== this.rigDial) { this.rigDial = hz; this.ft8.setDial(hz); this.tx.emit('state', this.tx.state()); }
+        };
+        await poll();
+        this.rigPoll = setInterval(poll, 3000);
+      }
+    } catch (e) {
+      rig.close();
+      this.rigError = `${rigLabel(rs)}: ${(e as Error).message}`;
+    }
+    this.tx.emit('state', this.tx.state());
+  }
+
+  private closeRig() {
+    if (this.rigPoll) clearInterval(this.rigPoll);
+    this.rigPoll = null;
+    if (this.rig) { const r = this.rig; this.rig = null; r.ptt(false).catch(() => undefined).finally(() => r.close()); }
+    this.rigDial = undefined;
+  }
+
+  async hamlibModels() {
+    const r = findRigctld(getSettings().rig?.rigctldPath);
+    return r ? hamlibModels(r) : [];
+  }
+
+  ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
+
+  ft8Tx(c: Ft8TxCommand): Ft8TxState {
+    switch (c.a) {
+      case 'enable': this.tx.enable(c.on); break;
+      case 'halt': this.tx.halt(); break;
+      case 'tune': void this.tx.tune(c.on); break;
+      case 'cq': this.tx.callCq(); break;
+      case 'call': this.tx.callStation(c.decode); break;
+      case 'set': this.tx.set(c.p); break;
+      case 'log': void this.tx.logQso().catch(e => this.emit('ft8', { type: 'notice', text: `Log: ${(e as Error).message}`, level: 'error' })); break;
+      case 'dismissLog': this.tx.dismissLog(); break;
+      case 'reconnectRig': void this.openRig(); break;
+    }
+    return this.ft8TxState();
+  }
+
+  /** Append the QSO to the ADIF log (Packet Terminal/Logs/packet-terminal.adi). */
+  async logQso(q: Ft8Qso): Promise<string> {
+    const file = path.join(dirs.logs(), 'packet-terminal.adi');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (!fs.existsSync(file)) fs.writeFileSync(file, 'Packet Terminal log\n<adif_ver:5>3.1.4 <programid:15>Packet Terminal <eoh>\n');
+    fs.appendFileSync(file, adifRecord(q) + '\n');
+    return file;
+  }
 
   // ------------------------------------------------------------ FT8 / FT4
 
@@ -71,10 +169,14 @@ export class Core extends EventEmitter {
     if (!this.audio) throw new Error('Audio is not available');
     this.ft8.start();
     this.audio.start(getSettings().ft8?.inputLabel);
+    this.tx.start();
+    void this.openRig();
     return this.ft8.status();
   }
 
   ft8Stop(): Ft8Status {
+    this.tx.stop();
+    this.closeRig();
     this.audio?.stop();
     this.ft8.stop();
     return this.ft8.status();
@@ -84,7 +186,15 @@ export class Core extends EventEmitter {
     const s = getSettings();
     const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
     if (p.mode) { ft8.mode = p.mode; this.ft8.setMode(p.mode); }
-    if (p.dialHz) { ft8.dialHz = p.dialHz; this.ft8.setDial(p.dialHz); }
+    if (p.dialHz) {
+      ft8.dialHz = p.dialHz;
+      this.ft8.setDial(p.dialHz);
+      // Move the radio too, if that's wanted and we're connected.
+      if (this.rig && s.rig?.qsy && s.rig.kind !== 'vox') {
+        this.rig.setFreq(p.dialHz).then(() => { this.rigDial = p.dialHz; })
+          .catch(e => this.emit('ft8', { type: 'notice', text: `Radio: ${(e as Error).message}`, level: 'error' }));
+      }
+    }
     saveSettings({ ...s, ft8 });
     return this.ft8.status();
   }
@@ -114,9 +224,11 @@ export class Core extends EventEmitter {
   getSettings(): Settings { return getSettings(); }
 
   saveSettings(s: Settings): Settings {
-    const before = getSettings().ft8?.inputLabel;
+    const prev = getSettings();
     const saved = saveSettings(s);
-    if (this.ft8.running && saved.ft8?.inputLabel !== before) this.audio?.start(saved.ft8?.inputLabel);
+    if (this.ft8.running && saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audio?.start(saved.ft8?.inputLabel);
+    if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
+    this.tx.set({}); // my call / grid may have changed: rebuild the messages
     this.emit('settings', saved);
     return saved;
   }

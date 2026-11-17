@@ -50,6 +50,7 @@ export interface Settings {
   recentSends?: SendDestination[];
   web?: WebSettings;
   ft8?: Ft8Settings;
+  rig?: RigSettings;
 }
 
 export type DigiMode = 'FT8' | 'FT4';
@@ -64,6 +65,77 @@ export interface Ft8Settings {
   mode: DigiMode;
   /** keep each slot's WAV file in Packet Terminal/FT8 */
   saveWav: boolean;
+  /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */
+  myGrid?: string;
+  /** audio output to the radio, by label */
+  outputLabel?: string;
+  /** transmit audio level 0–1 */
+  txLevel?: number;
+  /** transmit audio offset, Hz */
+  txFreq?: number;
+  /** stop calling after this many minutes without an answer */
+  watchdogMin?: number;
+  /** log QSOs without asking */
+  autoLog?: boolean;
+}
+
+export interface RigSettings {
+  kind: 'vox' | 'hrd' | 'hamlib';
+  host?: string;
+  port?: number;
+  /** Hamlib: start rigctld for this radio (else connect to a running one) */
+  hamlibStart?: boolean;
+  rigctldPath?: string;
+  model?: number;
+  device?: string;
+  baud?: number;
+  pttType?: 'CAT' | 'RTS' | 'DTR';
+  pttDevice?: string;
+  /** change the radio's frequency when the band is changed here */
+  qsy?: boolean;
+}
+
+export interface Ft8Qso {
+  call: string;
+  grid?: string;
+  rstSent?: string;
+  rstRcvd?: string;
+  /** dial + audio, Hz */
+  freqHz: number;
+  mode: DigiMode;
+  timeOn: number;
+  timeOff: number;
+  myCall: string;
+  myGrid?: string;
+}
+
+/** The transmit side of the FT8 screen. */
+export interface Ft8TxState {
+  /** armed: transmit in our slots */
+  enabled: boolean;
+  /** transmitting right now */
+  transmitting: boolean;
+  tuning: boolean;
+  /** 0 = even (first) slots, 1 = odd (second) */
+  parity: 0 | 1;
+  txFreq: number;
+  dxCall: string;
+  dxGrid: string;
+  /** report we send (their SNR at our end) */
+  report: number;
+  /** Tx1..Tx6 texts */
+  msgs: string[];
+  /** which one goes next, 0-based */
+  next: number;
+  /** free-text override (sent instead of msgs[next] when set) */
+  freeText: string;
+  /** what was last sent */
+  lastSent?: string;
+  rig: string;
+  rigError?: string;
+  dialFromRig?: number;
+  /** waiting for the user to log this QSO */
+  pendingLog?: Ft8Qso;
 }
 
 export interface Ft8Decode {
@@ -93,7 +165,21 @@ export type Ft8Event =
   | { type: 'decodes'; decodes: Ft8Decode[] }
   | { type: 'spectrum'; row: string }
   | { type: 'level'; db: number }
-  | { type: 'status'; status: Ft8Status };
+  | { type: 'status'; status: Ft8Status }
+  | { type: 'tx'; tx: Ft8TxState }
+  | { type: 'logged'; qso: Ft8Qso; where: string }
+  | { type: 'notice'; text: string; level: 'info' | 'error' };
+
+export type Ft8TxCommand =
+  | { a: 'enable'; on: boolean }
+  | { a: 'halt' }
+  | { a: 'tune'; on: boolean }
+  | { a: 'cq' }
+  | { a: 'call'; decode: Ft8Decode }
+  | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }
+  | { a: 'log' }
+  | { a: 'dismissLog' }
+  | { a: 'reconnectRig' };
 
 export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 
@@ -204,6 +290,10 @@ export interface PacketApi {
   ft8Set(p: { mode?: DigiMode; dialHz?: number }): Promise<Ft8Status>;
   audioDevices(): Promise<AudioDevices>;
   onFt8(cb: (e: Ft8Event) => void): void;
+  ft8Tx(c: Ft8TxCommand): Promise<Ft8TxState>;
+  ft8TxState(): Promise<Ft8TxState>;
+  /** radio models Hamlib's rigctld knows */
+  hamlibModels(): Promise<{ id: number; name: string }[]>;
   /** true in a browser using the web interface */
   isWeb?: boolean;
 }

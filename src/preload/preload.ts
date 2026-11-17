@@ -32,6 +32,9 @@ const api: PacketApi = {
   ft8Set: p => ipcRenderer.invoke('ft8:set', p),
   audioDevices: () => ipcRenderer.invoke('audio:list'),
   onFt8: cb => { ipcRenderer.on('ft8', (_e, ev: Ft8Event) => cb(ev)); },
+  ft8Tx: c => ipcRenderer.invoke('ft8:tx', c),
+  ft8TxState: () => ipcRenderer.invoke('ft8:txState'),
+  hamlibModels: () => ipcRenderer.invoke('hamlib:models'),
 };
 
 contextBridge.exposeInMainWorld('packet', api);

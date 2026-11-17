@@ -1,0 +1,26 @@
+// ADIF (Amateur Data Interchange Format) records for logged QSOs.
+import type { Ft8Qso } from '../shared/types';
+
+const BANDS: [string, number, number][] = [
+  ['2190m', 0.1357, 0.1378], ['630m', 0.472, 0.479], ['160m', 1.8, 2.0], ['80m', 3.5, 4.0], ['60m', 5.06, 5.45],
+  ['40m', 7.0, 7.3], ['30m', 10.1, 10.15], ['20m', 14.0, 14.35], ['17m', 18.068, 18.168], ['15m', 21.0, 21.45],
+  ['12m', 24.89, 24.99], ['10m', 28.0, 29.7], ['6m', 50, 54], ['4m', 70, 71], ['2m', 144, 148], ['1.25m', 222, 225], ['70cm', 420, 450],
+];
+
+export const bandOf = (hz: number) => BANDS.find(([, lo, hi]) => hz / 1e6 >= lo && hz / 1e6 <= hi)?.[0] ?? '';
+
+const field = (name: string, v: string | undefined) => (v ? `<${name}:${Buffer.byteLength(v, 'utf8')}>${v} ` : '');
+
+function dateTime(ms: number) {
+  const iso = new Date(ms).toISOString(); // 2026-11-17T12:00:15.000Z
+  return { date: iso.slice(0, 10).replace(/-/g, ''), time: iso.slice(11, 19).replace(/:/g, '') };
+}
+
+export function adifRecord(q: Ft8Qso): string {
+  const on = dateTime(q.timeOn), off = dateTime(q.timeOff);
+  return field('call', q.call) + field('gridsquare', q.grid) + field('mode', q.mode)
+    + field('rst_sent', q.rstSent) + field('rst_rcvd', q.rstRcvd)
+    + field('qso_date', on.date) + field('time_on', on.time) + field('qso_date_off', off.date) + field('time_off', off.time)
+    + field('band', bandOf(q.freqHz)) + field('freq', (q.freqHz / 1e6).toFixed(6))
+    + field('station_callsign', q.myCall) + field('my_gridsquare', q.myGrid) + '<eor>';
+}
