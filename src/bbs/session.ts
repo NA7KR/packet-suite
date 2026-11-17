@@ -370,7 +370,7 @@ class Session {
     if (word === 'N') f.name = v.split(/\s+/)[0].slice(0, 12);
     if (word === 'NH') {
       const h = v.toUpperCase().split(/\s+/)[0];
-      if (!/^[A-Z0-9]+[0-9][A-Z0-9]*(\.[#A-Z0-9]+)*$/.test(h)) { this.w('Give the home BBS as a callsign or full hierarchical address, e.g. NA7KR.#WWA.WA.USA.NOAM'); return; }
+      if (!/^[A-Z0-9]+[0-9][A-Z0-9]*(\.[#A-Z0-9]+)*$/.test(h)) { this.w('Give the home BBS as a callsign or full hierarchical address, e.g. NA7KR.#WOR.OR.USA.NOAM'); return; }
       f.home_bbs = h;
     }
     if (word === 'NQ') f.qth = v;
@@ -641,7 +641,7 @@ class Session {
     if (!/^[A-Z0-9#]{1,6}$/.test(to)) { this.w(this.isBbs ? 'NO - bad addressee' : 'The addressee must be 1 to 6 letters or digits.'); return; }
     if (bid && (this.store.bidExists(bid) || this.bbs.receiving.has(bid))) { this.w('NO - BID already received'); return; }
     if (type === 'B' && !this.isBbs && !at) {
-      const dist = ((await this.ask('@ distribution (e.g. WW, USA, ALLUS, #WWA), <CR> for this BBS only : ')) ?? '').trim().toUpperCase();
+      const dist = ((await this.ask('@ distribution (e.g. WW, USA, ALLUS, #WOR), <CR> for this BBS only : ')) ?? '').trim().toUpperCase();
       at = dist;
     }
     if (type === 'P' && this.store.getUser(to) && !at) { /* local */ }

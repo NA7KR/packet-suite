@@ -72,8 +72,8 @@ Add them under **Forwarding**. For each partner:
 
 - **Connect via** telnet (host, port, and the password you have on their system) or an AGW radio port (target call-SSID, digipeaters).
 - **Connect script** for node hops, e.g. `send C NODE`, `expect Connected`, `send C BBS-1`.
-- **Private routes**: patterns on the @BBS address: `K7*`, `*.#WWA.*`, `WA`, `USA`.
-- **Bulletin areas**: `WW USA NOAM ALLUS #WWA`.
+- **Private routes**: patterns on the @BBS address: `K7*`, `*.#WOR.*`, `OR`, `USA`.
+- **Bulletin areas**: `WW USA NOAM ALLUS #WOR`.
 - **Protocol**: Auto picks B1 > B > ascii FBB > MBL from both SIDs.
 
 Partners that call you must be listed too (that is what makes them a BBS here rather than a user).

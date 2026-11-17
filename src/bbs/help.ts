@@ -22,7 +22,7 @@ const TOPICS: Record<string, string[]> = {
   ],
   S: [
     'Send commands:',
-    '  SP call [@ bbs]   private message      SB cat @ dist   bulletin (SB WX @ WWA)',
+    '  SP call [@ bbs]   private message      SB cat @ dist   bulletin (SB WX @ WOR)',
     '  ST zip @ NTSxx    NTS traffic          SR [n]          reply to message n',
     '  SC n call[@bbs]   copy message n to someone',
     'End the text with /EX or Ctrl-Z on a line of its own, /ABORT cancels. In a reply /Q quotes.',
@@ -31,7 +31,7 @@ const TOPICS: Record<string, string[]> = {
   K: ['K n [n ...]  kill your messages        KM  kill all your read messages'],
   N: [
     'Personal information (also sent to the white pages):',
-    '  N name    NH homebbs (full address, e.g. NA7KR.#WWA.WA.USA.NOAM)',
+    '  N name    NH homebbs (full address, e.g. NA7KR.#WOR.OR.USA.NOAM)',
     '  NQ qth    NZ zip     NL locator     N alone shows what is set',
   ],
   O: ['Options:', '  O       show options       OP n   lines per page (0 = no paging)', '  OH      show/hide R: lines  X     expert mode (short prompt)'],

@@ -411,7 +411,7 @@ function compose(pre = {}) {
     h('div', { class: 'form-grid' },
       field(f, 'type', 'Type', 'select', [['P', 'Private'], ['B', 'Bulletin'], ['T', 'NTS traffic']]),
       field(f, 'to', 'To (call or category)'),
-      field(f, 'at', '@ BBS or distribution (WW, USA, #WWA…)', 'text', null, 'full'),
+      field(f, 'at', '@ BBS or distribution (WW, USA, #WOR…)', 'text', null, 'full'),
       field(f, 'subject', 'Subject', 'text', null, 'full'),
       field(f, 'body', 'Text', 'textarea', null, 'full')),
     h('div', { class: 'muted' }, 'Private mail without @ goes to the addressee’s home BBS from the white pages, or stays here.'),
@@ -478,8 +478,8 @@ VIEWS.forward = async view => {
     ...(cfg.forwarding.enabled ? [] : [h('div', { class: 'page-alert' }, 'Forwarding is switched off in Settings.')]),
     ...(cards.length ? cards : [h('div', { class: 'card empty' }, 'No forwarding partners yet. Add the BBSs you exchange mail with.')]),
     card('How routing works', h('div', { class: 'card-body muted' },
-      'Private mail goes to the first partner whose call is the first part of the @BBS address, or whose route patterns match the address or any part of it (wildcards * and ?, e.g. ', h('span', { class: 'mono' }, 'K7*  *.#WWA.*  WA  USA'), '). ',
-      'Bulletins go to every partner whose bulletin list matches a part of the distribution (WW, USA, NOAM, #WWA…), except the BBS it came from and any BBS already in its R: lines.')));
+      'Private mail goes to the first partner whose call is the first part of the @BBS address, or whose route patterns match the address or any part of it (wildcards * and ?, e.g. ', h('span', { class: 'mono' }, 'K7*  *.#WOR.*  OR  USA'), '). ',
+      'Bulletins go to every partner whose bulletin list matches a part of the distribution (WW, USA, NOAM, #WOR…), except the BBS it came from and any BBS already in its R: lines.')));
   S.live.forward = () => render();
 };
 

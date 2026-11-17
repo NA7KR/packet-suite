@@ -34,9 +34,9 @@ export interface Partner {
   poll?: boolean;
   /** 'auto' takes the best both sides offer: B1 compressed > FBB ascii > MBL/RLI */
   protocol: 'auto' | 'b1' | 'b' | 'fbb' | 'mbl';
-  /** private routing: patterns on the @BBS address (N7*, *.#WWA.*, WA, USA …) */
+  /** private routing: patterns on the @BBS address (N7*, *.#WOR.*, OR, USA …) */
   routes: string[];
-  /** bulletin flood areas this partner gets (WW, USA, NOAM, ALLUS, #WWA …) */
+  /** bulletin flood areas this partner gets (WW, USA, NOAM, ALLUS, #WOR …) */
   bulletins: string[];
   /** max bytes proposed in one FBB block */
   blockSize?: number;
