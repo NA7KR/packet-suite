@@ -4,6 +4,7 @@ import type { Profile, SessionEvent, Settings } from '../shared/types';
 import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
 import { encode7plus } from './sevenplus';
+import { KissTransport } from './kiss';
 
 const EOL = { CR: '\r', CRLF: '\r\n', LF: '\n' } as const;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -140,8 +141,18 @@ export class Session {
       case 'serial':
         t = new SerialTransport(p.serialPath || '', p.baud || 9600, !!p.rtscts);
         break;
-      case 'agw':
+      case 'kiss':
+        if (!s.mycall) {
+          this.sys('Set your callsign in Settings before connecting over KISS.', 'error');
+          this.emit({ id: this.id, type: 'state', state: 'closed' });
+          return;
+        }
+        t = this.kissTransport(false);
+        break;
       case 'monitor':
+        if (p.monitorVia === 'kiss') { t = this.kissTransport(true); break; }
+      // falls through: monitor over AGW
+      case 'agw':
         if (p.kind === 'agw' && !s.mycall) {
           this.sys('Set your callsign in Settings before connecting over AGW.', 'error');
           this.emit({ id: this.id, type: 'state', state: 'closed' });
@@ -172,6 +183,20 @@ export class Session {
       this.emit({ id: this.id, type: 'state', state: 'closed' });
     });
     t.open();
+  }
+
+  private kissTransport(monitor: boolean): Transport {
+    const p = this.profile;
+    return new KissTransport({
+      link: p.kissLink ?? 'tcp',
+      host: p.host || '127.0.0.1', port: p.port || 8001,
+      serialPath: p.serialPath, baud: p.baud || 9600, init: p.kissInit,
+      kissPort: p.kissPort ?? 0,
+      mycall: this.settings().mycall || 'N0CALL',
+      target: monitor ? undefined : p.target,
+      via: (p.via || '').split(/[\s,]+/).filter(Boolean),
+      paclen: p.paclen, window: p.maxframe, monitor,
+    });
   }
 
   private writeRaw(text: string) {

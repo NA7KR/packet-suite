@@ -264,6 +264,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .row { display: flex; gap: 6px; align-items: center; }
 .row > button { flex: none; }
 .modal .kinds.three { grid-template-columns: repeat(3, 1fr); }
+.modal .kinds.two { grid-template-columns: repeat(2, 1fr); }
+.modal .kinds.five { grid-template-columns: repeat(5, 1fr); }
+.profile .kind.kiss { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
 .modal .dest { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .recents { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip {

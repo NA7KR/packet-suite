@@ -186,10 +186,61 @@ function startAgw(port = 18000) {
   return srv;
 }
 
-module.exports = { startTelnet, startAgw, FILE, FILE_NAME, FILE2, FILE2_NAME };
+/**
+ * KISS TCP port (like Direwolf's) with a BBS station N0BBS-1 behind it, using
+ * the app's own AX.25 code on the far side. Frames get their digipeater
+ * "has-been-repeated" bits set, as if a digipeater had passed them on.
+ */
+function startKiss(port = 18001) {
+  const ax = require(path.join(__dirname, '..', 'dist', 'main', 'ax25.js'));
+  const markRepeated = buf => {
+    const b = Buffer.from(buf);
+    let off = 7;
+    while (!(b[off + 6] & 1) && off + 13 < b.length) { off += 7; b[off + 6] |= 0x80; }
+    return b;
+  };
+  const srv = net.createServer(sock => {
+    const dec = new ax.KissDecoder();
+    const links = new Map();
+    sock.on('data', d => {
+      for (const { frame } of dec.push(d)) {
+        const f = ax.decodeFrame(markRepeated(frame));
+        if (!f || f.dest.call !== 'N0BBS' || f.dest.ssid !== 1) continue;
+        const who = ax.callText(f.src);
+        let l = links.get(who);
+        if (!l) {
+          l = new ax.Ax25Link({ mycall: 'N0BBS-1', remote: who, digis: f.digis.map(ax.callText).reverse(), listen: true });
+          links.set(who, l);
+          let onLine = null;
+          const split = lineSplitter(x => onLine && onLine(x));
+          l.on('frame', b => sock.write(ax.kissEncode(markRepeated(b))));
+          l.on('connected', () => {
+            onLine = bbs(s => l.write(Buffer.from(s, 'latin1')), () => l.disconnect());
+            onLine('N0CALL'); onLine('');
+          });
+          l.on('data', d => split(d));
+          l.on('disconnected', () => links.delete(who));
+        }
+        l.receive(f);
+      }
+    });
+    sock.on('error', () => {});
+    // Some traffic for a monitor to see.
+    const beacon = setInterval(() => sock.write(ax.kissEncode(ax.encodeFrame({
+      dest: { call: 'BEACON', ssid: 0 }, src: { call: 'N0BBS', ssid: 1 }, command: true, control: ax.U.UI, pid: 0xf0,
+      info: Buffer.from('N0BBS-1 test BBS on KISS'),
+    }))), 1500);
+    sock.on('close', () => clearInterval(beacon));
+  });
+  srv.listen(port, '127.0.0.1');
+  return srv;
+}
+
+module.exports = { startTelnet, startAgw, startKiss, FILE, FILE_NAME, FILE2, FILE2_NAME };
 
 if (require.main === module) {
   startTelnet();
   startAgw();
-  console.log('Fake BBS: telnet 127.0.0.1:2323, AGW 127.0.0.1:18000 (target any call). Ctrl+C to stop.');
+  startKiss();
+  console.log('Fake BBS: telnet 127.0.0.1:2323, AGW 127.0.0.1:18000 (any call), KISS 127.0.0.1:18001 (N0BBS-1). Ctrl+C to stop.');
 }

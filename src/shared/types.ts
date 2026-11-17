@@ -1,6 +1,6 @@
 // Types shared by the main process, preload and renderer.
 
-export type ConnKind = 'telnet' | 'agw' | 'serial' | 'monitor';
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor';
 
 export interface Profile {
   id: string;
@@ -18,10 +18,17 @@ export interface Profile {
   radioPort?: number;
   target?: string;
   via?: string;
-  // serial
+  // serial (terminal-mode TNC, or a KISS TNC on a serial port)
   serialPath?: string;
   baud?: number;
   rtscts?: boolean;
+  // kiss (and monitor when monitorVia is 'kiss')
+  kissLink?: 'tcp' | 'serial';
+  kissPort?: number;
+  kissInit?: string;
+  paclen?: number;
+  maxframe?: number;
+  monitorVia?: 'agw' | 'kiss';
   // common
   eol: 'CR' | 'CRLF' | 'LF';
   charset: 'latin1' | 'utf8';

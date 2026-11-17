@@ -26,13 +26,16 @@ function toast(text: string, kind: 'ok' | 'err' | '' = '') {
   setTimeout(() => t.remove(), 5000);
 }
 
-const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', serial: 'TNC', monitor: 'MON' };
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON' };
+
+const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : `${p.serialPath || '?'}`);
 
 function profileSub(p: Profile) {
   switch (p.kind) {
     case 'telnet': return `${p.host || '?'}:${p.port || 23}${p.loginUser ? ' · ' + p.loginUser : ''}`;
     case 'agw': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · port ${p.radioPort ?? 0}`;
-    case 'monitor': return `${p.host || '127.0.0.1'}:${p.port || 8000}`;
+    case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
+    case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
     case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
   }
 }
@@ -333,26 +336,95 @@ async function editProfile(existing?: Profile) {
 
   const ports = await api.listSerialPorts();
 
+  const serialFields = (withFlow: boolean): HTMLElement[] => {
+    const sel = h('select', {}, ...ports.map(sp => h('option', { value: sp.path, selected: sp.path === p.serialPath },
+      `${sp.path}${sp.friendlyName || sp.manufacturer ? ' — ' + (sp.friendlyName || sp.manufacturer) : ''}`)),
+      h('option', { value: '', selected: !p.serialPath || !ports.some(sp => sp.path === p.serialPath) }, ports.length ? 'Other… (type below)' : 'No ports found'));
+    inputs['serialPathSel'] = sel as HTMLSelectElement;
+    const baud = h('select', {}, ...[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(b =>
+      h('option', { value: b, selected: (p.baud || 9600) === b }, String(b))));
+    inputs['baud'] = baud as HTMLSelectElement;
+    const out: HTMLElement[] = [
+      field('Serial port', sel),
+      field('Baud', baud),
+      field('Port path', inp('serialPath', { placeholder: 'COM3 or /dev/ttyUSB0' }), 'full', 'Used when “Other” is picked above'),
+    ];
+    if (withFlow) out.push(h('label', { class: 'check full' }, (inputs['rtscts'] = h('input', { type: 'checkbox', checked: !!p.rtscts }) as HTMLInputElement), 'RTS/CTS hardware flow control'));
+    return out;
+  };
+
+  /** Where the KISS TNC is: Direwolf/SoundModem over TCP, or a TNC on a serial port. */
+  const kissFields = (): HTMLElement[] => {
+    const link = h('div', { class: 'kinds two' }, ...(['tcp', 'serial'] as const).map(l => h('button', {
+      type: 'button', class: (p.kissLink ?? 'tcp') === l ? 'sel' : '',
+      onclick: () => { collect(); p.kissLink = l; draw(); },
+    }, l === 'tcp' ? 'TCP (Direwolf, SoundModem)' : 'Serial KISS TNC')));
+    const out: HTMLElement[] = [field('KISS TNC', link, 'full')];
+    if ((p.kissLink ?? 'tcp') === 'tcp') {
+      out.push(field('Host', inp('host', { placeholder: '127.0.0.1', required: true })),
+        field('KISS port', inp('port', { type: 'number', min: 1, max: 65535, placeholder: '8001' }), '', 'Direwolf: KISSPORT, default 8001'));
+    } else {
+      const initEl = inp('kissInit', { placeholder: 'e.g. INTFACE KISS / RESET (leave empty if already in KISS)' });
+      initEl.value = (p.kissInit ?? '').split('\n').join(' / ');
+      out.push(...serialFields(false),
+        field('Init commands', initEl, 'full',
+          'Sent once before KISS starts, for TNCs that power up in command mode; separate commands with “/”'));
+    }
+    out.push(field('Radio port', inp('kissPort', { type: 'number', min: 0, max: 15, placeholder: '0' }), '', 'KISS port number, 0 for single-port TNCs'));
+    return out;
+  };
+
   const draw = () => {
-    const kindBtns = h('div', { class: 'kinds' }, ...(['telnet', 'agw', 'serial', 'monitor'] as ConnKind[]).map(k =>
+    for (const k of Object.keys(inputs)) delete inputs[k];
+    const kindBtns = h('div', { class: 'kinds five' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor'] as ConnKind[]).map(k =>
       h('button', {
         type: 'button', class: p.kind === k ? 'sel' : '',
         onclick: () => {
           collect();
+          const was = p.kind;
           p.kind = k;
-          if (k === 'agw' || k === 'monitor') { p.port = p.port && p.port !== 23 ? p.port : 8000; p.host ||= '127.0.0.1'; }
-          if (k === 'telnet' && p.port === 8000) p.port = 23;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : undefined;
+          if (!p.port || p.port === defPort(was)) p.port = defPort(k);
+          if (k !== 'telnet' && k !== 'serial') p.host ||= '127.0.0.1';
           draw();
         },
-      }, { telnet: 'Telnet', agw: 'AGW / Direwolf', serial: 'Serial TNC', monitor: 'Monitor' }[k])));
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor' }[k])));
     const kids: HTMLElement[] = [
-      field('Type', kindBtns, 'full'),
+      field('Type', kindBtns, 'full', {
+        telnet: 'A BBS or node over the network.',
+        agw: 'AX.25 through an AGW engine: Direwolf, SoundModem, BPQ, AGW Packet Engine.',
+        kiss: 'AX.25 done by this app, through a KISS TNC or Direwolf/SoundModem\'s KISS port.',
+        serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
+        monitor: 'Watch everything heard on the radio port.',
+      }[p.kind]),
       field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
     ];
-    if (p.kind === 'telnet' || p.kind === 'agw' || p.kind === 'monitor') {
+    if (p.kind === 'monitor') {
+      const via = h('div', { class: 'kinds two' }, ...(['agw', 'kiss'] as const).map(m => h('button', {
+        type: 'button', class: (p.monitorVia ?? 'agw') === m ? 'sel' : '',
+        onclick: () => {
+          collect();
+          const was = p.monitorVia ?? 'agw';
+          p.monitorVia = m;
+          if (!p.port || p.port === (was === 'kiss' ? 8001 : 8000)) p.port = m === 'kiss' ? 8001 : 8000;
+          draw();
+        },
+      }, m === 'agw' ? 'AGW engine' : 'KISS TNC')));
+      kids.push(field('Monitor through', via, 'full'));
+    }
+    if (p.kind === 'kiss' || (p.kind === 'monitor' && p.monitorVia === 'kiss')) kids.push(...kissFields());
+    if (p.kind === 'telnet' || p.kind === 'agw' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
       kids.push(
         field(p.kind === 'telnet' ? 'Host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
         field('Port', inp('port', { type: 'number', min: 1, max: 65535 })),
+      );
+    }
+    if (p.kind === 'kiss') {
+      kids.push(
+        field('Connect to', inp('target', { placeholder: 'W7XYZ-1', required: true })),
+        field('Via (digipeaters)', inp('via', { placeholder: 'e.g. N7ABC-7, up to 8' })),
+        field('Paclen', inp('paclen', { type: 'number', min: 32, max: 256, placeholder: '128' }), '', 'Bytes per frame'),
+        field('Maxframe', inp('maxframe', { type: 'number', min: 1, max: 7, placeholder: '4' }), '', 'Frames sent before waiting for an ack'),
       );
     }
     if (p.kind === 'telnet') {
@@ -368,21 +440,7 @@ async function editProfile(existing?: Profile) {
         field('Via (digipeaters)', inp('via', { placeholder: 'e.g. WIDE1-1 or N7ABC-7' }), 'full'),
       );
     }
-    if (p.kind === 'serial') {
-      const sel = h('select', {}, ...ports.map(sp => h('option', { value: sp.path, selected: sp.path === p.serialPath },
-        `${sp.path}${sp.friendlyName || sp.manufacturer ? ' — ' + (sp.friendlyName || sp.manufacturer) : ''}`)),
-        h('option', { value: '', selected: !p.serialPath || !ports.some(sp => sp.path === p.serialPath) }, ports.length ? 'Other… (type below)' : 'No ports found'));
-      inputs['serialPathSel'] = sel as HTMLSelectElement;
-      const baud = h('select', {}, ...[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(b =>
-        h('option', { value: b, selected: (p.baud || 9600) === b }, String(b))));
-      inputs['baud'] = baud as HTMLSelectElement;
-      kids.push(
-        field('Serial port', sel),
-        field('Baud', baud),
-        field('Port path', inp('serialPath', { placeholder: 'COM3 or /dev/ttyUSB0' }), 'full', 'Used when “Other” is picked above'),
-        h('label', { class: 'check full' }, (inputs['rtscts'] = h('input', { type: 'checkbox', checked: !!p.rtscts }) as HTMLInputElement), 'RTS/CTS hardware flow control'),
-      );
-    }
+    if (p.kind === 'serial') kids.push(...serialFields(true));
     if (p.kind !== 'monitor') {
       const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
       const cs = h('select', {}, h('option', { value: 'latin1', selected: p.charset === 'latin1' }, 'Latin-1 / CP437 (classic BBS)'),
@@ -412,6 +470,10 @@ async function editProfile(existing?: Profile) {
     if (inputs.eol) p.eol = val('eol') as Profile['eol'];
     if (inputs.charset) p.charset = val('charset') as Profile['charset'];
     if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
+    if (inputs.kissPort) p.kissPort = num('kissPort') ?? 0;
+    if (inputs.kissInit) p.kissInit = (inputs.kissInit as HTMLInputElement).value.split('/').map(s => s.trim()).filter(Boolean).join('\n');
+    if (inputs.paclen) p.paclen = num('paclen');
+    if (inputs.maxframe) p.maxframe = num('maxframe');
   };
 
   draw();

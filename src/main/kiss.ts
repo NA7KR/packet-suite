@@ -1,0 +1,203 @@
+/*
+ * KISS TNC connections (serial TNC, or Direwolf/SoundModem's KISS TCP port)
+ * with the AX.25 link layer in the app.
+ *
+ * One KissPort per TNC is shared by every session that uses it, so a Monitor
+ * tab and connected sessions can run on the same TNC at the same time.
+ */
+import { EventEmitter } from 'node:events';
+import net from 'node:net';
+import { Ax25Link, decodeFrame, frameToText, kissEncode, KissDecoder, callText } from './ax25';
+import { serialModule, Transport } from './transports';
+
+export interface KissLinkSpec {
+  link: 'tcp' | 'serial';
+  host?: string;
+  port?: number;
+  serialPath?: string;
+  baud?: number;
+  /** commands sent before KISS starts, for serial TNCs that boot in command mode */
+  init?: string;
+}
+
+const keyOf = (s: KissLinkSpec) => (s.link === 'tcp' ? `tcp:${s.host}:${s.port}` : `serial:${s.serialPath}`);
+
+/** Events: 'open', 'frame' ({port, frame: Buffer}), 'system' (text), 'close'. */
+class KissPort extends EventEmitter {
+  users = 0;
+  isOpen = false;
+  private sock: net.Socket | null = null;
+  private serial: { write(b: Buffer): void; close(): void; isOpen: boolean } | null = null;
+  private dec = new KissDecoder();
+
+  constructor(readonly spec: KissLinkSpec) { super(); this.setMaxListeners(50); }
+
+  open() {
+    const s = this.spec;
+    const onData = (d: Buffer) => { for (const f of this.dec.push(d)) this.emit('frame', f); };
+    const opened = (what: string) => { this.isOpen = true; this.emit('system', `KISS TNC ready (${what}).`); this.emit('open'); };
+    if (s.link === 'tcp') {
+      const host = s.host || '127.0.0.1', port = s.port || 8001;
+      this.emit('system', `Connecting to KISS TNC at ${host}:${port} …`);
+      const sock = net.connect({ host, port });
+      this.sock = sock;
+      sock.setNoDelay(true);
+      sock.on('connect', () => opened(`${host}:${port}`));
+      sock.on('data', onData);
+      sock.on('error', e => this.emit('system', `KISS error: ${e.message}`));
+      sock.on('close', () => { this.isOpen = false; this.sock = null; this.emit('close'); });
+    } else {
+      this.emit('system', `Opening KISS TNC on ${s.serialPath} at ${s.baud || 9600} baud …`);
+      try {
+        const SP = serialModule();
+        const p = new SP({ path: s.serialPath || '', baudRate: s.baud || 9600, autoOpen: false });
+        this.serial = p;
+        p.on('data', onData);
+        p.on('error', (e: Error) => this.emit('system', `Serial error: ${e.message}`));
+        p.on('close', () => { this.isOpen = false; this.serial = null; this.emit('close'); });
+        p.open(err => {
+          if (err) { this.emit('system', `Can't open ${s.serialPath}: ${err.message}`); this.serial = null; this.emit('close'); return; }
+          const init = (s.init || '').trim();
+          if (!init) { opened(s.serialPath || ''); return; }
+          // Put a command-mode TNC into KISS first, then give it a moment to switch.
+          p.write(Buffer.from(init.split(/\r?\n/).join('\r') + '\r', 'latin1'));
+          setTimeout(() => opened(`${s.serialPath}, after init`), 1500);
+        });
+      } catch (e) {
+        this.emit('system', `Serial support unavailable: ${(e as Error).message}`);
+        this.emit('close');
+      }
+    }
+  }
+
+  write(kissFrame: Buffer) {
+    if (this.sock) this.sock.write(kissFrame);
+    else if (this.serial?.isOpen) this.serial.write(kissFrame);
+  }
+
+  close() {
+    this.sock?.end();
+    if (this.serial?.isOpen) this.serial.close();
+  }
+}
+
+const ports = new Map<string, KissPort>();
+
+function acquire(spec: KissLinkSpec): KissPort {
+  const key = keyOf(spec);
+  let p = ports.get(key);
+  if (!p) {
+    p = new KissPort(spec);
+    ports.set(key, p);
+    p.once('close', () => { if (ports.get(key) === p) ports.delete(key); });
+    p.open();
+  }
+  p.users++;
+  return p;
+}
+
+function release(p: KissPort) {
+  if (--p.users <= 0) {
+    for (const [k, v] of ports) if (v === p) ports.delete(k);
+    p.close();
+  }
+}
+
+export interface KissSessionOptions extends KissLinkSpec {
+  kissPort: number;
+  mycall: string;
+  /** station to connect to; omitted for a monitor */
+  target?: string;
+  via?: string[];
+  paclen?: number;
+  window?: number;
+  monitor?: boolean;
+}
+
+/** A Transport for Session: a connected AX.25 session (or a monitor) over a shared KISS TNC. */
+export class KissTransport extends EventEmitter implements Transport {
+  private port: KissPort | null = null;
+  private link: Ax25Link | null = null;
+  private released = false;
+
+  constructor(private o: KissSessionOptions) { super(); }
+
+  open() {
+    let p: KissPort;
+    try {
+      p = acquire(this.o);
+    } catch (e) {
+      this.emit('system', (e as Error).message);
+      this.emit('close');
+      return;
+    }
+    this.port = p;
+    this.released = false;
+    p.on('system', this.onSystem);
+    p.on('frame', this.onFrame);
+    p.on('close', this.onPortClose);
+    if (p.isOpen) this.start(); else p.once('open', () => this.start());
+  }
+
+  private onSystem = (m: string) => this.emit('system', m);
+  private onPortClose = () => { this.link = null; this.detach(); this.emit('close'); };
+
+  private onFrame = ({ port, frame }: { port: number; frame: Buffer }) => {
+    if (port !== (this.o.kissPort ?? 0)) return;
+    const f = decodeFrame(frame);
+    if (!f) return;
+    if (this.o.monitor) { this.emit('data', Buffer.from(frameToText(f) + '\r', 'latin1')); return; }
+    if (this.link && this.link.accepts(f)) this.link.receive(f);
+  };
+
+  private start() {
+    const o = this.o;
+    if (o.monitor) {
+      this.emit('system', `Monitoring KISS port ${o.kissPort ?? 0}.`);
+      this.emit('open');
+      return;
+    }
+    let link: Ax25Link;
+    try {
+      link = new Ax25Link({ mycall: o.mycall, remote: o.target || '', digis: o.via, paclen: o.paclen, window: o.window });
+    } catch (e) {
+      this.emit('system', (e as Error).message);
+      this.close();
+      return;
+    }
+    this.link = link;
+    link.on('frame', (b: Buffer) => this.port?.write(kissEncode(b, o.kissPort ?? 0)));
+    link.on('data', (d: Buffer) => this.emit('data', d));
+    link.on('status', (m: string) => this.emit('system', m));
+    link.on('connected', () => { this.emit('system', `*** CONNECTED to ${callText(link.peer)}`); this.emit('open'); });
+    link.on('disconnected', (why: string) => {
+      this.emit('system', `*** DISCONNECTED: ${why}`);
+      this.link = null;
+      this.detach();
+      this.emit('close');
+    });
+    const via = link.path.map(callText).join(',');
+    this.emit('system', `Calling ${callText(link.peer)}${via ? ' via ' + via : ''} as ${callText(link.me)} …`);
+    link.connect();
+  }
+
+  private detach() {
+    if (!this.port || this.released) return;
+    this.released = true;
+    this.port.off('system', this.onSystem);
+    this.port.off('frame', this.onFrame);
+    this.port.off('close', this.onPortClose);
+    release(this.port);
+    this.port = null;
+  }
+
+  write(buf: Buffer) { this.link?.write(buf); }
+
+  queued() { return this.link?.queued() ?? 0; }
+
+  close() {
+    if (this.link && this.link.state !== 'disconnected') { this.link.disconnect(); return; }
+    this.detach();
+    this.emit('close');
+  }
+}

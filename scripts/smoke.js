@@ -23,12 +23,15 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
     { id: 't', name: 'N0BBS (telnet)', kind: 'telnet', host: '127.0.0.1', port: 2323, loginUser: 'N0CALL', loginPassPlain: 'secret', eol: 'CR', charset: 'latin1' },
     { id: 'a', name: 'N0BBS-1 via Direwolf', kind: 'agw', host: '127.0.0.1', port: 18000, target: 'N0BBS-1', radioPort: 0, eol: 'CR', charset: 'latin1' },
     { id: 'm', name: 'Monitor (Direwolf)', kind: 'monitor', host: '127.0.0.1', port: 18000, eol: 'CR', charset: 'latin1' },
+    { id: 'k', name: 'N0BBS-1 via KISS', kind: 'kiss', kissLink: 'tcp', host: '127.0.0.1', port: 18001, target: 'N0BBS-1', via: 'N7DIG-2', eol: 'CR', charset: 'latin1' },
+    { id: 'km', name: 'KISS monitor', kind: 'monitor', monitorVia: 'kiss', kissLink: 'tcp', host: '127.0.0.1', port: 18001, eol: 'CR', charset: 'latin1' },
   ],
 }));
 
 const fake = require('./fake-bbs.js');
 fake.startTelnet(2323);
 fake.startAgw(18000);
+fake.startKiss(18001);
 require('../dist/main/main.js');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -134,6 +137,30 @@ app.whenReady().then(async () => {
   await sleep(800);
   const dot = await js(`document.querySelector('.tab.active .status-dot').className`);
   if (!dot.includes('closed')) return fail('agw: did not show closed after B, dot=' + dot);
+
+  // KISS: a monitor and a connected session sharing one KISS TCP connection.
+  await js(`document.querySelectorAll('.profile')[4].click()`);
+  await sleep(500);
+  await js(`document.querySelectorAll('.profile')[3].click()`);
+  if (!(await waitFor(async () => /CONNECTED to N0BBS-1/.test(await termText()) && (await termText()).includes('de N0BBS>'), 15000))) {
+    return fail('kiss: no connect\n' + (await termText()));
+  }
+  await type('R 1');
+  const dl4 = path.join(dataDir, 'Downloads', fake.FILE_NAME.replace('.jpg', ' (2).jpg'));
+  if (!(await waitFor(() => fs.existsSync(dl4), 60000))) return fail('kiss: 7PLUS not decoded\n' + (await termText()).slice(-1500));
+  if (!fs.readFileSync(dl4).equals(fake.FILE)) return fail('kiss: decoded file differs');
+  console.log('kiss OK — AX.25 via KISS, 7PLUS decoded as', path.basename(dl4));
+  await shot('08-kiss.png');
+  await type('B');
+  if (!(await waitFor(async () => (await js(`document.querySelector('.tab.active .status-dot').className`)).includes('closed'), 15000))) {
+    return fail('kiss: did not close after B\n' + (await termText()).slice(-600));
+  }
+  // the monitor tab saw the beacon and the connected-mode traffic
+  const mon = await js(`[...document.querySelectorAll('.view')].find(v => v.querySelector('.toolbar .title').textContent.includes('KISS monitor')).querySelector('.term').innerText`);
+  if (!mon.includes('N0BBS-1>BEACON <UI C pid=F0>: N0BBS-1 test BBS on KISS') || !/N0BBS-1>N0CALL,N7DIG-2\* <I C R\d S\d pid=F0>/.test(mon)) {
+    return fail('kiss monitor: expected frames missing\n' + mon.slice(-1200));
+  }
+  console.log('kiss monitor OK — beacon and I-frames shown');
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));
   if (!logs.length) return fail('no session logs written');
   console.log('logs:', logs.join(', '));
