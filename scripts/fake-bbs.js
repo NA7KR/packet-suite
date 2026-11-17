@@ -1,0 +1,167 @@
+/*
+ * Fake BBS for testing without a radio.
+ *
+ *   node scripts/fake-bbs.js            telnet on 2323, AGW on 18000
+ *
+ * Telnet: asks user/password, then commands: L (list), R 1 (read a message
+ * carrying a 3-part 7PLUS file), B (bye). AGW: answers like Direwolf would and
+ * offers the same BBS over a "connected" AX.25 session.
+ */
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+const { encode7plus, parseAllParts, decode7plus } = require(path.join(__dirname, '..', 'dist', 'main', 'sevenplus.js'));
+
+function makeFile() {
+  const seed = crypto.createHash('sha256').update('packet-terminal').digest();
+  const data = Buffer.alloc(24_000);
+  for (let i = 0; i < data.length; i++) data[i] = seed[i % 32] ^ (i * 13 & 255);
+  return data;
+}
+const FILE = makeFile();
+const FILE_NAME = 'Station Photo 2026.jpg';
+
+function bbs(write, close) {
+  const prompt = () => write('de N0BBS>\r');
+  let state = 'user';
+  let upload = null;
+  write('\rWelcome to N0BBS test system\r\ruser: ');
+  return raw => {
+    if (raw.startsWith(' go_7+.')) upload = upload ?? [];
+    if (upload) {
+      upload.push(raw);
+      if (raw.startsWith(' stop_7+.')) {
+        const parts = parseAllParts(upload.join('\n'));
+        const res = decode7plus(parts);
+        if (res.ok) {
+          const sha = crypto.createHash('sha256').update(res.data).digest('hex').slice(0, 16);
+          write(`Upload OK: ${res.name} ${res.data.length} bytes sha ${sha}\r`);
+          upload = null;
+          prompt();
+        }
+      }
+      return;
+    }
+    const line = raw.trim();
+    if (state === 'user') { state = 'pass'; write('password: '); return; }
+    if (state === 'pass') { state = 'cmd'; write('\rHello! 1 new message.\r'); prompt(); return; }
+    const cmd = line.toUpperCase();
+    if (cmd === 'L') {
+      write('Msg#  TSLD  Size To     From   Date  Subject\r');
+      write('1     BN  33000 WW     N0BBS  1116  Station Photo 2026.jpg 7PLUS\r');
+      prompt();
+    } else if (cmd === 'R 1') {
+      const enc = encode7plus(FILE_NAME, FILE, 100, new Date(2026, 10, 16, 12, 0, 0));
+      let out = 'From: N0BBS\rTo: WW\rSubject: Station Photo 2026.jpg 7PLUS\r\r';
+      for (const p of enc.parts) out += p.lines.join('\r') + '\r\r';
+      write(out);
+      prompt();
+    } else if (cmd === 'B' || cmd === 'BYE') {
+      write('73!\r');
+      setTimeout(close, 200);
+    } else if (cmd) {
+      write(`Unknown command: ${line}\r`);
+      prompt();
+    } else prompt();
+  };
+}
+
+function lineSplitter(onLine) {
+  let buf = '';
+  return chunk => {
+    buf += chunk.toString('latin1');
+    let m;
+    while ((m = /\r\n|\r|\n/.exec(buf))) {
+      onLine(buf.slice(0, m.index));
+      buf = buf.slice(m.index + m[0].length);
+    }
+  };
+}
+
+function startTelnet(port = 2323) {
+  const srv = net.createServer(sock => {
+    // Send data in odd-sized chunks with small gaps, like a slow link would.
+    const q = [];
+    let busy = false;
+    const pump = () => {
+      if (busy || !q.length) return;
+      busy = true;
+      const b = q.shift();
+      sock.write(b, () => setTimeout(() => { busy = false; pump(); }, 2));
+    };
+    const write = s => {
+      const b = Buffer.from(s, 'latin1');
+      for (let i = 0; i < b.length; i += 97) q.push(b.subarray(i, i + 97));
+      pump();
+    };
+    sock.write(Buffer.from([255, 251, 1, 255, 251, 3])); // IAC WILL ECHO, IAC WILL SGA
+    const onLine = bbs(write, () => sock.end());
+    sock.on('data', d => {
+      const clean = [];
+      for (let i = 0; i < d.length; i++) { if (d[i] === 255) { i += 2; continue; } clean.push(d[i]); }
+      split(Buffer.from(clean));
+    });
+    const split = lineSplitter(onLine);
+    sock.on('error', () => {});
+  });
+  srv.listen(port, '127.0.0.1');
+  return srv;
+}
+
+function agwFrame(kind, { port = 0, from = '', to = '', data = Buffer.alloc(0) } = {}) {
+  const h = Buffer.alloc(36);
+  h[0] = port; h[4] = kind.charCodeAt(0);
+  h.write(from, 8, 'ascii'); h.write(to, 18, 'ascii');
+  h.writeUInt32LE(data.length, 28);
+  return Buffer.concat([h, data]);
+}
+
+function startAgw(port = 18000) {
+  const srv = net.createServer(sock => {
+    let rx = Buffer.alloc(0);
+    let mycall = '', remote = '';
+    let onLine = null;
+    const sendD = s => {
+      const b = Buffer.from(s, 'latin1');
+      for (let i = 0; i < b.length; i += 236) sock.write(agwFrame('D', { from: remote, to: mycall, data: b.subarray(i, i + 236) }));
+    };
+    const split = lineSplitter(l => onLine && onLine(l));
+    sock.on('data', d => {
+      rx = Buffer.concat([rx, d]);
+      while (rx.length >= 36) {
+        const len = rx.readUInt32LE(28);
+        if (rx.length < 36 + len) break;
+        const kind = String.fromCharCode(rx[4]);
+        const from = rx.subarray(8, 18).toString('ascii').replace(/\0.*$/, '');
+        const to = rx.subarray(18, 28).toString('ascii').replace(/\0.*$/, '');
+        const data = rx.subarray(36, 36 + len);
+        rx = rx.subarray(36 + len);
+        if (kind === 'R') { const v = Buffer.alloc(8); v.writeUInt32LE(2005, 0); v.writeUInt32LE(127, 4); sock.write(agwFrame('R', { data: v })); }
+        if (kind === 'G') sock.write(agwFrame('G', { data: Buffer.from('2;Port1 Fake 1200 baud;Port2 Fake 9600 baud;\0') }));
+        if (kind === 'X') { mycall = from; sock.write(agwFrame('X', { from, data: Buffer.from([1]) })); }
+        if (kind === 'C' || kind === 'v') {
+          remote = to;
+          setTimeout(() => {
+            sock.write(agwFrame('C', { from: remote, to: mycall, data: Buffer.from(`*** CONNECTED With Station ${remote}\r\0`) }));
+            onLine = bbs(sendD, () => sock.write(agwFrame('d', { from: remote, to: mycall, data: Buffer.from(`*** DISCONNECTED From Station ${remote}\r\0`) })));
+            onLine('N0CALL'); onLine('');
+          }, 300);
+        }
+        if (kind === 'D') split(data);
+        if (kind === 'Y') { const n = Buffer.alloc(4); sock.write(agwFrame('Y', { from, to, data: n })); }
+        if (kind === 'd') sock.write(agwFrame('d', { from: remote, to: mycall, data: Buffer.from(`*** DISCONNECTED From Station ${remote}\r\0`) }));
+      }
+    });
+    sock.on('error', () => {});
+  });
+  srv.listen(port, '127.0.0.1');
+  return srv;
+}
+
+module.exports = { startTelnet, startAgw, FILE, FILE_NAME };
+
+if (require.main === module) {
+  startTelnet();
+  startAgw();
+  console.log('Fake BBS: telnet 127.0.0.1:2323, AGW 127.0.0.1:18000 (target any call). Ctrl+C to stop.');
+}

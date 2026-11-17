@@ -1,0 +1,652 @@
+import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+
+declare global { interface Window { packet: PacketApi } }
+const api = window.packet;
+
+// ---------------------------------------------------------------- helpers
+
+type Attrs = Record<string, string | number | boolean | EventListener | undefined>;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string | null | undefined | false)[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === false) continue;
+    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v as EventListener);
+    else if (k === 'class') el.className = String(v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, String(v));
+  }
+  for (const kid of kids) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  return el;
+}
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+
+function toast(text: string, kind: 'ok' | 'err' | '' = '') {
+  const t = h('div', { class: `toast ${kind}` }, text);
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), 5000);
+}
+
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', serial: 'TNC', monitor: 'MON' };
+
+function profileSub(p: Profile) {
+  switch (p.kind) {
+    case 'telnet': return `${p.host || '?'}:${p.port || 23}${p.loginUser ? ' · ' + p.loginUser : ''}`;
+    case 'agw': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · port ${p.radioPort ?? 0}`;
+    case 'monitor': return `${p.host || '127.0.0.1'}:${p.port || 8000}`;
+    case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+  }
+}
+
+// ---------------------------------------------------------------- state
+
+let settings: Settings;
+const transfers = new Map<string, TransferStatus>();
+
+interface View {
+  info: SessionInfo;
+  profile: Profile;
+  tab: HTMLElement;
+  dot: HTMLElement;
+  view: HTMLElement;
+  term: HTMLElement;
+  input: HTMLTextAreaElement;
+  jump: HTMLElement;
+  sendbar: HTMLElement;
+  connectBtn: HTMLButtonElement;
+  state: 'connecting' | 'connected' | 'closed';
+  history: string[];
+  histPos: number;
+  stick: boolean;
+  lastSpan: HTMLElement | null;
+  lastKind: string;
+}
+const views = new Map<string, View>();
+let active: string | null = null;
+const MAX_NODES = 6000;
+
+// ---------------------------------------------------------------- sidebar
+
+function renderProfiles() {
+  const ul = $('#profiles');
+  ul.replaceChildren(...settings.profiles.map(p =>
+    h('li', { class: 'profile', title: 'Open', onclick: () => openSession(p.id) },
+      h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
+      h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
+      h('button', {
+        class: 'icon-btn edit', title: 'Edit',
+        onclick: (e: Event) => { e.stopPropagation(); editProfile(p); },
+      }, '✎'),
+    )));
+  const mc = $('#mycall');
+  mc.textContent = settings.mycall || 'SET CALL';
+  $('#auto7-badge').className = `badge ${settings.auto7plus ? 'on' : ''}`;
+  $('#auto7-badge').textContent = settings.auto7plus ? 'AUTO' : 'OFF';
+  document.documentElement.style.setProperty('--term-size', `${settings.fontSize}px`);
+}
+
+function renderTransfers() {
+  const ul = $('#transfers');
+  const list = [...transfers.values()].reverse();
+  $('#transfers-empty').style.display = list.length ? 'none' : '';
+  ul.replaceChildren(...list.map(t => {
+    const dots = h('div', { class: 'dots' });
+    if (t.parts <= 64) {
+      for (let i = 1; i <= t.parts; i++) {
+        const cls = t.have.includes(i) ? 'have' : t.current?.part === i ? 'cur' : '';
+        dots.append(h('i', { class: `dot ${cls}`, title: `part ${i}` }));
+      }
+    }
+    const pct = t.state === 'decoded' ? 100 : Math.round(((t.have.length + (t.current ? t.current.lines / Math.max(1, t.current.expected) : 0)) / t.parts) * 100);
+    const stateLabel = { receiving: 'receiving', waiting: 'waiting', decoded: 'done', error: 'needs parts' }[t.state];
+    return h('li', { class: 'transfer' },
+      h('div', { class: 'top' },
+        h('span', { class: 'fname', title: t.name }, t.name),
+        h('span', { class: `state ${t.state}` }, stateLabel)),
+      h('div', { class: 'msg' },
+        t.current && t.state === 'receiving'
+          ? `part ${t.current.part}/${t.parts} · line ${t.current.lines} of ${t.current.expected}`
+          : (t.message || `${t.size.toLocaleString()} bytes`)),
+      t.parts > 1 ? dots : null,
+      t.state !== 'decoded' ? h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })) : null,
+      t.savedPath ? h('button', { class: 'ghost', onclick: () => api.showFile(t.savedPath!) }, 'Show file') : null,
+    );
+  }));
+}
+
+// ---------------------------------------------------------------- sessions
+
+async function openSession(profileId: string) {
+  const profile = settings.profiles.find(p => p.id === profileId)!;
+  const info = await api.openSession(profileId);
+  createView(info, profile);
+}
+
+function createView(info: SessionInfo, profile: Profile) {
+  const dot = h('span', { class: 'status-dot connecting' });
+  const tab = h('div', { class: 'tab', role: 'tab', onclick: () => activate(info.id) },
+    dot, h('span', {}, info.title),
+    h('button', { class: 'close', title: 'Close', onclick: (e: Event) => { e.stopPropagation(); closeView(info.id); } }, '×'));
+
+  const term = h('div', { class: 'term', tabindex: 0 });
+  const jump = h('button', { class: 'jump', onclick: () => { v.stick = true; term.scrollTop = term.scrollHeight; jump.classList.remove('show'); } }, '↓ New output');
+  const sendbar = h('div', { class: 'sendbar' });
+  const input = h('textarea', {
+    rows: 1, spellcheck: false,
+    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
+    disabled: info.kind === 'monitor',
+  }) as HTMLTextAreaElement;
+  const connectBtn = h('button', { onclick: () => toggleConnect(info.id) }, 'Disconnect') as HTMLButtonElement;
+
+  const view = h('section', { class: 'view' },
+    h('div', { class: 'toolbar' },
+      h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
+      info.kind !== 'monitor' ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
+      h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
+      connectBtn),
+    h('div', { class: 'term-wrap' }, term, jump, sendbar),
+    h('div', { class: 'inputbar' }, input,
+      h('button', { class: 'primary', onclick: () => submit(info.id), disabled: info.kind === 'monitor' }, 'Send')),
+  );
+
+  const v: View = {
+    info, profile, tab, dot, view, term, input, jump, sendbar, connectBtn,
+    state: 'connecting', history: [], histPos: 0, stick: true, lastSpan: null, lastKind: '',
+  };
+  views.set(info.id, v);
+
+  term.addEventListener('scroll', () => {
+    v.stick = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
+    if (v.stick) jump.classList.remove('show');
+  });
+  input.addEventListener('keydown', e => onKey(v, e));
+  input.addEventListener('input', () => autosize(input));
+
+  $('#tabs').append(tab);
+  $('#views').append(view);
+  activate(info.id);
+}
+
+function autosize(t: HTMLTextAreaElement) {
+  t.style.height = '38px';
+  t.style.height = Math.min(160, t.scrollHeight + 2) + 'px';
+}
+
+function onKey(v: View, e: KeyboardEvent) {
+  const t = v.input;
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(v.info.id); return; }
+  if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); clearTerm(v.info.id); return; }
+  const single = !t.value.includes('\n');
+  if (e.key === 'ArrowUp' && single && v.history.length) {
+    e.preventDefault();
+    v.histPos = Math.max(0, v.histPos - 1);
+    t.value = v.history[v.histPos] ?? '';
+  } else if (e.key === 'ArrowDown' && single && v.history.length) {
+    e.preventDefault();
+    v.histPos = Math.min(v.history.length, v.histPos + 1);
+    t.value = v.history[v.histPos] ?? '';
+  }
+}
+
+function submit(id: string) {
+  const v = views.get(id);
+  if (!v || v.info.kind === 'monitor') return;
+  const text = v.input.value;
+  if (text.trim() && v.history[v.history.length - 1] !== text) v.history.push(text);
+  if (v.history.length > 200) v.history.shift();
+  v.histPos = v.history.length;
+  v.input.value = '';
+  autosize(v.input);
+  api.send(id, text);
+}
+
+function activate(id: string) {
+  active = id;
+  for (const [vid, v] of views) {
+    v.tab.classList.toggle('active', vid === id);
+    v.view.classList.toggle('active', vid === id);
+    if (vid === id) {
+      v.tab.querySelector('.unread')?.remove();
+      setTimeout(() => { v.input.focus(); if (v.stick) v.term.scrollTop = v.term.scrollHeight; }, 0);
+    }
+  }
+  $('#welcome').classList.toggle('hidden', views.size > 0);
+}
+
+async function closeView(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  await api.closeSession(id);
+  v.tab.remove();
+  v.view.remove();
+  views.delete(id);
+  if (active === id) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
+}
+
+function toggleConnect(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  if (v.state === 'closed') api.reconnect(id);
+  else api.disconnect(id);
+}
+
+function clearTerm(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  v.term.replaceChildren();
+  v.lastSpan = null;
+  v.lastKind = '';
+}
+
+function append(v: View, kind: string, text: string, extra = '') {
+  const term = v.term;
+  if (kind === 'data' && v.lastKind === 'data' && v.lastSpan) {
+    v.lastSpan.append(text);
+  } else {
+    const span = h('span', { class: `${kind} ${extra}`.trim() });
+    span.append(text);
+    term.append(span);
+    v.lastSpan = span;
+    v.lastKind = kind;
+  }
+  // keep long sessions light
+  if (term.childNodes.length > MAX_NODES) {
+    for (let i = 0; i < 500; i++) term.firstChild?.remove();
+  }
+  if (v.stick) term.scrollTop = term.scrollHeight;
+  else v.jump.classList.add('show');
+  if (active !== v.info.id && !v.tab.querySelector('.unread')) v.tab.insertBefore(h('span', { class: 'unread' }), v.tab.lastChild);
+}
+
+/** Start system lines on their own line even if the remote left a prompt dangling. */
+function newlineIfNeeded(v: View) {
+  const last = v.term.lastChild?.textContent ?? '';
+  return last && !last.endsWith('\n') ? '\n' : '';
+}
+
+function onSessionEvent(e: SessionEvent) {
+  const v = views.get(e.id);
+  if (!v) return;
+  switch (e.type) {
+    case 'data':
+      append(v, 'data', e.text);
+      break;
+    case 'echo':
+      append(v, 'echo', newlineIfNeeded(v) + e.text);
+      break;
+    case 'system':
+      append(v, 'sys', newlineIfNeeded(v) + '— ' + e.text + '\n', e.level ?? '');
+      break;
+    case 'sevenplus': {
+      const pre = newlineIfNeeded(v);
+      if (pre) append(v, 'sys', pre);
+      append(v, 'sys', '');
+      const span = h('span', { class: `sevenplus ${e.state}` }, e.text);
+      v.term.append(span, '\n');
+      v.lastKind = 'sevenplus';
+      if (v.stick) v.term.scrollTop = v.term.scrollHeight;
+      break;
+    }
+    case 'state':
+      v.state = e.state;
+      v.dot.className = `status-dot ${e.state}`;
+      v.connectBtn.textContent = e.state === 'closed' ? 'Reconnect' : 'Disconnect';
+      v.connectBtn.classList.toggle('primary', e.state === 'closed');
+      break;
+    case 'sending': {
+      const bar = v.sendbar;
+      if (e.done >= e.total) { setTimeout(() => bar.classList.remove('show'), 800); }
+      else bar.classList.add('show');
+      bar.replaceChildren(
+        h('span', {}, `Sending ${e.label}`),
+        h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((e.done / e.total) * 100)}%` })),
+        h('button', { class: 'ghost', onclick: () => api.stopSending(v.info.id) }, 'Stop'),
+      );
+      break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function field(label: string, input: HTMLElement, cls = '', note?: string) {
+  return h('label', { class: cls }, label, input, note ? h('span', { class: 'note' }, note) : null);
+}
+
+async function editProfile(existing?: Profile) {
+  const dlg = $('#conn-dialog') as HTMLDialogElement;
+  const p: Profile = existing ? { ...existing } : {
+    id: crypto.randomUUID(), name: '', kind: 'telnet', host: '', port: 23, eol: 'CR', charset: 'latin1',
+  };
+  const inputs: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  const inp = (key: keyof Profile, attrs: Attrs = {}) => {
+    const el = h('input', { value: (p[key] as string | number | undefined) ?? '', ...attrs }) as HTMLInputElement;
+    inputs[key] = el;
+    return el;
+  };
+  const body = h('div', { class: 'body' });
+
+  const ports = await api.listSerialPorts();
+
+  const draw = () => {
+    const kindBtns = h('div', { class: 'kinds' }, ...(['telnet', 'agw', 'serial', 'monitor'] as ConnKind[]).map(k =>
+      h('button', {
+        type: 'button', class: p.kind === k ? 'sel' : '',
+        onclick: () => {
+          collect();
+          p.kind = k;
+          if (k === 'agw' || k === 'monitor') { p.port = p.port && p.port !== 23 ? p.port : 8000; p.host ||= '127.0.0.1'; }
+          if (k === 'telnet' && p.port === 8000) p.port = 23;
+          draw();
+        },
+      }, { telnet: 'Telnet', agw: 'AGW / Direwolf', serial: 'Serial TNC', monitor: 'Monitor' }[k])));
+    const kids: HTMLElement[] = [
+      field('Type', kindBtns, 'full'),
+      field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
+    ];
+    if (p.kind === 'telnet' || p.kind === 'agw' || p.kind === 'monitor') {
+      kids.push(
+        field(p.kind === 'telnet' ? 'Host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
+        field('Port', inp('port', { type: 'number', min: 1, max: 65535 })),
+      );
+    }
+    if (p.kind === 'telnet') {
+      kids.push(
+        field('Login', inp('loginUser', { placeholder: 'callsign (optional)' }), '', 'Sent when the BBS asks for user/callsign'),
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'optional', value: '' }), '', 'Stored encrypted on this computer'),
+      );
+    }
+    if (p.kind === 'agw') {
+      kids.push(
+        field('Connect to', inp('target', { placeholder: 'W7XYZ-1', required: true })),
+        field('Radio port', inp('radioPort', { type: 'number', min: 0, max: 15 }), '', '0 = first port in Direwolf/AGW'),
+        field('Via (digipeaters)', inp('via', { placeholder: 'e.g. WIDE1-1 or N7ABC-7' }), 'full'),
+      );
+    }
+    if (p.kind === 'serial') {
+      const sel = h('select', {}, ...ports.map(sp => h('option', { value: sp.path, selected: sp.path === p.serialPath },
+        `${sp.path}${sp.friendlyName || sp.manufacturer ? ' — ' + (sp.friendlyName || sp.manufacturer) : ''}`)),
+        h('option', { value: '', selected: !p.serialPath || !ports.some(sp => sp.path === p.serialPath) }, ports.length ? 'Other… (type below)' : 'No ports found'));
+      inputs['serialPathSel'] = sel as HTMLSelectElement;
+      const baud = h('select', {}, ...[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(b =>
+        h('option', { value: b, selected: (p.baud || 9600) === b }, String(b))));
+      inputs['baud'] = baud as HTMLSelectElement;
+      kids.push(
+        field('Serial port', sel),
+        field('Baud', baud),
+        field('Port path', inp('serialPath', { placeholder: 'COM3 or /dev/ttyUSB0' }), 'full', 'Used when “Other” is picked above'),
+        h('label', { class: 'check full' }, (inputs['rtscts'] = h('input', { type: 'checkbox', checked: !!p.rtscts }) as HTMLInputElement), 'RTS/CTS hardware flow control'),
+      );
+    }
+    if (p.kind !== 'monitor') {
+      const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
+      const cs = h('select', {}, h('option', { value: 'latin1', selected: p.charset === 'latin1' }, 'Latin-1 / CP437 (classic BBS)'),
+        h('option', { value: 'utf8', selected: p.charset === 'utf8' }, 'UTF-8'));
+      inputs['eol'] = eol as HTMLSelectElement;
+      inputs['charset'] = cs as HTMLSelectElement;
+      kids.push(field('Line ending', eol), field('Character set', cs),
+        field('Delay between lines when sending files (ms)', inp('lineDelayMs', { type: 'number', min: 0, max: 5000, placeholder: p.kind === 'serial' ? '60' : '0' }), 'full'));
+    }
+    body.replaceChildren(...kids);
+  };
+
+  const collect = () => {
+    const val = (k: string) => (inputs[k] as HTMLInputElement | undefined)?.value?.trim();
+    const num = (k: string) => { const s = val(k); return s === undefined || s === '' ? undefined : Number(s); };
+    p.name = val('name') ?? p.name;
+    if (inputs.host) p.host = val('host');
+    if (inputs.port) p.port = num('port');
+    if (inputs.loginUser) p.loginUser = val('loginUser');
+    if (inputs.loginPassword && val('loginPassword')) p.loginPassword = val('loginPassword');
+    if (inputs.target) p.target = val('target')?.toUpperCase();
+    if (inputs.radioPort) p.radioPort = num('radioPort') ?? 0;
+    if (inputs.via) p.via = val('via');
+    if (inputs.serialPathSel) p.serialPath = val('serialPathSel') || val('serialPath');
+    if (inputs.baud) p.baud = num('baud');
+    if (inputs.rtscts) p.rtscts = (inputs.rtscts as HTMLInputElement).checked;
+    if (inputs.eol) p.eol = val('eol') as Profile['eol'];
+    if (inputs.charset) p.charset = val('charset') as Profile['charset'];
+    if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
+  };
+
+  draw();
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, existing ? 'Edit connection' : 'New connection'),
+    body,
+    h('div', { class: 'actions' },
+      existing ? h('button', {
+        type: 'button', class: 'ghost danger left',
+        onclick: async () => {
+          settings.profiles = settings.profiles.filter(x => x.id !== p.id);
+          settings = await api.saveSettings(settings);
+          renderProfiles();
+          dlg.close();
+        },
+      }, 'Delete') : null,
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'primary', value: 'save' }, existing ? 'Save' : 'Add'),
+    ),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    collect();
+    if (!p.name) p.name = p.kind === 'agw' ? (p.target || 'AGW') : p.host || p.serialPath || 'Connection';
+    const i = settings.profiles.findIndex(x => x.id === p.id);
+    if (i >= 0) settings.profiles[i] = p; else settings.profiles.push(p);
+    settings = await api.saveSettings(settings);
+    renderProfiles();
+    dlg.close();
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- send 7PLUS
+
+const destLabel = (d: SendDestination) =>
+  d.type === 'custom' ? 'Settings template' : `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}`;
+
+async function openSendDialog(sessionId: string) {
+  const v = views.get(sessionId);
+  if (!v) return;
+  if (v.state !== 'connected') { toast('Connect first, then send.', 'err'); return; }
+  const dlg = $('#send-dialog') as HTMLDialogElement;
+  const recents = settings.recentSends ?? [];
+  const d: SendDestination = { ...(recents[0] ?? { type: 'SP', to: settings.mycall, at: '', title: '7+ %O %P/%Q', linesPerPart: 60 }) };
+  let file: PickedFile | null = null;
+
+  const fileLabel = h('span', { class: 'note' }, 'No file chosen');
+  const typeBox = h('div', { class: 'kinds three' });
+  const to = h('input', { placeholder: 'PIC or T2BOX', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const at = h('input', { placeholder: 'WW (optional)', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const title = h('input', {}) as HTMLInputElement;
+  const lpp = h('input', { type: 'number', min: 10, max: 512 }) as HTMLInputElement;
+  const preview = h('pre', { class: 'send-preview' });
+  const partsNote = h('span', { class: 'note' });
+  const sendBtn = h('button', { type: 'submit', class: 'primary' }, 'Send') as HTMLButtonElement;
+  const destFields = h('div', { class: 'dest full' },
+    field('To', to), field('@ BBS', at), field('Title', title, 'full', '%O file name · %P part · %Q of parts'));
+
+  const fill = () => {
+    to.value = d.to; at.value = d.at; title.value = d.title; lpp.value = String(d.linesPerPart);
+    typeBox.replaceChildren(...(['SB', 'SP', 'custom'] as const).map(t => h('button', {
+      type: 'button', class: d.type === t ? 'sel' : '',
+      onclick: () => { read(); d.type = t; fill(); },
+    }, { SB: 'Bulletin (SB)', SP: 'Personal (SP)', custom: 'Settings template' }[t])));
+    destFields.style.display = d.type === 'custom' ? 'none' : '';
+    update();
+  };
+  const read = () => {
+    d.to = to.value.trim().toUpperCase(); d.at = at.value.trim().toUpperCase();
+    d.title = title.value; d.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 60));
+  };
+  const parts = () => file ? Math.max(1, Math.ceil(file.size / (d.linesPerPart * 62))) : 0;
+  const headFoot = () => {
+    if (d.type === 'custom') return { head: settings.sevenPlusHead, foot: settings.sevenPlusFoot };
+    return { head: `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}\n${d.title}`, foot: '/EX' };
+  };
+  const update = () => {
+    read();
+    const n = parts();
+    partsNote.textContent = file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : '';
+    const { head, foot } = headFoot();
+    const name = file?.name ?? 'FILE.JPG';
+    const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: '1', Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
+    preview.textContent = `${sub(head)}\n  … 7PLUS part 1 of ${n || '?'} …\n${sub(foot)}`.replace(/^\n/, '');
+    sendBtn.disabled = !file || (d.type !== 'custom' && !d.to);
+  };
+  for (const el of [to, at, title, lpp]) el.addEventListener('input', update);
+
+  const pick = async () => {
+    const f = await api.pickFile('Send file as 7PLUS');
+    if (f) { file = f; fileLabel.textContent = `${f.name} · ${f.size.toLocaleString()} bytes`; update(); }
+  };
+
+  const recentRow = recents.length ? h('div', { class: 'recents full' },
+    h('span', { class: 'note' }, 'Recent:'),
+    ...recents.map(r => h('button', { type: 'button', class: 'chip', onclick: () => { Object.assign(d, r); fill(); } }, destLabel(r)))) : null;
+
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, 'Send file as 7PLUS'),
+    h('div', { class: 'body' },
+      field('File', h('div', { class: 'row' }, h('button', { type: 'button', onclick: pick }, 'Choose file…'), fileLabel), 'full'),
+      recentRow,
+      field('Send as', typeBox, 'full'),
+      destFields,
+      field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
+      h('label', {}, 'Parts', partsNote),
+      field('Each part is sent as', preview, 'full'),
+    ),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      sendBtn),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    read();
+    if (!file) return;
+    const { head, foot } = headFoot();
+    dlg.close();
+    const dest: SendDestination = { ...d };
+    const key = (x: SendDestination) => `${x.type}|${x.to}|${x.at}`;
+    settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
+    settings = await api.saveSettings(settings);
+    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart })
+      .catch(err => toast(`Send 7PLUS failed: ${err.message ?? err}`, 'err'));
+  });
+  dlg.replaceChildren(form);
+  fill();
+  dlg.showModal();
+  pick();
+}
+
+async function editSettings() {
+  const dlg = $('#settings-dialog') as HTMLDialogElement;
+  const s = { ...settings };
+  const info = await api.appInfo();
+  const mycall = h('input', { value: s.mycall, placeholder: 'N0CALL', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const theme = h('select', {}, ...(['dark', 'light', 'system'] as const).map(t => h('option', { value: t, selected: s.theme === t }, t[0].toUpperCase() + t.slice(1)))) as HTMLSelectElement;
+  const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
+  const auto = h('input', { type: 'checkbox', checked: s.auto7plus }) as HTMLInputElement;
+  const logs = h('input', { type: 'checkbox', checked: s.logSessions }) as HTMLInputElement;
+  const lpp = h('input', { type: 'number', min: 10, max: 512, value: s.linesPerPart }) as HTMLInputElement;
+  const head = h('textarea', { placeholder: 'e.g.\nSB 7PLUS @ WW\n%O part %P of %Q' }, s.sevenPlusHead) as HTMLTextAreaElement;
+  const foot = h('textarea', { placeholder: 'e.g.\n/EX' }, s.sevenPlusFoot) as HTMLTextAreaElement;
+  const dataDir = h('input', { value: s.dataDir, readonly: true }) as HTMLInputElement;
+  const preset = h('select', {
+    onchange: () => {
+      const v = (preset as HTMLSelectElement).value;
+      if (v === 'raw') { head.value = ''; foot.value = ''; }
+      if (v === 'bull') { head.value = 'SB 7PLUS @ WW\n%O %P/%Q\n'; foot.value = '/EX\n'; }
+      if (v === 'pers') { head.value = 'SP CALL\n%O %P/%Q\n'; foot.value = '/EX\n'; }
+    },
+  }, h('option', { value: '' }, 'Templates…'), h('option', { value: 'raw' }, 'Raw — just the 7PLUS lines'),
+    h('option', { value: 'bull' }, 'BBS bulletin (SB … /EX)'), h('option', { value: 'pers' }, 'Personal message (SP … /EX)'));
+
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, 'Settings'),
+    h('div', { class: 'body' },
+      field('My callsign', mycall, '', 'Used for AGW connections'),
+      field('Theme', theme),
+      field('Terminal font size', font),
+      field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
+      h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
+      h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
+      field('Data folder', h('div', { class: 'row' }, dataDir,
+        h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
+        h('button', { type: 'button', onclick: () => api.openFolder('data') }, 'Open')), 'full',
+        'Downloads, 7PLUS incoming/outgoing parts and logs live here'),
+      field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
+      field('Text after each part', foot, 'full'),
+      field('Template', preset, 'full'),
+      h('div', { class: 'full note' }, `Packet Terminal ${info.version} · ${info.platform}`),
+    ),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'primary' }, 'Save')),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    s.mycall = mycall.value.trim().toUpperCase();
+    s.theme = theme.value as Settings['theme'];
+    s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
+    s.auto7plus = auto.checked;
+    s.logSessions = logs.checked;
+    s.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 138));
+    s.sevenPlusHead = head.value;
+    s.sevenPlusFoot = foot.value;
+    s.dataDir = dataDir.value;
+    settings = await api.saveSettings(s);
+    renderProfiles();
+    dlg.close();
+    toast('Settings saved', 'ok');
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  settings = await api.getSettings();
+  renderProfiles();
+  for (const t of await api.transfers()) transfers.set(t.key, t);
+  renderTransfers();
+
+  api.onSessionEvent(onSessionEvent);
+  api.onTransfer(t => {
+    const prev = transfers.get(t.key);
+    transfers.delete(t.key);
+    transfers.set(t.key, t);
+    renderTransfers();
+    if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');
+  });
+
+  $('#add-conn').onclick = () => editProfile();
+  $('#welcome-add').onclick = () => editProfile();
+  $('#welcome-settings').onclick = () => editSettings();
+  $('#open-settings').onclick = () => editSettings();
+  $('#mycall').onclick = () => editSettings();
+  $('#open-downloads').onclick = () => api.openFolder('downloads');
+  $('#decode-files').onclick = () => api.decode7plusFiles().catch(e => toast(`Decode failed: ${e.message ?? e}`, 'err'));
+  $('#encode-files').onclick = async () => {
+    try { const r = await api.encode7plusToFiles(); if (r) toast(r, 'ok'); }
+    catch (e) { toast(`Encode failed: ${(e as Error).message ?? e}`, 'err'); }
+  };
+  window.addEventListener('unhandledrejection', e => toast(String((e.reason as Error)?.message ?? e.reason), 'err'));
+
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.key === 'Tab' && views.size > 1) {
+      e.preventDefault();
+      const ids = [...views.keys()];
+      const i = ids.indexOf(active ?? '');
+      activate(ids[(i + (e.shiftKey ? ids.length - 1 : 1)) % ids.length]);
+    }
+  });
+
+  if (!settings.mycall) setTimeout(() => toast('Tip: set your callsign in Settings before using AGW connections.'), 600);
+}
+
+boot();

@@ -1,0 +1,127 @@
+/*
+ * End-to-end smoke test: runs the real app against the fake BBS in a throwaway
+ * profile, reads a message carrying 7PLUS over Telnet and over AGW, and checks
+ * the decoded files. Screenshots go to the folder given as the first argument.
+ *
+ *   npx electron scripts/smoke.js <screenshot-dir>
+ */
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const shots = path.resolve(process.argv.find((a, i) => i > 1 && !a.startsWith('-') && !a.endsWith('smoke.js')) || os.tmpdir());
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-smoke-'));
+const userData = path.join(tmp, 'userData');
+const dataDir = path.join(tmp, 'data');
+fs.mkdirSync(userData, { recursive: true });
+app.setPath('userData', userData);
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
+  mycall: 'N0CALL', dataDir, theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
+  sevenPlusHead: '', sevenPlusFoot: '', logSessions: true,
+  profiles: [
+    { id: 't', name: 'N0BBS (telnet)', kind: 'telnet', host: '127.0.0.1', port: 2323, loginUser: 'N0CALL', loginPassPlain: 'secret', eol: 'CR', charset: 'latin1' },
+    { id: 'a', name: 'N0BBS-1 via Direwolf', kind: 'agw', host: '127.0.0.1', port: 18000, target: 'N0BBS-1', radioPort: 0, eol: 'CR', charset: 'latin1' },
+    { id: 'm', name: 'Monitor (Direwolf)', kind: 'monitor', host: '127.0.0.1', port: 18000, eol: 'CR', charset: 'latin1' },
+  ],
+}));
+
+const fake = require('./fake-bbs.js');
+fake.startTelnet(2323);
+fake.startAgw(18000);
+require('../dist/main/main.js');
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fail = msg => { console.error('SMOKE FAIL:', msg); app.exit(1); };
+const waitFor = async (cond, ms = 20000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await cond()) return true;
+  return false;
+};
+
+app.whenReady().then(async () => {
+  await sleep(1500);
+  const win = BrowserWindow.getAllWindows()[0];
+  const js = code => win.webContents.executeJavaScript(code);
+  win.show();
+  win.focus();
+  const shot = async name => {
+    try { fs.writeFileSync(path.join(shots, name), (await win.webContents.capturePage()).toPNG()); }
+    catch (e) { console.log(`(screenshot ${name} skipped: ${e.message})`); }
+  };
+  const type = text => js(`(() => { const v = document.querySelector('.view.active'); const t = v.querySelector('textarea'); t.value = ${JSON.stringify(text)}; v.querySelector('.inputbar .primary').click(); })()`);
+  const termText = () => js(`document.querySelector('.view.active .term').innerText`);
+
+  await shot('01-welcome.png');
+
+  // Telnet
+  await js(`document.querySelectorAll('.profile')[0].click()`);
+  await sleep(1500);
+  let t = await termText();
+  if (!t.includes('de N0BBS>')) return fail('telnet login/prompt not seen:\n' + t);
+  await type('R 1');
+  const dl = path.join(dataDir, 'Downloads', fake.FILE_NAME);
+  await waitFor(() => fs.existsSync(dl));
+  await sleep(500);
+  t = await termText();
+  if (t.includes('go_7+')) return fail('7PLUS code lines leaked into the terminal');
+  if (!fs.existsSync(dl)) return fail('telnet: decoded file missing. Terminal:\n' + t);
+  if (!fs.readFileSync(dl).equals(fake.FILE)) return fail('telnet: decoded file differs');
+  console.log('telnet OK — decoded', fake.FILE_NAME);
+
+  // Upload: Send 7PLUS with the file dialog stubbed out.
+  const up = path.join(tmp, 'upload test.bin');
+  const upData = require('crypto').randomBytes(15000);
+  fs.writeFileSync(up, upData);
+  require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [up] });
+  await js(`document.querySelector('.view.active .toolbar button').click()`);
+  await sleep(800);
+  const formState = await js(`(() => { const d = document.querySelector('#send-dialog'); return { open: d.open, file: d.querySelector('.row .note').textContent, preview: d.querySelector('.send-preview').textContent }; })()`);
+  if (!formState.open || !formState.file.includes('upload test.bin') || !formState.preview.startsWith('SP N0CALL\n7+ upload test.bin 1/')) {
+    return fail('send form not filled as expected: ' + JSON.stringify(formState));
+  }
+  await shot('06-send-form.png');
+  await js(`document.querySelector('#send-dialog button[type=submit]').click()`);
+  const sha = require('crypto').createHash('sha256').update(upData).digest('hex').slice(0, 16);
+  if (!(await waitFor(async () => (await termText()).includes(`Upload OK: upload test.bin 15000 bytes sha ${sha}`)))) {
+    return fail('upload: BBS did not confirm\n' + (await termText()).slice(-1500));
+  }
+  console.log('upload OK — BBS decoded our 7PLUS, sha', sha);
+  const saved = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
+  if (!saved.recentSends || saved.recentSends[0].to !== 'N0CALL') return fail('send destination not remembered: ' + JSON.stringify(saved.recentSends));
+  console.log('recent destination saved:', saved.recentSends[0].type, saved.recentSends[0].to);
+  await shot('02-telnet-7plus.png');
+
+  // AGW
+  await js(`document.querySelectorAll('.profile')[1].click()`);
+  await sleep(1500);
+  t = await termText();
+  if (!/CONNECTED With Station N0BBS-1/.test(t)) return fail('agw: no connect\n' + t);
+  await type('R 1');
+  const dl2 = path.join(dataDir, 'Downloads', fake.FILE_NAME.replace('.jpg', ' (1).jpg'));
+  await waitFor(() => fs.existsSync(dl2));
+  await sleep(500);
+  if (!fs.existsSync(dl2) || !fs.readFileSync(dl2).equals(fake.FILE)) return fail('agw: decoded file missing or differs\n' + (await termText()));
+  if ((await termText()).includes('missing part')) return fail('agw: spurious "missing part" after re-receiving a file');
+  console.log('agw OK — decoded again as', path.basename(dl2));
+  await shot('03-agw-7plus.png');
+
+  // Settings and connection dialogs render
+  await js(`document.querySelector('#open-settings').click()`);
+  await sleep(400);
+  await shot('04-settings.png');
+  await js(`document.querySelector('#settings-dialog').close(); document.querySelector('#add-conn').click()`);
+  await sleep(400);
+  await shot('05-new-connection.png');
+  await js(`document.querySelector('#conn-dialog').close()`);
+
+  // Disconnect
+  await type('B');
+  await sleep(800);
+  const dot = await js(`document.querySelector('.tab.active .status-dot').className`);
+  if (!dot.includes('closed')) return fail('agw: did not show closed after B, dot=' + dot);
+  const logs = fs.readdirSync(path.join(dataDir, 'Logs'));
+  if (!logs.length) return fail('no session logs written');
+  console.log('logs:', logs.join(', '));
+  console.log('SMOKE OK');
+  app.exit(0);
+}).catch(e => fail(e.stack || String(e)));

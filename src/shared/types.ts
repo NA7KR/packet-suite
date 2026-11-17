@@ -1,0 +1,110 @@
+// Types shared by the main process, preload and renderer.
+
+export type ConnKind = 'telnet' | 'agw' | 'serial' | 'monitor';
+
+export interface Profile {
+  id: string;
+  name: string;
+  kind: ConnKind;
+  // telnet / agw / monitor
+  host?: string;
+  port?: number;
+  // telnet auto-login
+  loginUser?: string;
+  /** write-only from the renderer; stored encrypted */
+  loginPassword?: string;
+  hasPassword?: boolean;
+  // agw
+  radioPort?: number;
+  target?: string;
+  via?: string;
+  // serial
+  serialPath?: string;
+  baud?: number;
+  rtscts?: boolean;
+  // common
+  eol: 'CR' | 'CRLF' | 'LF';
+  charset: 'latin1' | 'utf8';
+  lineDelayMs?: number;
+}
+
+export interface Settings {
+  mycall: string;
+  dataDir: string;
+  theme: 'dark' | 'light' | 'system';
+  fontSize: number;
+  auto7plus: boolean;
+  linesPerPart: number;
+  sevenPlusHead: string;
+  sevenPlusFoot: string;
+  logSessions: boolean;
+  profiles: Profile[];
+  /** last destinations used in the send form, newest first */
+  recentSends?: SendDestination[];
+}
+
+export interface SendDestination {
+  /** SB = bulletin, SP = personal, custom = the Settings template */
+  type: 'SB' | 'SP' | 'custom';
+  to: string;
+  at: string;
+  title: string;
+  linesPerPart: number;
+}
+
+export interface PickedFile { path: string; name: string; size: number }
+
+export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number }
+
+export interface SessionInfo {
+  id: string;
+  profileId: string;
+  title: string;
+  kind: ConnKind;
+}
+
+export type SessionEvent =
+  | { id: string; type: 'data'; text: string }
+  | { id: string; type: 'echo'; text: string }
+  | { id: string; type: 'system'; text: string; level?: 'info' | 'warn' | 'error' }
+  | { id: string; type: 'state'; state: 'connecting' | 'connected' | 'closed' }
+  | { id: string; type: 'sevenplus'; text: string; state: 'receiving' | 'waiting' | 'decoded' | 'error' }
+  | { id: string; type: 'sending'; done: number; total: number; label: string };
+
+export interface TransferStatus {
+  key: string;
+  name: string;
+  size: number;
+  parts: number;
+  have: number[];
+  state: 'receiving' | 'waiting' | 'decoded' | 'error';
+  message?: string;
+  savedPath?: string;
+  current?: { part: number; lines: number; expected: number };
+}
+
+export interface SerialPortInfo { path: string; manufacturer?: string; friendlyName?: string }
+
+export interface PacketApi {
+  getSettings(): Promise<Settings>;
+  saveSettings(s: Settings): Promise<Settings>;
+  listSerialPorts(): Promise<SerialPortInfo[]>;
+  openSession(profileId: string): Promise<SessionInfo>;
+  closeSession(id: string): Promise<void>;
+  reconnect(id: string): Promise<void>;
+  disconnect(id: string): Promise<void>;
+  stopSending(id: string): Promise<void>;
+  send(id: string, text: string): Promise<void>;
+  pickFile(title: string): Promise<PickedFile | null>;
+  send7plus(id: string, req: SendRequest): Promise<void>;
+  encode7plusToFiles(): Promise<string | null>;
+  decode7plusFiles(): Promise<void>;
+  transfers(): Promise<TransferStatus[]>;
+  clearTransfers(): Promise<void>;
+  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
+  showFile(p: string): Promise<void>;
+  chooseDataDir(): Promise<string | null>;
+  appInfo(): Promise<{ version: string; platform: string; dataDir: string }>;
+  onSessionEvent(cb: (e: SessionEvent) => void): void;
+  onTransfer(cb: (t: TransferStatus) => void): void;
+}
