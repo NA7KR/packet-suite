@@ -17,10 +17,12 @@
     "dist:linux-tar": "npm run build && electron-builder --linux tar.gz"
   },
   "dependencies": {
-    "serialport": "^13.0.0"
+    "serialport": "^13.0.0",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
     "electron": "^45.3.0",
     "electron-builder": "^26.0.0",
     "typescript": "~5.9.3"

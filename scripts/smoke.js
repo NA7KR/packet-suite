@@ -16,9 +16,15 @@ const userData = path.join(tmp, 'userData');
 const dataDir = path.join(tmp, 'data');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
+const WEB_PORT = 18080;
+const salt = require('crypto').randomBytes(16);
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   mycall: 'N0CALL', dataDir, theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: true,
+  web: {
+    enabled: true, port: WEB_PORT, bindAll: false, username: 'N0CALL',
+    passwordSalt: salt.toString('hex'), passwordHash: require('crypto').scryptSync('test-pass-123', salt, 32).toString('hex'),
+  },
   profiles: [
     { id: 't', name: 'N0BBS (telnet)', kind: 'telnet', host: '127.0.0.1', port: 2323, loginUser: 'N0CALL', loginPassPlain: 'secret', eol: 'CR', charset: 'latin1' },
     { id: 'a', name: 'N0BBS-1 via Direwolf', kind: 'agw', host: '127.0.0.1', port: 18000, target: 'N0BBS-1', radioPort: 0, eol: 'CR', charset: 'latin1' },
@@ -161,6 +167,63 @@ app.whenReady().then(async () => {
     return fail('kiss monitor: expected frames missing\n' + mon.slice(-1200));
   }
   console.log('kiss monitor OK — beacon and I-frames shown');
+
+  // ---------------- web interface
+  const base = `http://127.0.0.1:${WEB_PORT}`;
+  const r0 = await fetch(base + '/', { redirect: 'manual' });
+  if (r0.status !== 303 || r0.headers.get('location') !== '/login') return fail('web: / without login should redirect, got ' + r0.status);
+  const login = (user, pass) => fetch(base + '/login', {
+    method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ user, pass }).toString(),
+  });
+  if ((await login('N0CALL', 'wrong')).status !== 401) return fail('web: wrong password accepted');
+  const ok = await login('n0call', 'test-pass-123');
+  const cookie = (ok.headers.get('set-cookie') || '').split(';')[0];
+  if (ok.status !== 303 || !cookie.startsWith('pt_session=')) return fail('web: login failed ' + ok.status);
+  const page = await (await fetch(base + '/', { headers: { cookie } })).text();
+  if (!page.includes('web-api.js') || !page.includes(`connect-src 'self' ws://127.0.0.1:${WEB_PORT}`)) return fail('web: index not rewritten');
+  const outside = await fetch(base + '/download?path=' + encodeURIComponent(path.join(userData, 'settings.json')), { headers: { cookie } });
+  if (outside.status !== 404) return fail('web: served a file outside the data folder');
+  const inside = await fetch(base + '/download?path=' + encodeURIComponent(dl), { headers: { cookie } });
+  if (inside.status !== 200 || !Buffer.from(await inside.arrayBuffer()).equals(fake.FILE)) return fail('web: download of a decoded file failed');
+  const { WebSocket } = require('ws');
+  const wsTry = headers => new Promise(res => {
+    const w = new WebSocket(`ws://127.0.0.1:${WEB_PORT}/ws`, { headers });
+    w.on('open', () => { w.close(); res('open'); });
+    w.on('error', () => res('refused'));
+    w.on('unexpected-response', () => res('refused'));
+  });
+  if (await wsTry({}) !== 'refused') return fail('web: WebSocket without login accepted');
+  if (await wsTry({ cookie, origin: 'http://evil.example' }) !== 'refused') return fail('web: cross-site WebSocket accepted');
+  if (await wsTry({ cookie, origin: base }) !== 'open') return fail('web: WebSocket with login refused');
+  console.log('web server OK — login, redirects, path checks, WebSocket origin checks');
+
+  // The web UI in a browser window: same sessions, and typing there drives the shared session.
+  const { session: esession } = require('electron');
+  const ws2 = esession.fromPartition('web-test');
+  await ws2.cookies.set({ url: base, name: 'pt_session', value: cookie.split('=')[1] });
+  const bw = new BrowserWindow({ width: 900, height: 700, webPreferences: { session: ws2 } });
+  await bw.loadURL(base + '/');
+  const bjs = code => bw.webContents.executeJavaScript(code);
+  if (!(await waitFor(async () => (await bjs(`document.querySelectorAll('.tab').length`)) === (await js(`document.querySelectorAll('.tab').length`)), 10000))) {
+    return fail('web UI: tabs differ from the desktop');
+  }
+  const telnetTab = `[...document.querySelectorAll('.tab')].find(t => t.textContent.includes('N0BBS (telnet)'))`;
+  await bjs(`${telnetTab}.click()`);
+  await sleep(300);
+  const replayed = await bjs(`document.querySelector('.view.active .term').innerText`);
+  if (!replayed.includes('Upload OK: upload test.bin')) return fail('web UI: session history not replayed\n' + replayed.slice(-500));
+  await bjs(`(() => { const v = document.querySelector('.view.active'); v.querySelector('textarea').value = 'L'; v.querySelector('.inputbar .primary').click(); })()`);
+  await js(`${telnetTab}.click()`);
+  if (!(await waitFor(async () => (await termText()).includes('Station Photo 2026.jpg 7PLUS'), 8000))) return fail('web UI: command typed in the browser did not reach the shared session');
+  try { fs.writeFileSync(path.join(shots, '09-web.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  bw.setSize(390, 800);
+  await sleep(400);
+  try { fs.writeFileSync(path.join(shots, '10-web-phone.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  bw.destroy();
+  for (let i = 0; i < 5; i++) await login('N0CALL', 'nope');
+  if ((await login('n0call', 'test-pass-123')).status !== 429) return fail('web: no lockout after repeated wrong passwords');
+  console.log('web UI OK — shared sessions, history replay, browser input reaches the session, lockout');
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));
   if (!logs.length) return fail('no session logs written');
   console.log('logs:', logs.join(', '));

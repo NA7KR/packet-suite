@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { PacketApi, SessionEvent, TransferStatus } from '../shared/types';
+import type { PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
 
 const api: PacketApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -24,6 +24,8 @@ const api: PacketApi = {
   appInfo: () => ipcRenderer.invoke('app:info'),
   onSessionEvent: cb => { ipcRenderer.on('session', (_e, ev: SessionEvent) => cb(ev)); },
   onTransfer: cb => { ipcRenderer.on('transfer', (_e, t: TransferStatus) => cb(t)); },
+  listSessions: () => ipcRenderer.invoke('session:list'),
+  onSessions: cb => { ipcRenderer.on('sessions', (_e, ev: SessionsEvent) => cb(ev)); },
 };
 
 contextBridge.exposeInMainWorld('packet', api);

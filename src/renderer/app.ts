@@ -1,4 +1,5 @@
 import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+// In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
@@ -122,12 +123,34 @@ function renderTransfers() {
 // ---------------------------------------------------------------- sessions
 
 async function openSession(profileId: string) {
-  const profile = settings.profiles.find(p => p.id === profileId)!;
   const info = await api.openSession(profileId);
-  createView(info, profile);
+  ensureView(info);
+  activate(info.id);
 }
 
-function createView(info: SessionInfo, profile: Profile) {
+/** Sessions are shared by every window and browser: make a tab for one if we don't have it yet. */
+function ensureView(info: SessionInfo, activateIt = false) {
+  if (!views.has(info.id)) {
+    const profile = settings.profiles.find(p => p.id === info.profileId)
+      ?? { id: info.profileId, name: info.title, kind: info.kind, eol: 'CR', charset: 'latin1' } as Profile;
+    createView(info, profile, activateIt);
+  }
+  return views.get(info.id)!;
+}
+
+function removeView(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  v.tab.remove();
+  v.view.remove();
+  views.delete(id);
+  if (active === id) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
+}
+
+function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const dot = h('span', { class: 'status-dot connecting' });
   const tab = h('div', { class: 'tab', role: 'tab', onclick: () => activate(info.id) },
     dot, h('span', {}, info.title),
@@ -169,7 +192,8 @@ function createView(info: SessionInfo, profile: Profile) {
 
   $('#tabs').append(tab);
   $('#views').append(view);
-  activate(info.id);
+  if (activateIt || !active) activate(info.id);
+  else $('#welcome').classList.add('hidden');
 }
 
 function autosize(t: HTMLTextAreaElement) {
@@ -219,16 +243,9 @@ function activate(id: string) {
 }
 
 async function closeView(id: string) {
-  const v = views.get(id);
-  if (!v) return;
+  if (!views.has(id)) return;
   await api.closeSession(id);
-  v.tab.remove();
-  v.view.remove();
-  views.delete(id);
-  if (active === id) {
-    const next = [...views.keys()].pop();
-    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
-  }
+  removeView(id); // other windows/browsers drop it on the 'closed' event
 }
 
 function toggleConnect(id: string) {
@@ -655,6 +672,32 @@ async function editSettings() {
   }, h('option', { value: '' }, 'Templates…'), h('option', { value: 'raw' }, 'Raw — just the 7PLUS lines'),
     h('option', { value: 'bull' }, 'BBS bulletin (SB … /EX)'), h('option', { value: 'pers' }, 'Personal message (SP … /EX)'));
 
+  // Web access (managed from the desktop app only)
+  const w = s.web ?? { enabled: false, port: 8073, bindAll: false, username: '' };
+  const webOn = h('input', { type: 'checkbox', checked: w.enabled }) as HTMLInputElement;
+  const webPort = h('input', { type: 'number', min: 1024, max: 65535, value: w.port }) as HTMLInputElement;
+  const webAll = h('input', { type: 'checkbox', checked: w.bindAll }) as HTMLInputElement;
+  const webUser = h('input', { value: w.username, placeholder: s.mycall || 'callsign', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const webPass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: w.hasPassword ? '•••••• (saved — type to change)' : 'required to turn it on' }) as HTMLInputElement;
+  const webCert = h('input', { value: w.certPath ?? '', placeholder: 'optional: certificate .pem' }) as HTMLInputElement;
+  const webKey = h('input', { value: w.keyPath ?? '', placeholder: 'optional: private key .pem' }) as HTMLInputElement;
+  const webStatus = info.webUrls.length
+    ? h('div', { class: 'full note web-urls' }, 'Running at ', ...info.webUrls.flatMap((u, i) => [i ? ' · ' : '', h('code', {}, u)]))
+    : info.webError ? h('div', { class: 'full note err-note' }, `Web interface not running: ${info.webError}`) : null;
+  const webSection = api.isWeb
+    ? [h('div', { class: 'full section-title' }, 'Web access'),
+      h('div', { class: 'full row' }, h('span', { class: 'note' }, 'You are using the web interface. It is set up in the desktop app.'),
+        h('button', { type: 'button', onclick: () => { location.href = '/logout'; } }, 'Sign out'))]
+    : [h('div', { class: 'full section-title' }, 'Web access'),
+      h('label', { class: 'check full' }, webOn, 'Use Packet Terminal from a web browser (phone, tablet, another PC)'),
+      field('Port', webPort),
+      h('label', { class: 'check' }, webAll, 'Listen on all network interfaces (otherwise this computer only)'),
+      field('Callsign to sign in with', webUser),
+      field('Password', webPass, '', 'Stored as a salted hash'),
+      field('HTTPS certificate', webCert, '', 'Leave both empty for plain HTTP (fine on your own LAN or VPN)'),
+      field('HTTPS key', webKey),
+      webStatus];
+
   const form = h('form', { method: 'dialog' },
     h('h2', {}, 'Settings'),
     h('div', { class: 'body' },
@@ -665,13 +708,14 @@ async function editSettings() {
       h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
       h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
       field('Data folder', h('div', { class: 'row' }, dataDir,
-        h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
-        h('button', { type: 'button', onclick: () => api.openFolder('data') }, 'Open')), 'full',
+        api.isWeb ? null : h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
+        h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
         'Downloads, 7PLUS incoming/outgoing parts and logs live here'),
       field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
       field('Text after each part', foot, 'full'),
       field('Template', preset, 'full'),
-      h('div', { class: 'full note' }, `Packet Terminal ${info.version} · ${info.platform}`),
+      ...webSection,
+      h('div', { class: 'full note' }, api.isWeb ? 'Packet Terminal · web interface' : `Packet Terminal ${info.version} · ${info.platform}`),
     ),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
@@ -688,10 +732,26 @@ async function editSettings() {
     s.sevenPlusHead = head.value;
     s.sevenPlusFoot = foot.value;
     s.dataDir = dataDir.value;
+    if (!api.isWeb) {
+      if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
+      s.web = {
+        enabled: webOn.checked, port: Number(webPort.value) || 8073, bindAll: webAll.checked,
+        username: webUser.value.trim().toUpperCase(), newPassword: webPass.value || undefined,
+        hasPassword: w.hasPassword, certPath: webCert.value.trim() || undefined, keyPath: webKey.value.trim() || undefined,
+      };
+    }
     settings = await api.saveSettings(s);
     renderProfiles();
     dlg.close();
     toast('Settings saved', 'ok');
+    if (!api.isWeb && settings.web?.enabled) {
+      // the server restarts on save; report where it is (or why it isn't)
+      setTimeout(async () => {
+        const i = await api.appInfo();
+        if (i.webUrls.length) toast(`Web interface: ${i.webUrls[i.webUrls.length - 1]}`, 'ok');
+        else if (i.webError) toast(`Web interface not running: ${i.webError}`, 'err');
+      }, 600);
+    }
   });
   dlg.replaceChildren(form);
   dlg.showModal();
@@ -704,6 +764,26 @@ async function boot() {
   renderProfiles();
   for (const t of await api.transfers()) transfers.set(t.key, t);
   renderTransfers();
+
+  // Sessions already open (in this window before a reload, or in another window/browser).
+  for (const snap of await api.listSessions()) {
+    const v = ensureView(snap.info);
+    for (const e of snap.history) onSessionEvent(e);
+    onSessionEvent({ id: snap.info.id, type: 'state', state: snap.state });
+    v.tab.querySelector('.unread')?.remove();
+  }
+  api.onSessions(e => {
+    if (e.type === 'opened') ensureView(e.info);
+    else removeView(e.id);
+  });
+  if (api.isWeb) document.body.classList.add('web');
+  // Narrow screens: the sidebar is a slide-out menu.
+  const closeNav = () => document.body.classList.remove('nav-open');
+  $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
+  $('#scrim').onclick = closeNav;
+  $('#sidebar').addEventListener('click', e => {
+    if ((e.target as HTMLElement).closest('.profile, #decode-files, #encode-files, #open-settings, #open-downloads')) closeNav();
+  });
 
   api.onSessionEvent(onSessionEvent);
   api.onTransfer(t => {

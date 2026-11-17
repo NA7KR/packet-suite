@@ -48,7 +48,10 @@
     </aside>
 
     <main id="main">
-      <nav id="tabs" role="tablist"></nav>
+      <div class="topbar">
+        <button id="menu-btn" class="icon-btn" title="Connections and 7PLUS" aria-label="Menu">☰</button>
+        <nav id="tabs" role="tablist"></nav>
+      </div>
       <div id="views"></div>
       <div id="welcome" class="welcome">
         <div class="welcome-card">
@@ -64,6 +67,7 @@
     </main>
   </div>
 
+  <div id="scrim"></div>
   <dialog id="conn-dialog" class="modal"></dialog>
   <dialog id="settings-dialog" class="modal"></dialog>
   <dialog id="send-dialog" class="modal"></dialog>

@@ -1,40 +1,59 @@
 # Packet Terminal
 
-A modern packet-radio terminal for **Windows and Linux** with **automatic 7PLUS**.
+A modern packet-radio terminal for **Windows and Linux** with **automatic 7PLUS** and an optional **web interface**.
+
+## Connections
 
 - **Telnet** to BBSes and nodes (BPQ, JNOS, FBB, LinFBB …), with optional auto-login (password stored encrypted).
-- **AGW** connected sessions through Direwolf, UZ7HO SoundModem, BPQ's AGW port or AGW Packet Engine, digipeaters included.
-- **Serial TNC** in terminal/command mode (KPC, PK-232, TNC-2 clones …), with RTS/CTS.
-- **Monitor** tab that shows everything heard on the AGW engine's radio ports.
-- Several sessions at once in tabs, command history, per-session log files.
+- **AGW**: connected sessions through Direwolf, UZ7HO SoundModem, BPQ's AGW port or AGW Packet Engine, digipeaters included.
+- **KISS**: the app runs AX.25 itself (connect, windowed I-frames, acks, retries, disconnect) over a serial KISS TNC
+  (with optional init commands for TNCs that boot in command mode) or Direwolf/SoundModem's KISS TCP port.
+- **Serial TNC** in its own command mode (KPC, PK-232, TNC-2 clones …), with RTS/CTS.
+- **Monitor** tab showing everything heard, through an AGW engine or a KISS TNC. A monitor and connected sessions can
+  share one KISS TNC.
+- Sessions in tabs, command history, per-session logs. Anything typed at a password prompt is hidden on screen and in logs.
 
 ## Auto 7PLUS
 
-Read a message that carries a 7PLUS file and the terminal doesn't fill with code lines: each part
-is pulled out of the stream, saved to `7plus/incoming` (same names 7plus.exe uses, `name.p01` …),
-and the file is decoded into `Downloads` as soon as the last part arrives. Parts can come in any
-order, over different sessions, or across restarts. A bad line is reported with its part number
-so you can read that part again; the better copy is kept.
+Read a message that carries a 7PLUS file and the terminal doesn't fill with code lines: each part is pulled out of the
+stream and stored, and the file is decoded into `Downloads` as soon as the last part arrives. Parts can come in any
+order, over different sessions, or across restarts; two files with the same 7PLUS name are kept apart.
 
-- **⇡ Send 7PLUS** encodes a file and sends it on the current session. Text before/after each
-  part (e.g. `SB 7PLUS @ WW` … `/EX`) is set in Settings, with `%O %N %P %Q %C` placeholders.
-- **Decode files…** decodes `.7pl`/`.pNN` files (or whole captured logs) from disk.
-- **Encode file…** writes `.7pl`/`.pNN` files to `7plus/outgoing`.
+- A line with one wrong, missing or extra character is repaired on the spot (as 7PLUS's own rebuild does).
+- Re-reading a damaged part merges the good lines of every copy.
+- Still missing lines? The transfer card offers **Send report…**, which sends the 7PLUS error report (`.err`) to the
+  sender. Their correction file (`.cor`) is applied automatically when it arrives.
+- Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
+- **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP T2BOX`), title, part size,
+  with recent destinations one click away.
+- BBS paging prompts in the middle of a part stay visible, so you can answer them.
 
-The codec is a TypeScript port of 7PLUS 2.25 (DG1BBQ). Its output matches the original
-byte for byte (the tests check this against files the original produced). Correction files
-(`.err`/`.cor`) are not handled yet.
+The codec is a TypeScript port of 7PLUS 2.25 (DG1BBQ). `scripts/compat-7plus.sh` checks it against a build of the
+original: encoded parts are identical, error reports identical, correction files byte-identical, and each side's
+correction repairs files in the other.
+
+## Web interface
+
+Settings → Web access: turn it on, choose a port (default 8073), a callsign and password. It then serves the same
+screens to any browser (phones included), sharing the sessions open in the app, with their recent output.
+
+- Needs a password; stored as a salted scrypt hash. Wrong passwords are slowed down and locked out after 5 tries.
+- Listens on this computer only unless "all network interfaces" is ticked. Cross-site requests are refused.
+- Plain HTTP by default (fine on your LAN or VPN); give a certificate and key for HTTPS.
+- In the browser, choosing a file uploads it, and "Show file" downloads it.
 
 ## Run it from VS Code
 
 1. Install Node.js 20+ and open this folder in VS Code.
 2. `npm install`, then `npx electron node_modules/electron/install.js` if npm skipped Electron's download.
-3. **Run and Debug → "Run Packet Terminal"** (F5). "App + Fake BBS" also starts a local test BBS
-   (telnet `127.0.0.1:2323`, AGW `127.0.0.1:18000`) that serves a 4-part 7PLUS file with `R 1`.
+3. **Run and Debug → "Run Packet Terminal"** (F5). "App + Fake BBS" also starts a local test BBS:
+   telnet `127.0.0.1:2323`, AGW `127.0.0.1:18000`, KISS `127.0.0.1:18001` (station N0BBS-1). `R 1` serves a 4-part
+   7PLUS file, `R 2` a damaged one to try error reports on.
 
 ```
-npm test             # 7PLUS codec + stream tests
-npx electron scripts/smoke.js   # drives the real app against the fake BBS
+npm test                         # 7PLUS codec, stream, store, AX.25 and KISS tests
+npx electron scripts/smoke.js    # drives the real app (and its web interface) against the fake BBS
+scripts/compat-7plus.sh /path/to/7plus   # Linux: compare with the original 7PLUS
 ```
 
 ## Build installers
@@ -42,12 +61,11 @@ npx electron scripts/smoke.js   # drives the real app against the fake BBS
 | Target | Command | Output in `release/` |
 |---|---|---|
 | Windows | `npm run dist:win` | NSIS installer + portable `.exe` |
-| Linux | `npm run dist:linux` (run on Linux) | AppImage, `.deb`, `.tar.gz` |
+| Linux | `npm run dist:linux` (on Linux) | AppImage, `.deb`, `.tar.gz` |
 
-Linux packages are best built on a Linux machine (or WSL). For serial ports on Linux, add yourself
-to the `dialout` group: `sudo usermod -aG dialout $USER`.
+For serial ports on Linux, add yourself to the `dialout` group: `sudo usermod -aG dialout $USER`.
 
 ## Where things go
 
-Settings live in the app's user-data folder. Downloads, 7PLUS parts and logs go to
-`Documents/Packet Terminal` by default (changeable in Settings).
+Settings live in the app's user-data folder. Downloads, 7PLUS parts and logs go to `Documents/Packet Terminal` by
+default (changeable in Settings).
