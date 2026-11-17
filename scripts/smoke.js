@@ -301,13 +301,17 @@ app.whenReady().then(async () => {
     if (!(await waitFor(async () => (await js(`(() => { const r = [...document.querySelectorAll('.ft8-row')].reverse().find(r => r.textContent.includes('CQ DX K1ABC FN42')); return r ? (r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true) : false; })()`)), 30000))) {
       return fail('ft8 tx: no CQ to answer');
     }
+    const armedAt = Date.now();
     const st = await js(`window.packet.ft8TxState()`);
     if (!st.enabled || st.dxCall !== 'K1ABC' || st.msgs[st.next] !== 'K1ABC N0CALL CN84') return fail('ft8 tx: not armed to call K1ABC: ' + JSON.stringify(st));
     const keyed = () => rigLog.slice(before).filter(e => e.c.startsWith('T '));
     // the next slot of the right parity can be up to 30 s away
     if (!(await waitFor(() => keyed().some(e => e.c === 'T 1'), 45000))) return fail('ft8 tx: PTT never keyed');
     const on = keyed().find(e => e.c === 'T 1').at;
-    if (on % 15000 > 300) return fail(`ft8 tx: keyed ${on % 15000} ms into the slot (want near the start)`);
+    // Key at the slot start, or straight away if we answered after our slot had begun
+    // (a slow decoder can deliver the CQ a second or two into the next slot).
+    const due = Math.max(on - (on % 15000), armedAt);
+    if (on - due > 300) return fail(`ft8 tx: keyed ${on - due} ms late (${on % 15000} ms into the slot)`);
     const banner = await js(`document.querySelector('.tx-banner').textContent`);
     if (!banner.includes('K1ABC N0CALL CN84')) return fail('ft8 tx: no TX banner: ' + banner);
     await shot('12-ft8-tx.png');
