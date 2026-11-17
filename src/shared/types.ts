@@ -61,7 +61,7 @@ export interface LogSettings {
   hrdPort: number;
 }
 
-export type DigiMode = 'FT8' | 'FT4';
+export type DigiMode = 'FT8' | 'FT4' | 'JT65' | 'JT9' | 'JT4' | 'Q65' | 'FST4' | 'FST4W' | 'MSK144' | 'WSPR';
 
 export interface Ft8Settings {
   /** audio input, remembered by its label (e.g. "USB Audio CODEC") */
@@ -71,6 +71,10 @@ export interface Ft8Settings {
   depth: number;
   dialHz: number;
   mode: DigiMode;
+  /** T/R period, seconds, per mode (modes with a choice: Q65, FST4, FST4W) */
+  periods?: Partial<Record<DigiMode, number>>;
+  /** submode letter, per mode (JT65, JT4, Q65) */
+  submodes?: Partial<Record<DigiMode, string>>;
   /** keep each slot's WAV file in Packet Terminal/FT8 */
   saveWav: boolean;
   /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */
@@ -85,8 +89,24 @@ export interface Ft8Settings {
   watchdogMin?: number;
   /** log QSOs without asking */
   autoLog?: boolean;
+  /** Auto CQ / Auto Call options (like WSJT-Z) */
+  auto?: AutoSettings;
 }
 
+export interface AutoSettings {
+  /** word after CQ: '' for plain CQ, or DX, POTA, NA, TEST … */
+  cqWord: string;
+  /** Auto Call: only call stations at least this strong, dB */
+  callMinSnr: number;
+  /** Auto Call: skip stations already in the log on this band */
+  skipWorked: boolean;
+  /** Auto Call: give up on a station after this many unanswered calls */
+  maxCalls: number;
+  /** Auto Call: never call these (space/comma separated) */
+  ignore: string;
+  /** answer stations calling me even when transmit isn't armed */
+  alwaysAnswer: boolean;
+}
 export interface RigSettings {
   kind: 'vox' | 'hrd' | 'hamlib';
   host?: string;
@@ -139,6 +159,10 @@ export interface Ft8TxState {
   freeText: string;
   /** what was last sent */
   lastSent?: string;
+  /** keep calling CQ, and go back to CQ after each QSO */
+  autoCq: boolean;
+  /** pick and call stations calling CQ when not in a QSO */
+  autoCall: boolean;
   rig: string;
   rigError?: string;
   dialFromRig?: number;
@@ -157,11 +181,16 @@ export interface Ft8Decode {
   mode: DigiMode;
   /** decoder marked it doubtful ('?' or a priori flags) */
   doubtful: boolean;
+  /** WSPR/FST4W: frequency drift, Hz */
+  drift?: number;
 }
 
 export interface Ft8Status {
   running: boolean;
   mode: DigiMode;
+  /** T/R period, seconds */
+  period: number;
+  submode?: string;
   dialHz: number;
   jt9: string | null;
   device?: string;
@@ -187,7 +216,8 @@ export type Ft8TxCommand =
   | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }
   | { a: 'log' }
   | { a: 'dismissLog' }
-  | { a: 'reconnectRig' };
+  | { a: 'reconnectRig' }
+  | { a: 'auto'; cq?: boolean; call?: boolean };
 
 export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 
@@ -295,7 +325,7 @@ export interface PacketApi {
   ft8Stop(): Promise<Ft8Status>;
   /** current status with recent decodes */
   ft8Status(): Promise<Ft8Status>;
-  ft8Set(p: { mode?: DigiMode; dialHz?: number }): Promise<Ft8Status>;
+  ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Promise<Ft8Status>;
   audioDevices(): Promise<AudioDevices>;
   onFt8(cb: (e: Ft8Event) => void): void;
   ft8Tx(c: Ft8TxCommand): Promise<Ft8TxState>;

@@ -4,18 +4,11 @@
  * browser (all data comes through window.packet).
  */
 import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8TxState, PacketApi } from '../shared/types';
+import { MODES, modeDef, DEFAULT_AUTO } from '../shared/modes.js';
 import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
-
-/** Standard dial frequencies. */
-const BANDS: Record<DigiMode, [string, number][]> = {
-  FT8: [['160m', 1_840_000], ['80m', 3_573_000], ['60m', 5_357_000], ['40m', 7_074_000], ['30m', 10_136_000], ['20m', 14_074_000],
-    ['17m', 18_100_000], ['15m', 21_074_000], ['12m', 24_915_000], ['10m', 28_074_000], ['6m', 50_313_000], ['2m', 144_174_000]],
-  FT4: [['80m', 3_575_000], ['40m', 7_047_500], ['30m', 10_140_000], ['20m', 14_080_000], ['17m', 18_104_000], ['15m', 21_140_000],
-    ['12m', 24_919_000], ['10m', 28_180_000], ['6m', 50_318_000], ['2m', 144_170_000]],
-};
-const SLOT_MS: Record<DigiMode, number> = { FT8: 15000, FT4: 7500 };
+const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
 /** dark blue → cyan → yellow → red */
 const PALETTE = (() => {
@@ -40,7 +33,7 @@ export interface Ft8View {
 }
 
 export function createFt8View(api: PacketApi, mycall: () => string, onClose: () => void, onActivate: () => void): Ft8View {
-  let status: Ft8Status = { running: false, mode: 'FT8', dialHz: 14_074_000, jt9: null };
+  let status: Ft8Status = { running: false, mode: 'FT8', period: 15, dialHz: 14_074_000, jt9: null };
   let loaded = false;
   let cqOnly = false;
   let lastSlot = 0;
@@ -48,10 +41,25 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
 
   // ---------------- toolbar
   const dot = h('span', { class: 'status-dot' });
-  const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, h('span', {}, 'FT8 / FT4'),
+  const tabLabel = h('span', {}, 'Digital');
+  const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
-  const modeBox = h('div', { class: 'seg' });
-  const band = h('select', { class: 'band', title: 'Dial frequency (USB)' }) as HTMLSelectElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' },
+    ...MODES.map(m => h('option', { value: m.id, title: m.blurb }, m.label))) as HTMLSelectElement;
+  const periodSel = h('select', { class: 'band', title: 'T/R period' }) as HTMLSelectElement;
+  const subSel = h('select', { class: 'band', title: 'Submode (tone spacing)' }) as HTMLSelectElement;
+  const modeBox = h('div', { class: 'row' }, modeSel, periodSel, subSel);
+  modeSel.onchange = async () => {
+    // keep the band when switching mode
+    const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0];
+    const def = modeDef(modeSel.value as DigiMode);
+    const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? def.bands[0][1];
+    status = await api.ft8Set({ mode: def.id, dialHz: hz });
+    renderStatus();
+  };
+  periodSel.onchange = async () => { status = await api.ft8Set({ period: Number(periodSel.value) }); renderStatus(); };
+  subSel.onchange = async () => { status = await api.ft8Set({ submode: subSel.value }); renderStatus(); };
+  const band = h('select', { class: 'band dial-sel', title: 'Dial frequency (USB)' }) as HTMLSelectElement;
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
   const levelBar = h('i');
   const levelText = h('span', { class: 'lvl-text' }, '—');
@@ -93,6 +101,62 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   const tuneBtn = h('button', { title: 'Send a steady tone to adjust drive level' }, 'Tune') as HTMLButtonElement;
   const cqBtn = h('button', {}, 'Call CQ') as HTMLButtonElement;
   const logCard = h('div', { class: 'tx-log' });
+  const autoCq = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const autoCall = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  autoCq.onchange = () => set({ a: 'auto', cq: autoCq.checked });
+  autoCall.onchange = () => set({ a: 'auto', call: autoCall.checked });
+  const autoRow = h('div', { class: 'tx-auto' },
+    h('label', { title: 'Keep calling CQ, and go back to CQ after each QSO' }, autoCq, 'Auto CQ'),
+    h('label', { title: 'When not in a QSO, call the best station calling CQ' }, autoCall, 'Auto Call'),
+    h('button', { class: 'ghost', title: 'Auto CQ / Auto Call options', onclick: () => autoSettings() }, '⚙ Auto…'));
+
+  /** Options for the automation, saved with the settings. */
+  const autoSettings = async () => {
+    const s = await api.getSettings();
+    const a = { ...DEFAULT_AUTO, ...s.ft8?.auto };
+    const dlg = (document.querySelector('#auto-dialog') as HTMLDialogElement | null)
+      ?? document.body.appendChild(h('dialog', { id: 'auto-dialog', class: 'modal' }) as HTMLDialogElement);
+    const cqWord = h('select', {}, ...[['', 'CQ (plain)'], ['DX', 'CQ DX'], ['POTA', 'CQ POTA'], ['SOTA', 'CQ SOTA'], ['NA', 'CQ NA'],
+      ['EU', 'CQ EU'], ['AS', 'CQ AS'], ['TEST', 'CQ TEST (contest)']].map(([v, l]) => h('option', { value: v, selected: a.cqWord === v }, l))) as HTMLSelectElement;
+    const minSnr = h('input', { type: 'number', min: -30, max: 20, value: a.callMinSnr }) as HTMLInputElement;
+    const maxCalls = h('input', { type: 'number', min: 1, max: 20, value: a.maxCalls }) as HTMLInputElement;
+    const skipWorked = h('input', { type: 'checkbox', checked: a.skipWorked }) as HTMLInputElement;
+    const always = h('input', { type: 'checkbox', checked: a.alwaysAnswer }) as HTMLInputElement;
+    const ignore = h('textarea', { placeholder: 'Calls never to call, e.g. K1ABC W9XYZ', rows: 2 }, a.ignore) as HTMLTextAreaElement;
+    const lab = (t: string, el: HTMLElement, cls = '', note?: string) => h('label', { class: cls }, t, el, note ? h('span', { class: 'note' }, note) : null);
+    const form = h('form', { method: 'dialog' },
+      h('h2', {}, 'Auto CQ and Auto Call'),
+      h('div', { class: 'body' },
+        h('div', { class: 'full section-title' }, 'Auto CQ'),
+        lab('CQ as', cqWord, 'full', 'Tx6 becomes e.g. "CQ DX NA7KR CN84"'),
+        h('div', { class: 'full section-title' }, 'Auto Call'),
+        lab('Only call stations at least (dB)', minSnr),
+        lab('Give up on a station after (calls)', maxCalls),
+        h('label', { class: 'check full' }, skipWorked, 'Skip stations already worked on this band'),
+        lab('Never call', ignore, 'full'),
+        h('div', { class: 'full section-title' }, 'Both'),
+        h('label', { class: 'check full' }, always, 'Always answer stations calling me, even when TX is off'),
+        h('div', { class: 'full note' }, 'The TX watchdog (Settings) still stops calling after its time without progress, and switches the automation off.')),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+        h('button', { type: 'submit', class: 'primary' }, 'Save')));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const cur = await api.getSettings();
+      cur.ft8 = {
+        ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }),
+        auto: {
+          cqWord: cqWord.value, callMinSnr: Number(minSnr.value), maxCalls: Math.max(1, Number(maxCalls.value) || 3),
+          skipWorked: skipWorked.checked, alwaysAnswer: always.checked, ignore: ignore.value.trim().toUpperCase(),
+        },
+      };
+      await api.saveSettings(cur);
+      dlg.close();
+      toast('Auto options saved', 'ok');
+    });
+    dlg.replaceChildren(form);
+    dlg.showModal();
+  };
   const set = (p: Parameters<PacketApi['ft8Tx']>[0]) => api.ft8Tx(p).catch(e => toast((e as Error).message, 'err'));
   const onChange = (el: HTMLInputElement | HTMLSelectElement, f: () => void) => el.addEventListener('change', f);
   onChange(dxCall, () => set({ a: 'set', p: { dxCall: dxCall.value.trim() } }));
@@ -108,6 +172,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   const txPanel = h('aside', { class: 'ft8-tx' },
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     txBanner,
+    autoRow,
     h('div', { class: 'tx-dx' }, dxCall, dxGrid, report),
     msgList,
     freeText,
@@ -131,6 +196,8 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       title: i === t.next ? 'Sent next' : 'Click to send this next',
       onclick: () => set({ a: 'set', p: { next: i, freeText: '' } }),
     }, h('b', {}, `Tx${i + 1}`), m)));
+    autoCq.checked = t.autoCq;
+    autoCall.checked = t.autoCall;
     enableBtn.textContent = t.enabled ? 'TX enabled' : 'Enable TX';
     enableBtn.classList.toggle('armed', t.enabled);
     tuneBtn.classList.toggle('armed', t.tuning);
@@ -161,7 +228,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
 
   const view = h('section', { class: 'view ft8-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      h('div', { class: 'title' }, h('span', {}, 'FT8 / FT4'), h('span', { class: 'sub dial' })),
+      h('div', { class: 'title' }, h('span', {}, 'FT8'), h('span', { class: 'sub dial' })),
       modeBox, band, level,
       h('div', { class: 'slot', title: 'UTC time and position in the current slot' }, clock, h('div', { class: 'slot-bar' }, slotBar)),
       startBtn),
@@ -182,18 +249,17 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   // ---------------- rendering
   const renderStatus = () => {
     const s = status;
-    modeBox.replaceChildren(...(['FT8', 'FT4'] as DigiMode[]).map(m => h('button', {
-      type: 'button', class: s.mode === m ? 'sel' : '',
-      onclick: async () => {
-        if (m === status.mode) return;
-        // keep the band when switching mode
-        const name = BANDS[status.mode].find(b => b[1] === status.dialHz)?.[0];
-        const hz = BANDS[m].find(b => b[0] === name)?.[1] ?? BANDS[m][5]?.[1] ?? BANDS[m][0][1];
-        status = await api.ft8Set({ mode: m, dialHz: hz });
-        renderStatus();
-      },
-    }, m)));
-    const bands = BANDS[s.mode];
+    const def = modeDef(s.mode);
+    modeSel.value = s.mode;
+    modeSel.title = def.blurb;
+    periodSel.replaceChildren(...def.periods.map(p => h('option', { value: p, selected: p === s.period }, fmtPeriod(p))));
+    periodSel.style.display = def.periods.length > 1 ? '' : 'none';
+    subSel.replaceChildren(...(def.submodes ?? []).map(x => h('option', { value: x, selected: x === s.submode }, `Sub ${x}`)));
+    subSel.style.display = def.submodes ? '' : 'none';
+    tabLabel.textContent = s.mode;
+    (view.querySelector('.ft8-bar .title > span') as HTMLElement).textContent = s.mode;
+    txPanel.classList.toggle('no-tx', !def.tx);
+    const bands = def.bands;
     band.replaceChildren(...bands.map(([name, hz]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}`)),
       ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));
     (view.querySelector('.dial') as HTMLElement).textContent = `${fmtMHz(s.dialHz)} MHz USB`;
@@ -214,7 +280,8 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     catch (e) { toast((e as Error).message, 'err'); }
   };
 
-  const callOf = (msg: string) => {
+  const callOf = (msg: string, mode?: DigiMode) => {
+    if (mode === 'WSPR' || mode === 'FST4W') return msg.split(/\s+/)[0].replace(/[<>]/g, '');
     // the station sending: "CQ [DX] CALL GRID" → CALL; "TO FROM ..." → FROM
     const w = msg.split(/\s+/);
     if (w[0] === 'CQ') return (w.length > 3 && !/\d/.test(w[1]) && w[1].length <= 4 ? w[2] : w[1]) ?? '';
@@ -239,7 +306,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
         onclick: () => {
           list.querySelectorAll('.ft8-row.sel').forEach(r => r.classList.remove('sel'));
           row.classList.add('sel');
-          const call = callOf(d.msg);
+          const call = callOf(d.msg, d.mode);
           const grid = words.find((w, i) => i >= 2 && /^[A-R]{2}\d{2}$/.test(w));
           selected.textContent = `${call}${grid ? ' · ' + grid : ''} · ${d.freq} Hz · ${d.snr} dB`;
         },
@@ -255,7 +322,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       // label the stations on the waterfall
       marks.replaceChildren(...decodes.slice(0, 40).map(d => h('span', {
         class: `wf-mark${d.msg.startsWith('CQ ') ? ' cq' : ''}`, style: `left:${(d.freq / WF_MAX_HZ) * 100}%`,
-      }, callOf(d.msg))));
+      }, callOf(d.msg, d.mode))));
     }
   };
 
@@ -291,7 +358,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     const now = Date.now();
     const d = new Date(now);
     clock.textContent = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-    const slotMs = SLOT_MS[status.mode];
+    const slotMs = (status.period || 15) * 1000;
     slotBar.style.width = `${((now % slotMs) / slotMs) * 100}%`;
   }, 200);
 

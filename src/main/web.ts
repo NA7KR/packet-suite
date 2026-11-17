@@ -188,6 +188,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       if (p === '/download') return this.download(res, url.searchParams.get('path') ?? '');
       if (p.startsWith('/files/')) return this.listing(res, p.slice(7));
       if (/^\/[\w.-]+\.(js|css|png|svg|map)$/.test(p)) return this.static(res, p.slice(1));
+      if (/^\/shared\/[\w.-]+\.(js|map)$/.test(p)) return this.static(res, p.slice(1), path.join(this.rendererDir, '..', 'shared'));
       res.writeHead(404); res.end('Not found');
     } catch (e) {
       if (!res.headersSent) res.writeHead(500);
@@ -195,9 +196,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     }
   }
 
-  private static(res: http.ServerResponse, name: string) {
-    const file = path.join(this.rendererDir, name);
-    if (path.dirname(file) !== this.rendererDir || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+  private static(res: http.ServerResponse, name: string, dir = this.rendererDir) {
+    const file = path.join(dir, path.basename(name));
+    if (path.dirname(file) !== dir || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
     fs.createReadStream(file).pipe(res);
   }

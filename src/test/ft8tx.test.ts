@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import type { Ft8Decode, Ft8Qso } from '../shared/types';
-import { callFor, encodeFt8, findFt8code, fmtReport, ft8Wave, Ft8Tx, sequence, standardMessages } from '../main/ft8tx';
+import { callFor, encodeFt8, findFt8code, fmtReport, ft8Wave, Ft8Tx, pickStation, sequence, standardMessages } from '../main/ft8tx';
 import { findJt9, runJt9, parseJt9Line, wavBytes } from '../main/ft8';
 import { HamlibRig, HrdRig, hrdFrame, hrdUnframe, Rig } from '../main/rig';
 import { EventEmitter } from 'node:events';
@@ -120,6 +120,74 @@ test('controller: answers a CQ in the right slots, follows the QSO, logs it', { 
   assert.deepEqual([logged[0].call, logged[0].grid, logged[0].rstRcvd, logged[0].freqHz], ['W9XYZ', 'EN37', '-08', 14_074_000 + 1500]);
   assert.equal(tx.state().enabled, false, 'disarmed after 73');
   assert.deepEqual(rig.keyed, [true, false, true, false, true, false]);
+  } finally {
+    tx.stop();
+  }
+});
+
+test('Auto Call picks the strongest qualifying CQ', () => {
+  const o = { cqWord: '', callMinSnr: -18, skipWorked: true, maxCalls: 3, ignore: 'G4ABC', alwaysAnswer: true };
+  const worked = new Set(['K1ABC']);
+  const pick = pickStation('NA7KR', [
+    dec('CQ K1ABC FN42', -5),        // worked before
+    dec('CQ G4ABC IO91', -3),        // ignored
+    dec('CQ DX W9XYZ EN37', -12),
+    dec('CQ JA1XYZ PM95', -9),       // strongest that qualifies
+    dec('CQ VK2ABC QF56', -21),      // too weak
+    dec('W9XYZ G4ABC -10', -1),      // not a CQ
+    dec('CQ NA7KR CN84', 0),         // me
+  ], o, c => worked.has(c));
+  assert.equal(pick?.msg, 'CQ JA1XYZ PM95');
+  assert.equal(standardMessages('NA7KR', 'CN84', '', -10, 'dx')[5], 'CQ DX NA7KR CN84');
+});
+
+test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, callers answered, watchdog ends it', { skip: !ft8code && 'WSJT-X not installed' }, async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 14_000;
+  const sent: string[] = [];
+  const errors: string[] = [];
+  let last = '';
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => ft8code, rig: () => null, rigLabel: () => 'VOX',
+    play: async () => { sent.push(last); }, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 3, autoLog: () => true,
+    dialHz: () => 14_074_000, log: async () => 'log', now: () => now,
+    auto: () => ({ cqWord: '', callMinSnr: -20, skipWorked: false, maxCalls: 2, ignore: '', alwaysAnswer: true }),
+  });
+  tx.on('state', s => { if (s.transmitting && s.lastSent) last = s.lastSent; });
+  tx.on('error', e => errors.push(e));
+  const until = async (cond: () => boolean) => { for (let i = 0; i < 40 && !cond(); i++) await new Promise(r => setTimeout(r, 30)); };
+  const slotAt = async (n: number) => { now = t0 + n * 15_000 + 50; await new Promise(r => setTimeout(r, 150)); };
+  tx.start();
+  try {
+    // Auto Call on: the strongest CQ in the even slot gets called in the odd slots
+    tx.setAuto({ call: true });
+    tx.onDecodes([dec('CQ W9XYZ EN37', -15, t0), dec('CQ JA1XYZ PM95', -8, t0)]);
+    assert.equal(tx.state().dxCall, 'JA1XYZ');
+    await slotAt(1); await until(() => sent.length >= 1);
+    await slotAt(3); await until(() => sent.length >= 2);
+    assert.deepEqual(sent, ['JA1XYZ NA7KR CN84', 'JA1XYZ NA7KR CN84']);
+    assert.equal(tx.state().enabled, false, 'gave up after 2 calls');
+    assert.ok(errors.some(e => e.includes('No answer from JA1XYZ')));
+    // next period: JA1XYZ is skipped, W9XYZ is called
+    tx.onDecodes([dec('CQ JA1XYZ PM95', -8, t0 + 60_000), dec('CQ W9XYZ EN37', -15, t0 + 60_000)]);
+    assert.equal(tx.state().dxCall, 'W9XYZ');
+    tx.setAuto({ call: false });
+    tx.halt();
+
+    // Always answer: TX off, someone calls us → we answer with a report
+    tx.onDecodes([dec('NA7KR G4ABC IO91', -11, t0 + 90_000)]);
+    assert.deepEqual([tx.state().enabled, tx.state().dxCall, tx.state().next], [true, 'G4ABC', 1]);
+    tx.halt();
+
+    // Auto CQ: arms CQ straight away; after the watchdog it is switched off
+    tx.setAuto({ cq: true });
+    assert.equal(tx.state().enabled, true);
+    assert.equal(tx.state().msgs[tx.state().next], 'CQ NA7KR CN84');
+    now += 4 * 60_000;
+    await new Promise(r => setTimeout(r, 200));
+    const s = tx.state();
+    assert.deepEqual([s.enabled, s.autoCq], [false, false]);
+    assert.ok(errors.some(e => e.includes('watchdog') && e.includes('Auto CQ')));
   } finally {
     tx.stop();
   }

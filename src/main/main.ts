@@ -9,7 +9,7 @@ import { WebServer } from './web';
 
 let win: BrowserWindow | null = null;
 const core = new Core();
-const rendererDir = path.join(__dirname, '..', 'renderer');
+const rendererDir = path.join(__dirname, '..', 'web', 'renderer');
 const web = new WebServer(core, rendererDir);
 
 const toWindow = (channel: string, payload: unknown) => {
@@ -188,7 +188,7 @@ ipcMain.handle('choose:dataDir', async () => {
 ipcMain.handle('ft8:start', () => core.ft8Start());
 ipcMain.handle('ft8:stop', () => core.ft8Stop());
 ipcMain.handle('ft8:status', () => core.ft8Status());
-ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number }) => core.ft8Set(p));
+ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }) => core.ft8Set(p));
 ipcMain.handle('audio:list', () => core.audioDevices());
 ipcMain.handle('ft8:tx', (_e, c: Ft8TxCommand) => core.ft8Tx(c));
 ipcMain.handle('ft8:txState', () => core.ft8TxState());

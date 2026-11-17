@@ -10,7 +10,8 @@ import { EventEmitter } from 'node:events';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
+import type { AutoSettings, Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
+import { DEFAULT_AUTO } from '../shared/modes';
 import type { Rig } from './rig';
 
 // ---------------------------------------------------------------- messages
@@ -22,19 +23,38 @@ export const fmtReport = (snr: number) => {
 
 const grid4 = (g?: string) => (g ?? '').toUpperCase().slice(0, 4);
 
-/** Tx1..Tx6, as WSJT-X lays them out. */
-export function standardMessages(me: string, myGrid: string | undefined, dx: string, report: number): string[] {
+/** Tx1..Tx6, as WSJT-X lays them out. `cqWord` makes Tx6 "CQ DX …", "CQ POTA …". */
+export function standardMessages(me: string, myGrid: string | undefined, dx: string, report: number, cqWord = ''): string[] {
   const g = grid4(myGrid);
   const r = fmtReport(report);
   const d = dx || 'DX';
+  const cq = cqWord.trim() ? `CQ ${cqWord.trim().toUpperCase()}` : 'CQ';
   return [
     `${d} ${me} ${g}`.trim(),
     `${d} ${me} ${r}`,
     `${d} ${me} R${r}`,
     `${d} ${me} RR73`,
     `${d} ${me} 73`,
-    `CQ ${me} ${g}`.trim(),
+    `${cq} ${me} ${g}`.trim(),
   ];
+}
+
+/**
+ * Auto Call: the station to call from a period's decodes, or null.
+ * Stations calling CQ, not me, not ignored or given up on, strong enough,
+ * not already worked on this band (if asked); the strongest wins.
+ */
+export function pickStation(me: string, decodes: Ft8Decode[], o: AutoSettings, skip: (call: string) => boolean): Ft8Decode | null {
+  const ignore = new Set(o.ignore.toUpperCase().split(/[\s,;]+/).filter(Boolean));
+  const ok = decodes.filter(d => {
+    if (d.doubtful) return false;
+    const p = parseMsg(d.msg);
+    if (!p?.cq || !isCall(p.from) || p.from === me.toUpperCase()) return false;
+    if (d.snr < o.callMinSnr || ignore.has(p.from) || skip(p.from)) return false;
+    return true;
+  });
+  ok.sort((a, b) => b.snr - a.snr);
+  return ok[0] ?? null;
 }
 
 export interface Parsed {
@@ -207,6 +227,10 @@ export interface TxDeps {
   autoLog(): boolean;
   dialHz(): number;
   log(q: Ft8Qso): Promise<string>;
+  /** Auto CQ / Auto Call options */
+  auto?(): AutoSettings;
+  /** is this call already in the log on the current band */
+  worked?(call: string): boolean;
   now?: () => number;
 }
 
@@ -217,8 +241,11 @@ const RATE_OUT = 48000;
 export class Ft8Tx extends EventEmitter {
   st: Ft8TxState = {
     enabled: false, transmitting: false, tuning: false, parity: 0, txFreq: 1500,
-    dxCall: '', dxGrid: '', report: -10, msgs: [], next: 5, freeText: '', rig: '',
+    dxCall: '', dxGrid: '', report: -10, msgs: [], next: 5, freeText: '', rig: '', autoCq: false, autoCall: false,
   };
+  /** Auto Call: unanswered Tx1 calls per station, and stations given up on */
+  private calls = new Map<string, number>();
+  private gaveUp = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private lastTxSlot = 0;
   private callingSince = 0;
@@ -235,8 +262,22 @@ export class Ft8Tx extends EventEmitter {
   state(): Ft8TxState { return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs] }; }
   private changed() { this.emit('state', this.state()); }
 
+  private auto(): AutoSettings { return { ...DEFAULT_AUTO, ...this.d.auto?.() }; }
+
   private remake() {
-    this.st.msgs = standardMessages(this.d.me() || 'MYCALL', this.d.myGrid(), this.st.dxCall, this.st.report);
+    this.st.msgs = standardMessages(this.d.me() || 'MYCALL', this.d.myGrid(), this.st.dxCall, this.st.report, this.auto().cqWord);
+  }
+
+  /** Working a station (not just calling CQ or idle). */
+  private inQso() { return this.st.enabled && !!this.st.dxCall && this.st.next !== 5; }
+
+  /** Turn Auto CQ / Auto Call on or off. */
+  setAuto(p: { cq?: boolean; call?: boolean }) {
+    if (p.cq !== undefined) this.st.autoCq = p.cq;
+    if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
+    if (p.cq && !this.st.enabled && !this.st.transmitting) this.callCq();
+    if (p.cq === false && !this.st.autoCall && this.st.enabled && this.st.next === 5) this.enable(false);
+    this.changed();
   }
 
   start() {
@@ -340,14 +381,22 @@ export class Ft8Tx extends EventEmitter {
   onDecodes(decodes: Ft8Decode[]) {
     const me = this.d.me();
     if (!me) return;
-    const sent = this.st.next;
+    const o = this.auto();
+    const armed = this.st.enabled;
+    let acted = false;
     for (const dec of decodes) {
       // keep the report current for the station we're working
       const p = parseMsg(dec.msg);
       if (p && this.st.dxCall && p.from === this.st.dxCall) this.st.report = dec.snr;
-      const a = sequence(me, this.st.dxCall, sent, dec);
+      const fromDx = !!p && !!this.st.dxCall && p.from === this.st.dxCall;
+      // Not armed: still follow up with our last station, and answer callers if allowed.
+      const sent = armed || fromDx ? this.st.next : o.alwaysAnswer ? 5 : -1;
+      if (sent < 0) continue;
+      const a = sequence(me, armed || fromDx ? this.st.dxCall : '', sent, dec);
       if (a.kind === 'none') continue;
+      acted = true;
       if (a.kind === 'send') {
+        if (!armed) { this.st.enabled = true; this.callingSince = this.now(); }
         if (a.dx) { this.st.dxCall = a.dx; this.qso = { timeOn: this.now() }; }
         if (a.grid !== undefined && a.grid) this.st.dxGrid = a.grid;
         if (a.report !== undefined) this.st.report = a.report;
@@ -368,6 +417,11 @@ export class Ft8Tx extends EventEmitter {
       this.remake();
       this.changed();
       break;
+    }
+    // Auto Call: free (idle or just calling CQ)? Call the best station calling CQ.
+    if (!acted && this.st.autoCall && !this.inQso() && !this.st.transmitting && !this.st.tuning) {
+      const pick = pickStation(me, decodes, o, call => this.gaveUp.has(call) || (o.skipWorked && !!this.d.worked?.(call)));
+      if (pick) this.callStation(pick);
     }
   }
 
@@ -412,6 +466,8 @@ export class Ft8Tx extends EventEmitter {
   }
 
   private tick() {
+    // Auto CQ: back to CQ whenever we're idle (after a QSO, or after giving up on a station)
+    if (!this.st.enabled && this.st.autoCq && !this.st.transmitting && !this.st.tuning && this.d.me()) this.callCq();
     if (!this.st.enabled || this.st.transmitting || this.st.tuning) return;
     const now = this.now();
     const slot = Math.floor(now / SLOT) * SLOT;
@@ -422,7 +478,11 @@ export class Ft8Tx extends EventEmitter {
     const wd = this.d.watchdogMin();
     if (wd > 0 && now - this.callingSince > wd * 60_000) {
       this.st.enabled = false;
-      this.emit('error', `Stopped calling: no progress in ${wd} minutes (watchdog)`);
+      // the watchdog is a safety stop: it ends the automation too
+      const wasAuto = this.st.autoCq || this.st.autoCall;
+      this.st.autoCq = false;
+      this.st.autoCall = false;
+      this.emit('error', `Stopped calling: no progress in ${wd} minutes (watchdog)${wasAuto ? '; Auto CQ / Auto Call turned off' : ''}`);
       this.changed();
       return;
     }
@@ -461,6 +521,16 @@ export class Ft8Tx extends EventEmitter {
     if (sentIdx === 3 || sentIdx === 4) {
       this.complete();
       this.st.enabled = false;
+    }
+    // Auto Call: a station that doesn't answer gets maxCalls tries, then we move on.
+    if (sentIdx === 0 && this.st.autoCall && this.st.dxCall) {
+      const n = (this.calls.get(this.st.dxCall) ?? 0) + 1;
+      this.calls.set(this.st.dxCall, n);
+      if (n >= this.auto().maxCalls) {
+        this.gaveUp.add(this.st.dxCall);
+        this.st.enabled = false;
+        this.emit('error', `No answer from ${this.st.dxCall} after ${n} calls — moving on`);
+      }
     }
     this.changed();
   }

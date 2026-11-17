@@ -1,12 +1,13 @@
 /*
- * FT8/FT4 receive engine.
+ * Receive engine for the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, FST4,
+ * FST4W, MSK144, WSPR).
  *
  * Audio arrives as 12 kHz mono 16-bit samples stamped with wall-clock time.
- * At the end of each UTC slot (15 s for FT8, 7.5 s for FT4) the slot's audio
- * is written to a WAV file and decoded by WSJT-X's `jt9`. A running FFT feeds
- * the waterfall.
+ * At the end of each UTC T/R period the period's audio is written to a WAV
+ * file and decoded by WSJT-X's `jt9` (or `wsprd` for WSPR). A running FFT
+ * feeds the waterfall.
  *
- * Events: 'decodes' (Ft8Decode[] for one slot), 'spectrum' (Uint8Array row),
+ * Events: 'decodes' (Ft8Decode[] for one period), 'spectrum' (Uint8Array row),
  * 'level' (dBFS), 'status' (Ft8Status), 'error' (text).
  */
 import { EventEmitter } from 'node:events';
@@ -15,14 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { DigiMode, Ft8Decode, Ft8Status } from '../shared/types';
+import { modeDef } from '../shared/modes';
 export type { DigiMode, Ft8Decode, Ft8Status } from '../shared/types';
 
 export const RATE = 12000;
-const RING_SECONDS = 20;
-
-export const SLOT_MS: Record<DigiMode, number> = { FT8: 15000, FT4: 7500 };
-/** when to start decoding, ms into the slot (the signal itself ends at 12.6 s / 5.0 s) */
-const DECODE_AT_MS: Record<DigiMode, number> = { FT8: 14200, FT4: 6800 };
 
 // ---------------------------------------------------------------- jt9
 
@@ -36,16 +33,37 @@ export function utcStamp(ms: number) {
   };
 }
 
-/** One line of jt9 output: `hhmmss  snr   dt  freq ~  message` ('~' FT8, '+' FT4). */
-export function parseJt9Line(line: string): { utc: string; snr: number; dt: number; freq: number; msg: string; doubtful: boolean } | null {
-  const m = /^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d)\s+(\d+)\s+[~+]\s+(.*?)\s*$/.exec(line);
+type Parsed = { utc: string; snr: number; dt: number; freq: number; msg: string; doubtful: boolean; drift?: number };
+
+/**
+ * One line of jt9 output: `hhmm[ss]  snr   dt  freq M  message`, where M marks the
+ * mode: ~ FT8, + FT4, # JT65, @ JT9, $ JT4, : Q65, ` FST4/FST4W, & MSK144.
+ * Seconds are absent for one-minute and longer periods.
+ */
+export function parseJt9Line(line: string): Parsed | null {
+  const m = /^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d)\s+(\d+)\s+[~+#@$:`&*^%]\s+(.*?)\s*$/.exec(line);
   if (!m) return null;
   let msg = m[5];
   let doubtful = false;
-  // trailing decoder flags: '?' (low confidence) or a priori info like 'a1'..'a7'
-  const flag = /\s+(\?|a\d)\s*$/.exec(msg);
-  if (flag) { doubtful = true; msg = msg.slice(0, flag.index).trimEnd(); }
-  return { utc: m[1].padStart(6, '0'), snr: Number(m[2]), dt: Number(m[3]), freq: Number(m[4]), msg, doubtful };
+  // trailing decoder tags: '?' (low confidence), a priori 'a1'..'a7', Q65 'q0'..'q5', JT65 '*' etc.
+  for (;;) {
+    const flag = /\s+(\?|a\d|q\d+|\*|f\d?)\s*$/.exec(msg);
+    if (!flag) break;
+    if (flag[1] === '?' || flag[1].startsWith('a')) doubtful = true;
+    msg = msg.slice(0, flag.index).trimEnd();
+  }
+  const utc = m[1].length === 4 ? m[1] + '00' : m[1];
+  return { utc, snr: Number(m[2]), dt: Number(m[3]), freq: Number(m[4]), msg, doubtful };
+}
+
+/** One line of wsprd output: `hhmm  snr   dt  freqMHz drift  message`. */
+export function parseWsprdLine(line: string, dialHz: number): Parsed | null {
+  const m = /^(\d{4})\s+(-?\d+)\s+(-?\d+\.\d)\s+(\d+\.\d+)\s+(-?\d+)\s+(.*?)\s*$/.exec(line);
+  if (!m) return null;
+  return {
+    utc: m[1] + '00', snr: Number(m[2]), dt: Number(m[3]), freq: Math.round(Number(m[4]) * 1e6 - dialHz),
+    msg: m[6], doubtful: false, drift: Number(m[5]),
+  };
 }
 
 export function wavBytes(samples: Int16Array, rate = RATE): Buffer {
@@ -87,17 +105,43 @@ export function findJt9(configured?: string): string | null {
   return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 }
 
-export function runJt9(jt9: string, wav: string, mode: DigiMode, workDir: string, depth = 3): Promise<string[]> {
+export interface DecodeOpts { mode: DigiMode; period?: number; submode?: string; depth?: number; dialHz?: number }
+
+function run(exe: string, args: string[], cwd: string, timeoutMs: number): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const args = [mode === 'FT8' ? '-8' : '-5', '-p', mode === 'FT8' ? '15' : '7', '-d', String(depth), '-a', workDir, '-t', workDir, wav];
-    const p = spawn(jt9, args, { cwd: workDir, windowsHide: true });
+    const p = spawn(exe, args, { cwd, windowsHide: true });
     let out = '';
     p.stdout.on('data', d => { out += d.toString('latin1'); });
-    p.stderr.on('data', () => { /* jt9 chatters on stderr; ignore */ });
-    const timer = setTimeout(() => p.kill(), 20000);
+    p.stderr.on('data', () => { /* the decoders chatter on stderr; ignore */ });
+    const timer = setTimeout(() => p.kill(), timeoutMs);
     p.on('error', e => { clearTimeout(timer); reject(e); });
     p.on('close', () => { clearTimeout(timer); resolve(out.split(/\r?\n/)); });
   });
+}
+
+/** jt9 arguments for a mode, as WSJT-X would decode it. */
+export function jt9Args(o: DecodeOpts, wav: string, workDir: string): string[] {
+  const def = modeDef(o.mode);
+  const period = o.period ?? def.defaultPeriod;
+  const args = [def.flag!, '-p', String(Math.floor(period)), '-d', String(o.depth ?? 3), '-L', '200', '-H', '3000'];
+  if (def.submodes) args.push('-b', o.submode || def.defaultSubmode || 'A');
+  args.push('-a', workDir, '-t', workDir, wav);
+  return args;
+}
+
+/** Decode one period's WAV with jt9 (or wsprd, found next to jt9). Returns raw output lines. */
+export function runJt9(jt9: string, wav: string, mode: DigiMode | DecodeOpts, workDir: string, depth = 3): Promise<string[]> {
+  const o: DecodeOpts = typeof mode === 'string' ? { mode, depth } : { depth, ...mode };
+  const def = modeDef(o.mode);
+  const period = o.period ?? def.defaultPeriod;
+  const timeout = Math.max(20000, period * 1000);
+  if (def.decoder === 'wsprd') {
+    const wsprd = path.join(path.dirname(jt9), process.platform === 'win32' ? 'wsprd.exe' : 'wsprd');
+    const args = ['-a', workDir, '-f', ((o.dialHz ?? 14_095_600) / 1e6).toFixed(6)];
+    if ((o.depth ?? 3) >= 3) args.push('-d');
+    return run(wsprd, [...args, wav], workDir, timeout);
+  }
+  return run(jt9, jt9Args(o, wav, workDir), workDir, timeout);
 }
 
 // ---------------------------------------------------------------- spectrum
@@ -167,11 +211,15 @@ export interface EngineOptions {
 
 export class Ft8Engine extends EventEmitter {
   mode: DigiMode = 'FT8';
+  /** T/R period, seconds */
+  period = 15;
+  submode?: string;
   dialHz = 14_074_000;
   running = false;
   device?: string;
   error?: string;
-  private ring = new Int16Array(RATE * RING_SECONDS);
+  /** holds one period plus 10 s; resized when the period changes */
+  private ring = new Int16Array(RATE * 25);
   private total = 0; // samples ever written
   private endMs = 0; // wall time of the newest sample
   private sinceRow = 0;
@@ -188,9 +236,25 @@ export class Ft8Engine extends EventEmitter {
 
   status(withRecent = false): Ft8Status {
     return {
-      running: this.running, mode: this.mode, dialHz: this.dialHz, jt9: this.o.jt9(), device: this.device, error: this.error,
+      running: this.running, mode: this.mode, period: this.period, submode: this.submode, dialHz: this.dialHz,
+      jt9: this.o.jt9(), device: this.device, error: this.error,
       recent: withRecent ? this.recent : undefined,
     };
+  }
+
+  /** Mode, period and submode together (period/submode default from the mode table). */
+  configure(mode: DigiMode, period?: number, submode?: string) {
+    const def = modeDef(mode);
+    this.mode = def.id;
+    this.period = period && def.periods.includes(period) ? period : def.defaultPeriod;
+    this.submode = def.submodes ? (submode && def.submodes.includes(submode) ? submode : def.defaultSubmode) : undefined;
+    const need = Math.ceil(RATE * (this.period + 10));
+    if (this.ring.length < need || this.ring.length > need * 4) {
+      this.ring = new Int16Array(need);
+      this.total = 0;
+    }
+    this.decoded.clear();
+    this.emit('status', this.status());
   }
 
   start() {
@@ -210,7 +274,7 @@ export class Ft8Engine extends EventEmitter {
     this.emit('status', this.status());
   }
 
-  setMode(mode: DigiMode) { this.mode = mode; this.decoded.clear(); this.emit('status', this.status()); }
+  setMode(mode: DigiMode) { this.configure(mode, undefined, this.submode); }
   setDial(hz: number) { this.dialHz = hz; this.emit('status', this.status()); }
 
   fail(msg: string) {
@@ -258,15 +322,21 @@ export class Ft8Engine extends EventEmitter {
     return this.slice(startIdx, startIdx + Math.round((lenMs * RATE) / 1000));
   }
 
+  /** period length and the moment to decode, ms */
+  private timing() {
+    const slotMs = this.period * 1000;
+    return { slotMs, decodeAt: slotMs - modeDef(this.mode).decodeEarlyMs };
+  }
+
   private tick() {
-    const slotMs = SLOT_MS[this.mode];
+    const { slotMs, decodeAt } = this.timing();
     const now = this.now();
     const slot = Math.floor(now / slotMs) * slotMs;
     // Decode the slot that just ended, or the current one once its signal is complete.
     for (const s of [slot - slotMs, slot]) {
-      if (this.decoded.has(s) || now < s + DECODE_AT_MS[this.mode]) continue;
+      if (this.decoded.has(s) || now < s + decodeAt) continue;
       if (now > s + slotMs + 5000) continue; // too late, skip
-      if (this.endMs < s + DECODE_AT_MS[this.mode] - 200) continue; // audio not there yet
+      if (this.endMs < s + decodeAt - 200) continue; // audio not there yet
       // Need audio from most of the slot (started late? decode anyway; the decoder copes).
       if (this.total < RATE * 2) continue;
       this.decoded.add(s);
@@ -281,23 +351,26 @@ export class Ft8Engine extends EventEmitter {
     if (this.busy) return []; // the previous decode is still running: skip rather than pile up
     this.busy = true;
     const mode = this.mode;
-    const slotMs = SLOT_MS[mode];
+    const { slotMs } = this.timing();
+    const isWspr = modeDef(mode).decoder === 'wsprd';
     try {
       const audio = samples ?? this.audioFor(slot, slotMs);
-      const full = new Int16Array(Math.round((slotMs / 1000) * RATE));
+      // wsprd wants just under two minutes; jt9 the whole period
+      const full = new Int16Array(Math.round(((isWspr ? 114_000 : slotMs) / 1000) * RATE));
       full.set(audio.subarray(0, full.length));
       const dir = this.o.workDir();
       fs.mkdirSync(dir, { recursive: true });
       const { ymd, hms } = utcStamp(slot);
-      const wav = path.join(dir, `${ymd}_${hms}.wav`);
+      // WSJT-X names: yymmdd_hhmmss for short periods, yymmdd_hhmm from one minute up
+      const wav = path.join(dir, `${ymd}_${slotMs >= 60000 ? hms.slice(0, 4) : hms}.wav`);
       fs.writeFileSync(wav, wavBytes(full));
-      const lines = await runJt9(jt9, wav, mode, dir, this.o.depth?.() ?? 3);
+      const lines = await runJt9(jt9, wav, { mode, period: this.period, submode: this.submode, dialHz: this.dialHz }, dir, this.o.depth?.() ?? 3);
       const keep = this.o.saveDir?.();
       if (keep) { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(wav, path.join(keep, path.basename(wav))); }
       else fs.rmSync(wav, { force: true });
       const decodes: Ft8Decode[] = [];
       for (const l of lines) {
-        const p = parseJt9Line(l);
+        const p = isWspr ? parseWsprdLine(l, this.dialHz) : parseJt9Line(l);
         if (p) decodes.push({ ...p, slot, utc: hms, mode });
       }
       decodes.sort((a, b) => a.freq - b.freq);

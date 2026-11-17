@@ -949,7 +949,7 @@ async function boot() {
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;
-    $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'receive';
+    $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'WSJT-X modes';
   });
   $('#add-conn').onclick = () => editProfile();
   $('#welcome-add').onclick = () => editProfile();

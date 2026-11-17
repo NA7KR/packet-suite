@@ -293,9 +293,9 @@ app.whenReady().then(async () => {
       return fail('ft8 tx: dial frequency not read from the radio: ' + await js(`document.querySelector('.tx-rig').textContent`));
     }
     // band change moves the radio
-    await js(`(() => { const b = document.querySelector('select.band'); b.value = '7074000'; b.dispatchEvent(new Event('change')); })()`);
+    await js(`(() => { const b = document.querySelector('select.dial-sel'); b.value = '7074000'; b.dispatchEvent(new Event('change')); })()`);
     if (!(await waitFor(() => rigFreq === 7_074_000, 5000))) return fail('ft8 tx: radio not moved to 7.074 MHz');
-    await js(`(() => { const b = document.querySelector('select.band'); b.value = '14074000'; b.dispatchEvent(new Event('change')); })()`);
+    await js(`(() => { const b = document.querySelector('select.dial-sel'); b.value = '14074000'; b.dispatchEvent(new Event('change')); })()`);
     // wait for a fresh decode of K1ABC's CQ and answer it right away, as an operator would
     const before = rigLog.length;
     if (!(await waitFor(async () => (await js(`(() => { const r = [...document.querySelectorAll('.ft8-row')].reverse().find(r => r.textContent.includes('CQ DX K1ABC FN42')); return r ? (r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true) : false; })()`)), 30000))) {
@@ -321,6 +321,32 @@ app.whenReady().then(async () => {
     if (secs < 12 || secs > 14.5) return fail(`ft8 tx: keyed for ${secs.toFixed(1)} s (FT8 is 12.6 s of audio)`);
     console.log(`ft8 tx OK — called K1ABC: PTT on ${on % 15000} ms into the slot for ${secs.toFixed(1)} s; dial read and set via Hamlib`);
     await js(`[...document.querySelectorAll('.tx-buttons button')].find(b => b.textContent === 'Halt TX').click()`);
+
+    // Auto CQ arms a CQ; turning it off stops it
+    await js(`(() => { const c = [...document.querySelectorAll('.tx-auto label')].find(l => l.textContent.includes('Auto CQ')).querySelector('input'); c.checked = true; c.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(async () => { const s = await js(`window.packet.ft8TxState()`); return s.autoCq && s.enabled && s.next === 5; }, 5000))) return fail('auto cq: not armed');
+    await shot('13-auto.png');
+    await js(`(() => { const c = [...document.querySelectorAll('.tx-auto label')].find(l => l.textContent.includes('Auto CQ')).querySelector('input'); c.checked = false; c.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(async () => { const s = await js(`window.packet.ft8TxState()`); return !s.autoCq && !s.enabled; }, 5000))) return fail('auto cq: did not stop');
+    // the options dialog opens and saves
+    await js(`[...document.querySelectorAll('.tx-auto button')][0].click()`);
+    await sleep(500);
+    await js(`(() => { const d = document.querySelector('#auto-dialog'); d.querySelector('select').value = 'DX'; d.querySelector('button[type=submit]').click(); })()`);
+    if (!(await waitFor(async () => (await js(`window.packet.ft8TxState()`)).msgs[5] === 'CQ DX N0CALL CN84', 5000))) return fail('auto options: CQ DX not applied');
+    console.log('auto OK — Auto CQ arms and stops, options dialog saves (Tx6 now CQ DX)');
+
+    // mode picker: WSPR shows WSPR bands and makes the panel receive-only; Q65 offers periods and submodes
+    await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'WSPR'; m.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(async () => (await js(`window.packet.ft8Status()`)).mode === 'WSPR', 5000))) return fail('modes: WSPR not selected');
+    const w = await js(`({ dial: document.querySelector('.dial').textContent, noTx: document.querySelector('.ft8-tx').classList.contains('no-tx'), tab: document.querySelector('.tab.active').textContent })`);
+    if (!w.dial.startsWith('14.0956') || !w.noTx || !w.tab.includes('WSPR')) return fail('modes: WSPR screen wrong ' + JSON.stringify(w));
+    await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'Q65'; m.dispatchEvent(new Event('change')); })()`);
+    await sleep(400);
+    const q = await js(`[...document.querySelectorAll('.ft8-bar select')].map(s => s.style.display === 'none' ? null : [...s.options].map(o => o.textContent).join(','))`);
+    if (!q[1]?.includes('30 s') || !q[1]?.includes('5 min') || !q[2]?.includes('Sub E')) return fail('modes: Q65 period/submode pickers wrong ' + JSON.stringify(q));
+    await shot('14-q65.png');
+    await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'FT8'; m.dispatchEvent(new Event('change')); })()`);
+    console.log('modes OK — WSPR (receive only, WSPR dial), Q65 periods and submodes offered');
     await js(`[...document.querySelectorAll('.ft8-bar button')].find(b => b.textContent === 'Stop').click()`);
   }
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));

@@ -13,9 +13,10 @@ import type {
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
+import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
-import { adifRecord, sendAdifUdp } from './adif';
+import { adifRecord, bandOf, sendAdifUdp } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
@@ -58,7 +59,7 @@ export class Core extends EventEmitter {
       depth: () => f().depth,
       saveDir: () => (f().saveWav ? dirs.ft8() : null),
     });
-    this.ft8.mode = f().mode;
+    this.ft8.configure(f().mode, f().periods?.[f().mode], f().submodes?.[f().mode]);
     this.ft8.dialHz = f().dialHz;
     const ev = (e: Ft8Event) => this.emit('ft8', e);
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => { ev({ type: 'decodes', decodes }); this.logDecodes(decodes); });
@@ -79,6 +80,8 @@ export class Core extends EventEmitter {
       autoLog: () => !!f().autoLog,
       dialHz: () => this.ft8.dialHz,
       log: q => this.logQso(q),
+      auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
+      worked: call => this.workedOnBand(call),
     });
     this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigError: this.rigError, dialFromRig: this.rigDial } }));
     this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
@@ -138,6 +141,11 @@ export class Core extends EventEmitter {
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
 
   ft8Tx(c: Ft8TxCommand): Ft8TxState {
+    const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
+    if (starts && !modeDef(this.ft8.mode).tx && c.a !== 'tune') {
+      this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
+      return this.ft8TxState();
+    }
     switch (c.a) {
       case 'enable': this.tx.enable(c.on); break;
       case 'halt': this.tx.halt(); break;
@@ -148,8 +156,35 @@ export class Core extends EventEmitter {
       case 'log': void this.tx.logQso().catch(e => this.emit('ft8', { type: 'notice', text: `Log: ${(e as Error).message}`, level: 'error' })); break;
       case 'dismissLog': this.tx.dismissLog(); break;
       case 'reconnectRig': void this.openRig(); break;
+      case 'auto':
+        if ((c.cq || c.call) && !modeDef(this.ft8.mode).tx) {
+          this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
+          break;
+        }
+        this.tx.setAuto({ cq: c.cq, call: c.call });
+        break;
     }
     return this.ft8TxState();
+  }
+
+  /** call|band pairs from the ADIF log, re-read when the file changes */
+  private worked = { mtime: -1, set: new Set<string>() };
+
+  workedOnBand(call: string): boolean {
+    const file = path.join(dirs.logs(), 'packet-terminal.adi');
+    try {
+      const m = fs.statSync(file).mtimeMs;
+      if (m !== this.worked.mtime) {
+        const set = new Set<string>();
+        for (const rec of fs.readFileSync(file, 'utf8').split(/<eor>/i)) {
+          const c = /<call:\d+>([^ <]+)/i.exec(rec)?.[1];
+          const b = /<band:\d+>([^ <]+)/i.exec(rec)?.[1];
+          if (c && b) set.add(`${c.toUpperCase()}|${b.toLowerCase()}`);
+        }
+        this.worked = { mtime: m, set };
+      }
+    } catch { return false; }
+    return this.worked.set.has(`${call.toUpperCase()}|${bandOf(this.ft8.dialHz)}`);
   }
 
   /** Append the QSO to the ADIF log (Packet Terminal/Logs/packet-terminal.adi). */
@@ -194,10 +229,17 @@ export class Core extends EventEmitter {
     return this.ft8.status();
   }
 
-  ft8Set(p: { mode?: DigiMode; dialHz?: number }): Ft8Status {
+  ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Ft8Status {
     const s = getSettings();
     const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
-    if (p.mode) { ft8.mode = p.mode; this.ft8.setMode(p.mode); }
+    if (p.mode || p.period || p.submode) {
+      const mode = p.mode ?? ft8.mode;
+      if (mode !== this.ft8.mode && !modeDef(mode).tx) this.tx.halt(); // can't transmit in that mode yet
+      ft8.mode = mode;
+      ft8.periods = { ...ft8.periods, ...(p.period ? { [mode]: p.period } : {}) };
+      ft8.submodes = { ...ft8.submodes, ...(p.submode ? { [mode]: p.submode } : {}) };
+      this.ft8.configure(mode, ft8.periods[mode], ft8.submodes[mode]);
+    }
     if (p.dialHz) {
       ft8.dialHz = p.dialHz;
       this.ft8.setDial(p.dialHz);
