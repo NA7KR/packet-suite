@@ -15,9 +15,11 @@ import path from 'node:path';
 import {
   PartHeader, ParsedPart, parseHeader, isHeaderLine, isStopLine, parsePart, parseAllParts,
   decode7plus, dosName, linesInPart, safeFileName,
+  isCorrection, parseCorrection, correctionToParts, makeErrReport,
 } from './sevenplus';
 
 const HDR = ' go_7+.';
+const GOTEXT = ' go_text.';
 const MAX_BLOCK_LINES = 600;
 
 export interface PartEvent { header: PartHeader; text: string }
@@ -30,6 +32,9 @@ export class SevenPlusStream extends EventEmitter {
   private lastCR = false;
   private block: string[] | null = null;
   private header: PartHeader | null = null;
+  /** a ' go_text.' line held until the next line shows whether a correction follows */
+  private goText: string | null = null;
+  private corBlock: string[] | null = null;
 
   /** Feed raw bytes from the connection. */
   push(chunk: Buffer) {
@@ -58,10 +63,11 @@ export class SevenPlusStream extends EventEmitter {
    */
   flush() {
     if (!this.pending) return;
-    if (this.block && !partialNotCode(this.pending)) return;
+    const inBlock = !!(this.block || this.corBlock);
+    if (inBlock && !partialNotCode(this.pending)) return;
     if (this.pending.length > this.emitted) this.emit('text', this.pending.slice(this.emitted));
     this.emitted = this.pending.length;
-    if (this.block) {
+    if (inBlock) {
       // A prompt inside a part: it's been shown, so drop it. Whatever the BBS
       // sends after the user answers starts a fresh line instead of being glued
       // onto the prompt (which would cost a code line).
@@ -72,6 +78,22 @@ export class SevenPlusStream extends EventEmitter {
   }
 
   private line(content: string) {
+    if (this.corBlock) {
+      if (this.emitted > 0) this.emit('text', content.slice(this.emitted) + '\n');
+      this.emitted = 0;
+      this.corBlock.push(content);
+      if (content.startsWith(' stop_text.') || this.corBlock.length > 4000) {
+        this.emit('correction', this.corBlock.join('\n') + '\n');
+        this.corBlock = null;
+      }
+      return;
+    }
+    if (this.goText !== null) {
+      const held = this.goText;
+      this.goText = null;
+      if (content.startsWith('7PLUS correction:')) { this.corBlock = [held, content]; this.emitted = 0; return; }
+      this.emit('text', held + '\n');
+    }
     if (this.block) {
       if (isHeaderLine(content)) { this.endBlock(); this.emitted = 0; this.startBlock(content); return; }
       // Text mixed into a part (paging prompts, BBS notices) stays visible.
@@ -92,15 +114,26 @@ export class SevenPlusStream extends EventEmitter {
       this.startBlock(content);
       return;
     }
+    if (this.enabled && this.emitted === 0 && content.startsWith(GOTEXT)) {
+      this.goText = content;
+      return;
+    }
     this.emit('text', content.slice(this.emitted) + '\n');
     this.emitted = 0;
   }
 
   private partial() {
     const p = this.pending;
-    if (this.block || !p) return;
-    // Could this still turn into a 7PLUS header? Then wait for the rest of the line.
-    if (this.enabled && this.emitted === 0 && (HDR.startsWith(p) || p.startsWith(HDR))) return;
+    if (this.block || this.corBlock || !p) return;
+    if (this.goText !== null) {
+      const COR = '7PLUS correction:';
+      if (COR.startsWith(p) || p.startsWith(COR)) return; // still might be a correction
+      this.emit('text', this.goText + '\n');
+      this.goText = null;
+    }
+    // Could this still turn into a 7PLUS header or a correction? Then wait for the rest of the line.
+    if (this.enabled && this.emitted === 0 &&
+        (HDR.startsWith(p) || p.startsWith(HDR) || GOTEXT.startsWith(p) || p.startsWith(GOTEXT))) return;
     if (p.length > this.emitted) this.emit('text', p.slice(this.emitted));
     this.emitted = p.length;
   }
@@ -126,7 +159,8 @@ export class SevenPlusStream extends EventEmitter {
  */
 function notCode(s: string): boolean {
   if (isStopLine(s) || isHeaderLine(s)) return false;
-  if (s.length > 0 && s.length < 64) return /\s/.test(s) || s.length < 20;
+  // Only a real space or tab counts: \s would also match 0xA0, which is a 7PLUS code char.
+  if (s.length > 0 && s.length < 64) return /[ \t]/.test(s) || s.length < 20;
   return / /.test(s) && !s.startsWith('/');
 }
 
@@ -150,6 +184,8 @@ export interface TransferStatus {
   state: TransferState;
   message?: string;
   savedPath?: string;
+  /** 7PLUS error report written when lines are still bad */
+  errPath?: string;
   current?: { part: number; lines: number; expected: number };
 }
 
@@ -215,18 +251,41 @@ export class SevenPlusStore extends EventEmitter {
     return path.join(this.incomingDir(), safeFileName(`${h.hdrName.toLowerCase()}_${h.size}_${h.parts}p`));
   }
 
-  /** Every readable copy of every part of this transfer. */
-  private copies(h: PartHeader): { file: string; part: ParsedPart }[] {
+  /** Every readable copy of every part of this transfer, plus lines from any .cor files. */
+  private copies(h: PartHeader): { file: string; part: ParsedPart; isCor: boolean }[] {
     const dir = this.transferDir(h);
     if (!fs.existsSync(dir)) return [];
-    const out: { file: string; part: ParsedPart }[] = [];
+    const out: { file: string; part: ParsedPart; isCor: boolean }[] = [];
     for (const f of fs.readdirSync(dir)) {
       const file = path.join(dir, f);
-      if (!fs.statSync(file).isFile()) continue;
-      const part = parsePart(fs.readFileSync(file).toString('latin1'));
-      if (part && this.keyOf(part.header) === this.keyOf(h)) out.push({ file, part });
+      if (!fs.statSync(file).isFile() || /\.err$/i.test(f)) continue;
+      const text = fs.readFileSync(file).toString('latin1');
+      if (isCorrection(text)) {
+        const c = parseCorrection(text);
+        if (c) for (const part of correctionToParts(c)) if (this.keyOf(part.header) === this.keyOf(h)) out.push({ file, part, isCor: true });
+        continue;
+      }
+      const part = parsePart(text);
+      if (part && this.keyOf(part.header) === this.keyOf(h)) out.push({ file, part, isCor: false });
     }
     return out;
+  }
+
+  /** A 7PLUS correction (.cor) arrived: keep it with the transfer and try again. */
+  addCorrectionText(text: string): TransferStatus | null {
+    const c = parseCorrection(text);
+    if (!c) return null;
+    const h: PartHeader = {
+      hdrName: c.hdrName, size: c.size, blockLines: c.blockLines, part: 1, extended: false,
+      parts: Math.ceil(c.size / (c.blockLines * 62)),
+    };
+    const t = this.status(h);
+    const dir = this.transferDir(h);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(uniquePath(dir, `${dosName(c.hdrName).base}.cor`), Buffer.from(text, 'latin1'));
+    this.tryDecode(t, h);
+    this.emit('update', t);
+    return t;
   }
 
   /** Save a copy of a part. A damaged copy is kept beside earlier ones: decoding merges them line by line. */
@@ -255,17 +314,30 @@ export class SevenPlusStore extends EventEmitter {
   }
 
   private tryDecode(t: TransferStatus, h: PartHeader) {
-    if (t.have.length < t.parts) {
+    const copies = this.copies(h);
+    t.have = [...new Set(copies.filter(c => !c.isCor).map(c => c.part.header.part))].sort((a, b) => a - b);
+    const hasCor = copies.some(c => c.isCor);
+    if (t.have.length < t.parts && !hasCor) {
       t.state = 'waiting';
       t.message = `${t.have.length} of ${t.parts} parts`;
       return;
     }
-    const copies = this.copies(h);
     const res = decode7plus(copies.map(c => c.part));
     if (!res.ok) {
+      if (t.have.length < t.parts) {
+        t.state = 'waiting';
+        t.message = `${t.have.length} of ${t.parts} parts (correction file kept)`;
+        return;
+      }
       t.state = 'error';
-      t.message = res.error + ' — read the bad part(s) again; they are merged automatically';
-      t.have = t.have.filter(n => !res.missingParts.includes(n) && !res.badLines.some(b => b.part === n));
+      t.errPath = undefined;
+      if (res.report) {
+        const errFile = path.join(this.transferDir(h), `${dosName(h.hdrName).base}.err`);
+        fs.writeFileSync(errFile, makeErrReport(res.report), 'latin1');
+        t.errPath = errFile;
+      }
+      t.message = res.error + ' — read those parts again, or send the error report to the sender for a correction file';
+      t.have = t.have.filter(n => !res.badLines.some(b => b.part === n));
       return;
     }
     const out = uniquePath(this.downloadDir(), res.name);
@@ -278,6 +350,7 @@ export class SevenPlusStore extends EventEmitter {
     try { fs.renameSync(tdir, uniquePath(done, path.basename(tdir))); } catch { /* ignore */ }
     t.name = res.name;
     t.state = 'decoded';
+    t.errPath = undefined;
     t.savedPath = out;
     t.message = `${res.data.length.toLocaleString()} bytes`;
   }

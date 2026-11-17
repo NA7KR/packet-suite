@@ -89,6 +89,21 @@ app.whenReady().then(async () => {
   const saved = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
   if (!saved.recentSends || saved.recentSends[0].to !== 'N0CALL') return fail('send destination not remembered: ' + JSON.stringify(saved.recentSends));
   console.log('recent destination saved:', saved.recentSends[0].type, saved.recentSends[0].to);
+
+  // Repair loop: damaged file -> error report sent from the card -> BBS answers with a .cor -> decoded.
+  await type('R 2');
+  const hasReportBtn = () => js(`[...document.querySelectorAll('.transfer button')].some(b => b.textContent === 'Send report…')`);
+  if (!(await waitFor(hasReportBtn))) return fail('repair: no "Send report…" button on the damaged transfer\n' + (await termText()).slice(-800));
+  await js(`[...document.querySelectorAll('.transfer button')].find(b => b.textContent === 'Send report…').click()`);
+  await sleep(800);
+  const rep = await js(`(() => { const d = document.querySelector('#send-dialog'); return { open: d.open, title: d.querySelector('h2').textContent, preview: d.querySelector('.send-preview').textContent }; })()`);
+  if (!rep.open || !/\.err$/i.test(rep.title)) return fail('repair: report send form not shown: ' + JSON.stringify(rep));
+  await js(`(() => { const d = document.querySelector('#send-dialog'); const to = d.querySelector('.dest input'); to.value = 'N0BBS'; to.dispatchEvent(new Event('input')); d.querySelector('button[type=submit]').click(); })()`);
+  const dl3 = path.join(dataDir, 'Downloads', fake.FILE2_NAME);
+  if (!(await waitFor(() => fs.existsSync(dl3)))) return fail('repair: correction not applied\n' + (await termText()).slice(-1500));
+  if (!fs.readFileSync(dl3).equals(fake.FILE2)) return fail('repair: repaired file differs');
+  console.log('repair OK — error report sent, correction applied,', fake.FILE2_NAME, 'decoded');
+  await shot('07-repaired.png');
   await shot('02-telnet-7plus.png');
 
   // AGW

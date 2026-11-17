@@ -109,6 +109,9 @@ function renderTransfers() {
       t.parts > 1 ? dots : null,
       t.state !== 'decoded' ? h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })) : null,
       t.savedPath ? h('button', { class: 'ghost', onclick: () => api.showFile(t.savedPath!) }, 'Show file') : null,
+      t.errPath && t.state === 'error' ? h('div', { class: 'row' },
+        h('button', { class: 'ghost', title: 'Send this 7PLUS error report to whoever sent the file; their correction file is applied automatically when it arrives', onclick: () => sendTextFileFromCard(t.errPath!) }, 'Send report…'),
+        h('button', { class: 'ghost', onclick: () => api.showFile(t.errPath!) }, 'Show report')) : null,
     );
   }));
 }
@@ -448,14 +451,32 @@ async function editProfile(existing?: Profile) {
 const destLabel = (d: SendDestination) =>
   d.type === 'custom' ? 'Settings template' : `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}`;
 
-async function openSendDialog(sessionId: string) {
+/** A connected session to send on: the open tab if it's connected, else the first connected one. */
+function sendTarget(): string | null {
+  const a = active ? views.get(active) : undefined;
+  if (a && a.state === 'connected' && a.info.kind !== 'monitor') return a.info.id;
+  for (const v of views.values()) if (v.state === 'connected' && v.info.kind !== 'monitor') return v.info.id;
+  return null;
+}
+
+async function sendTextFileFromCard(p: string) {
+  const id = sendTarget();
+  if (!id) { toast('Connect to the BBS first, then send the report.', 'err'); return; }
+  const f = await api.fileInfo(p);
+  if (f) openSendDialog(id, f);
+}
+
+/** `rawFile`: send a text file (.err/.cor) as one message instead of encoding a file as 7PLUS. */
+async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const v = views.get(sessionId);
   if (!v) return;
   if (v.state !== 'connected') { toast('Connect first, then send.', 'err'); return; }
+  const raw = !!rawFile;
   const dlg = $('#send-dialog') as HTMLDialogElement;
   const recents = settings.recentSends ?? [];
-  const d: SendDestination = { ...(recents[0] ?? { type: 'SP', to: settings.mycall, at: '', title: '7+ %O %P/%Q', linesPerPart: 60 }) };
-  let file: PickedFile | null = null;
+  const d: SendDestination = { ...(recents.find(r => !raw || r.type === 'SP') ?? recents[0] ?? { type: 'SP', to: settings.mycall, at: '', title: '7+ %O %P/%Q', linesPerPart: 60 }) };
+  if (raw) { d.type = 'SP'; d.title = '%N'; }
+  let file: PickedFile | null = rawFile ?? null;
 
   const fileLabel = h('span', { class: 'note' }, 'No file chosen');
   const typeBox = h('div', { class: 'kinds three' });
@@ -489,12 +510,13 @@ async function openSendDialog(sessionId: string) {
   };
   const update = () => {
     read();
-    const n = parts();
-    partsNote.textContent = file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : '';
+    const n = raw ? 1 : parts();
+    partsNote.textContent = raw ? 'one message' : file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : '';
     const { head, foot } = headFoot();
     const name = file?.name ?? 'FILE.JPG';
     const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: '1', Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
-    preview.textContent = `${sub(head)}\n  … 7PLUS part 1 of ${n || '?'} …\n${sub(foot)}`.replace(/^\n/, '');
+    const body = raw ? `  … ${name} …` : `  … 7PLUS part 1 of ${n || '?'} …`;
+    preview.textContent = `${sub(head)}\n${body}\n${sub(foot)}`.replace(/^\n/, '');
     sendBtn.disabled = !file || (d.type !== 'custom' && !d.to);
   };
   for (const el of [to, at, title, lpp]) el.addEventListener('input', update);
@@ -506,17 +528,21 @@ async function openSendDialog(sessionId: string) {
 
   const recentRow = recents.length ? h('div', { class: 'recents full' },
     h('span', { class: 'note' }, 'Recent:'),
-    ...recents.map(r => h('button', { type: 'button', class: 'chip', onclick: () => { Object.assign(d, r); fill(); } }, destLabel(r)))) : null;
+    ...recents.map(r => h('button', { type: 'button', class: 'chip', onclick: () => { Object.assign(d, r); if (raw) d.title = '%N'; fill(); } }, destLabel(r)))) : null;
 
+  if (file) fileLabel.textContent = `${file.name} · ${file.size.toLocaleString()} bytes`;
   const form = h('form', { method: 'dialog' },
-    h('h2', {}, 'Send file as 7PLUS'),
+    h('h2', {}, raw ? `Send ${file!.name}` : 'Send file as 7PLUS'),
     h('div', { class: 'body' },
-      field('File', h('div', { class: 'row' }, h('button', { type: 'button', onclick: pick }, 'Choose file…'), fileLabel), 'full'),
+      field('File', h('div', { class: 'row' }, raw ? null : h('button', { type: 'button', onclick: pick }, 'Choose file…'), fileLabel), 'full'),
+      raw ? h('div', { class: 'full note' }, file!.name.toLowerCase().endsWith('.err')
+        ? 'Send this to the station that sent the file. Their 7PLUS makes a correction (.cor) from it; when that arrives, it is applied automatically.'
+        : 'This correction file repairs the other station\'s copy. Send it to whoever sent you the error report.') : null,
       recentRow,
       field('Send as', typeBox, 'full'),
       destFields,
-      field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
-      h('label', {}, 'Parts', partsNote),
+      raw ? null : field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
+      raw ? null : h('label', {}, 'Parts', partsNote),
       field('Each part is sent as', preview, 'full'),
     ),
     h('div', { class: 'actions' },
@@ -529,17 +555,19 @@ async function openSendDialog(sessionId: string) {
     if (!file) return;
     const { head, foot } = headFoot();
     dlg.close();
-    const dest: SendDestination = { ...d };
-    const key = (x: SendDestination) => `${x.type}|${x.to}|${x.at}`;
-    settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
-    settings = await api.saveSettings(settings);
-    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart })
+    if (!raw) {
+      const dest: SendDestination = { ...d };
+      const key = (x: SendDestination) => `${x.type}|${x.to}|${x.at}`;
+      settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
+      settings = await api.saveSettings(settings);
+    }
+    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart, raw })
       .catch(err => toast(`Send 7PLUS failed: ${err.message ?? err}`, 'err'));
   });
   dlg.replaceChildren(form);
   fill();
   dlg.showModal();
-  pick();
+  if (!raw) pick();
 }
 
 async function editSettings() {
@@ -630,7 +658,16 @@ async function boot() {
   $('#open-settings').onclick = () => editSettings();
   $('#mycall').onclick = () => editSettings();
   $('#open-downloads').onclick = () => api.openFolder('downloads');
-  $('#decode-files').onclick = () => api.decode7plusFiles().catch(e => toast(`Decode failed: ${e.message ?? e}`, 'err'));
+  $('#decode-files').onclick = async () => {
+    try {
+      const made = (await api.decode7plusFiles()) ?? [];
+      for (const cor of made) {
+        toast(`Correction file ${cor.name} written to 7plus/outgoing`, 'ok');
+        const id = sendTarget();
+        if (id) openSendDialog(id, cor);
+      }
+    } catch (e) { toast(`Decode failed: ${(e as Error).message ?? e}`, 'err'); }
+  };
   $('#encode-files').onclick = async () => {
     try { const r = await api.encode7plusToFiles(); if (r) toast(r, 'ok'); }
     catch (e) { toast(`Encode failed: ${(e as Error).message ?? e}`, 'err'); }

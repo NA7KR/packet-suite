@@ -54,7 +54,7 @@ export interface SendDestination {
 
 export interface PickedFile { path: string; name: string; size: number }
 
-export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number }
+export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number; raw?: boolean }
 
 export interface SessionInfo {
   id: string;
@@ -80,6 +80,7 @@ export interface TransferStatus {
   state: 'receiving' | 'waiting' | 'decoded' | 'error';
   message?: string;
   savedPath?: string;
+  errPath?: string;
   current?: { part: number; lines: number; expected: number };
 }
 
@@ -98,7 +99,9 @@ export interface PacketApi {
   pickFile(title: string): Promise<PickedFile | null>;
   send7plus(id: string, req: SendRequest): Promise<void>;
   encode7plusToFiles(): Promise<string | null>;
-  decode7plusFiles(): Promise<void>;
+  /** decodes parts, applies .cor files; returns any .cor files made from .err reports */
+  decode7plusFiles(): Promise<PickedFile[]>;
+  fileInfo(path: string): Promise<PickedFile | null>;
   transfers(): Promise<TransferStatus[]>;
   clearTransfers(): Promise<void>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;

@@ -2,11 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { SendRequest, SessionEvent, SessionInfo, Settings } from '../shared/types';
+import type { PickedFile, SendRequest, SessionEvent, SessionInfo, Settings } from '../shared/types';
 import { getSettings, saveSettings, profileSecret, dirs } from './settings';
-import { SevenPlusStore } from './collector';
+import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
-import { encode7plus } from './sevenplus';
+import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName } from './sevenplus';
 import { serialModule } from './transports';
 
 let win: BrowserWindow | null = null;
@@ -105,11 +105,16 @@ ipcMain.handle('file:pick', async (_e, title: string) => {
   return { path: p, name: path.basename(p), size: fs.statSync(p).size };
 });
 
-ipcMain.handle('session:send7plus', async (_e, id: string, req: SendRequest) => {
+ipcMain.handle('file:info', (_e, p: string) => {
+  try { return { path: p, name: path.basename(p), size: fs.statSync(p).size }; } catch { return null; }
+});
+
+ipcMain.handle('session:send7plus',async (_e, id: string, req: SendRequest) => {
   const s = need(id);
   if (!s.connected) { s.notice('Not connected — connect first, then Send 7PLUS.', 'warn'); return; }
   try {
-    await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart });
+    if (req.raw) await s.sendTextFile(req.path, req.head, req.foot);
+    else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart });
   } catch (e) {
     s.notice(`Send 7PLUS failed: ${(e as Error).message}`, 'error');
   }
@@ -134,10 +139,32 @@ ipcMain.handle('7plus:decodeFiles', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Decode 7PLUS files',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: '7PLUS', extensions: ['7pl', 'p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p0a', 'p0b', 'p0c', 'p0d', 'p0e', 'p0f', 'upl', 'txt', 'msg', 'log'] }, { name: 'All files', extensions: ['*'] }],
+    filters: [{ name: '7PLUS', extensions: ['7pl', 'cor', 'err', 'c01', 'c02','p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p0a', 'p0b', 'p0c', 'p0d', 'p0e', 'p0f', 'upl', 'txt', 'msg', 'log'] }, { name: 'All files', extensions: ['*'] }],
   });
-  if (r.canceled) return;
-  for (const f of r.filePaths) store.addPartText(fs.readFileSync(f).toString('latin1'), f);
+  if (r.canceled) return [];
+  const made: PickedFile[] = [];
+  for (const f of r.filePaths) {
+    const text = fs.readFileSync(f).toString('latin1');
+    if (isCorrection(text)) { store.addCorrectionText(text); continue; }
+    const report = parseErrReport(text);
+    if (report) {
+      // Someone's error report for a file we sent: build the correction from our original.
+      const o = await dialog.showOpenDialog(win, {
+        title: `Original file for ${report.fullName || report.hdrName} (${report.size.toLocaleString()} bytes)`,
+        properties: ['openFile'],
+      });
+      if (o.canceled || !o.filePaths[0]) continue;
+      const cor = makeCorrection(report, fs.readFileSync(o.filePaths[0]));
+      const out = dirs.outgoing();
+      fs.mkdirSync(out, { recursive: true });
+      const corPath = uniquePath(out, `${dosName(report.hdrName).base}.cor`);
+      fs.writeFileSync(corPath, cor, 'latin1');
+      made.push({ path: corPath, name: path.basename(corPath), size: fs.statSync(corPath).size });
+      continue;
+    }
+    store.addPartText(text, f);
+  }
+  return made;
 });
 
 ipcMain.handle('7plus:list', () => store.list());

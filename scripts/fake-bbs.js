@@ -10,7 +10,7 @@
 const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
-const { encode7plus, parseAllParts, decode7plus } = require(path.join(__dirname, '..', 'dist', 'main', 'sevenplus.js'));
+const { encode7plus, parseAllParts, decode7plus, parseErrReport, makeCorrection } = require(path.join(__dirname, '..', 'dist', 'main', 'sevenplus.js'));
 
 function makeFile() {
   const seed = crypto.createHash('sha256').update('packet-terminal').digest();
@@ -20,13 +20,30 @@ function makeFile() {
 }
 const FILE = makeFile();
 const FILE_NAME = 'Station Photo 2026.jpg';
+const FILE2 = Buffer.from(FILE.map((b, i) => b ^ (i & 0x55)));
+const FILE2_NAME = 'Antenna Farm.jpg';
 
 function bbs(write, close) {
   const prompt = () => write('de N0BBS>\r');
   let state = 'user';
   let upload = null;
+  let report = null;
   write('\rWelcome to N0BBS test system\r\ruser: ');
   return raw => {
+    // A 7PLUS error report sent to us: answer with the correction file.
+    if (raw.startsWith('7PLUS error report:')) report = [];
+    if (report) {
+      report.push(raw);
+      if (raw.startsWith('CRC ')) {
+        const r = parseErrReport(report.join('\n') + '\n');
+        report = null;
+        if (r) {
+          write('Correction for ' + r.hdrName + ' follows:\r' + makeCorrection(r, FILE2).replace(/\n/g, '\r'));
+          prompt();
+        }
+      }
+      return;
+    }
     if (raw.startsWith(' go_7+.')) upload = upload ?? [];
     if (upload) {
       upload.push(raw);
@@ -54,6 +71,17 @@ function bbs(write, close) {
       const enc = encode7plus(FILE_NAME, FILE, 100, new Date(2026, 10, 16, 12, 0, 0));
       let out = 'From: N0BBS\rTo: WW\rSubject: Station Photo 2026.jpg 7PLUS\r\r';
       for (const p of enc.parts) out += p.lines.join('\r') + '\r\r';
+      write(out);
+      prompt();
+    } else if (cmd === 'R 2') {
+      // a 2-part file whose part 2 arrives with two lines damaged beyond repair
+      const enc = encode7plus(FILE2_NAME, FILE2, 200, new Date(2026, 10, 17, 9, 0, 0));
+      let out = 'From: N0BBS\rSubject: Antenna Farm 7PLUS\r\r';
+      for (const p of enc.parts) {
+        const lines = [...p.lines];
+        if (p.part === 2) { lines[5] = lines[5].slice(0, 20); lines[9] = 'line noise'; }
+        out += lines.join('\r') + '\r\r';
+      }
       write(out);
       prompt();
     } else if (cmd === 'B' || cmd === 'BYE') {
@@ -158,7 +186,7 @@ function startAgw(port = 18000) {
   return srv;
 }
 
-module.exports = { startTelnet, startAgw, FILE, FILE_NAME };
+module.exports = { startTelnet, startAgw, FILE, FILE_NAME, FILE2, FILE2_NAME };
 
 if (require.main === module) {
   startTelnet();

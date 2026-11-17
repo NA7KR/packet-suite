@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { encode7plus, parsePart, parseAllParts, decode7plus, mcrcOk } from '../main/sevenplus';
+import { encode7plus, parsePart, parseAllParts, decode7plus, mcrcOk, parseErrReport, makeCorrection, parseCorrection } from '../main/sevenplus';
 import { SevenPlusStream, SevenPlusStore } from '../main/collector';
 
 const FIX = path.join(__dirname, '..', '..', 'test-fixtures');
@@ -52,10 +52,29 @@ test('reports a corrupted line', () => {
   const data = Buffer.from('hello 7plus world '.repeat(40));
   const enc = encode7plus('hello.txt', data);
   const lines = [...enc.parts[0].lines];
-  lines[4] = lines[4].slice(0, 10) + 'X' + lines[4].slice(11);
+  lines[4] = lines[4].slice(0, 10) + 'XY' + lines[4].slice(12); // two bad chars: beyond repair
   const res = decode7plus([parsePart(lines.join('\n'))!]);
   assert.equal(res.ok, false);
   if (!res.ok) assert.deepEqual(res.badLines, [{ part: 1, lines: [2] }]);
+});
+
+test('one wrong, missing or extra character in a line is repaired, like 7PLUS rebuild', () => {
+  const data = Buffer.alloc(3000);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 29 + 3) & 255;
+  const lines = [...encode7plus('fixme.dat', data).parts[0].lines];
+  const swap = (s: string, at: number) => s.slice(0, at) + (s[at] === '!' ? '"' : '!') + s.slice(at + 1);
+  lines[3] = swap(lines[3], 20);                          // wrong char in data
+  lines[5] = lines[5].slice(0, 40) + lines[5].slice(41);  // missing char
+  lines[7] = lines[7].slice(0, 12) + 'q' + lines[7].slice(12); // extra char
+  lines[9] = swap(lines[9], 65);                          // wrong char in line number/CRC
+  lines[0] = swap(lines[0], 30);                          // damaged header
+  lines[lines.length - 1] = swap(lines[lines.length - 1], 12); // damaged stop line (timestamp)
+  const p = parsePart(lines.join('\n'))!;
+  assert.equal(p.headerCrcOk, true);
+  assert.ok(p.timestamp);
+  const res = decode7plus([p]);
+  assert.ok(res.ok, res.ok ? '' : res.error);
+  assert.deepEqual(res.data, data);
 });
 
 test('a BBS paging prompt in the middle of a part is shown, and the part still decodes', () => {
@@ -115,6 +134,58 @@ test('two different files with the same 7PLUS name, read interleaved, both decod
   const ta2 = store.list().find(t => t.parts === 6)!;
   assert.equal(ta2.state, 'decoded');
   assert.deepEqual(fs.readFileSync(ta2.savedPath!), a);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('error report and correction file: damaged lines are repaired from a .cor sent over the link', () => {
+  const os = require('node:os') as typeof import('node:os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-cor-'));
+  const store = new SevenPlusStore(() => path.join(tmp, 'in'), () => path.join(tmp, 'dl'));
+  const data = Buffer.alloc(25_000);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 73 + (i >> 5)) & 255;
+  const enc = encode7plus('Repair Me.bin', data, 60, new Date(2026, 10, 17, 10, 30, 0));
+  // part 2 loses two lines for good (code lines start at index 1); a third has one
+  // bad char, which is repaired on the spot, as the original 7PLUS does
+  for (const p of enc.parts) {
+    const lines = [...p.lines];
+    if (p.part === 2) { lines[3] = lines[3].slice(0, 30); lines[10] = 'junk'; lines[40] = lines[40].replace(/^./, 'Z'); }
+    store.addPartText(lines.join('\n'));
+  }
+  const t = store.list()[0];
+  assert.equal(t.state, 'error');
+  assert.ok(t.errPath && fs.existsSync(t.errPath), 'error report written');
+  const errText = fs.readFileSync(t.errPath!, 'latin1');
+  assert.match(errText, /^ go_text\. REPAIR_M\.ERR\n7PLUS error report: REPAIR_M\.BIN 03C \/Repair Me\.bin\/ 25000\n02\n002 009 FFF\n\[[0-9A-F]+\]\n00\nCRC [0-9A-F]{4}\n stop_text\.\n$/);
+
+  // the sender reads the report and makes a correction from the original file
+  const report = parseErrReport(errText)!;
+  assert.deepEqual(report.missing, [{ part: 2, lines: [2, 9] }]);
+  const cor = makeCorrection(report, data);
+  assert.ok(parseCorrection(cor)!.lines.length === 2);
+  // a tampered report fails its CRC
+  assert.equal(parseErrReport(errText.replace('009', '00A')), null);
+
+  // the correction arrives in a session, between BBS text
+  const s = new SevenPlusStream();
+  const shown: string[] = [];
+  const cors: string[] = [];
+  s.on('text', (x: string) => shown.push(x));
+  s.on('correction', (x: string) => cors.push(x));
+  s.push(Buffer.from('Msg 99 from N0CALL\r' + cor.replace(/\n/g, '\r') + 'de BBS>', 'latin1'));
+  s.flush();
+  assert.equal(cors.length, 1);
+  assert.ok(!shown.join('').includes('7PLUS correction'), 'correction kept out of the terminal');
+  assert.ok(shown.join('').includes('Msg 99') && shown.join('').endsWith('de BBS>'));
+  const after = store.addCorrectionText(cors[0])!;
+  assert.equal(after.state, 'decoded');
+  assert.deepEqual(fs.readFileSync(after.savedPath!), data);
+
+  // an ordinary go_text block that is not a correction stays visible
+  const s2 = new SevenPlusStream();
+  const shown2: string[] = [];
+  s2.on('text', (x: string) => shown2.push(x));
+  s2.push(Buffer.from(errText.replace(/\n/g, '\r'), 'latin1'));
+  assert.ok(shown2.join('').includes('7PLUS error report'));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

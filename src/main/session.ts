@@ -43,6 +43,16 @@ export class Session {
       this.emit({ id: this.id, type: 'sevenplus', text: msg, state: t.state });
       this.writeLog(`*** ${msg}\n`);
     });
+    this.stream.on('correction', (text: string) => {
+      const t = this.store.addCorrectionText(text);
+      const msg = !t
+        ? '7PLUS correction file could not be read.'
+        : t.state === 'decoded'
+          ? `✔ 7PLUS correction applied: ${t.name} decoded (${t.message}) → ${t.savedPath}`
+          : `7PLUS correction for ${t.name} stored: ${t.message}`;
+      this.emit({ id: this.id, type: 'sevenplus', text: msg, state: t?.state ?? 'error' });
+      this.writeLog(`*** ${msg}\n`);
+    });
   }
 
   notice(text: string, level: 'info' | 'warn' | 'error' = 'info') { this.sys(text, level); }
@@ -225,6 +235,21 @@ export class Session {
       if (this.cancelSend || !this.transport) return;
     }
     this.sys(`✔ ${name} sent.`);
+  }
+
+  /** Send a text file (a 7PLUS .err or .cor) as one message, line by line. */
+  async sendTextFile(filePath: string, head: string, foot: string) {
+    const name = path.basename(filePath);
+    const vars: Record<string, string> = { O: name, N: name.toUpperCase(), P: '1', Q: '1', C: this.settings().mycall };
+    const fill = (tpl: string) => tpl ? tpl.replace(/%([ONPQC%])/g, (_, k) => (k === '%' ? '%' : vars[k])).split(/\r\n|\r|\n/) : [];
+    const body = fs.readFileSync(filePath).toString('latin1').split(/\r\n|\r|\n/);
+    while (body.length && body[body.length - 1] === '') body.pop();
+    const head2 = fill(head), foot2 = fill(foot);
+    if (head2.at(-1) === '') head2.pop();
+    if (foot2.at(-1) === '') foot2.pop();
+    this.sys(`⇡ Sending ${name}.`);
+    await this.sendBulk([...head2, ...body, ...foot2], name);
+    if (!this.cancelSend && this.transport) this.sys(`✔ ${name} sent.`);
   }
 
   close() {
