@@ -1,0 +1,232 @@
+/*
+ * The BBS itself: config + store + live channels, message posting and routing.
+ */
+import { bus } from './bus';
+import type { Channel } from './channel';
+import type { ConfigStore, Partner } from './config';
+import { Store, Message, MsgType } from './db';
+import type { AgwEngine } from './transports/agw';
+
+export const VERSION = '0.1';
+export const SOFTWARE = 'FBB-NG';
+
+export const baseCall = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
+export const isCallsign = (c: string) => /^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(-\d{1,2})?$/i.test(c) && /[A-Z]/i.test(c);
+
+/** Shell-style wildcard (* ?) on upper-case strings. */
+export function wild(pattern: string, s: string): boolean {
+  const re = new RegExp('^' + pattern.toUpperCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+  return re.test(s.toUpperCase());
+}
+
+/** BBS calls named in R: lines, newest first. */
+export function rPath(headers: string): string[] {
+  const out: string[] = [];
+  for (const line of headers.split('\n')) {
+    const m = /^R:\S+\s+(?:\d+)?@:?([A-Z0-9-]+)/i.exec(line.trim()) || /^R:\S+.*?@:?([A-Z0-9]+[0-9][A-Z0-9]*)/i.exec(line.trim());
+    if (m) out.push(baseCall(m[1]));
+  }
+  return out;
+}
+
+/** Full hierarchical address of the BBS on the oldest R: line (origin). */
+export function originBbs(headers: string): string {
+  const lines = headers.split('\n').filter(l => l.startsWith('R:'));
+  const last = lines[lines.length - 1];
+  if (!last) return '';
+  const m = /@:?([A-Z0-9#.\-]+)/i.exec(last);
+  return m ? m[1].toUpperCase() : '';
+}
+
+/** Split leading R: lines off a message text. */
+export function splitHeaders(text: string): { headers: string; body: string } {
+  const lines = text.split('\n');
+  let i = 0;
+  while (i < lines.length && /^R:\d{6}\/\d{4}/i.test(lines[i])) i++;
+  const headers = lines.slice(0, i).join('\n');
+  let rest = lines.slice(i);
+  while (rest.length && rest[0].trim() === '') rest = rest.slice(1);
+  return { headers, body: rest.join('\n') };
+}
+
+/** Text as it goes on the wire: R: lines, blank line, body. */
+export function wireText(m: Pick<Message, 'headers' | 'body'>): string {
+  const body = m.body.replace(/\s+$/, '');
+  return m.headers ? `${m.headers}\n\n${body}\n` : `${body}\n`;
+}
+
+export interface PostInput {
+  type: MsgType;
+  from: string;
+  to: string;
+  at?: string;
+  subject: string;
+  body: string;
+  bid?: string;
+  headers?: string;
+  source?: string;
+  created?: number;
+  hold?: boolean;
+}
+
+export class Bbs {
+  channels = new Set<Channel>();
+  engines: AgwEngine[] = [];
+  /** set by Forwarder */
+  forwardNow: (partner?: string) => void = () => {};
+  /** BIDs currently arriving on some channel, so a second offer gets '=' (later) */
+  receiving = new Set<string>();
+  conference = new Set<Channel>();
+  readonly startedAt = Date.now();
+
+  constructor(readonly conf: ConfigStore, readonly store: Store) {}
+
+  get cfg() { return this.conf.cfg; }
+  get call() { return this.cfg.bbs.call.toUpperCase(); }
+  get hierarchy() { return (this.cfg.bbs.hierarchy || this.call).toUpperCase(); }
+
+  sid() { return `[${SOFTWARE.replace('-', '')}-${VERSION}-B1FHM$]`; }
+
+  addChannel(ch: Channel) {
+    this.channels.add(ch);
+    bus.emit('channels:changed');
+    ch.once('closed', () => {
+      this.channels.delete(ch);
+      this.conference.delete(ch);
+      bus.emit('channels:changed');
+    });
+  }
+
+  channelsFor(call: string) {
+    return [...this.channels].filter(c => baseCall(c.call) === baseCall(call));
+  }
+
+  partner(call: string): Partner | undefined {
+    return this.cfg.forwarding.partners.find(p => baseCall(p.call) === baseCall(call));
+  }
+
+  /** Is this @BBS address us (or empty)? */
+  isLocal(at: string): boolean {
+    if (!at) return true;
+    const first = at.toUpperCase().split('.')[0];
+    return first === this.call;
+  }
+
+  makeRLine(num: number, bid: string, when = new Date()): string {
+    const p = (n: number) => String(n).padStart(2, '0');
+    const d = `${p(when.getUTCFullYear() % 100)}${p(when.getUTCMonth() + 1)}${p(when.getUTCDate())}/${p(when.getUTCHours())}${p(when.getUTCMinutes())}Z`;
+    const qth = this.cfg.bbs.qth ? ` [${this.cfg.bbs.qth}]` : '';
+    const zip = this.cfg.bbs.zip ? ` Z:${this.cfg.bbs.zip}` : '';
+    return `R:${d} @:${this.hierarchy} #:${num}${qth}${zip} ${SOFTWARE}${VERSION} $:${bid}`;
+  }
+
+  /** Partner for a private / NTS message, or null if unroutable. */
+  routePrivate(at: string, exclude: string[] = []): Partner | null {
+    const addr = at.toUpperCase();
+    const parts = addr.split('.');
+    const enabled = this.cfg.forwarding.partners.filter(p => p.enabled && !exclude.includes(baseCall(p.call)));
+    const direct = enabled.find(p => baseCall(p.call) === parts[0]);
+    if (direct) return direct;
+    // most specific first: try the full address, then each hierarchy element left to right
+    for (const target of [addr, ...parts]) {
+      for (const p of enabled) {
+        if (p.routes.some(r => wild(r, target))) return p;
+      }
+    }
+    return null;
+  }
+
+  routeBulletin(at: string, exclude: string[]): Partner[] {
+    const parts = at.toUpperCase().split('.');
+    return this.cfg.forwarding.partners.filter(p =>
+      p.enabled && !exclude.includes(baseCall(p.call)) &&
+      p.bulletins.some(b => parts.some(x => wild(b, x)) || wild(b, at)));
+  }
+
+  /** Store a message (typed here or received) and queue it for forwarding. */
+  post(inp: PostInput): Message {
+    const type = inp.type;
+    const from = baseCall(inp.from);
+    const to = inp.to.toUpperCase().trim();
+    let at = (inp.at ?? '').toUpperCase().trim();
+
+    if (type !== 'B' && !at) {
+      // address private mail: local user, else white pages home BBS
+      const u = this.store.getUser(to);
+      const wp = this.store.wpGet(to);
+      if (!(u && (!u.home_bbs || this.isLocal(u.home_bbs))) && wp?.home_bbs && !this.isLocal(wp.home_bbs)) at = wp.home_bbs;
+    }
+    if (type !== 'B' && at && this.isLocal(at)) at = this.hierarchy;
+
+    const num = this.store.nextNumber();
+    const bid = (inp.bid || `${num}_${this.call}`).toUpperCase().slice(0, 12);
+    const rline = this.makeRLine(num, bid);
+    const headers = inp.headers ? `${rline}\n${inp.headers}` : rline;
+
+    const msg = this.store.addMessage({
+      type, status: inp.hold ? 'H' : type === 'B' ? '$' : 'N',
+      from_call: from, to_call: to, at_bbs: at, bid, subject: inp.subject.slice(0, 80),
+      headers, body: inp.body.replace(/\r\n?/g, '\n').replace(/\s+$/, ''), created: inp.created ?? Date.now(), source: inp.source ?? '',
+    });
+    this.queueForward(msg);
+    bus.info('msg', `#${msg.num} ${type} ${from} > ${to}${at ? ' @ ' + at : ''} "${msg.subject}"${inp.source ? ' from ' + inp.source : ''}`);
+    bus.emit('message:new', { num: msg.num, type, to, from, at, subject: msg.subject });
+
+    // white pages harvesting and WP server
+    if (this.cfg.wp.enabled) {
+      const origin = originBbs(headers.split('\n').slice(1).join('\n'));
+      if (origin && inp.source) this.store.wpUpdate({ call: from, home_bbs: origin, updated: msg.created - 86400000 * 365 }, 'R');
+      if (type === 'P' && to === 'WP' && this.isLocal(at)) this.processWpMessage(msg);
+    }
+    // a local user waiting for this mail?
+    if (type !== 'B' && this.isLocal(at)) {
+      for (const ch of this.channelsFor(to)) if (ch.state === 'BBS') ch.writeLine(`\n*** New mail #${msg.num} from ${from}: ${msg.subject}`);
+    }
+    return msg;
+  }
+
+  queueForward(msg: Message, force = false) {
+    if (msg.status === 'K' || msg.status === 'A') return [];
+    const exclude = [...rPath(msg.headers).filter(c => c !== this.call), baseCall(msg.source || '')].filter(Boolean);
+    const queued: string[] = [];
+    if (msg.type === 'B') {
+      if (!msg.at_bbs) return queued;
+      for (const p of this.routeBulletin(msg.at_bbs, force ? [] : exclude)) {
+        this.store.queueFwd(msg.num, baseCall(p.call));
+        queued.push(baseCall(p.call));
+      }
+    } else if (msg.at_bbs && !this.isLocal(msg.at_bbs)) {
+      const p = this.routePrivate(msg.at_bbs, force ? [] : [baseCall(msg.source || '')].filter(Boolean));
+      if (p) { this.store.queueFwd(msg.num, baseCall(p.call)); queued.push(baseCall(p.call)); }
+      else bus.warn('route', `#${msg.num}: no route for @ ${msg.at_bbs}`);
+    }
+    return queued;
+  }
+
+  /** "On yymmdd CALL/U @ BBS zip ZIP name qth" lines from WP update messages. */
+  processWpMessage(msg: Message) {
+    let n = 0;
+    for (const line of msg.body.split('\n')) {
+      const m = /^On\s+(\d{6})\s+([A-Z0-9]+)\/(\w)\s+@\s+(\S+)(?:\s+zip\s+(\S+))?(?:\s+(\S+))?\s*(.*)$/i.exec(line.trim());
+      if (!m) continue;
+      const [, date, call, , bbs, zip, name, qth] = m;
+      const y = 2000 + Number(date.slice(0, 2)), mo = Number(date.slice(2, 4)) - 1, d = Number(date.slice(4, 6));
+      const updated = Date.UTC(y > 2070 ? y - 100 : y, mo, d);
+      if (this.store.wpUpdate({
+        call, home_bbs: bbs.toUpperCase(), zip: zip === '?' ? '' : zip ?? '',
+        name: name === '?' ? '' : name ?? '', qth: qth === '?' ? '' : qth ?? '', updated,
+      }, 'WP')) n++;
+    }
+    this.store.setStatus(msg.num, 'K');
+    bus.info('wp', `#${msg.num}: ${n} white pages updates from ${msg.from_call}`);
+  }
+
+  /** Substitute $C $N $Q $D $T $M in sysop texts. */
+  expand(text: string, call: string, name: string) {
+    const d = new Date();
+    return text
+      .replace(/\$C/g, this.call).replace(/\$N/g, name || call).replace(/\$Q/g, this.cfg.bbs.qth)
+      .replace(/\$D/g, d.toISOString().slice(0, 10)).replace(/\$T/g, d.toISOString().slice(11, 16) + 'Z')
+      .replace(/\$M/g, String(this.store.nextNumber() - 1)).replace(/\$S/g, this.cfg.bbs.sysopName);
+  }
+}

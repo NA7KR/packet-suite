@@ -1,0 +1,67 @@
+/*
+ * Daily maintenance, FBB's EPURMESS + WP update generation.
+ */
+import { Bbs } from './core';
+import { bus } from './bus';
+
+const DAY = 86_400_000;
+
+export function runHousekeeping(bbs: Bbs) {
+  const h = bbs.cfg.housekeeping;
+  const st = bbs.store;
+  const now = Date.now();
+  let killed = 0, purged = 0;
+
+  // bulletins by age, with per-category (TO field) lifetimes
+  for (const m of st.listMessages({ type: 'B', status: ['$', 'F', 'Y', 'N'] })) {
+    const days = h.bulletinDaysByTo[m.to_call] ?? h.bulletinDays;
+    if (days > 0 && now - m.received > days * DAY) { st.setStatus(m.num, 'K'); killed++; }
+  }
+  // private / NTS: read or forwarded, and unread
+  for (const m of st.listMessages({ status: ['Y', 'F'], excludeStatus: [] }).filter(m => m.type !== 'B')) {
+    if (h.privateReadDays > 0 && now - m.changed > h.privateReadDays * DAY) { st.setStatus(m.num, 'K'); killed++; }
+  }
+  for (const m of st.listMessages({ status: ['N'] }).filter(m => m.type !== 'B')) {
+    if (h.privateUnreadDays > 0 && now - m.received > h.privateUnreadDays * DAY) { st.setStatus(m.num, 'K'); killed++; }
+  }
+  // killed messages are removed for good after a grace period (BIDs are kept for dupe checks)
+  for (const m of st.listMessages({ status: ['K'] })) {
+    if (now - m.changed > h.killedPurgeDays * DAY) { st.deleteMessage(m.num); purged++; }
+  }
+  const bids = st.purgeBids(now - h.bidKeepDays * DAY);
+  st.db.prepare(`DELETE FROM connects WHERE start < ?`).run(now - 180 * DAY);
+  st.db.prepare(`DELETE FROM heard WHERE last < ?`).run(now - 30 * DAY);
+  st.db.exec('PRAGMA optimize');
+
+  if (bbs.cfg.wp.enabled && bbs.cfg.wp.sendUpdates) sendWpUpdates(bbs);
+
+  st.kvSet('housekeeping.last', String(now));
+  bus.info('housekeeping', `done: ${killed} killed, ${purged} purged, ${bids} old BIDs dropped`);
+  bus.emit('stats:changed');
+  return { killed, purged, bids };
+}
+
+/** One WP update message per partner with the local changes since the last run. */
+export function sendWpUpdates(bbs: Bbs) {
+  const since = Number(bbs.store.kvGet('wp.lastSent') ?? 0);
+  const local = bbs.store.wpChangedSince(since, 'U');
+  if (!local.length) return;
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const lines = local.map(e => {
+    const d = new Date(e.updated);
+    return `On ${p2(d.getUTCFullYear() % 100)}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())} ${e.call}/U @ ${e.home_bbs || bbs.hierarchy} zip ${e.zip || '?'} ${e.name || '?'} ${e.qth || '?'}`;
+  });
+  for (const p of bbs.cfg.forwarding.partners.filter(x => x.enabled)) {
+    bbs.post({ type: 'P', from: bbs.call, to: bbs.cfg.wp.updateTo || 'WP', at: p.call, subject: 'WP Update', body: lines.join('\n') });
+  }
+  bbs.store.kvSet('wp.lastSent', String(Date.now()));
+}
+
+export function scheduleHousekeeping(bbs: Bbs) {
+  bus.on('housekeeping:run', () => { try { runHousekeeping(bbs); } catch (e) { bus.error('housekeeping', (e as Error).message); } });
+  setInterval(() => {
+    const d = new Date();
+    const last = Number(bbs.store.kvGet('housekeeping.last') ?? 0);
+    if (d.getHours() === bbs.cfg.housekeeping.hour && Date.now() - last > 20 * 3600_000) bus.emit('housekeeping:run');
+  }, 5 * 60_000);
+}

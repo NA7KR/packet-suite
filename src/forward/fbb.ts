@@ -1,0 +1,363 @@
+/*
+ * FBB forward protocol (F6FBB's FORWARD.DOC): ascii FBB, compressed B (v0)
+ * and B1 (with CRC16 and resume offsets), plus MBL/RLI fallback for sending.
+ */
+import type { Channel } from '../channel';
+import type { Partner } from '../config';
+import { Bbs, baseCall, splitHeaders, wireText } from '../core';
+import type { Message } from '../db';
+import { bus } from '../bus';
+import { lzhufDecode, lzhufEncode } from '../lzhuf';
+
+export type FwdMode = 'b1' | 'b' | 'fbb' | 'mbl';
+const SOH = 0x01, STX = 0x02, EOT = 0x04;
+const T = 300_000;
+
+export function negotiate(pref: Partner['protocol'], flags: string): FwdMode {
+  const f = flags.toUpperCase();
+  if (pref === 'mbl' || !f.includes('F')) return 'mbl';
+  const b1 = /B1/.test(f), b = f.includes('B');
+  if ((pref === 'auto' || pref === 'b1') && b1) return 'b1';
+  if ((pref === 'auto' || pref === 'b1' || pref === 'b') && b) return 'b';
+  return 'fbb';
+}
+
+export function sidFor(bbs: Bbs, mode: FwdMode | 'auto') {
+  const base = bbs.sid().slice(1, -1).split('-').slice(0, -1).join('-');
+  const flags = mode === 'auto' || mode === 'b1' ? 'B1FHM$' : mode === 'b' ? 'BFHM$' : mode === 'fbb' ? 'FHM$' : 'HM$';
+  return `[${base}-${flags}]`;
+}
+
+export interface FwdStats { sent: number; received: number; rejected: number; error?: string }
+
+class ProtocolError extends Error {}
+
+/** We were called by a BBS that sent an F SID: they propose first. */
+export async function answerForward(bbs: Bbs, ch: Channel, partner: Partner, remoteFlags: string) {
+  const mode = negotiate(partner.protocol === 'mbl' ? 'mbl' : 'auto', remoteFlags);
+  bus.info('forward', `${partner.call} called us, protocol ${mode.toUpperCase()}`);
+  const st = await fbbExchange(bbs, ch, partner, mode, false);
+  bus.emit('forward:session', { partner: baseCall(partner.call), direction: 'in', ...st, ts: Date.now() });
+}
+
+const checksumOf = (lines: string[]) => {
+  let s = 0;
+  for (const l of lines) { for (const c of Buffer.from(l + '\r', 'latin1')) s = (s + c) & 0xff; }
+  return ((-s) & 0xff).toString(16).toUpperCase().padStart(2, '0');
+};
+
+function atOf(bbs: Bbs, m: Message) { return m.at_bbs || bbs.call; }
+
+/**
+ * Run the proposal / FS / data cycle until both sides are empty.
+ * caller: we connected, so we propose first.
+ */
+export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode: FwdMode, caller: boolean): Promise<FwdStats> {
+  const pc = baseCall(partner.call);
+  const stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
+  const compressed = mode === 'b1' || mode === 'b';
+  const blockSize = partner.blockSize || bbs.cfg.forwarding.blockSize || 10000;
+  ch.eol = '\r';
+  ch.setState(`forward ${pc} ${mode.toUpperCase()}`);
+  let myTurn = caller;
+  let theyHadNone = false;
+  /** sent in the last block, committed once the other side carries on */
+  let awaitingAck: Message[] = [];
+  const offered = new Set<number>();
+
+  const readCmd = async () => {
+    for (;;) {
+      const l = await ch.readLine(T);
+      if (l === null) return null;
+      const t = l.trim();
+      if (t) return t;
+    }
+  };
+  const commit = () => {
+    for (const m of awaitingAck) {
+      bbs.store.setFwd(m.num, pc, 'sent');
+      if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      stats.sent++;
+    }
+    awaitingAck = [];
+  };
+
+  try {
+    for (let round = 0; round < 10000; round++) {
+      if (ch.closed) throw new ProtocolError('link lost');
+      if (myTurn) {
+        const pending = bbs.store.pendingFor(pc).filter(m => !offered.has(m.num));
+        const batch: Message[] = [];
+        let total = 0;
+        for (const m of pending) {
+          const sz = Buffer.byteLength(wireText(m), 'latin1');
+          if (batch.length && (batch.length >= 5 || total + sz > blockSize)) break;
+          batch.push(m);
+          total += sz;
+        }
+        if (!batch.length) {
+          if (theyHadNone) { ch.writeLine('FQ'); break; }
+          ch.writeLine('FF');
+          myTurn = false;
+          continue;
+        }
+        const lines = batch.map(m =>
+          `${mode === 'fbb' ? 'FB' : 'FA'} ${m.type} ${m.from_call} ${atOf(bbs, m)} ${m.to_call} ${m.bid} ${Buffer.byteLength(wireText(m), 'latin1')}`);
+        for (const l of lines) ch.writeLine(l);
+        ch.writeLine(compressed ? `F> ${checksumOf(lines)}` : 'F>');
+        const fs = await readCmd();
+        if (fs === null) throw new ProtocolError('link lost waiting for FS');
+        if (fs.startsWith('***')) throw new ProtocolError(`remote: ${fs}`);
+        if (!/^FS\s/i.test(fs)) throw new ProtocolError(`expected FS, got "${fs}"`);
+        const answers = parseFS(fs.slice(3).trim());
+        if (answers.length !== batch.length) throw new ProtocolError(`FS has ${answers.length} answers for ${batch.length} proposals`);
+        for (let i = 0; i < batch.length; i++) {
+          const m = batch[i], a = answers[i];
+          offered.add(m.num);
+          if (a.code === '+' || a.code === 'H') {
+            if (compressed) await sendCompressed(ch, m, mode, a.offset ?? 0);
+            else sendAscii(ch, m);
+            awaitingAck.push(m);
+          } else if (a.code === '-') {
+            bbs.store.setFwd(m.num, pc, 'sent');
+            if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+          } else if (a.code === 'R' || a.code === 'E') {
+            bbs.store.setFwd(m.num, pc, 'rejected');
+            stats.rejected++;
+            bus.warn('forward', `${pc} rejected #${m.num} (${a.code})`);
+          }
+          // '=' later: stays pending for the next session
+        }
+        await ch.drain(0);
+        myTurn = false;
+        theyHadNone = false;
+      } else {
+        const cmd = await readCmd();
+        if (cmd === null) throw new ProtocolError('link lost');
+        commit();
+        const up = cmd.toUpperCase();
+        if (up === 'FF') { theyHadNone = true; myTurn = true; continue; }
+        if (up === 'FQ') break;
+        if (up.startsWith('***')) throw new ProtocolError(`remote: ${cmd}`);
+        if (/^F[AB]\s/.test(up)) {
+          const props: string[] = [cmd];
+          let end = '';
+          for (;;) {
+            const l = await readCmd();
+            if (l === null) throw new ProtocolError('link lost in proposal');
+            if (l.toUpperCase().startsWith('F>')) { end = l; break; }
+            if (!/^F[AB]\s/i.test(l)) throw new ProtocolError(`bad proposal line "${l}"`);
+            props.push(l);
+            if (props.length > 5) throw new ProtocolError('more than 5 proposals');
+          }
+          const cs = end.slice(2).trim();
+          if (cs && compressed && cs.toUpperCase() !== checksumOf(props)) {
+            ch.writeLine('*** Checksum error in proposal');
+            throw new ProtocolError('proposal checksum error');
+          }
+          const parsed = props.map(parseProposal);
+          const answers = parsed.map(p => {
+            if (!p) return 'R';
+            // in compressed mode FB means a compressed binary file, which FBB never implemented either
+            if (p.compressed !== compressed) return mode === 'b1' ? 'R' : '-';
+            if (bbs.store.bidExists(p.bid)) return '-';
+            if (bbs.receiving.has(p.bid)) return '=';
+            if (p.size > bbs.cfg.limits.maxMessageSize) return mode === 'b1' ? 'R' : '-';
+            return '+';
+          });
+          ch.writeLine(`FS ${answers.join('')}`);
+          for (let i = 0; i < parsed.length; i++) {
+            const p = parsed[i];
+            if (!p || answers[i] !== '+') continue;
+            bbs.receiving.add(p.bid);
+            try {
+              const msg = p.compressed ? await recvCompressed(ch, mode) : await recvAscii(ch);
+              if (bbs.store.bidExists(p.bid)) continue;
+              const { headers, body } = splitHeaders(msg.text);
+              bbs.post({
+                type: p.type, from: p.from, to: p.to, at: p.at, subject: msg.title, body, headers, bid: p.bid, source: pc,
+              });
+              stats.received++;
+            } finally {
+              bbs.receiving.delete(p.bid);
+            }
+          }
+          theyHadNone = false;
+          myTurn = true;
+          continue;
+        }
+        bus.warn('forward', `${pc}: ignoring "${cmd.slice(0, 80)}"`);
+      }
+    }
+    commit();
+  } catch (e) {
+    stats.error = (e as Error).message;
+    bus.warn('forward', `${pc}: ${stats.error}`);
+  } finally {
+    if (!ch.closed) ch.disconnect();
+  }
+  bus.info('forward', `${pc} session done: ${stats.sent} sent, ${stats.received} received${stats.rejected ? `, ${stats.rejected} rejected` : ''}${stats.error ? ` (${stats.error})` : ''}`);
+  return stats;
+}
+
+interface Answer { code: '+' | '-' | '=' | 'R' | 'E' | 'H'; offset?: number }
+
+export function parseFS(s: string): Answer[] {
+  const out: Answer[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i].toUpperCase();
+    if (c === '+' || c === 'Y') out.push({ code: '+' });
+    else if (c === '-' || c === 'N') out.push({ code: '-' });
+    else if (c === '=' || c === 'L') out.push({ code: '=' });
+    else if (c === 'R' || c === 'E' || c === 'H') out.push({ code: c });
+    else if (c === '!') {
+      let j = i + 1;
+      while (j < s.length && /\d/.test(s[j])) j++;
+      out.push({ code: '+', offset: Number(s.slice(i + 1, j)) || 0 });
+      i = j - 1;
+    }
+  }
+  return out;
+}
+
+interface Proposal { compressed: boolean; type: 'P' | 'B' | 'T'; from: string; at: string; to: string; bid: string; size: number }
+
+export function parseProposal(line: string): Proposal | null {
+  const t = line.trim().split(/\s+/);
+  if (t.length < 7) return null;
+  const type = t[1].toUpperCase();
+  if (type !== 'P' && type !== 'B' && type !== 'T') return null;
+  return {
+    compressed: t[0].toUpperCase() === 'FA',
+    type, from: t[2].toUpperCase(), at: t[3].toUpperCase(), to: t[4].toUpperCase(), bid: t[5].toUpperCase(), size: Number(t[6]) || 0,
+  };
+}
+
+// ---------------------------------------------------------------- data
+
+function sendAscii(ch: Channel, m: Message) {
+  ch.writeLine(m.subject);
+  ch.write(wireText(m));
+  ch.writeLine('\x1a');
+}
+
+async function recvAscii(ch: Channel): Promise<{ title: string; text: string }> {
+  const title = await ch.readLine(T);
+  if (title === null) throw new ProtocolError('link lost reading title');
+  const lines: string[] = [];
+  for (;;) {
+    const l = await ch.readLine(T);
+    if (l === null) throw new ProtocolError('link lost reading message');
+    const z = l.indexOf('\x1a');
+    if (z >= 0) { if (z > 0) lines.push(l.slice(0, z)); break; }
+    lines.push(l);
+  }
+  return { title: title.trim(), text: lines.join('\n') };
+}
+
+export function buildCompressed(m: Pick<Message, 'subject' | 'headers' | 'body'>, mode: 'b1' | 'b', offset = 0): Buffer {
+  const text = wireText(m).replace(/\n/g, '\r\n');
+  const comp = lzhufEncode(Buffer.from(text, 'latin1'), mode === 'b1' ? 1 : 0);
+  const data = mode === 'b1' ? Buffer.concat([comp.subarray(0, 6), comp.subarray(6 + offset)]) : comp.subarray(offset);
+  const title = Buffer.from(m.subject.slice(0, 80) || '(no subject)', 'latin1');
+  const off = Buffer.from(String(offset), 'latin1');
+  const parts: Buffer[] = [Buffer.from([SOH, title.length + off.length + 2]), title, Buffer.from([0]), off, Buffer.from([0])];
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 250) {
+    const blk = data.subarray(i, i + 250);
+    for (const b of blk) sum = (sum + b) & 0xff;
+    parts.push(Buffer.from([STX, blk.length & 0xff]), blk);
+  }
+  parts.push(Buffer.from([EOT, (-sum) & 0xff]));
+  return Buffer.concat(parts);
+}
+
+async function sendCompressed(ch: Channel, m: Message, mode: FwdMode, offset: number) {
+  ch.writeBin(buildCompressed(m, mode === 'b' ? 'b' : 'b1', offset));
+  await ch.drain(8192);
+}
+
+async function recvCompressed(ch: Channel, mode: FwdMode): Promise<{ title: string; text: string }> {
+  const need = async (n: number) => {
+    const b = await ch.readBytes(n, T);
+    if (!b) throw new ProtocolError('link lost during compressed message');
+    return b;
+  };
+  const soh = await need(1);
+  if (soh[0] !== SOH) throw new ProtocolError(`expected SOH, got 0x${soh[0].toString(16)}`);
+  const hl = (await need(1))[0];
+  const hdr = await need(hl);
+  const z = hdr.indexOf(0);
+  const title = hdr.subarray(0, z < 0 ? hdr.length : z).toString('latin1');
+  const chunks: Buffer[] = [];
+  let sum = 0;
+  for (;;) {
+    const t = (await need(1))[0];
+    if (t === STX) {
+      const n = (await need(1))[0] || 256;
+      const d = await need(n);
+      for (const b of d) sum = (sum + b) & 0xff;
+      chunks.push(d);
+    } else if (t === EOT) {
+      const cs = (await need(1))[0];
+      if (((sum + cs) & 0xff) !== 0) {
+        ch.writeLine('*** Erreur checksum');
+        throw new ProtocolError('message checksum error');
+      }
+      break;
+    } else {
+      throw new ProtocolError(`bad block type 0x${t.toString(16)}`);
+    }
+  }
+  const data = Buffer.concat(chunks);
+  let plain: Buffer;
+  try {
+    plain = lzhufDecode(data, mode === 'b' ? 0 : 1);
+  } catch (e) {
+    ch.writeLine('*** Erreur CRC');
+    throw new ProtocolError(`decompression failed: ${(e as Error).message}`);
+  }
+  return { title, text: plain.toString('latin1').replace(/\r\n?/g, '\n').replace(/\x1a.*$/s, '') };
+}
+
+// ---------------------------------------------------------------- MBL/RLI (sending side)
+
+export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner): Promise<FwdStats> {
+  const pc = baseCall(partner.call);
+  const stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
+  ch.eol = '\r';
+  ch.setState(`forward ${pc} MBL`);
+  try {
+    for (const m of bbs.store.pendingFor(pc)) {
+      ch.writeLine(`S${m.type} ${m.to_call} @ ${atOf(bbs, m)} < ${m.from_call} $${m.bid}`);
+      let answer = '';
+      for (;;) {
+        const l = await ch.readLine(T);
+        if (l === null) throw new ProtocolError('link lost');
+        if (/^(OK|NO)/i.test(l.trim())) { answer = l.trim().toUpperCase(); break; }
+      }
+      if (answer.startsWith('NO')) {
+        bbs.store.setFwd(m.num, pc, 'sent');
+        continue;
+      }
+      ch.writeLine(m.subject);
+      ch.write(wireText(m));
+      ch.writeLine('\x1a');
+      for (;;) {
+        const l = await ch.readLine(T);
+        if (l === null) throw new ProtocolError('link lost after message');
+        if (l.trim().endsWith('>')) break;
+      }
+      bbs.store.setFwd(m.num, pc, 'sent');
+      if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      stats.sent++;
+    }
+    ch.writeLine('B');
+  } catch (e) {
+    stats.error = (e as Error).message;
+    bus.warn('forward', `${pc} (MBL): ${stats.error}`);
+  } finally {
+    setTimeout(() => { if (!ch.closed) ch.disconnect(); }, 3000);
+  }
+  return stats;
+}

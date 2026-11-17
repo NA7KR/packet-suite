@@ -1,0 +1,143 @@
+/*
+ * Outgoing forwarding: connects to partner BBSs on schedule or on demand
+ * (telnet, or AX.25 through an AGW engine with digipeaters / node script).
+ */
+import type { Partner } from '../config';
+import { Bbs, baseCall } from '../core';
+import { bus } from '../bus';
+import type { Channel } from '../channel';
+import { telnetConnect } from '../transports/telnet';
+import { fbbExchange, mblSend, negotiate, sidFor, FwdStats } from './fbb';
+
+export interface PartnerStatus {
+  call: string;
+  running: boolean;
+  lastAttempt: number;
+  lastOk: number;
+  lastResult: string;
+}
+
+export class Forwarder {
+  private status = new Map<string, PartnerStatus>();
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(private bbs: Bbs) {
+    bbs.forwardNow = (p?: string) => this.forwardNow(p);
+  }
+
+  start() {
+    this.timer = setInterval(() => this.tick(), 30_000);
+    setTimeout(() => this.tick(), 15_000);
+  }
+
+  stop() { if (this.timer) clearInterval(this.timer); }
+
+  st(call: string): PartnerStatus {
+    const c = baseCall(call);
+    let s = this.status.get(c);
+    if (!s) { s = { call: c, running: false, lastAttempt: 0, lastOk: 0, lastResult: '' }; this.status.set(c, s); }
+    return s;
+  }
+
+  allStatus() {
+    const counts = this.bbs.store.fwdCounts();
+    return this.bbs.cfg.forwarding.partners.map(p => ({
+      ...this.st(p.call), enabled: p.enabled, intervalMin: p.intervalMin, protocol: p.protocol,
+      via: p.connect.via, pending: counts[baseCall(p.call)]?.pending ?? 0, sent: counts[baseCall(p.call)]?.sent ?? 0,
+    }));
+  }
+
+  private tick() {
+    if (!this.bbs.cfg.forwarding.enabled) return;
+    const counts = this.bbs.store.fwdCounts();
+    for (const p of this.bbs.cfg.forwarding.partners) {
+      if (!p.enabled || !p.intervalMin) continue;
+      const s = this.st(p.call);
+      if (s.running) continue;
+      const due = Date.now() - s.lastAttempt >= p.intervalMin * 60_000;
+      const pending = counts[baseCall(p.call)]?.pending ?? 0;
+      if (due && (pending > 0 || p.poll !== false)) void this.run(p);
+    }
+  }
+
+  forwardNow(call?: string) {
+    const counts = this.bbs.store.fwdCounts();
+    for (const p of this.bbs.cfg.forwarding.partners) {
+      if (!p.enabled) continue;
+      if (call && baseCall(p.call) !== baseCall(call)) continue;
+      if (!call && !(counts[baseCall(p.call)]?.pending)) continue;
+      void this.run(p);
+    }
+  }
+
+  private async open(p: Partner): Promise<Channel> {
+    const c = p.connect;
+    if (c.via === 'telnet') {
+      if (!c.host || !c.port) throw new Error('telnet partner needs host and port');
+      return telnetConnect(c.host, c.port, baseCall(p.call));
+    }
+    const eng = this.bbs.engines.find(e => e.cfg.name === c.agw) ?? (c.agw ? undefined : this.bbs.engines[0]);
+    if (!eng) throw new Error(`AGW engine "${c.agw ?? ''}" not configured`);
+    return eng.connect(c.radioPort ?? 0, eng.cfg.calls[0] ?? this.bbs.call, c.target || p.call, c.digis ?? []);
+  }
+
+  async run(p: Partner): Promise<FwdStats | null> {
+    const s = this.st(p.call);
+    if (s.running) return null;
+    // they may be connected to us right now
+    if (this.bbs.channelsFor(p.call).some(ch => !ch.outgoing && !ch.closed && ch.state.startsWith('forward'))) return null;
+    s.running = true;
+    s.lastAttempt = Date.now();
+    bus.emit('forward:changed');
+    const pc = baseCall(p.call);
+    let stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
+    let ch: Channel | null = null;
+    try {
+      bus.info('forward', `connecting to ${pc} via ${p.connect.via}${p.connect.via === 'telnet' ? ` ${p.connect.host}:${p.connect.port}` : ` ${p.connect.target || pc}`}`);
+      ch = await this.open(p);
+      ch.setState(`forward ${pc} connecting`);
+      this.bbs.addChannel(ch);
+
+      // connect script: log in, hop through nodes …
+      let script = p.connect.script ?? [];
+      if (!script.length && p.connect.via === 'telnet' && p.connect.password) {
+        script = [
+          { expect: 'callsign' }, { send: this.bbs.call },
+          { expect: 'password' }, { send: p.connect.password },
+        ];
+      }
+      for (const step of script) {
+        if (step.expect && !(await ch.expect(step.expect, (step.timeoutSec ?? 60) * 1000))) {
+          throw new Error(`script: did not get "${step.expect}"`);
+        }
+        if (step.send !== undefined) ch.writeLine(step.send);
+      }
+
+      // their SID then the prompt
+      let flags = '';
+      for (;;) {
+        const l = await ch.readLine(180_000);
+        if (l === null) throw new Error('no prompt from partner');
+        const t = l.trim();
+        const sid = /^\[([^\]]+)\]$/.exec(t);
+        if (sid && t.includes('-')) flags = sid[1].split('-').pop()!.toUpperCase();
+        if (t.endsWith('>')) break;
+      }
+      const mode = negotiate(p.protocol, flags);
+      ch.writeLine(sidFor(this.bbs, mode));
+      stats = mode === 'mbl' ? await mblSend(this.bbs, ch, p) : await fbbExchange(this.bbs, ch, p, mode, true);
+      s.lastResult = stats.error ? `error: ${stats.error}` : `ok: ${stats.sent} sent, ${stats.received} received`;
+      if (!stats.error) s.lastOk = Date.now();
+    } catch (e) {
+      stats.error = (e as Error).message;
+      s.lastResult = `failed: ${stats.error}`;
+      bus.warn('forward', `${pc}: ${stats.error}`);
+      if (ch && !ch.closed) ch.disconnect();
+    } finally {
+      s.running = false;
+      bus.emit('forward:changed');
+      bus.emit('forward:session', { partner: pc, direction: 'out', ...stats, ts: Date.now() });
+    }
+    return stats;
+  }
+}

@@ -1,0 +1,402 @@
+/*
+ * Web sysop console: REST API + WebSocket live feed + static UI.
+ * Replaces the fbbW Windows GUI and works the same on Linux.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import { Bbs, baseCall, SOFTWARE, VERSION, wireText } from '../core';
+import { Store, User } from '../db';
+import { bus } from '../bus';
+import type { Forwarder } from '../forward/forwarder';
+import { runHousekeeping } from '../housekeeping';
+import type { Config } from '../config';
+
+const STATIC = path.join(__dirname, '..', '..', 'web');
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
+};
+
+interface Sess { call: string; expires: number }
+
+export class WebConsole {
+  private sessions = new Map<string, Sess>();
+  private wss: WebSocketServer;
+  private server: http.Server;
+  private pages: { id: number; call: string; text: string; ts: number }[] = [];
+  private monitor: { ts: number; engine: string; port: number; from: string; to: string; text: string }[] = [];
+
+  constructor(private bbs: Bbs, private fwd: Forwarder) {
+    this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
+      bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
+      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+    }));
+    this.wss = new WebSocketServer({ noServer: true });
+    this.server.on('upgrade', (req, sock, head) => {
+      if (!req.url?.startsWith('/ws') || !this.auth(req)) { sock.destroy(); return; }
+      this.wss.handleUpgrade(req, sock, head, ws => this.wss.emit('connection', ws, req));
+    });
+    this.wss.on('connection', ws => this.onWs(ws));
+    this.wireBus();
+    this.ensureSysop();
+  }
+
+  listen(bind: string, port: number) {
+    this.server.on('error', e => bus.error('web', `server: ${e.message}`));
+    this.server.listen(port, bind, () => bus.info('web', `sysop console on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
+  }
+
+  close() { this.server.close(); this.wss.close(); }
+
+  /** First run: make sure the sysop can log in. */
+  private ensureSysop() {
+    const st = this.bbs.store;
+    const hasSysop = st.listUsers().some(u => u.is_sysop && u.password);
+    if (hasSysop) return;
+    const call = baseCall(this.bbs.cfg.bbs.sysopCall || this.bbs.call);
+    st.ensureUser(call);
+    const pw = crypto.randomBytes(9).toString('base64url');
+    st.updateUser(call, { is_sysop: 1, password: Store.hashPassword(pw), name: this.bbs.cfg.bbs.sysopName });
+    const f = path.join(this.bbs.conf.dataDir, 'INITIAL-SYSOP-PASSWORD.txt');
+    fs.writeFileSync(f, `Sysop login for the web console and telnet:\n  callsign: ${call}\n  password: ${pw}\nChange it under Users once you are in, then delete this file.\n`);
+    bus.warn('web', `created sysop ${call}; password written to ${f}`);
+  }
+
+  // ------------------------------------------------------------ live feed
+
+  private broadcast(type: string, data: unknown) {
+    const msg = JSON.stringify({ type, data });
+    for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+  }
+
+  private wireBus() {
+    let chTimer: NodeJS.Timeout | null = null;
+    const chChanged = () => {
+      if (chTimer) return;
+      chTimer = setTimeout(() => { chTimer = null; this.broadcast('channels', this.channels()); }, 150);
+    };
+    bus.on('channels:changed', chChanged);
+    bus.on('channel:closed', chChanged);
+    bus.on('log', e => this.broadcast('log', e));
+    bus.on('channel:data', d => this.broadcast('chdata', d));
+    bus.on('channel:talk', d => this.broadcast('talk', d));
+    bus.on('page', p => { this.pages.push(p); this.pages = this.pages.slice(-20); this.broadcast('page', p); });
+    bus.on('message:new', m => this.broadcast('message', m));
+    bus.on('forward:changed', () => this.broadcast('forward', this.fwd.allStatus()));
+    bus.on('forward:session', s => this.broadcast('fwdsession', s));
+    bus.on('agw:changed', () => this.broadcast('agw', this.engines()));
+    bus.on('heard', h => {
+      const e = { ts: Date.now(), ...h };
+      this.monitor.push(e);
+      if (this.monitor.length > 300) this.monitor.splice(0, this.monitor.length - 300);
+      this.broadcast('monitor', e);
+    });
+  }
+
+  private onWs(ws: WebSocket) {
+    ws.send(JSON.stringify({ type: 'hello', data: { channels: this.channels(), pages: this.pages } }));
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private channels() {
+    return [...this.bbs.channels].map(c => c.info());
+  }
+
+  private engines() {
+    return this.bbs.engines.map(e => ({ name: e.cfg.name, host: e.cfg.host, port: e.cfg.port, up: e.up, ports: e.ports, calls: e.cfg.calls }));
+  }
+
+  private cookie(req: http.IncomingMessage, name: string) {
+    const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  private auth(req: http.IncomingMessage): Sess | null {
+    const tok = this.cookie(req, 'fbbsess');
+    const s = tok ? this.sessions.get(tok) : undefined;
+    if (!s) return null;
+    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    s.expires = Date.now() + 12 * 3600_000;
+    return s;
+  }
+
+  private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
+    const b = JSON.stringify(body);
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+    res.end(b);
+  }
+
+  private async body(req: http.IncomingMessage, max = 2_000_000): Promise<any> {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of req) { n += (c as Buffer).length; if (n > max) throw new Error('request too large'); chunks.push(c as Buffer); }
+    const s = Buffer.concat(chunks).toString('utf8');
+    return s ? JSON.parse(s) : {};
+  }
+
+  private publicUser(u: User) {
+    const { password, ...rest } = u;
+    return { ...rest, has_password: !!password };
+  }
+
+  // ------------------------------------------------------------ routing
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const p = url.pathname;
+    const m = req.method ?? 'GET';
+
+    if (!p.startsWith('/api/')) return this.serveStatic(p, res);
+
+    if (p === '/api/login' && m === 'POST') {
+      const { call, password } = await this.body(req);
+      const u = this.bbs.store.getUser(String(call ?? ''));
+      await new Promise(r => setTimeout(r, 300));
+      if (!u || !u.is_sysop || !u.password || !Store.checkPassword(u.password, String(password ?? ''))) {
+        bus.warn('web', `failed console login for ${call} from ${req.socket.remoteAddress}`);
+        return this.json(res, 401, { error: 'Wrong callsign or password, or not a sysop.' });
+      }
+      const tok = crypto.randomBytes(24).toString('base64url');
+      this.sessions.set(tok, { call: u.call, expires: Date.now() + 12 * 3600_000 });
+      bus.info('web', `${u.call} logged in to the console from ${req.socket.remoteAddress}`);
+      return this.json(res, 200, { call: u.call }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+    }
+
+    const sess = this.auth(req);
+    if (!sess) return this.json(res, 401, { error: 'not logged in' });
+    // CSRF: state-changing calls must come from our own page
+    if (m !== 'GET' && req.headers['x-fbb'] !== '1') return this.json(res, 403, { error: 'missing header' });
+
+    const st = this.bbs.store;
+    const seg = p.split('/').filter(Boolean).slice(1); // after 'api'
+
+    if (p === '/api/logout') {
+      this.sessions.delete(this.cookie(req, 'fbbsess'));
+      return this.json(res, 200, { ok: true }, { 'set-cookie': 'fbbsess=; Path=/; Max-Age=0' });
+    }
+    if (p === '/api/me') return this.json(res, 200, { call: sess.call });
+
+    if (p === '/api/status') {
+      const counts = st.countMessages();
+      const sum = (pre: string) => Object.entries(counts).filter(([k]) => k.startsWith(pre) && !k.endsWith('K')).reduce((a, [, v]) => a + v, 0);
+      return this.json(res, 200, {
+        software: `${SOFTWARE} ${VERSION}`, call: this.bbs.call, hierarchy: this.bbs.hierarchy, qth: this.bbs.cfg.bbs.qth,
+        started: this.bbs.startedAt, node: process.version, platform: `${process.platform} ${process.arch}`,
+        lastMsg: st.nextNumber() - 1, counts, privates: sum('P'), bulletins: sum('B'), nts: sum('T'),
+        killed: (counts.PK ?? 0) + (counts.BK ?? 0) + (counts.TK ?? 0), held: (counts.PH ?? 0) + (counts.BH ?? 0) + (counts.TH ?? 0),
+        users: (st.db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n,
+        wp: (st.db.prepare('SELECT COUNT(*) AS n FROM wp').get() as any).n,
+        channels: this.channels(), engines: this.engines(), forward: this.fwd.allStatus(),
+        telnet: this.bbs.cfg.telnet, pages: this.pages,
+        today: (st.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE received > ?').get(Date.now() - 86400000) as any).n,
+        housekeeping: Number(st.kvGet('housekeeping.last') ?? 0),
+      });
+    }
+
+    // ---------------- channels
+    if (seg[0] === 'channels') {
+      if (!seg[1]) return this.json(res, 200, this.channels());
+      const ch = [...this.bbs.channels].find(c => String(c.id) === seg[1]);
+      if (!ch) return this.json(res, 404, { error: 'no such channel' });
+      if (seg[2] === 'transcript') return this.json(res, 200, { info: ch.info(), text: ch.transcript });
+      if (seg[2] === 'talk' && m === 'POST') {
+        const { on } = await this.body(req);
+        ch.setTalk(!!on);
+        ch.writeLine(on ? `\n*** ${this.bbs.cfg.bbs.sysopName} (sysop) is here. Go ahead.` : '\n*** End of chat with the sysop.');
+        if (!on) this.pages = this.pages.filter(x => x.id !== ch.id);
+        return this.json(res, 200, ch.info());
+      }
+      if (seg[2] === 'send' && m === 'POST') {
+        const { text } = await this.body(req);
+        ch.writeLine(ch.talk ? String(text) : `*** SYSOP: ${text}`);
+        return this.json(res, 200, { ok: true });
+      }
+      if (seg[2] === 'disconnect' && m === 'POST') { ch.disconnect(); return this.json(res, 200, { ok: true }); }
+    }
+
+    // ---------------- messages
+    if (seg[0] === 'messages') {
+      if (!seg[1] && m === 'GET') {
+        const q = url.searchParams;
+        const status = q.get('status');
+        const rows = st.listMessages({
+          type: q.get('type') || undefined,
+          status: status ? status.split(',') : undefined,
+          excludeStatus: status ? undefined : (q.get('killed') === '1' ? [] : ['K']),
+          text: q.get('q') || undefined, from: q.get('from') || undefined, to: q.get('to') || undefined, at: q.get('at') || undefined,
+          limit: Math.min(1000, Number(q.get('limit') ?? 200)), offset: Number(q.get('offset') ?? 0),
+        });
+        const fwd = st.db.prepare(`SELECT num, partner, state FROM fwd WHERE num IN (${rows.map(() => '?').join(',') || 'NULL'})`).all(...rows.map(r => r.num)) as any[];
+        const byNum: Record<number, { partner: string; state: string }[]> = {};
+        for (const f of fwd) (byNum[f.num] ??= []).push({ partner: f.partner, state: f.state });
+        return this.json(res, 200, rows.map(r => ({ ...r, fwd: byNum[r.num] ?? [] })));
+      }
+      if (!seg[1] && m === 'POST') {
+        const b = await this.body(req);
+        if (!b.to || !b.subject) return this.json(res, 400, { error: 'to and subject are required' });
+        const msg = this.bbs.post({ type: b.type === 'B' ? 'B' : b.type === 'T' ? 'T' : 'P', from: b.from || sess.call, to: String(b.to), at: b.at ?? '', subject: String(b.subject), body: String(b.body ?? '') });
+        return this.json(res, 200, msg);
+      }
+      const num = Number(seg[1]);
+      const msg = st.getMessage(num);
+      if (!msg) return this.json(res, 404, { error: 'no such message' });
+      if (!seg[2] && m === 'GET') return this.json(res, 200, { ...msg, wire: wireText(msg), fwd: st.fwdFor(num), readers: st.readers(num) });
+      if (!seg[2] && m === 'PATCH') {
+        const b = await this.body(req);
+        const f: any = {};
+        for (const k of ['status', 'to_call', 'at_bbs', 'subject', 'body', 'type', 'from_call']) if (b[k] !== undefined) f[k] = typeof b[k] === 'string' && k !== 'body' && k !== 'subject' ? b[k].toUpperCase() : b[k];
+        st.updateMessage(num, f);
+        bus.info('msg', `#${num} edited by ${sess.call}: ${Object.keys(f).join(', ')}`);
+        return this.json(res, 200, st.getMessage(num));
+      }
+      if (seg[2] === 'requeue' && m === 'POST') {
+        st.db.prepare(`DELETE FROM fwd WHERE num = ? AND state <> 'sent'`).run(num);
+        const q = this.bbs.queueForward(st.getMessage(num)!, true);
+        return this.json(res, 200, { queued: q });
+      }
+      if (seg[2] === 'fwd' && m === 'POST') {
+        const { partner, state } = await this.body(req);
+        if (state === 'delete') st.db.prepare(`DELETE FROM fwd WHERE num = ? AND partner = ?`).run(num, String(partner).toUpperCase());
+        else { st.queueFwd(num, String(partner).toUpperCase()); st.setFwd(num, String(partner).toUpperCase(), state || 'pending'); }
+        return this.json(res, 200, st.fwdFor(num));
+      }
+      if (m === 'DELETE') {
+        if (url.searchParams.get('purge') === '1') st.deleteMessage(num); else st.setStatus(num, 'K');
+        return this.json(res, 200, { ok: true });
+      }
+    }
+
+    // ---------------- users
+    if (seg[0] === 'users') {
+      if (!seg[1]) return this.json(res, 200, st.listUsers().map(u => this.publicUser(u)));
+      const call = decodeURIComponent(seg[1]).toUpperCase();
+      if (m === 'GET') {
+        const u = st.getUser(call);
+        if (!u) return this.json(res, 404, { error: 'no such user' });
+        return this.json(res, 200, { ...this.publicUser(u), connects: st.db.prepare('SELECT * FROM connects WHERE call = ? ORDER BY id DESC LIMIT 20').all(call) });
+      }
+      if (m === 'PUT' || m === 'PATCH') {
+        const b = await this.body(req);
+        st.ensureUser(call);
+        const f: any = {};
+        for (const k of ['name', 'home_bbs', 'qth', 'zip', 'locator', 'notes']) if (b[k] !== undefined) f[k] = String(b[k]);
+        for (const k of ['page_lines', 'expert', 'show_headers', 'is_sysop', 'is_bbs', 'excluded']) if (b[k] !== undefined) f[k] = Number(b[k]) || 0;
+        if (b.password) f.password = Store.hashPassword(String(b.password));
+        if (b.clear_password) f.password = '';
+        if (call === sess.call && f.is_sysop === 0) return this.json(res, 400, { error: 'you cannot remove your own sysop flag' });
+        st.updateUser(call, f);
+        return this.json(res, 200, this.publicUser(st.getUser(call)!));
+      }
+      if (m === 'DELETE') {
+        if (call === sess.call) return this.json(res, 400, { error: 'you cannot delete yourself' });
+        st.deleteUser(call);
+        return this.json(res, 200, { ok: true });
+      }
+    }
+
+    if (p === '/api/wp') {
+      const q = url.searchParams.get('q') || '*';
+      return this.json(res, 200, st.wpSearch(q.includes('*') ? q : `*${q}*`, 500));
+    }
+    if (p === '/api/heard') return this.json(res, 200, { heard: st.heardList(100), monitor: this.monitor });
+    if (p === '/api/connects') return this.json(res, 200, st.lastConnects(200));
+    if (p === '/api/logs') return this.json(res, 200, bus.recentLogs());
+
+    // ---------------- forwarding
+    if (seg[0] === 'forward') {
+      if (!seg[1]) return this.json(res, 200, this.fwd.allStatus());
+      if (seg[2] === 'start' && m === 'POST') {
+        const partner = this.bbs.partner(seg[1]);
+        if (!partner) return this.json(res, 404, { error: 'no such partner' });
+        void this.fwd.run(partner);
+        return this.json(res, 200, { ok: true });
+      }
+      if (seg[2] === 'queue') {
+        return this.json(res, 200, st.pendingFor(seg[1].toUpperCase()).map(x => ({ ...x, body: '', headers: '' })));
+      }
+    }
+
+    if (p === '/api/housekeeping' && m === 'POST') return this.json(res, 200, runHousekeeping(this.bbs));
+
+    // ---------------- config
+    if (p === '/api/config') {
+      if (m === 'GET') return this.json(res, 200, this.bbs.cfg);
+      if (m === 'PUT') {
+        const next = await this.body(req) as Config;
+        const before = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
+        this.bbs.conf.replace(next);
+        const after = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
+        bus.info('config', `settings saved by ${sess.call}`);
+        bus.emit('config:changed', { restart: before !== after });
+        return this.json(res, 200, { ok: true, restartNeeded: before !== after });
+      }
+    }
+
+    // ---------------- files
+    if (seg[0] === 'files') {
+      const root = path.resolve(this.bbs.conf.filesRoot);
+      fs.mkdirSync(root, { recursive: true });
+      const rel = url.searchParams.get('path') ?? '';
+      const full = path.resolve(root, rel.replace(/^\/+/, ''));
+      if (full !== root && !full.startsWith(root + path.sep)) return this.json(res, 400, { error: 'bad path' });
+      if (!seg[1] && m === 'GET') {
+        if (!fs.existsSync(full)) return this.json(res, 404, { error: 'not found' });
+        const items = fs.readdirSync(full, { withFileTypes: true }).map(e => {
+          const s = fs.statSync(path.join(full, e.name));
+          return { name: e.name, dir: e.isDirectory(), size: s.size, mtime: s.mtimeMs };
+        });
+        return this.json(res, 200, { path: path.relative(root, full).replace(/\\/g, '/'), items });
+      }
+      if (seg[1] === 'download') {
+        if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return this.json(res, 404, { error: 'not found' });
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${path.basename(full).replace(/"/g, '')}"` });
+        fs.createReadStream(full).pipe(res);
+        return;
+      }
+      if (seg[1] === 'upload' && m === 'POST') {
+        const name = (url.searchParams.get('name') ?? '').replace(/[^A-Za-z0-9._-]/g, '_');
+        if (!name) return this.json(res, 400, { error: 'name required' });
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        fs.writeFileSync(path.join(full, name), Buffer.concat(chunks));
+        return this.json(res, 200, { ok: true });
+      }
+      if (seg[1] === 'mkdir' && m === 'POST') {
+        const { name } = await this.body(req);
+        const n = String(name ?? '').replace(/[^A-Za-z0-9._-]/g, '_');
+        if (!n) return this.json(res, 400, { error: 'name required' });
+        fs.mkdirSync(path.join(full, n), { recursive: true });
+        return this.json(res, 200, { ok: true });
+      }
+      if (m === 'DELETE') {
+        if (full === root) return this.json(res, 400, { error: 'cannot delete the root' });
+        fs.rmSync(full, { recursive: true, force: true });
+        return this.json(res, 200, { ok: true });
+      }
+    }
+
+    this.json(res, 404, { error: 'not found' });
+  }
+
+  private serveStatic(p: string, res: http.ServerResponse) {
+    const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+    const full = path.resolve(STATIC, rel);
+    if (!full.startsWith(path.resolve(STATIC)) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      const idx = path.join(STATIC, 'index.html');
+      res.writeHead(200, { 'content-type': MIME['.html'] });
+      fs.createReadStream(idx).pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(full)] ?? 'application/octet-stream',
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws: wss:; img-src 'self' data:",
+    });
+    fs.createReadStream(full).pipe(res);
+  }
+}

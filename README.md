@@ -1,0 +1,94 @@
+# FBB-NG
+
+A modern rebuild of F6FBB's FBB packet radio BBS. It runs on **Windows and Linux** (Node.js, no native modules)
+and replaces the old fbbW window with a **web sysop console** you can open from any browser.
+
+It speaks the same protocols as FBB, so it forwards with FBB, LinFBB, BPQ/LinBPQ, JNOS and other BBSs.
+
+## What is the same as FBB
+
+| FBB feature | FBB-NG |
+|---|---|
+| User commands | `L LL LM LN LB LP LT LS L< L> L@ LC LY LF LK LH`, `R RM RN V`, `S SP SB ST SR SC`, `K KM`, `N NH NQ NZ NL`, `I IH IZ IN`, `J JK JB JA JH`, `O OP OH`, `X`, `T`, `C` (conference), `B`, `H`/`?` |
+| Message types | P private, B bulletin, T NTS; status N Y F $ K H |
+| Forwarding | FBB protocol with **B1F compressed** (LZHUF + CRC16, resume offsets), B0 compressed, ascii FBB, and MBL/RLI fallback. Proposals in blocks of up to 5, `FS +-=RH!offset`, `FF`/`FQ`. |
+| Routing | hierarchical addresses (`CALL.#AREA.ST.CTRY.CONT`), wildcard routes per partner, bulletin flooding by area, R: line loop protection, BID/MID duplicate check |
+| White pages | from users' N commands, WP update messages (`On yymmdd CALL/U @ BBS zip …`) and R: lines; daily WP updates to partners |
+| File server | `F`, `W`/`DIR`, `CD`, `D` text download, `U` text upload, **YAPP** `YD`/`YU` (YAPP-C checksums) |
+| Sysop | `SYS` challenge on RF, sysop chat (`T` pages you, answer from the console), `HOLD REL UK FWD EU EPUR DISC` |
+| Housekeeping | EPURMESS: bulletin lifetimes per category, private mail ageing, purge of killed mail, BID ageing |
+| Ports | telnet, and AX.25 radio through the AGWPE API (Direwolf, SoundModem, QtSoundModem, AGW Packet Engine, BPQ's AGW port) with digipeaters and connect scripts |
+
+The LZHUF codec is byte-identical to the original `LZHUF_1` (checked against F6FBB's reference files in `test-fixtures/`).
+
+## What is new
+
+- Web console: live dashboard, channel monitor with sysop chat, message browser and editor, forwarding queue per partner,
+  user editor, white pages, file manager, AGW traffic monitor, log, and all settings, in light or dark theme, on a phone too.
+- SQLite database (one file) instead of DIRMES.SYS / INF.SYS / WP.SYS and mail folders.
+- Telnet logins use hashed passwords; new telnet users choose a password at first login (can be switched off).
+- One `fbb.json` instead of INIT.SRV, FORWARD.SYS, BBS.SYS, PORT.SYS…
+
+## Install
+
+Needs Node.js 22.13 or newer (24 LTS recommended).
+
+```bash
+npm ci
+npm run build
+node dist/main.js --data ./data
+```
+
+On first start it writes `data/fbb.json` and `data/INITIAL-SYSOP-PASSWORD.txt`. Open http://127.0.0.1:8088/,
+sign in with your sysop call and that password, set your call and address under **Settings**, then restart.
+
+Run the tests (protocol, LZHUF reference vectors, and two BBSs forwarding to each other in every protocol):
+
+```bash
+npm test
+```
+
+### Linux service
+
+See `scripts/fbb-ng.service` (systemd). Point an AGW engine entry at Direwolf (`AGWPORT 8000` in `direwolf.conf`).
+
+### Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows-task.ps1 -DataDir C:\FBB-NG\data
+```
+
+Runs at startup as SYSTEM. Use SoundModem, QtSoundModem or Direwolf for Windows as the AGW engine.
+
+### Reset a password
+
+```bash
+node dist/main.js --data ./data --passwd N0CALL newpassword --sysop
+```
+
+## Forwarding partners
+
+Add them under **Forwarding**. For each partner:
+
+- **Connect via** telnet (host, port, and the password you have on their system) or an AGW radio port (target call-SSID, digipeaters).
+- **Connect script** for node hops, e.g. `send C NODE`, `expect Connected`, `send C BBS-1`.
+- **Private routes**: patterns on the @BBS address: `K7*`, `*.#WWA.*`, `WA`, `USA`.
+- **Bulletin areas**: `WW USA NOAM ALLUS #WWA`.
+- **Protocol**: Auto picks B1 > B > ascii FBB > MBL from both SIDs.
+
+Partners that call you must be listed too (that is what makes them a BBS here rather than a user).
+
+## Layout
+
+```
+src/lzhuf.ts            LZHUF compression (FBB B/B1)
+src/forward/fbb.ts      FBB forward protocol, MBL sender
+src/forward/forwarder.ts outgoing connections and schedule
+src/bbs/session.ts      user command interpreter
+src/bbs/yapp.ts         YAPP file transfer
+src/transports/         telnet server/client, AGWPE engine
+src/core.ts             posting, routing, white pages
+src/db.ts               SQLite store
+src/web/server.ts       console API + WebSocket
+web/                    console UI (plain HTML/CSS/JS)
+```

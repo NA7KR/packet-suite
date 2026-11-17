@@ -1,0 +1,78 @@
+/*
+ * On-line help, modelled on FBB's command set.
+ */
+const TOPICS: Record<string, string[]> = {
+  L: [
+    'List commands:',
+    '  L            new messages since your last L',
+    '  L n / L n-m  from message n / range n to m',
+    '  LL n         last n messages',
+    '  LM           messages for you        LN   your unread messages',
+    '  LB [to]      bulletins (optionally to a category, e.g. LB WX)',
+    '  LP / LT      private / NTS traffic',
+    '  L< call      from call   L> call   to call   L@ area   @BBS or distribution',
+    '  LS text      search subjects          LC [cat]  bulletin categories',
+    '  LY / LF      read / forwarded messages',
+  ],
+  R: [
+    'Read commands:',
+    '  R n [n ...]  read messages (R 100-105 for a range)',
+    '  RM           read all your messages   RN  read your new messages',
+    '  V n          read with all R: forwarding headers (OH makes this the default)',
+  ],
+  S: [
+    'Send commands:',
+    '  SP call [@ bbs]   private message      SB cat @ dist   bulletin (SB WX @ WWA)',
+    '  ST zip @ NTSxx    NTS traffic          SR [n]          reply to message n',
+    '  SC n call[@bbs]   copy message n to someone',
+    'End the text with /EX or Ctrl-Z on a line of its own, /ABORT cancels. In a reply /Q quotes.',
+    'If you leave out @bbs for private mail the BBS finds the home BBS in the white pages.',
+  ],
+  K: ['K n [n ...]  kill your messages        KM  kill all your read messages'],
+  N: [
+    'Personal information (also sent to the white pages):',
+    '  N name    NH homebbs (full address, e.g. NA7KR.#WWA.WA.USA.NOAM)',
+    '  NQ qth    NZ zip     NL locator     N alone shows what is set',
+  ],
+  O: ['Options:', '  O       show options       OP n   lines per page (0 = no paging)', '  OH      show/hide R: lines  X     expert mode (short prompt)'],
+  I: ['Information:', '  I         about this BBS     I call    white pages entry for a call', '  IH bbs    users of a BBS     IZ zip    users in a zip code   IN name   by name'],
+  J: ['J / JK  last users connected   JB last BBS connections   JA all   JH stations heard on the air'],
+  F: [
+    'File server:',
+    '  F          enter the file server      W [dir] / DIR   list files',
+    '  CD dir     change directory           D file          download a text file',
+    '  YD file    download with YAPP         U file / YU     upload (text / YAPP)',
+  ],
+  T: ['T [text]  page the sysop. If the sysop answers, you can chat on this channel.'],
+  C: ['C  conference with the other connected users. /W who is there, /EX leave.'],
+  SYS: ['SYS  RF sysop login: answer the five characters asked from the sysop password string.'],
+};
+
+const SYSOP = [
+  'Sysop commands:',
+  '  K / R / L any message, LK killed, LH held',
+  '  HOLD n      hold a message            REL n     release a held message',
+  '  UK n        un-kill a message         FWD [bbs] start forwarding now',
+  '  EU call [+sysop|-sysop|+bbs|-bbs|+excl|-excl|pw password]   edit a user',
+  '  EPUR        run housekeeping now      DISC ch   disconnect a channel',
+  '  WHO         who is connected',
+];
+
+export function HELP(sysop: boolean): string[] {
+  return [
+    'Commands (H <cmd> for details):',
+    '  B     bye                  L...  list messages            R...  read messages',
+    '  S...  send a message       K...  kill messages            V     version',
+    '  N...  your name/home/qth   I...  info, white pages        J...  last connects, heard',
+    '  O...  options, paging      X     expert mode              T     page the sysop',
+    '  C     conference           F     file server (W D U YD YU) WHO  who is connected',
+    '  STAT  statistics           SYS   sysop login (RF)         H     this help',
+    ...(sysop ? ['', ...SYSOP] : []),
+  ];
+}
+
+export function helpFor(topic: string, sysop: boolean): string[] {
+  const k = topic.replace(/^(.).*$/, (m) => (TOPICS[m] ? m : m[0]));
+  if (topic === 'SYSOP' && sysop) return SYSOP;
+  return TOPICS[topic] ?? TOPICS[k] ?? ['No help for that. H lists the commands.'];
+}
