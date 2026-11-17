@@ -154,7 +154,7 @@ function renderPages() {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', channels: 'Channels', messages: 'Messages', forward: 'Forwarding', users: 'Users',
-  wp: 'White pages', files: 'Files', monitor: 'Monitor', log: 'Log', settings: 'Settings' };
+  wp: 'White pages', files: 'Files', sevenplus: '7PLUS', monitor: 'Monitor', log: 'Log', settings: 'Settings' };
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
 
@@ -618,6 +618,37 @@ VIEWS.wp = async view => {
   await load();
 };
 
+// ------------------------------------------------------------------ 7PLUS
+
+VIEWS.sevenplus = async view => {
+  const out = h('div', { class: 'card' });
+  const info = h('div', { class: 'muted' });
+  const status = r => r.status === 'done' ? h('span', { class: 'pill ok' }, 'decoded')
+    : r.status === 'failed' ? h('span', { class: 'pill err' }, 'gave up')
+    : h('span', { class: 'pill warn' }, r.requests ? `asked ${r.requests}×` : 'collecting');
+  const load = guard(async () => {
+    const d = await get('/api/sevenplus');
+    info.textContent = `Decoded files are saved in ${d.dir} on the file server, parts in ${d.dir}/parts. ` +
+      'Incomplete files: the sender gets an error report when nothing new arrived for the set time (Settings).';
+    out.replaceChildren(table([
+      { t: 'File', f: r => r.status === 'done' && r.file ? h('a', { href: `/api/files/download?path=${encodeURIComponent(r.file)}` }, r.full_name) : r.full_name },
+      { t: 'From', cls: 'call', f: r => r.from_call + (r.reply_at ? ' @ ' + r.reply_at.split('.')[0] : '') },
+      { t: 'Size', num: true, f: r => r.length },
+      { t: 'Parts', f: r => `${r.parts_seen ? r.parts_seen.split(',').length : 0} / ${r.parts}` },
+      { t: 'Missing lines', num: true, f: r => r.status === 'done' ? '' : r.missing },
+      { t: 'Status', f: status },
+      { t: 'Updated', f: r => ago(r.updated) },
+      { t: '', f: r => h('span', { class: 'actions' },
+        r.status === 'collecting' ? h('button', { class: 'btn small', title: 'Mail an error report to the sender now', onclick: guard(async ev => { ev.stopPropagation(); const x = await api('POST', `/api/sevenplus/${r.key}/request`, {}); toast(`Request: ${x.result}`); load(); }) }, 'Request now') : null,
+        h('button', { class: 'btn small', title: 'Forget this file (deletes its parts, keeps a decoded file)', onclick: guard(async ev => { ev.stopPropagation(); if (confirm(`Forget ${r.full_name}?`)) { await api('DELETE', `/api/sevenplus/${r.key}`); load(); } }) }, 'Forget')) },
+    ], d.files));
+    if (!d.files.length) out.replaceChildren(h('div', { class: 'card-body muted' }, 'No 7PLUS files received yet.'));
+  });
+  S.live.sevenplus = () => load();
+  view.replaceChildren(h('div', { class: 'card card-body' }, info), out);
+  await load();
+};
+
 // ------------------------------------------------------------------ files
 
 VIEWS.files = async view => {
@@ -743,6 +774,12 @@ VIEWS.settings = async view => {
         field(cfg, 'files.root', 'Folder (relative to the data folder)'), field(cfg, 'files.maxUpload', 'Max upload (bytes)', 'number')),
       sec('White pages', field(cfg, 'wp.enabled', 'Enabled', 'check'), field(cfg, 'wp.sendUpdates', 'Send daily WP updates to partners', 'check'),
         field(cfg, 'wp.updateTo', 'WP update addressee'))),
+    h('div', { class: 'grid g2' },
+      sec('7PLUS collection', field(cfg, 'sevenPlus.enabled', 'Collect and decode 7PLUS from all mail', 'check'), field(cfg, 'sevenPlus.keepParts', 'Keep the parts after decoding', 'check'),
+        field(cfg, 'sevenPlus.dir', 'Folder in the file server'), field(cfg, 'sevenPlus.requestAfterHours', 'Ask sender for missing lines after (hours)', 'number'),
+        field(cfg, 'sevenPlus.maxRequests', 'Error reports per file', 'number'), field(cfg, 'sevenPlus.giveUpDays', 'Give up after (days)', 'number')),
+      sec('Mail servers (REQDIR, REQFIL, 7PLSRV)', field(cfg, 'servers.enabled', 'Enabled', 'check'), field(cfg, 'servers.maxFileBytes', 'Largest file sent (bytes)', 'number'),
+        field(cfg, 'sevenPlus.linesPerPart', '7PLUS lines per part when sending', 'number'))),
   );
 };
 

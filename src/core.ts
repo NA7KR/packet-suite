@@ -6,6 +6,7 @@ import type { Channel } from './channel';
 import type { ConfigStore, Partner } from './config';
 import { Store, Message, MsgType } from './db';
 import type { AgwEngine } from './transports/agw';
+import type { SevenPlus } from './sevenplus/service';
 
 export const VERSION = '0.1';
 export const SOFTWARE = 'FBB-NG';
@@ -77,6 +78,9 @@ export class Bbs {
   /** BIDs currently arriving on some channel, so a second offer gets '=' (later) */
   receiving = new Set<string>();
   conference = new Set<Channel>();
+  /** called with every new message (7PLUS collector, mail servers) */
+  readonly onPost: ((m: Message) => void)[] = [];
+  sevenPlus?: SevenPlus;
   readonly startedAt = Date.now();
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {}
@@ -181,6 +185,9 @@ export class Bbs {
     // a local user waiting for this mail?
     if (type !== 'B' && this.isLocal(at)) {
       for (const ch of this.channelsFor(to)) if (ch.state === 'BBS') ch.writeLine(`\n*** New mail #${msg.num} from ${from}: ${msg.subject}`);
+    }
+    for (const h of this.onPost) {
+      try { h(msg); } catch (e) { bus.warn('msg', `#${msg.num}: ${(e as Error).message}`); }
     }
     return msg;
   }

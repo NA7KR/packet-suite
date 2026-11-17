@@ -90,6 +90,28 @@ export interface Config {
   limits: { maxMessageSize: number; idleTimeoutMin: number; maxChannels: number };
   files: { enabled: boolean; root: string; uploads: boolean; maxUpload: number };
   wp: { enabled: boolean; sendUpdates: boolean; updateTo: string };
+  sevenPlus: {
+    /** collect 7PLUS parts from all incoming mail and decode them */
+    enabled: boolean;
+    /** folder under the file server root for decoded files; parts go in its 'parts' subfolder */
+    dir: string;
+    /** keep the .p01… parts after a file decodes (so users can fetch them too) */
+    keepParts: boolean;
+    /** ask the sender for missing or damaged lines when nothing new arrived for this long */
+    requestAfterHours: number;
+    /** how many error reports to send per file before giving up asking */
+    maxRequests: number;
+    /** delete unfinished files after this many days */
+    giveUpDays: number;
+    /** lines per part when we encode (REQFIL of a binary file, 7PLSRV) */
+    linesPerPart: number;
+  };
+  servers: {
+    /** REQDIR, REQFIL and 7PLSRV (7PSERV) mail servers */
+    enabled: boolean;
+    /** largest file REQFIL / 7PLSRV will send */
+    maxFileBytes: number;
+  };
 }
 
 export function defaultConfig(): Config {
@@ -125,6 +147,8 @@ export function defaultConfig(): Config {
     limits: { maxMessageSize: 150000, idleTimeoutMin: 20, maxChannels: 40 },
     files: { enabled: true, root: 'files', uploads: true, maxUpload: 500000 },
     wp: { enabled: true, sendUpdates: false, updateTo: 'WP' },
+    sevenPlus: { enabled: true, dir: 'public/7plus', keepParts: true, requestAfterHours: 24, maxRequests: 2, giveUpDays: 30, linesPerPart: 138 },
+    servers: { enabled: true, maxFileBytes: 250000 },
   };
 }
 

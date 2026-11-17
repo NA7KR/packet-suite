@@ -85,6 +85,7 @@ export class WebConsole {
     bus.on('channel:talk', d => this.broadcast('talk', d));
     bus.on('page', p => { this.pages.push(p); this.pages = this.pages.slice(-20); this.broadcast('page', p); });
     bus.on('message:new', m => this.broadcast('message', m));
+    bus.on('sevenplus:changed', k => this.broadcast('sevenplus', k));
     bus.on('forward:changed', () => this.broadcast('forward', this.fwd.allStatus()));
     bus.on('forward:session', s => this.broadcast('fwdsession', s));
     bus.on('agw:changed', () => this.broadcast('agw', this.engines()));
@@ -318,6 +319,16 @@ export class WebConsole {
       if (seg[2] === 'queue') {
         return this.json(res, 200, st.pendingFor(seg[1].toUpperCase()).map(x => ({ ...x, body: '', headers: '' })));
       }
+    }
+
+    // ---------------- 7PLUS collection
+    if (seg[0] === 'sevenplus' && this.bbs.sevenPlus) {
+      const sp = this.bbs.sevenPlus;
+      if (!seg[1] && m === 'GET') return this.json(res, 200, { dir: '/' + path.relative(path.resolve(this.bbs.conf.filesRoot), sp.outDir).split(path.sep).join('/'), files: sp.list() });
+      if (seg[1] && !sp.get(seg[1])) return this.json(res, 404, { error: 'no such file' });
+      if (seg[2] === 'request' && m === 'POST') return this.json(res, 200, { result: sp.request(seg[1], true) });
+      if (seg[2] === 'decode' && m === 'POST') return this.json(res, 200, { done: sp.tryDecode(seg[1]) });
+      if (seg[1] && m === 'DELETE') { sp.forget(seg[1]); return this.json(res, 200, { ok: true }); }
     }
 
     if (p === '/api/housekeeping' && m === 'POST') return this.json(res, 200, runHousekeeping(this.bbs));

@@ -17,6 +17,7 @@ import { runInbound } from './bbs/session';
 import { Forwarder } from './forward/forwarder';
 import { WebConsole } from './web/server';
 import { scheduleHousekeeping } from './housekeeping';
+import { SevenPlus } from './sevenplus/service';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -43,6 +44,14 @@ export function boot(dataDir: string) {
 
   const forwarder = new Forwarder(bbs);
   const closers: (() => void)[] = [];
+
+  // 7PLUS collector and REQDIR/REQFIL/7PLSRV servers
+  const sevenPlus = new SevenPlus(bbs);
+  bbs.sevenPlus = sevenPlus;
+  bbs.onPost.push(m => sevenPlus.onMessage(m));
+  const spFirst = setTimeout(() => sevenPlus.tick(), 60_000);
+  const spTimer = setInterval(() => sevenPlus.tick(), 30 * 60_000);
+  closers.push(() => { clearTimeout(spFirst); clearInterval(spTimer); });
 
   if (conf.cfg.telnet.enabled) {
     const srv = startTelnetServer(conf.cfg.telnet.bind, conf.cfg.telnet.port, ch => void runInbound(bbs, ch));

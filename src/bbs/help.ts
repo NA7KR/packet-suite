@@ -45,6 +45,19 @@ const TOPICS: Record<string, string[]> = {
   ],
   T: ['T [text]  page the sysop. If the sysop answers, you can chat on this channel.'],
   C: ['C  conference with the other connected users. /W who is there, /EX leave.'],
+  SERVERS: [
+    'Mail servers (send a private message, the answer comes back by mail):',
+    '  SP REQDIR @ <this bbs>   title: folder (empty = top)   list the files',
+    '  SP REQFIL @ <this bbs>   title: /folder/file           get a file (binary files come as 7PLUS)',
+    '  SP 7PLSRV @ <this bbs>   title: /folder/file           get any file as 7PLUS',
+    'Add @ yourbbs to the title if the answer should go somewhere else, e.g.  title: /public/x.zip @ K7XYZ',
+    'To 7PLSRV you can also mail a 7PLUS error report (.err); you get the correction file (.cor) back.',
+  ],
+  '7PLUS': [
+    '7PLUS files sent as bulletins or mail are collected here and decoded into /public/7plus',
+    '(parts in /public/7plus/parts). Missing or damaged parts are requested from the sender after a day.',
+    'Get them with the file server (F, YD) or by mail with REQFIL. H SERVERS for the mail servers.',
+  ],
   SYS: ['SYS  RF sysop login: answer the five characters asked from the sysop password string.'],
 };
 
@@ -67,6 +80,7 @@ export function HELP(sysop: boolean): string[] {
     '  O...  options, paging      X     expert mode              T     page the sysop',
     '  C     conference           F     file server (W D U YD YU) WHO  who is connected',
     '  STAT  statistics           SYS   sysop login (RF)         H     this help',
+    '  H SERVERS  REQDIR / REQFIL / 7PLSRV mail servers         H 7PLUS  7PLUS collection',
     ...(sysop ? ['', ...SYSOP] : []),
   ];
 }

@@ -15,6 +15,8 @@ It speaks the same protocols as FBB, so it forwards with FBB, LinFBB, BPQ/LinBPQ
 | Routing | hierarchical addresses (`CALL.#AREA.ST.CTRY.CONT`), wildcard routes per partner, bulletin flooding by area, R: line loop protection, BID/MID duplicate check |
 | White pages | from users' N commands, WP update messages (`On yymmdd CALL/U @ BBS zip …`) and R: lines; daily WP updates to partners |
 | File server | `F`, `W`/`DIR`, `CD`, `D` text download, `U` text upload, **YAPP** `YD`/`YU` (YAPP-C checksums) |
+| Mail servers | **REQDIR** (file list by mail), **REQFIL** (file by mail; binary files are sent as 7PLUS), **7PLSRV**/7PSERV (any file as 7PLUS, error report in, correction file out) |
+| 7PLUS (7pfbb) | every 7PLUS part, correction file and error report in incoming mail is collected; files are decoded into `/public/7plus`; missing or damaged lines are requested from the sender with an error report after 24 h |
 | Sysop | `SYS` challenge on RF, sysop chat (`T` pages you, answer from the console), `HOLD REL UK FWD EU EPUR DISC` |
 | Housekeeping | EPURMESS: bulletin lifetimes per category, private mail ageing, purge of killed mail, BID ageing |
 | Ports | telnet, and AX.25 radio through the AGWPE API (Direwolf, SoundModem, QtSoundModem, AGW Packet Engine, BPQ's AGW port) with digipeaters and connect scripts |
@@ -66,6 +68,24 @@ Runs at startup as SYSTEM. Use SoundModem, QtSoundModem or Direwolf for Windows 
 node dist/main.js --data ./data --passwd N0CALL newpassword --sysop
 ```
 
+## 7PLUS and the mail servers
+
+FBB-NG has its own 7PLUS v2.2 codec (a port of DG1BBQ's 7PLUS). Its output is identical to 7PLUS v2.25
+and it reads 7PLUS's parts, error reports (`.err`) and correction files (`.cor`); see `test-fixtures/7plus`.
+
+- **Collection:** parts found in any message (bulletin or mail, from users or partners) go to
+  `files/public/7plus/parts`. When every line is there the file is written to `files/public/7plus`.
+- **Missing parts and damaged lines:** when nothing new has arrived for 24 hours, the sender gets a private message
+  at their BBS (from the R: lines) with a 7PLUS error report. When their correction file (or the missing part)
+  arrives, the file is decoded. Up to 2 requests per file; unfinished files are dropped after 30 days.
+- **Error reports for files we have:** a 7PLUS error report mailed to this BBS (or to 7PLSRV) for a file on the
+  file server is answered with a correction file.
+- **Servers:** users send `SP REQDIR @ BBS` with a folder as the title, `SP REQFIL @ BBS` or `SP 7PLSRV @ BBS`
+  with a file as the title (`/public/7plus/name.zip`). Add `@ BBS` to the title to send the answer elsewhere.
+
+The **7PLUS** page in the console lists the files being collected, and has *Request now* and *Forget* buttons.
+Settings: *7PLUS collection* and *Mail servers*.
+
 ## Forwarding partners
 
 Add them under **Forwarding**. For each partner:
@@ -82,6 +102,7 @@ Partners that call you must be listed too (that is what makes them a BBS here ra
 
 ```
 src/lzhuf.ts            LZHUF compression (FBB B/B1)
+src/sevenplus/          7PLUS codec, collector, REQDIR/REQFIL/7PLSRV
 src/forward/fbb.ts      FBB forward protocol, MBL sender
 src/forward/forwarder.ts outgoing connections and schedule
 src/bbs/session.ts      user command interpreter
