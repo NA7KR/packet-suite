@@ -15,7 +15,7 @@ import type {
 import { Ft8Engine, findJt9 } from './ft8';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
-import { adifRecord } from './adif';
+import { adifRecord, sendAdifUdp } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
@@ -158,7 +158,19 @@ export class Core extends EventEmitter {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!fs.existsSync(file)) fs.writeFileSync(file, 'Packet Terminal log\n<adif_ver:5>3.1.4 <programid:15>Packet Terminal <eoh>\n');
     fs.appendFileSync(file, adifRecord(q) + '\n');
-    return file;
+    const where = ['ADIF file'];
+    const lg = getSettings().logging;
+    if (lg?.hrd) {
+      const host = lg.hrdHost || '127.0.0.1', port = lg.hrdPort || 2333;
+      try {
+        await sendAdifUdp(q, host, port);
+        where.push(`HRD Logbook (${host}:${port})`);
+      } catch (e) {
+        // The QSO is safe in the ADIF file either way; say what didn't arrive.
+        this.emit('ft8', { type: 'notice', text: `HRD Logbook: could not send ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
+      }
+    }
+    return where.join(' and ');
   }
 
   // ------------------------------------------------------------ FT8 / FT4

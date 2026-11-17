@@ -51,6 +51,14 @@ export interface Settings {
   web?: WebSettings;
   ft8?: Ft8Settings;
   rig?: RigSettings;
+  logging?: LogSettings;
+}
+
+export interface LogSettings {
+  /** send each logged QSO to HRD Logbook's QSO Forwarding (UDP Receive) */
+  hrd: boolean;
+  hrdHost: string;
+  hrdPort: number;
 }
 
 export type DigiMode = 'FT8' | 'FT4';

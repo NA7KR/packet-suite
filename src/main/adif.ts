@@ -1,4 +1,6 @@
-// ADIF (Amateur Data Interchange Format) records for logged QSOs.
+// ADIF (Amateur Data Interchange Format) records for logged QSOs, and sending
+// them to a logbook (HRD Logbook's QSO Forwarding, N1MM, Log4OM …) over UDP.
+import dgram from 'node:dgram';
 import type { Ft8Qso } from '../shared/types';
 
 const BANDS: [string, number, number][] = [
@@ -16,11 +18,30 @@ function dateTime(ms: number) {
   return { date: iso.slice(0, 10).replace(/-/g, ''), time: iso.slice(11, 19).replace(/:/g, '') };
 }
 
+/** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it). */
+const modeFields = (m: string) => (m === 'FT4' ? field('mode', 'MFSK') + field('submode', 'FT4') : field('mode', m));
+
 export function adifRecord(q: Ft8Qso): string {
   const on = dateTime(q.timeOn), off = dateTime(q.timeOff);
-  return field('call', q.call) + field('gridsquare', q.grid) + field('mode', q.mode)
+  return field('call', q.call) + field('gridsquare', q.grid) + modeFields(q.mode)
     + field('rst_sent', q.rstSent) + field('rst_rcvd', q.rstRcvd)
     + field('qso_date', on.date) + field('time_on', on.time) + field('qso_date_off', off.date) + field('time_off', off.time)
     + field('band', bandOf(q.freqHz)) + field('freq', (q.freqHz / 1e6).toFixed(6))
     + field('station_callsign', q.myCall) + field('my_gridsquare', q.myGrid) + '<eor>';
+}
+
+/** The datagram WSJT-X's "logged contact ADIF broadcast" sends: an ADIF header and one record. */
+export function adifDatagram(q: Ft8Qso): Buffer {
+  return Buffer.from(`<adif_ver:5>3.1.0\n<programid:15>Packet Terminal\n<EOH>\n${adifRecord(q).replace(/<eor>$/, '<EOR>')}`, 'utf8');
+}
+
+export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const sock = dgram.createSocket(host.includes(':') ? 'udp6' : 'udp4');
+    const msg = adifDatagram(q);
+    sock.send(msg, port, host, err => {
+      sock.close();
+      if (err) reject(err); else resolve();
+    });
+  });
 }

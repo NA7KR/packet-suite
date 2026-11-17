@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import type { Ft8Qso } from '../shared/types';
+import { adifDatagram, adifRecord, bandOf, sendAdifUdp } from '../main/adif';
+
+const qso: Ft8Qso = {
+  call: 'W9XYZ', grid: 'EN37', rstSent: '-13', rstRcvd: '-08', freqHz: 14_075_500, mode: 'FT8',
+  timeOn: Date.UTC(2026, 10, 17, 12, 0, 15), timeOff: Date.UTC(2026, 10, 17, 12, 1, 30), myCall: 'NA7KR', myGrid: 'CN84',
+};
+
+test('ADIF record has what a logbook needs', () => {
+  assert.equal(adifRecord(qso),
+    '<call:5>W9XYZ <gridsquare:4>EN37 <mode:3>FT8 <rst_sent:3>-13 <rst_rcvd:3>-08 '
+    + '<qso_date:8>20261117 <time_on:6>120015 <qso_date_off:8>20261117 <time_off:6>120130 '
+    + '<band:3>20m <freq:9>14.075500 <station_callsign:5>NA7KR <my_gridsquare:4>CN84 <eor>');
+  assert.match(adifRecord({ ...qso, mode: 'FT4' }), /<mode:4>MFSK <submode:3>FT4 /);
+  assert.equal(bandOf(7_074_000), '40m');
+  assert.equal(bandOf(50_313_000), '6m');
+});
+
+test('UDP datagram to HRD Logbook (as WSJT-X\'s logged-contact ADIF broadcast)', async () => {
+  const d = adifDatagram(qso).toString();
+  assert.ok(d.startsWith('<adif_ver:5>3.1.0\n<programid:15>Packet Terminal\n<EOH>\n<call:5>W9XYZ '));
+  assert.ok(d.endsWith('<my_gridsquare:4>CN84 <EOR>'));
+
+  const rx = dgram.createSocket('udp4');
+  await new Promise<void>(r => rx.bind(0, '127.0.0.1', () => r()));
+  const got = new Promise<string>(r => rx.once('message', m => r(m.toString())));
+  await sendAdifUdp(qso, '127.0.0.1', rx.address().port);
+  assert.equal(await got, d);
+  rx.close();
+});

@@ -796,6 +796,22 @@ async function editSettings() {
   drawRig();
   const rigSection = [h('div', { class: 'full section-title' }, 'Radio'), rigBox];
 
+  // Logging: ADIF file always; HRD Logbook via its QSO Forwarding (UDP Receive)
+  const lg = s.logging ?? { hrd: false, hrdHost: '127.0.0.1', hrdPort: 2333 };
+  const hrdOn = h('input', { type: 'checkbox', checked: lg.hrd }) as HTMLInputElement;
+  const hrdHost = h('input', { value: lg.hrdHost || '127.0.0.1', placeholder: '127.0.0.1' }) as HTMLInputElement;
+  const hrdPort = h('input', { type: 'number', min: 1, max: 65535, value: lg.hrdPort || 2333 }) as HTMLInputElement;
+  const logSection = [
+    h('div', { class: 'full section-title' }, 'Logging'),
+    h('div', { class: 'full note' }, 'Every logged QSO goes to Packet Terminal/Logs/packet-terminal.adi.'),
+    h('label', { class: 'check full' }, hrdOn, 'Also log to HRD Logbook'),
+    field('HRD Logbook computer', hrdHost, '', '127.0.0.1 if HRD runs on this computer'),
+    field('UDP port', hrdPort),
+    h('div', { class: 'full note' },
+      'In HRD Logbook: Tools → Configure → QSO Forwarding. Under UDP Receive, tick the boxes, set port 2333, pick your log as the Target Database and set My Station to Merged. ',
+      'Use only one route into HRD: if WSJT-X or JTAlert also forwards to it, you will get duplicates.'),
+  ];
+
   // Web access (managed from the desktop app only)
   const w = s.web ?? { enabled: false, port: 8073, bindAll: false, username: '' };
   const webOn = h('input', { type: 'checkbox', checked: w.enabled }) as HTMLInputElement;
@@ -840,6 +856,7 @@ async function editSettings() {
       field('Template', preset, 'full'),
       ...digiSection,
       ...rigSection,
+      ...logSection,
       ...webSection,
       h('div', { class: 'full note' }, api.isWeb ? 'Packet Terminal · web interface' : `Packet Terminal ${info.version} · ${info.platform}`),
     ),
@@ -865,6 +882,7 @@ async function editSettings() {
     };
     readRig();
     s.rig = { ...rs };
+    s.logging = { hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333 };
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
       s.web = {
