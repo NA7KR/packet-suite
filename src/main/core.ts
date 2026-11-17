@@ -8,7 +8,11 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus } from '../shared/types';
+import type {
+  AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status,
+  PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
+} from '../shared/types';
+import { Ft8Engine, findJt9 } from './ft8';
 import { getSettings, saveSettings, profileSecret, dirs } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
@@ -20,15 +24,87 @@ const HISTORY_CHARS = 400_000;
 
 interface Entry { session: Session; info: SessionInfo; state: SessionSnapshot['state']; history: SessionEvent[]; chars: number }
 
-/** Events: 'session' (SessionEvent), 'transfer' (TransferStatus), 'sessions' (SessionsEvent), 'settings' (Settings). */
+/** Audio capture lives in an Electron window; the core only needs these. */
+export interface AudioAdapter {
+  start(label?: string): void;
+  stop(): void;
+  devices(): Promise<AudioDevices>;
+}
+
+/**
+ * Events: 'session' (SessionEvent), 'transfer' (TransferStatus), 'sessions' (SessionsEvent),
+ * 'settings' (Settings), 'ft8' (Ft8Event).
+ */
 export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
   private entries = new Map<string, Entry>();
+  readonly ft8: Ft8Engine;
+  audio: AudioAdapter | null = null;
 
   constructor() {
     super();
     this.setMaxListeners(100);
     this.store.on('update', (t: TransferStatus) => this.emit('transfer', t));
+    const f = () => getSettings().ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
+    this.ft8 = new Ft8Engine({
+      jt9: () => findJt9(f().jt9Path),
+      workDir: dirs.ft8Work,
+      depth: () => f().depth,
+      saveDir: () => (f().saveWav ? dirs.ft8() : null),
+    });
+    this.ft8.mode = f().mode;
+    this.ft8.dialHz = f().dialHz;
+    const ev = (e: Ft8Event) => this.emit('ft8', e);
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => { ev({ type: 'decodes', decodes }); this.logDecodes(decodes); });
+    this.ft8.on('spectrum', (row: Uint8Array) => ev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }));
+    this.ft8.on('level', (db: number) => { if (++this.levelN % 5 === 0) ev({ type: 'level', db }); });
+    this.ft8.on('status', (status: Ft8Status) => ev({ type: 'status', status }));
+  }
+
+  private levelN = 0;
+
+  // ------------------------------------------------------------ FT8 / FT4
+
+  ft8Status(): Ft8Status { return this.ft8.status(true); }
+
+  ft8Start(): Ft8Status {
+    if (!this.audio) throw new Error('Audio is not available');
+    this.ft8.start();
+    this.audio.start(getSettings().ft8?.inputLabel);
+    return this.ft8.status();
+  }
+
+  ft8Stop(): Ft8Status {
+    this.audio?.stop();
+    this.ft8.stop();
+    return this.ft8.status();
+  }
+
+  ft8Set(p: { mode?: DigiMode; dialHz?: number }): Ft8Status {
+    const s = getSettings();
+    const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
+    if (p.mode) { ft8.mode = p.mode; this.ft8.setMode(p.mode); }
+    if (p.dialHz) { ft8.dialHz = p.dialHz; this.ft8.setDial(p.dialHz); }
+    saveSettings({ ...s, ft8 });
+    return this.ft8.status();
+  }
+
+  async audioDevices(): Promise<AudioDevices> {
+    return this.audio ? this.audio.devices() : { inputs: [], outputs: [] };
+  }
+
+  /** ALL.TXT-style log of every decode, one file per UTC day. */
+  private logDecodes(decodes: Ft8Decode[]) {
+    if (!decodes.length) return;
+    try {
+      const dir = dirs.ft8();
+      fs.mkdirSync(dir, { recursive: true });
+      const day = new Date(decodes[0].slot).toISOString().slice(0, 10);
+      const mhz = (this.ft8.dialHz / 1e6).toFixed(3);
+      const lines = decodes.map(d =>
+        `${day} ${d.utc} ${mhz.padStart(8)} Rx ${d.mode} ${String(d.snr).padStart(4)} ${d.dt.toFixed(1).padStart(4)} ${String(d.freq).padStart(4)} ${d.msg}`);
+      fs.appendFileSync(path.join(dir, `ALL ${day}.TXT`), lines.join('\n') + '\n');
+    } catch { /* best effort */ }
   }
 
   rescan() { try { this.store.rescan(); } catch { /* ignore */ } }
@@ -38,7 +114,9 @@ export class Core extends EventEmitter {
   getSettings(): Settings { return getSettings(); }
 
   saveSettings(s: Settings): Settings {
+    const before = getSettings().ft8?.inputLabel;
     const saved = saveSettings(s);
+    if (this.ft8.running && saved.ft8?.inputLabel !== before) this.audio?.start(saved.ft8?.inputLabel);
     this.emit('settings', saved);
     return saved;
   }
@@ -170,5 +248,6 @@ export class Core extends EventEmitter {
   disposeAll() {
     for (const e of this.entries.values()) e.session.dispose();
     this.entries.clear();
+    this.ft8Stop();
   }
 }

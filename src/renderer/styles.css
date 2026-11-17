@@ -327,6 +327,63 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .modal .dest { grid-template-columns: 1fr; }
 }
 
+/* ------------------------------------------------ FT8 / FT4 */
+.profile .kind.ft8 { color: #34d399; background: color-mix(in srgb, #34d399 13%, transparent); font-size: 9.5px; }
+.ft8-bar { flex-wrap: wrap; row-gap: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: none; border-radius: 0; padding: 5px 10px; background: transparent; font-size: 12.5px; }
+.seg button.sel { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
+select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
+.level { display: flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--muted); }
+.lvl-bar { width: 80px; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.lvl-bar > i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .15s; }
+.lvl-bar > i.hot { background: var(--err); }
+.lvl-bar > i.low { background: var(--warn); }
+.slot { display: flex; flex-direction: column; gap: 3px; font: 12.5px var(--mono); }
+.slot-bar { width: 90px; height: 3px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.slot-bar > i { display: block; height: 100%; background: var(--accent); }
+.ft8-status { padding: 4px 14px; min-height: 22px; border-bottom: 1px solid var(--border); }
+.wf-wrap { position: relative; flex: none; background: #080c1c; border-bottom: 1px solid var(--border); }
+.wf { display: block; width: 100%; height: 170px; image-rendering: pixelated; }
+.wf-marks { position: absolute; inset: 0 0 18px 0; pointer-events: none; }
+.wf-mark {
+  position: absolute; top: 4px; transform: translateX(-50%); padding: 0 4px; border-radius: 4px;
+  font: 10.5px var(--mono); color: #fff; background: rgba(0, 0, 0, .55); white-space: nowrap;
+}
+.wf-mark.cq { color: #4ade80; }
+.wf-axis { position: relative; height: 18px; background: var(--panel); border-top: 1px solid var(--border); font: 10px var(--mono); color: var(--muted); }
+.wf-axis span { position: absolute; top: 3px; transform: translateX(-50%); }
+.wf-axis span:first-child { transform: none; padding-left: 4px; }
+.ft8-head, .ft8-row {
+  display: grid; grid-template-columns: 64px 40px 40px 48px 1fr; gap: 6px; padding: 2px 14px;
+  font: var(--term-size)/1.45 var(--mono);
+}
+.ft8-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding-top: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.ft8-head span:nth-child(2), .ft8-head span:nth-child(3), .ft8-head span:nth-child(4),
+.ft8-row span:nth-child(2), .ft8-row span:nth-child(3), .ft8-row span:nth-child(4) { text-align: right; }
+.ft8-list { flex: 1; min-height: 0; overflow-y: auto; background: var(--term-bg); padding-bottom: 6px; }
+.ft8-row { cursor: pointer; }
+.ft8-row:hover { background: var(--panel-2); }
+.ft8-row.cq { color: #4ade80; }
+.ft8-row.me { color: #fca5a5; background: color-mix(in srgb, var(--err) 14%, transparent); }
+.ft8-row.doubtful { opacity: .6; font-style: italic; }
+.ft8-row.sel { outline: 1px solid var(--accent); outline-offset: -1px; }
+.ft8-list.cq-only .ft8-row:not(.cq):not(.me) { display: none; }
+.slot-sep { padding: 4px 14px 2px; font: 10.5px var(--mono); color: var(--faint); border-top: 1px dashed var(--border); margin-top: 4px; }
+.ft8-foot { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--border); flex: none; }
+.ft8-foot .ft8-selected { margin-right: auto; font-family: var(--mono); }
+.ft8-foot label.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.ft8-foot label.check input { width: auto; }
+@media (prefers-color-scheme: light) {
+  .ft8-row.cq { color: #15803d; }
+  .ft8-row.me { color: #b91c1c; }
+}
+@media (max-width: 720px) {
+  .ft8-head, .ft8-row { grid-template-columns: 50px 30px 32px 40px 1fr; gap: 4px; padding: 2px 8px; font-size: 12px; }
+  .level { display: none; }
+  .wf { height: 120px; }
+}
+
 /* Sign-in and file listing pages of the web interface. */
 body.login-page, body.files-page { overflow: auto; }
 .login-page { display: grid; place-items: center; min-height: 100vh; padding: 16px; }

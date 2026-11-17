@@ -4,28 +4,8 @@ import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferS
 declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
 
-// ---------------------------------------------------------------- helpers
-
-type Attrs = Record<string, string | number | boolean | EventListener | undefined>;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string | null | undefined | false)[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
-    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v as EventListener);
-    else if (k === 'class') el.className = String(v);
-    else if (v === true) el.setAttribute(k, '');
-    else el.setAttribute(k, String(v));
-  }
-  for (const kid of kids) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
-  return el;
-}
-const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
-
-function toast(text: string, kind: 'ok' | 'err' | '' = '') {
-  const t = h('div', { class: `toast ${kind}` }, text);
-  $('#toasts').append(t);
-  setTimeout(() => t.remove(), 5000);
-}
+import { h, $, toast, Attrs } from './ui.js';
+import { createFt8View } from './ft8view.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON' };
 
@@ -146,7 +126,7 @@ function removeView(id: string) {
   views.delete(id);
   if (active === id) {
     const next = [...views.keys()].pop();
-    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+    if (next) activate(next); else if (ft8.open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
   }
 }
 
@@ -239,7 +219,42 @@ function activate(id: string) {
       setTimeout(() => { v.input.focus(); if (v.stick) v.term.scrollTop = v.term.scrollHeight; }, 0);
     }
   }
-  $('#welcome').classList.toggle('hidden', views.size > 0);
+  if (ft8Screen) {
+    ft8Screen.tab.classList.toggle('active', id === FT8_ID);
+    ft8Screen.view.classList.toggle('active', id === FT8_ID);
+  }
+  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open);
+}
+
+// ---------------------------------------------------------------- FT8 / FT4 screen (one, shared)
+
+const FT8_ID = 'ft8';
+let ft8Screen: ReturnType<typeof createFt8View> | null = null;
+let ft8Open = false;
+/** truthy while the FT8 tab is showing */
+const ft8 = { get open() { return ft8Open; } };
+
+function openFt8() {
+  ft8Screen ??= createFt8View(api, () => settings.mycall, closeFt8, () => activate(FT8_ID));
+  if (!ft8Open) {
+    $('#tabs').prepend(ft8Screen.tab);
+    $('#views').append(ft8Screen.view);
+    ft8Open = true;
+  }
+  activate(FT8_ID);
+  ft8Screen.shown();
+}
+
+/** Closing the tab only hides the screen; decoding keeps running until Stop. */
+function closeFt8() {
+  if (!ft8Screen || !ft8Open) return;
+  ft8Screen.tab.remove();
+  ft8Screen.view.remove();
+  ft8Open = false;
+  if (active === FT8_ID) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
 }
 
 async function closeView(id: string) {
@@ -672,6 +687,27 @@ async function editSettings() {
   }, h('option', { value: '' }, 'Templates…'), h('option', { value: 'raw' }, 'Raw — just the 7PLUS lines'),
     h('option', { value: 'bull' }, 'BBS bulletin (SB … /EX)'), h('option', { value: 'pers' }, 'Personal message (SP … /EX)'));
 
+  // Digital modes
+  const f8 = s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
+  const audioIn = h('select', {}, h('option', { value: f8.inputLabel ?? '' }, f8.inputLabel || 'Default input')) as HTMLSelectElement;
+  api.audioDevices().then(d => {
+    const labels = d.inputs.map(i => i.label).filter(l => l && l !== 'Default');
+    const cur = f8.inputLabel ?? '';
+    audioIn.replaceChildren(h('option', { value: '' }, 'Default input'),
+      ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
+      ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
+  });
+  const jt9Path = h('input', { value: f8.jt9Path ?? '', placeholder: 'found automatically if WSJT-X is installed' }) as HTMLInputElement;
+  const depth = h('select', {}, ...[1, 2, 3].map(n => h('option', { value: n, selected: f8.depth === n }, ['Fast', 'Normal', 'Deep'][n - 1]))) as HTMLSelectElement;
+  const saveWav = h('input', { type: 'checkbox', checked: f8.saveWav }) as HTMLInputElement;
+  const digiSection = [
+    h('div', { class: 'full section-title' }, 'FT8 / FT4'),
+    field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
+    field('Decode depth', depth),
+    field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it'),
+    h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (Packet Terminal/FT8)'),
+  ];
+
   // Web access (managed from the desktop app only)
   const w = s.web ?? { enabled: false, port: 8073, bindAll: false, username: '' };
   const webOn = h('input', { type: 'checkbox', checked: w.enabled }) as HTMLInputElement;
@@ -714,6 +750,7 @@ async function editSettings() {
       field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
       field('Text after each part', foot, 'full'),
       field('Template', preset, 'full'),
+      ...digiSection,
       ...webSection,
       h('div', { class: 'full note' }, api.isWeb ? 'Packet Terminal · web interface' : `Packet Terminal ${info.version} · ${info.platform}`),
     ),
@@ -732,6 +769,7 @@ async function editSettings() {
     s.sevenPlusHead = head.value;
     s.sevenPlusFoot = foot.value;
     s.dataDir = dataDir.value;
+    s.ft8 = { ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked };
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
       s.web = {
@@ -794,6 +832,12 @@ async function boot() {
     if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');
   });
 
+  $('#open-ft8').onclick = () => openFt8();
+  api.onFt8(e => {
+    if (e.type !== 'status') return;
+    const s = e.status;
+    $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'receive';
+  });
   $('#add-conn').onclick = () => editProfile();
   $('#welcome-add').onclick = () => editProfile();
   $('#welcome-settings').onclick = () => editSettings();

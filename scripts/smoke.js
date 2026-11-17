@@ -34,6 +34,10 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   ],
 }));
 
+// The radio's audio input, for FT8: Chromium plays this WAV (4 FT8 stations, 15 s, looping) as the microphone.
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('use-file-for-fake-audio-capture', path.join(__dirname, '..', 'test-fixtures', 'ft8-4signals.wav'));
+
 const fake = require('./fake-bbs.js');
 fake.startTelnet(2323);
 fake.startAgw(18000);
@@ -224,6 +228,37 @@ app.whenReady().then(async () => {
   for (let i = 0; i < 5; i++) await login('N0CALL', 'nope');
   if ((await login('n0call', 'test-pass-123')).status !== 429) return fail('web: no lockout after repeated wrong passwords');
   console.log('web UI OK — shared sessions, history replay, browser input reaches the session, lockout');
+
+  // ---------------- FT8: audio capture -> slot recording -> jt9 -> screen
+  const jt9 = require('../dist/main/ft8.js').findJt9();
+  if (!jt9) {
+    console.log('ft8 SKIPPED — WSJT-X (jt9) not installed');
+  } else {
+    await js(`document.querySelector('#open-ft8').click()`);
+    await sleep(500);
+    // warm up the audio window, then start right on a UTC slot boundary so the looping
+    // test recording lines up with the slots like a real band would
+    await js(`window.packet.audioDevices()`);
+    const toBoundary = 15000 - (Date.now() % 15000);
+    await sleep(toBoundary < 1500 ? toBoundary + 15000 - 300 : toBoundary - 300);
+    await js(`[...document.querySelectorAll('.ft8-bar button')].find(b => b.textContent === 'Start').click()`);
+    const want = ['CQ DX K1ABC FN42', 'W9XYZ G4ABC IO91', 'CQ NA7KR CN84', 'NA7KR W9XYZ EN37'];
+    const rowsText = () => js(`[...document.querySelectorAll('.ft8-row .msg')].map(e => e.textContent)`);
+    if (!(await waitFor(async () => (await rowsText()).length >= 4, 50000))) {
+      const st = await js(`document.querySelector('.ft8-status').textContent`);
+      return fail('ft8: no decodes from the audio input. Status: ' + st + ' rows: ' + JSON.stringify(await rowsText()));
+    }
+    const rows = await rowsText();
+    for (const m of want) if (!rows.includes(m)) return fail('ft8: missing decode ' + m + ' in ' + JSON.stringify(rows));
+    const level = await js(`document.querySelector('.lvl-text').textContent`);
+    const cq = await js(`document.querySelectorAll('.ft8-row.cq').length`);
+    const me = await js(`document.querySelectorAll('.ft8-row.me').length`);
+    console.log(`ft8 OK — ${rows.length} decodes from the audio input (level ${level}), CQ rows ${cq}, rows for me ${me}`);
+    await shot('11-ft8.png');
+    const all = fs.readdirSync(path.join(dataDir, 'FT8')).filter(f => f.startsWith('ALL '));
+    if (!all.length) return fail('ft8: no ALL.TXT log written');
+    await js(`[...document.querySelectorAll('.ft8-bar button')].find(b => b.textContent === 'Stop').click()`);
+  }
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));
   if (!logs.length) return fail('no session logs written');
   console.log('logs:', logs.join(', '));

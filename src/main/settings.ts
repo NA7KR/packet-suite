@@ -39,6 +39,7 @@ export function defaults(): StoredSettings {
     logSessions: true,
     recentSends: [],
     web: defaultWeb(),
+    ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false },
     profiles: [
       {
         id: 'monitor-local', name: 'Monitor (Direwolf on this PC)', kind: 'monitor',
@@ -125,4 +126,6 @@ export const dirs = {
   incoming: () => path.join(load().dataDir, '7plus', 'incoming'),
   outgoing: () => path.join(load().dataDir, '7plus', 'outgoing'),
   logs: () => path.join(load().dataDir, 'Logs'),
+  ft8: () => path.join(load().dataDir, 'FT8'),
+  ft8Work: () => path.join(app.getPath('temp'), 'packet-terminal-jt9'),
 };

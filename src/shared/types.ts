@@ -49,7 +49,53 @@ export interface Settings {
   /** last destinations used in the send form, newest first */
   recentSends?: SendDestination[];
   web?: WebSettings;
+  ft8?: Ft8Settings;
 }
+
+export type DigiMode = 'FT8' | 'FT4';
+
+export interface Ft8Settings {
+  /** audio input, remembered by its label (e.g. "USB Audio CODEC") */
+  inputLabel?: string;
+  jt9Path?: string;
+  /** decoder depth 1–3 */
+  depth: number;
+  dialHz: number;
+  mode: DigiMode;
+  /** keep each slot's WAV file in Packet Terminal/FT8 */
+  saveWav: boolean;
+}
+
+export interface Ft8Decode {
+  /** slot start, ms since epoch (UTC) */
+  slot: number;
+  utc: string;
+  snr: number;
+  dt: number;
+  freq: number;
+  msg: string;
+  mode: DigiMode;
+  /** decoder marked it doubtful ('?' or a priori flags) */
+  doubtful: boolean;
+}
+
+export interface Ft8Status {
+  running: boolean;
+  mode: DigiMode;
+  dialHz: number;
+  jt9: string | null;
+  device?: string;
+  error?: string;
+  recent?: Ft8Decode[];
+}
+
+export type Ft8Event =
+  | { type: 'decodes'; decodes: Ft8Decode[] }
+  | { type: 'spectrum'; row: string }
+  | { type: 'level'; db: number }
+  | { type: 'status'; status: Ft8Status };
+
+export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 
 export interface WebSettings {
   enabled: boolean;
@@ -151,6 +197,13 @@ export interface PacketApi {
   onSessionEvent(cb: (e: SessionEvent) => void): void;
   onTransfer(cb: (t: TransferStatus) => void): void;
   onSessions(cb: (e: SessionsEvent) => void): void;
+  ft8Start(): Promise<Ft8Status>;
+  ft8Stop(): Promise<Ft8Status>;
+  /** current status with recent decodes */
+  ft8Status(): Promise<Ft8Status>;
+  ft8Set(p: { mode?: DigiMode; dialHz?: number }): Promise<Ft8Status>;
+  audioDevices(): Promise<AudioDevices>;
+  onFt8(cb: (e: Ft8Event) => void): void;
   /** true in a browser using the web interface */
   isWeb?: boolean;
 }

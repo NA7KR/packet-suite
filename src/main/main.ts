@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AppInfo, SendRequest, Settings } from '../shared/types';
+import { session } from 'electron';
+import type { AppInfo, AudioDevices, DigiMode, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
 import { Core } from './core';
 import { WebServer } from './web';
@@ -17,6 +18,59 @@ const toWindow = (channel: string, payload: unknown) => {
 core.on('session', e => toWindow('session', e));
 core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
+core.on('ft8', e => toWindow('ft8', e));
+
+// ---------------------------------------------------------------- audio capture window
+
+let audioWin: BrowserWindow | null = null;
+let devicesWaiting: ((d: AudioDevices) => void)[] = [];
+
+function audioWindow(): Promise<BrowserWindow> {
+  if (audioWin && !audioWin.isDestroyed()) return Promise.resolve(audioWin);
+  const w = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'audio-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required',
+    },
+  });
+  audioWin = w;
+  w.on('closed', () => { audioWin = null; });
+  return w.loadFile(path.join(rendererDir, 'audio.html')).then(() => w);
+}
+
+/** Only the audio window may use the microphone (the radio's audio input). */
+function allowAudio(wc: Electron.WebContents | null, permission: string) {
+  return permission === 'media' && !!audioWin && !audioWin.isDestroyed() && wc === audioWin.webContents;
+}
+
+ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number) => {
+  if (audioWin && e.sender === audioWin.webContents) core.ft8.push(new Int16Array(buf), endMs);
+});
+ipcMain.on('audio:status', (_e, s: { running: boolean; device?: string; error?: string }) => {
+  core.ft8.device = s.device;
+  if (s.error) core.ft8.fail(s.error);
+  else core.ft8.emit('status', core.ft8.status());
+});
+ipcMain.on('audio:devices', (_e, d: AudioDevices) => {
+  const w = devicesWaiting;
+  devicesWaiting = [];
+  w.forEach(f => f(d));
+});
+
+core.audio = {
+  start: label => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label })); },
+  stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
+  devices: () => new Promise(resolve => {
+    devicesWaiting.push(resolve);
+    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
+    setTimeout(() => resolve({ inputs: [], outputs: [] }), 5000);
+  }),
+};
 core.on('settings', (s: Settings) => {
   nativeTheme.themeSource = s.theme;
   web.apply().catch(() => { /* error is reported in appInfo */ });
@@ -115,11 +169,19 @@ ipcMain.handle('choose:dataDir', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-ipcMain.handle('app:info', (): AppInfo => ({
+ipcMain.handle('ft8:start', () => core.ft8Start());
+ipcMain.handle('ft8:stop', () => core.ft8Stop());
+ipcMain.handle('ft8:status', () => core.ft8Status());
+ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number }) => core.ft8Set(p));
+ipcMain.handle('audio:list', () => core.audioDevices());
+
+ipcMain.handle('app:info',(): AppInfo => ({
   version: app.getVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,
 }));
 
 app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(allowAudio(wc, permission)));
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => allowAudio(wc, permission));
   core.rescan();
   createWindow();
   await web.apply().catch(() => { /* reported in appInfo */ });

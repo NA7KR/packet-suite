@@ -43,7 +43,7 @@ export class WebServer {
   error?: string;
 
   constructor(private core: Core, private rendererDir: string) {
-    for (const ev of ['session', 'transfer', 'sessions'] as const) {
+    for (const ev of ['session', 'transfer', 'sessions', 'ft8'] as const) {
       core.on(ev, (d: unknown) => this.broadcast(ev, d));
     }
   }
@@ -305,7 +305,12 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
         const originals = (a[1] ?? {}) as Record<string, string>;
         return c.processFiles(files, async (_r, errFile) => insideData(originals[errFile] ?? '') ?? null);
       }
-      case 'appInfo': return { version: '', platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
+      case 'ft8Start': return c.ft8Start();
+      case 'ft8Stop': return c.ft8Stop();
+      case 'ft8Status': return c.ft8Status();
+      case 'ft8Set': return c.ft8Set(a[0] as Parameters<Core['ft8Set']>[0]);
+      case 'audioDevices': return c.audioDevices();
+      case 'appInfo': return{ version: '', platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }
   }

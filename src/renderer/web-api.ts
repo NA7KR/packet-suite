@@ -6,7 +6,7 @@
 import type { PacketApi, PickedFile } from '../shared/types';
 
 type Listener = (d: never) => void;
-const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [] };
+const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [] };
 const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
 const queue: string[] = [];
 let ws: WebSocket | null = null;
@@ -120,6 +120,12 @@ const api: PacketApi = {
   onSessionEvent: cb => { listeners.session.push(cb as Listener); },
   onTransfer: cb => { listeners.transfer.push(cb as Listener); },
   onSessions: cb => { listeners.sessions.push(cb as Listener); },
+  ft8Start: () => call('ft8Start'),
+  ft8Stop: () => call('ft8Stop'),
+  ft8Status: () => call('ft8Status'),
+  ft8Set: p => call('ft8Set', p),
+  audioDevices: () => call('audioDevices'),
+  onFt8: cb => { listeners.ft8.push(cb as Listener); },
 };
 
 (window as unknown as { packet: PacketApi }).packet = api;

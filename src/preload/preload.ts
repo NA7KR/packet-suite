@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
+import type { Ft8Event, PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
 
 const api: PacketApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -26,6 +26,12 @@ const api: PacketApi = {
   onTransfer: cb => { ipcRenderer.on('transfer', (_e, t: TransferStatus) => cb(t)); },
   listSessions: () => ipcRenderer.invoke('session:list'),
   onSessions: cb => { ipcRenderer.on('sessions', (_e, ev: SessionsEvent) => cb(ev)); },
+  ft8Start: () => ipcRenderer.invoke('ft8:start'),
+  ft8Stop: () => ipcRenderer.invoke('ft8:stop'),
+  ft8Status: () => ipcRenderer.invoke('ft8:status'),
+  ft8Set: p => ipcRenderer.invoke('ft8:set', p),
+  audioDevices: () => ipcRenderer.invoke('audio:list'),
+  onFt8: cb => { ipcRenderer.on('ft8', (_e, ev: Ft8Event) => cb(ev)); },
 };
 
 contextBridge.exposeInMainWorld('packet', api);
