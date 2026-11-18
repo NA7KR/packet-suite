@@ -407,6 +407,12 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 .tx-auto label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .tx-auto label input { width: auto; accent-color: var(--err); }
 .tx-auto button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.tx-auto-info { flex-basis: 100%; display: flex; gap: 10px; align-items: center; font: 11.5px var(--mono); }
+.tx-auto-info:empty { display: none; }
+.tx-auto-info button { margin-left: 0; padding: 1px 8px; }
+.b4-grid { display: grid; grid-template-columns: 60px 1fr 1fr; gap: 6px 10px; align-items: center; font-size: 13px; }
+.b4-grid b { font-size: 11px; color: var(--muted); font-weight: 600; }
+.b4-grid input { width: auto; justify-self: start; }
 .wspr-note { display: none; }
 .ft8-tx.wspr .wspr-note { display: block; }
 .ft8-tx.wspr .tx-dx, .ft8-tx.wspr .tx-msgs, .ft8-tx.wspr > input, .ft8-tx.wspr .tx-auto, .ft8-tx.wspr .tx-hint { display: none; }

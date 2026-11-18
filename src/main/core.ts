@@ -81,7 +81,8 @@ export class Core extends EventEmitter {
       dialHz: () => this.ft8.dialHz,
       log: q => this.logQso(q),
       auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
-      worked: call => this.workedOnBand(call),
+      worked: (call, any) => this.workedBefore('call', call, any),
+      workedGrid: (grid, any) => this.workedBefore('grid', grid, any),
       mode: () => this.ft8.mode,
       period: () => this.ft8.period,
       submode: () => this.ft8.submode,
@@ -176,28 +177,35 @@ export class Core extends EventEmitter {
         }
         this.tx.setAuto({ cq: c.cq, call: c.call });
         break;
+      case 'unignore': this.tx.unignore(c.call); break;
     }
     return this.ft8TxState();
   }
 
-  /** call|band pairs from the ADIF log, re-read when the file changes */
+  /** call|band and grid|band pairs from the ADIF log ('*' = any band), re-read when the file changes */
   private worked = { mtime: -1, set: new Set<string>() };
 
-  workedOnBand(call: string): boolean {
+  workedBefore(kind: 'call' | 'grid', what: string, anyBand = false): boolean {
     const file = path.join(dirs.logs(), 'packet-terminal.adi');
     try {
       const m = fs.statSync(file).mtimeMs;
       if (m !== this.worked.mtime) {
         const set = new Set<string>();
         for (const rec of fs.readFileSync(file, 'utf8').split(/<eor>/i)) {
-          const c = /<call:\d+>([^ <]+)/i.exec(rec)?.[1];
-          const b = /<band:\d+>([^ <]+)/i.exec(rec)?.[1];
-          if (c && b) set.add(`${c.toUpperCase()}|${b.toLowerCase()}`);
+          const c = /<call:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase();
+          const g = /<gridsquare:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase().slice(0, 4);
+          const b = /<band:\d+>([^ <]+)/i.exec(rec)?.[1]?.toLowerCase();
+          for (const band of [b, '*']) {
+            if (!band) continue;
+            if (c) set.add(`call|${c}|${band}`);
+            if (g) set.add(`grid|${g}|${band}`);
+          }
         }
         this.worked = { mtime: m, set };
       }
     } catch { return false; }
-    return this.worked.set.has(`${call.toUpperCase()}|${bandOf(this.ft8.dialHz)}`);
+    const key = kind === 'grid' ? what.toUpperCase().slice(0, 4) : what.toUpperCase();
+    return this.worked.set.has(`${kind}|${key}|${anyBand ? '*' : bandOf(this.ft8.dialHz)}`);
   }
 
   /** Append the QSO to the ADIF log (Packet Terminal/Logs/packet-terminal.adi). */

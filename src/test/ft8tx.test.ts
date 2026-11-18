@@ -7,6 +7,7 @@ import net from 'node:net';
 import type { Ft8Decode, Ft8Qso } from '../shared/types';
 import { callFor, encodeFt8, findFt8code, fmtReport, ft8Wave, Ft8Tx, pickStation, sequence, standardMessages } from '../main/ft8tx';
 import { findJt9, runJt9, parseJt9Line, wavBytes } from '../main/ft8';
+import { gridKm } from '../shared/modes';
 // (findJt9 is also used by the multi-mode controller test)
 import { HamlibRig, HrdRig, hrdFrame, hrdUnframe, Rig } from '../main/rig';
 import { EventEmitter } from 'node:events';
@@ -189,6 +190,83 @@ test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, c
     const s = tx.state();
     assert.deepEqual([s.enabled, s.autoCq], [false, false]);
     assert.ok(errors.some(e => e.includes('watchdog') && e.includes('Auto CQ')));
+  } finally {
+    tx.stop();
+  }
+});
+
+test('WSJT-Z options: priority, 73s, CQ targets, prefixes, worked-before by grid', () => {
+  const base = { cqWord: '', callMinSnr: -24, skipWorked: false, maxCalls: 3, ignore: '', alwaysAnswer: true };
+  const decs = [
+    dec('CQ VK2XYZ QF56', -20),        // farthest from CN84 (Sydney)
+    dec('CQ DX G4ABC IO91', -14),
+    dec('CQ K7ABC DN13', -3),          // strongest, nearby
+    dec('W9XYZ VK2DEF RR73', -10),     // finishing a QSO
+    dec('CQ POTA W1AW FN31', -16),     // last decoded CQ
+  ];
+  const none = () => false;
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'snr' }, none, 'CN84')?.msg, 'CQ K7ABC DN13');
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'distance' }, none, 'CN84')?.msg, 'CQ VK2XYZ QF56');
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'last' }, none, 'CN84')?.msg, 'CQ POTA W1AW FN31');
+  // 73s count only when asked
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'last', treat73AsCq: true }, none)?.msg, 'CQ POTA W1AW FN31');
+  assert.equal(pickStation('NA7KR', [decs[3]], { ...base, treat73AsCq: true }, none)?.msg, 'W9XYZ VK2DEF RR73');
+  assert.equal(pickStation('NA7KR', [decs[3]], base, none), null);
+  // CQ targets: include keeps plain CQs and the listed targets; exclude drops them; prefer ranks them first
+  const inc = pickStation('NA7KR', decs, { ...base, priority: 'snr', cqTargetMode: 'include', cqTargets: 'DX' }, none);
+  assert.equal(inc?.msg, 'CQ K7ABC DN13');
+  assert.equal(pickStation('NA7KR', decs.filter(d => d.msg !== 'CQ K7ABC DN13' && !d.msg.startsWith('CQ VK')), { ...base, cqTargetMode: 'include', cqTargets: 'DX' }, none)?.msg, 'CQ DX G4ABC IO91');
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'snr', cqTargetMode: 'prefer', cqTargets: 'POTA' }, none)?.msg, 'CQ POTA W1AW FN31');
+  assert.notEqual(pickStation('NA7KR', decs, { ...base, priority: 'last', cqTargetMode: 'exclude', cqTargets: 'POTA' }, none)?.msg, 'CQ POTA W1AW FN31');
+  // prefixes
+  assert.equal(pickStation('NA7KR', decs, { ...base, prefixMode: 'include', prefixes: 'JA VK' }, none)?.msg, 'CQ VK2XYZ QF56');
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'snr', prefixMode: 'exclude', prefixes: 'K7' }, none)?.msg, 'CQ DX G4ABC IO91');
+  // worked-before via the skip callback, which also gets the grid
+  assert.equal(pickStation('NA7KR', decs, { ...base, priority: 'snr' }, (_c, g) => g === 'DN13')?.msg, 'CQ DX G4ABC IO91');
+  assert.ok(Math.abs(gridKm('CN84', 'PM95')! - 7800) < 200, `CN84→PM95 ${gridKm('CN84', 'PM95')} km`);
+  assert.ok(gridKm('CN84', 'QF56')! > 11_500, `CN84→QF56 ${gridKm('CN84', 'QF56')} km`);
+});
+
+test('WSJT-Z options in the controller: pounce, auto ignore after watchdog, stop after N QSOs', { skip: !ft8code && 'WSJT-X not installed' }, async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 14_000;
+  let auto = { cqWord: '', callMinSnr: -24, skipWorked: false, maxCalls: 9, ignore: '', alwaysAnswer: true, pounce: true, autoIgnore: true, ignoreResetMin: 30, stopAfter: 1 };
+  const errors: string[] = [];
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => ft8code, rig: () => null, rigLabel: () => 'VOX',
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 2, autoLog: () => true,
+    dialHz: () => 14_074_000, log: async () => 'log', now: () => now, auto: () => auto,
+  });
+  tx.on('error', e => errors.push(e));
+  tx.start();
+  try {
+    // Pounce: put a call in the DX box; when it's heard calling CQ we call it
+    tx.set({ dxCall: 'JA1XYZ' });
+    tx.onDecodes([dec('CQ G4ABC IO91', -5, t0)]);
+    assert.equal(tx.state().enabled, false);
+    tx.onDecodes([dec('CQ JA1XYZ PM95', -19, t0)]);
+    assert.deepEqual([tx.state().enabled, tx.state().dxCall, tx.state().next], [true, 'JA1XYZ', 0]);
+    // the watchdog trips while calling it (checked as our next slot starts) → it is auto-ignored
+    now = t0 + 13 * 15_000 + 100; // an odd slot: ours
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(tx.state().enabled, false);
+    assert.deepEqual(tx.state().autoIgnored, ['JA1XYZ']);
+    tx.setAuto({ call: true });
+    tx.onDecodes([dec('CQ JA1XYZ PM95', -2, now)]);
+    assert.equal(tx.state().enabled, false, 'ignored station not called');
+    // ... until the ignore list resets
+    now += 31 * 60_000;
+    auto = { ...auto, pounce: false };
+    tx.onDecodes([dec('CQ JA1XYZ PM95', -2, now)]);
+    assert.equal(tx.state().dxCall, 'JA1XYZ');
+    assert.equal(tx.state().autoLeft, 1);
+    // finish one QSO: the limit of 1 turns the automation off
+    tx.onDecodes([dec('NA7KR JA1XYZ -11', -3, now)]);
+    tx.onDecodes([dec('NA7KR JA1XYZ RR73', -3, now + 30_000)]);
+    tx.onDecodes([dec('NA7KR JA1XYZ 73', -3, now + 60_000)]);
+    const s = tx.state();
+    assert.deepEqual([s.autoCall, s.autoCq, s.autoLeft], [false, false, undefined]);
+    assert.ok(errors.some(e => e.includes('QSO limit')));
   } finally {
     tx.stop();
   }

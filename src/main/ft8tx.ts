@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AutoSettings, DigiMode, Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
-import { DEFAULT_AUTO } from '../shared/modes';
+import { DEFAULT_AUTO, gridKm } from '../shared/modes';
 import { makeTxAudio } from './txmodes';
 import type { Rig } from './rig';
 
@@ -40,22 +40,55 @@ export function standardMessages(me: string, myGrid: string | undefined, dx: str
   ];
 }
 
+const words = (s?: string) => (s ?? '').toUpperCase().split(/[\s,;]+/).filter(Boolean);
+
+/** A station available to call: calling CQ, or (if wanted) just finishing with 73 / RR73. */
+export interface Candidate { dec: Ft8Decode; call: string; grid: string; target: string; cq: boolean }
+
+export function candidates(me: string, decodes: Ft8Decode[], treat73AsCq: boolean): Candidate[] {
+  const out: Candidate[] = [];
+  for (const d of decodes) {
+    if (d.doubtful) continue;
+    const p = parseMsg(d.msg);
+    if (!p || !isCall(p.from) || p.from === me.toUpperCase()) continue;
+    if (p.cq) {
+      const w = d.msg.toUpperCase().split(/\s+/);
+      const target = w.length > 3 && !isCall(w[1]) ? w[1] : '';
+      out.push({ dec: d, call: p.from, grid: isGrid(p.extra) ? p.extra : '', target, cq: true });
+    } else if (treat73AsCq && p.to !== me.toUpperCase() && /^(RR73|73|RRR)$/.test(p.extra)) {
+      out.push({ dec: d, call: p.from, grid: '', target: '', cq: false });
+    }
+  }
+  return out;
+}
+
 /**
  * Auto Call: the station to call from a period's decodes, or null.
- * Stations calling CQ, not me, not ignored or given up on, strong enough,
- * not already worked on this band (if asked); the strongest wins.
+ * Filters (WSJT-Z style): minimum SNR, ignore lists, worked before (via `skip`),
+ * CQ target include/exclude/prefer, prefix include/exclude. Then the priority:
+ * last decoded, strongest, or farthest from `myGrid`.
  */
-export function pickStation(me: string, decodes: Ft8Decode[], o: AutoSettings, skip: (call: string) => boolean): Ft8Decode | null {
-  const ignore = new Set(o.ignore.toUpperCase().split(/[\s,;]+/).filter(Boolean));
-  const ok = decodes.filter(d => {
-    if (d.doubtful) return false;
-    const p = parseMsg(d.msg);
-    if (!p?.cq || !isCall(p.from) || p.from === me.toUpperCase()) return false;
-    if (d.snr < o.callMinSnr || ignore.has(p.from) || skip(p.from)) return false;
+export function pickStation(me: string, decodes: Ft8Decode[], o: AutoSettings, skip: (call: string, grid: string) => boolean, myGrid = ''): Ft8Decode | null {
+  const ignore = new Set(words(o.ignore));
+  const targets = new Set(words(o.cqTargets));
+  const prefixes = words(o.prefixes);
+  const ok = candidates(me, decodes, !!o.treat73AsCq).filter(c => {
+    if (c.dec.snr < o.callMinSnr || ignore.has(c.call) || skip(c.call, c.grid)) return false;
+    if (o.cqTargetMode === 'include' && c.target && !targets.has(c.target)) return false;
+    if (o.cqTargetMode === 'exclude' && c.target && targets.has(c.target)) return false;
+    const pfx = prefixes.some(x => c.call.startsWith(x));
+    if (o.prefixMode === 'include' && prefixes.length && !pfx) return false;
+    if (o.prefixMode === 'exclude' && pfx) return false;
     return true;
   });
-  ok.sort((a, b) => b.snr - a.snr);
-  return ok[0] ?? null;
+  if (!ok.length) return null;
+  const km = (c: Candidate) => (c.grid && myGrid ? gridKm(myGrid, c.grid) ?? 0 : 0);
+  const score = (c: Candidate, i: number) =>
+    (o.cqTargetMode === 'prefer' && targets.has(c.target) ? 1e9 : 0)
+    + (o.priority === 'last' ? i : o.priority === 'distance' ? km(c) : c.dec.snr + 100);
+  let best = 0;
+  ok.forEach((c, i) => { if (score(c, i) > score(ok[best], best)) best = i; });
+  return ok[best].dec;
 }
 
 export interface Parsed {
@@ -230,8 +263,10 @@ export interface TxDeps {
   log(q: Ft8Qso): Promise<string>;
   /** Auto CQ / Auto Call options */
   auto?(): AutoSettings;
-  /** is this call already in the log on the current band */
-  worked?(call: string): boolean;
+  /** is this call already in the log — on the current band, or on any band */
+  worked?(call: string, anyBand?: boolean): boolean;
+  /** is this grid already in the log — on the current band, or on any band */
+  workedGrid?(grid: string, anyBand?: boolean): boolean;
   /** current mode, T/R period (s) and submode; FT8 / 15 s if not given */
   mode?(): DigiMode;
   period?(): number;
@@ -272,7 +307,15 @@ export class Ft8Tx extends EventEmitter {
     this.remake();
   }
 
-  state(): Ft8TxState { return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs] }; }
+  state(): Ft8TxState {
+    return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs], autoIgnored: [...this.ignored.keys()] };
+  }
+
+  /** Clear the auto-ignore list (or one station). */
+  unignore(call?: string) {
+    if (call) this.ignored.delete(call.toUpperCase()); else this.ignored.clear();
+    this.changed();
+  }
   private changed() { this.emit('state', this.state()); }
 
   private auto(): AutoSettings { return { ...DEFAULT_AUTO, ...this.d.auto?.() }; }
@@ -287,8 +330,13 @@ export class Ft8Tx extends EventEmitter {
 
   /** Turn Auto CQ / Auto Call on or off. */
   setAuto(p: { cq?: boolean; call?: boolean }) {
+    const wasOn = this.st.autoCq || this.st.autoCall;
     if (p.cq !== undefined) this.st.autoCq = p.cq;
     if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
+    const isOn = this.st.autoCq || this.st.autoCall;
+    // "stop after N QSOs" counts from when the automation is switched on
+    if (isOn && !wasOn) this.st.autoLeft = this.auto().stopAfter || undefined;
+    if (!isOn) this.st.autoLeft = undefined;
     if (p.cq && !this.st.enabled && !this.st.transmitting) this.callCq();
     if (p.cq === false && !this.st.autoCall && this.st.enabled && this.st.next === 5) this.enable(false);
     this.changed();
@@ -434,16 +482,52 @@ export class Ft8Tx extends EventEmitter {
       this.changed();
       break;
     }
-    // Auto Call: free (idle or just calling CQ)? Call the best station calling CQ.
-    if (!acted && this.st.autoCall && !this.inQso() && !this.st.transmitting && !this.st.tuning) {
-      const pick = pickStation(me, decodes, o, call => this.gaveUp.has(call) || (o.skipWorked && !!this.d.worked?.(call)));
+    if (acted || this.inQso() || this.st.transmitting || this.st.tuning) return;
+    // Pounce: the station in the DX box is heard calling CQ or signing 73 — call it now.
+    if (o.pounce && this.st.dxCall && !this.qso.logged) {
+      const hit = candidates(me, decodes, true).find(c => c.call === this.st.dxCall);
+      // you chose this station, so worked-before filters don't apply — but auto-ignore after the watchdog does
+      if (hit && !this.isIgnored(hit.call, o)) { this.callStation(hit.dec); return; }
+    }
+    // Auto Call: free (idle or just calling CQ)? Call the best qualifying station.
+    if (this.st.autoCall) {
+      const pick = pickStation(me, decodes, o, (call, grid) => this.skip(call, grid, o), this.d.myGrid() ?? '');
       if (pick) this.callStation(pick);
     }
+  }
+
+  /** stations ignored after the watchdog, with when */
+  private ignored = new Map<string, number>();
+
+  /** auto-ignored after the watchdog, and not yet expired */
+  private isIgnored(call: string, o: AutoSettings): boolean {
+    const t = this.ignored.get(call);
+    if (t === undefined) return false;
+    if (o.ignoreResetMin && this.now() - t > o.ignoreResetMin * 60_000) { this.ignored.delete(call); return false; }
+    return true;
+  }
+
+  private skip(call: string, grid: string, o: AutoSettings): boolean {
+    if (this.gaveUp.has(call) || this.isIgnored(call, o)) return true;
+    if (o.skipWorked && this.d.worked?.(call, false)) return true;
+    if (o.skipCallAny && this.d.worked?.(call, true)) return true;
+    if (grid && o.skipGridBand && this.d.workedGrid?.(grid, false)) return true;
+    if (grid && o.skipGridAny && this.d.workedGrid?.(grid, true)) return true;
+    return false;
   }
 
   private complete() {
     if (!this.st.dxCall || this.qso.logged) return;
     this.qso.logged = true;
+    if ((this.st.autoCq || this.st.autoCall) && this.st.autoLeft !== undefined) {
+      this.st.autoLeft--;
+      if (this.st.autoLeft <= 0) {
+        this.st.autoCq = false;
+        this.st.autoCall = false;
+        this.st.autoLeft = undefined;
+        this.emit('error', 'Auto CQ / Auto Call finished: QSO limit reached');
+      }
+    }
     const now = this.now();
     const q: Ft8Qso = {
       call: this.st.dxCall, grid: this.st.dxGrid || undefined,
@@ -531,6 +615,8 @@ export class Ft8Tx extends EventEmitter {
     const wd = this.d.watchdogMin();
     if (wd > 0 && now - this.callingSince > wd * 60_000) {
       this.st.enabled = false;
+      // WSJT-Z "Auto ignore": don't call this station again for a while
+      if (this.auto().autoIgnore && this.st.dxCall && this.st.next !== 5) this.ignored.set(this.st.dxCall, now);
       // the watchdog is a safety stop: it ends the automation too
       const wasAuto = this.st.autoCq || this.st.autoCall;
       this.st.autoCq = false;

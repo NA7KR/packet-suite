@@ -5,7 +5,28 @@
  */
 import type { AutoSettings, DigiMode } from './types';
 
-export const DEFAULT_AUTO: AutoSettings = { cqWord: '', callMinSnr: -20, skipWorked: true, maxCalls: 3, ignore: '', alwaysAnswer: true };
+export const DEFAULT_AUTO: AutoSettings = {
+  cqWord: '', callMinSnr: -20, skipWorked: true, skipCallAny: false, skipGridBand: false, skipGridAny: false,
+  maxCalls: 3, ignore: '', alwaysAnswer: true, priority: 'snr', treat73AsCq: false, pounce: false,
+  autoIgnore: true, ignoreResetMin: 60, cqTargetMode: 'off', cqTargets: '', prefixMode: 'off', prefixes: '', stopAfter: 0,
+};
+
+/** Maidenhead locator (4 or 6 chars) → great-circle distance in km. */
+export function gridKm(a: string, b: string): number | null {
+  const ll = (g: string) => {
+    const s = g.toUpperCase();
+    if (!/^[A-R]{2}\d{2}([A-X]{2})?$/.test(s)) return null;
+    let lon = (s.charCodeAt(0) - 65) * 20 - 180 + Number(s[2]) * 2;
+    let lat = (s.charCodeAt(1) - 65) * 10 - 90 + Number(s[3]);
+    if (s.length === 6) { lon += (s.charCodeAt(4) - 65) / 12 + 1 / 24; lat += (s.charCodeAt(5) - 65) / 24 + 1 / 48; }
+    else { lon += 1; lat += 0.5; }
+    return [lat * Math.PI / 180, lon * Math.PI / 180];
+  };
+  const p = ll(a), q = ll(b);
+  if (!p || !q) return null;
+  const d = Math.acos(Math.min(1, Math.sin(p[0]) * Math.sin(q[0]) + Math.cos(p[0]) * Math.cos(q[0]) * Math.cos(p[1] - q[1])));
+  return Math.round(d * 6371);
+}
 
 export interface ModeDef {
   id: DigiMode;

@@ -331,6 +331,7 @@ app.whenReady().then(async () => {
     // the options dialog opens and saves
     await js(`[...document.querySelectorAll('.tx-auto button')][0].click()`);
     await sleep(500);
+    await shot('15-auto-options.png');
     await js(`(() => { const d = document.querySelector('#auto-dialog'); d.querySelector('select').value = 'DX'; d.querySelector('button[type=submit]').click(); })()`);
     if (!(await waitFor(async () => (await js(`window.packet.ft8TxState()`)).msgs[5] === 'CQ DX N0CALL CN84', 5000))) return fail('auto options: CQ DX not applied');
     console.log('auto OK — Auto CQ arms and stops, options dialog saves (Tx6 now CQ DX)');

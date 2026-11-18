@@ -97,19 +97,43 @@ export interface Ft8Settings {
   wsprPct?: number;
 }
 
+/** Auto CQ / Auto Call options, after WSJT-Z's. */
 export interface AutoSettings {
-  /** word after CQ: '' for plain CQ, or DX, POTA, NA, TEST … */
+  /** word after CQ: '' for plain CQ, or DX, POTA, NA, EU, 0–9, TEST … */
   cqWord: string;
   /** Auto Call: only call stations at least this strong, dB */
   callMinSnr: number;
-  /** Auto Call: skip stations already in the log on this band */
+  /** Auto Call: skip stations already in the log on this band (WSJT-Z "Call B4 on band") */
   skipWorked: boolean;
+  /** skip calls worked on any band ("Call B4") */
+  skipCallAny?: boolean;
+  /** skip grids worked on this band / on any band ("Grid B4 on band", "Grid B4") */
+  skipGridBand?: boolean;
+  skipGridAny?: boolean;
   /** Auto Call: give up on a station after this many unanswered calls */
   maxCalls: number;
   /** Auto Call: never call these (space/comma separated) */
   ignore: string;
   /** answer stations calling me even when transmit isn't armed */
   alwaysAnswer: boolean;
+  /** which qualifying station to call: last decoded, strongest, or farthest */
+  priority?: 'last' | 'snr' | 'distance';
+  /** also call stations finishing a QSO (73 / RR73), as WSJT-Z "Treat 73's as CQ" */
+  treat73AsCq?: boolean;
+  /** Pounce: call the station in the DX box as soon as it's heard calling CQ or 73 */
+  pounce?: boolean;
+  /** add a station to the ignore list when the watchdog stops us calling it */
+  autoIgnore?: boolean;
+  /** forget auto-ignored stations after this many minutes (0 = until restart) */
+  ignoreResetMin?: number;
+  /** CQ targets (DX, EU, POTA …): include only these (plus plain CQ), exclude them, or call them first */
+  cqTargetMode?: 'off' | 'include' | 'exclude' | 'prefer';
+  cqTargets?: string;
+  /** callsign prefixes: only call these, or never call these */
+  prefixMode?: 'off' | 'include' | 'exclude';
+  prefixes?: string;
+  /** turn Auto CQ / Auto Call off after this many QSOs (0 = no limit) */
+  stopAfter?: number;
 }
 export interface RigSettings {
   kind: 'vox' | 'hrd' | 'hamlib';
@@ -167,6 +191,10 @@ export interface Ft8TxState {
   autoCq: boolean;
   /** pick and call stations calling CQ when not in a QSO */
   autoCall: boolean;
+  /** QSOs left before the automation stops (when a limit is set) */
+  autoLeft?: number;
+  /** stations auto-ignored after the watchdog */
+  autoIgnored?: string[];
   rig: string;
   rigError?: string;
   dialFromRig?: number;
@@ -221,7 +249,8 @@ export type Ft8TxCommand =
   | { a: 'log' }
   | { a: 'dismissLog' }
   | { a: 'reconnectRig' }
-  | { a: 'auto'; cq?: boolean; call?: boolean };
+  | { a: 'auto'; cq?: boolean; call?: boolean }
+  | { a: 'unignore'; call?: string };
 
 export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 

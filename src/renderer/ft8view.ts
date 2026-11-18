@@ -105,10 +105,12 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   const autoCall = h('input', { type: 'checkbox' }) as HTMLInputElement;
   autoCq.onchange = () => set({ a: 'auto', cq: autoCq.checked });
   autoCall.onchange = () => set({ a: 'auto', call: autoCall.checked });
+  const autoInfo = h('div', { class: 'tx-auto-info note' });
   const autoRow = h('div', { class: 'tx-auto' },
     h('label', { title: 'Keep calling CQ, and go back to CQ after each QSO' }, autoCq, 'Auto CQ'),
-    h('label', { title: 'When not in a QSO, call the best station calling CQ' }, autoCall, 'Auto Call'),
-    h('button', { class: 'ghost', title: 'Auto CQ / Auto Call options', onclick: () => autoSettings() }, '⚙ Auto…'));
+    h('label', { title: 'When not in a QSO, call the best qualifying station' }, autoCall, 'Auto Call'),
+    h('button', { class: 'ghost', title: 'Auto CQ / Auto Call options', onclick: () => autoSettings() }, '⚙ Auto…'),
+    autoInfo);
 
   /** Options for the automation, saved with the settings. */
   const autoSettings = async () => {
@@ -116,26 +118,51 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     const a = { ...DEFAULT_AUTO, ...s.ft8?.auto };
     const dlg = (document.querySelector('#auto-dialog') as HTMLDialogElement | null)
       ?? document.body.appendChild(h('dialog', { id: 'auto-dialog', class: 'modal' }) as HTMLDialogElement);
-    const cqWord = h('select', {}, ...[['', 'CQ (plain)'], ['DX', 'CQ DX'], ['POTA', 'CQ POTA'], ['SOTA', 'CQ SOTA'], ['NA', 'CQ NA'],
-      ['EU', 'CQ EU'], ['AS', 'CQ AS'], ['TEST', 'CQ TEST (contest)']].map(([v, l]) => h('option', { value: v, selected: a.cqWord === v }, l))) as HTMLSelectElement;
-    const minSnr = h('input', { type: 'number', min: -30, max: 20, value: a.callMinSnr }) as HTMLInputElement;
-    const maxCalls = h('input', { type: 'number', min: 1, max: 20, value: a.maxCalls }) as HTMLInputElement;
-    const skipWorked = h('input', { type: 'checkbox', checked: a.skipWorked }) as HTMLInputElement;
-    const always = h('input', { type: 'checkbox', checked: a.alwaysAnswer }) as HTMLInputElement;
+    const opt = (v: string, l: string, cur?: string) => h('option', { value: v, selected: cur === v }, l);
+    const cqWord = h('select', {}, ...[['', 'CQ (plain)'], ['DX', 'CQ DX'], ['POTA', 'CQ POTA'], ['SOTA', 'CQ SOTA'],
+      ['AF', 'CQ AF'], ['AN', 'CQ AN'], ['AS', 'CQ AS'], ['EU', 'CQ EU'], ['NA', 'CQ NA'], ['OC', 'CQ OC'], ['SA', 'CQ SA'],
+      ...[...'0123456789'].map(d => [d, `CQ ${d} (call area)`]), ['TEST', 'CQ TEST (contest)']]
+      .map(([v, l]) => opt(v, l, a.cqWord))) as HTMLSelectElement;
+    const num = (v: number | undefined, min: number, max: number) => h('input', { type: 'number', min, max, value: v ?? 0 }) as HTMLInputElement;
+    const chk = (v: boolean | undefined) => h('input', { type: 'checkbox', checked: !!v }) as HTMLInputElement;
+    const minSnr = num(a.callMinSnr, -30, 20);
+    const maxCalls = num(a.maxCalls, 1, 20);
+    const stopAfter = num(a.stopAfter, 0, 999);
+    const priority = h('select', {}, opt('last', 'Last decoded', a.priority), opt('snr', 'Signal strength', a.priority), opt('distance', 'Distance', a.priority)) as HTMLSelectElement;
+    const callBand = chk(a.skipWorked), callAny = chk(a.skipCallAny), gridBand = chk(a.skipGridBand), gridAny = chk(a.skipGridAny);
+    const treat73 = chk(a.treat73AsCq), pounce = chk(a.pounce), autoIgn = chk(a.autoIgnore), always = chk(a.alwaysAnswer);
+    const ignReset = num(a.ignoreResetMin, 0, 1440);
     const ignore = h('textarea', { placeholder: 'Calls never to call, e.g. K1ABC W9XYZ', rows: 2 }, a.ignore) as HTMLTextAreaElement;
+    const tgtMode = h('select', {}, opt('off', 'Off', a.cqTargetMode), opt('include', 'Include', a.cqTargetMode), opt('exclude', 'Exclude', a.cqTargetMode), opt('prefer', 'Prefer', a.cqTargetMode)) as HTMLSelectElement;
+    const tgts = h('input', { value: a.cqTargets ?? '', placeholder: 'e.g. DX EU POTA', style: 'text-transform:uppercase' }) as HTMLInputElement;
+    const pfxMode = h('select', {}, opt('off', 'Off', a.prefixMode), opt('include', 'Include', a.prefixMode), opt('exclude', 'Exclude', a.prefixMode)) as HTMLSelectElement;
+    const pfxs = h('input', { value: a.prefixes ?? '', placeholder: 'e.g. JA VK ZL', style: 'text-transform:uppercase' }) as HTMLInputElement;
     const lab = (t: string, el: HTMLElement, cls = '', note?: string) => h('label', { class: cls }, t, el, note ? h('span', { class: 'note' }, note) : null);
+    const box = (el: HTMLInputElement, t: string, cls = 'check') => h('label', { class: cls }, el, t);
     const form = h('form', { method: 'dialog' },
       h('h2', {}, 'Auto CQ and Auto Call'),
       h('div', { class: 'body' },
         h('div', { class: 'full section-title' }, 'Auto CQ'),
-        lab('CQ as', cqWord, 'full', 'Tx6 becomes e.g. "CQ DX NA7KR CN84"'),
-        h('div', { class: 'full section-title' }, 'Auto Call'),
-        lab('Only call stations at least (dB)', minSnr),
-        lab('Give up on a station after (calls)', maxCalls),
-        h('label', { class: 'check full' }, skipWorked, 'Skip stations already worked on this band'),
+        lab('CQ as', cqWord, '', 'Tx6, e.g. "CQ DX NA7KR CN84"'),
+        lab('Stop after (QSOs, 0 = no limit)', stopAfter, '', 'Also applies to Auto Call'),
+        h('div', { class: 'full section-title' }, 'Auto Call — which station'),
+        lab('Priority', priority, '', 'Distance uses the grid in their CQ'),
+        lab('Only stations at least (dB)', minSnr),
+        box(treat73, 'Treat 73s as CQ (call stations just finishing a QSO)', 'check full'),
+        box(pounce, 'Pounce: call the station in the DX box as soon as it calls CQ or 73', 'check full'),
+        h('div', { class: 'full section-title' }, 'Skip when worked before'),
+        h('div', { class: 'full b4-grid' }, h('span', {}), h('b', {}, 'on this band'), h('b', {}, 'on any band'),
+          h('span', {}, 'Call'), callBand, callAny, h('span', {}, 'Grid'), gridBand, gridAny),
+        h('div', { class: 'full section-title' }, 'Filters'),
+        lab('CQ target', tgtMode), lab('Targets', tgts, '', 'the word after CQ'),
+        lab('Prefixes', pfxMode), lab('List', pfxs, '', 'start of the callsign'),
         lab('Never call', ignore, 'full'),
+        h('div', { class: 'full section-title' }, 'Giving up'),
+        lab('Give up on a station after (calls)', maxCalls),
+        lab('Forget auto-ignored after (min, 0 = never)', ignReset),
+        box(autoIgn, 'Auto ignore: when the watchdog stops us calling a station, don\'t call it again', 'check full'),
         h('div', { class: 'full section-title' }, 'Both'),
-        h('label', { class: 'check full' }, always, 'Always answer stations calling me, even when TX is off'),
+        box(always, 'Always answer stations calling me, even when TX is off', 'check full'),
         h('div', { class: 'full note' }, 'The TX watchdog (Settings) still stops calling after its time without progress, and switches the automation off.')),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
@@ -147,7 +174,13 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
         ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }),
         auto: {
           cqWord: cqWord.value, callMinSnr: Number(minSnr.value), maxCalls: Math.max(1, Number(maxCalls.value) || 3),
-          skipWorked: skipWorked.checked, alwaysAnswer: always.checked, ignore: ignore.value.trim().toUpperCase(),
+          skipWorked: callBand.checked, skipCallAny: callAny.checked, skipGridBand: gridBand.checked, skipGridAny: gridAny.checked,
+          alwaysAnswer: always.checked, ignore: ignore.value.trim().toUpperCase(),
+          priority: priority.value as 'last' | 'snr' | 'distance', treat73AsCq: treat73.checked, pounce: pounce.checked,
+          autoIgnore: autoIgn.checked, ignoreResetMin: Math.max(0, Number(ignReset.value) || 0),
+          cqTargetMode: tgtMode.value as 'off' | 'include' | 'exclude' | 'prefer', cqTargets: tgts.value.trim().toUpperCase(),
+          prefixMode: pfxMode.value as 'off' | 'include' | 'exclude', prefixes: pfxs.value.trim().toUpperCase(),
+          stopAfter: Math.max(0, Number(stopAfter.value) || 0),
         },
       };
       await api.saveSettings(cur);
@@ -199,6 +232,11 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     }, h('b', {}, `Tx${i + 1}`), m)));
     autoCq.checked = t.autoCq;
     autoCall.checked = t.autoCall;
+    const ign = t.autoIgnored ?? [];
+    autoInfo.replaceChildren(
+      ...(t.autoLeft !== undefined ? [h('span', {}, `QSOs left: ${t.autoLeft}`)] : []),
+      ...(ign.length ? [h('span', { title: ign.join(' ') }, `Ignored: ${ign.slice(0, 4).join(' ')}${ign.length > 4 ? ' …' : ''}`),
+        h('button', { class: 'ghost', type: 'button', onclick: () => set({ a: 'unignore' }) }, 'Clear')] : []));
     enableBtn.textContent = t.enabled ? 'TX enabled' : 'Enable TX';
     enableBtn.classList.toggle('armed', t.enabled);
     tuneBtn.classList.toggle('armed', t.tuning);
