@@ -335,18 +335,25 @@ app.whenReady().then(async () => {
     if (!(await waitFor(async () => (await js(`window.packet.ft8TxState()`)).msgs[5] === 'CQ DX N0CALL CN84', 5000))) return fail('auto options: CQ DX not applied');
     console.log('auto OK — Auto CQ arms and stops, options dialog saves (Tx6 now CQ DX)');
 
-    // mode picker: WSPR shows WSPR bands and makes the panel receive-only; Q65 offers periods and submodes
-    await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'WSPR'; m.dispatchEvent(new Event('change')); })()`);
+    // mode picker: WSPR shows WSPR bands and the beacon panel; FST4 is receive-only; Q65 offers periods and submodes
+    const pickMode = m => js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = '${m}'; m.dispatchEvent(new Event('change')); })()`);
+    await pickMode('WSPR');
     if (!(await waitFor(async () => (await js(`window.packet.ft8Status()`)).mode === 'WSPR', 5000))) return fail('modes: WSPR not selected');
-    const w = await js(`({ dial: document.querySelector('.dial').textContent, noTx: document.querySelector('.ft8-tx').classList.contains('no-tx'), tab: document.querySelector('.tab.active').textContent })`);
-    if (!w.dial.startsWith('14.0956') || !w.noTx || !w.tab.includes('WSPR')) return fail('modes: WSPR screen wrong ' + JSON.stringify(w));
+    const w = await js(`({ dial: document.querySelector('.dial').textContent, cls: document.querySelector('.ft8-tx').className, tab: document.querySelector('.tab.active').textContent })`);
+    if (!w.dial.startsWith('14.0956') || !w.cls.includes('wspr') || w.cls.includes('no-tx') || !w.tab.includes('WSPR')) return fail('modes: WSPR screen wrong ' + JSON.stringify(w));
+    await pickMode('FST4');
+    await sleep(400);
+    if (!(await js(`document.querySelector('.ft8-tx').classList.contains('no-tx')`))) return fail('modes: FST4 should be receive-only');
+    // JT65: Tx4 becomes RRR
+    await pickMode('JT65');
+    if (!(await waitFor(async () => (await js(`window.packet.ft8TxState()`)).msgs[3].endsWith(' RRR'), 5000))) return fail('modes: JT65 Tx4 not RRR');
     await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'Q65'; m.dispatchEvent(new Event('change')); })()`);
     await sleep(400);
     const q = await js(`[...document.querySelectorAll('.ft8-bar select')].map(s => s.style.display === 'none' ? null : [...s.options].map(o => o.textContent).join(','))`);
     if (!q[1]?.includes('30 s') || !q[1]?.includes('5 min') || !q[2]?.includes('Sub E')) return fail('modes: Q65 period/submode pickers wrong ' + JSON.stringify(q));
     await shot('14-q65.png');
     await js(`(() => { const m = document.querySelector('.ft8-bar select'); m.value = 'FT8'; m.dispatchEvent(new Event('change')); })()`);
-    console.log('modes OK — WSPR (receive only, WSPR dial), Q65 periods and submodes offered');
+    console.log('modes OK — WSPR beacon panel and dial, FST4 receive-only, JT65 RRR, Q65 periods and submodes');
     await js(`[...document.querySelectorAll('.ft8-bar button')].find(b => b.textContent === 'Stop').click()`);
   }
   const logs = fs.readdirSync(path.join(dataDir, 'Logs'));

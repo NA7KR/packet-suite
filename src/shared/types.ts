@@ -91,6 +91,10 @@ export interface Ft8Settings {
   autoLog?: boolean;
   /** Auto CQ / Auto Call options (like WSJT-Z) */
   auto?: AutoSettings;
+  /** WSPR beacon: power reported in the message, dBm */
+  wsprDbm?: number;
+  /** WSPR beacon: share of 2-minute periods to transmit in, % */
+  wsprPct?: number;
 }
 
 export interface AutoSettings {

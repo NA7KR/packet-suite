@@ -82,6 +82,11 @@ export class Core extends EventEmitter {
       log: q => this.logQso(q),
       auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
       worked: call => this.workedOnBand(call),
+      mode: () => this.ft8.mode,
+      period: () => this.ft8.period,
+      submode: () => this.ft8.submode,
+      jt9: () => findJt9(f().jt9Path),
+      wspr: () => ({ dbm: f().wsprDbm ?? 37, pct: f().wsprPct ?? 20 }),
     });
     this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigError: this.rigError, dialFromRig: this.rigDial } }));
     this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
@@ -144,6 +149,14 @@ export class Core extends EventEmitter {
     const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
     if (starts && !modeDef(this.ft8.mode).tx && c.a !== 'tune') {
       this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
+      return this.ft8TxState();
+    }
+    if (this.ft8.mode === 'WSPR' && (c.a === 'cq' || c.a === 'call' || (c.a === 'auto' && (c.cq || c.call)))) {
+      this.emit('ft8', { type: 'notice', text: 'WSPR is a beacon mode: use Enable TX to start beaconing', level: 'info' });
+      return this.ft8TxState();
+    }
+    if (this.ft8.mode === 'WSPR' && c.a === 'enable' && c.on && !getSettings().ft8?.myGrid) {
+      this.emit('ft8', { type: 'notice', text: 'Set your grid in Settings before beaconing on WSPR', level: 'error' });
       return this.ft8TxState();
     }
     switch (c.a) {
@@ -239,6 +252,7 @@ export class Core extends EventEmitter {
       ft8.periods = { ...ft8.periods, ...(p.period ? { [mode]: p.period } : {}) };
       ft8.submodes = { ...ft8.submodes, ...(p.submode ? { [mode]: p.submode } : {}) };
       this.ft8.configure(mode, ft8.periods[mode], ft8.submodes[mode]);
+      this.tx.set({}); // Tx messages differ by mode (RRR in the JT modes)
     }
     if (p.dialHz) {
       ft8.dialHz = p.dialHz;

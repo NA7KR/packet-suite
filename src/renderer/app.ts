@@ -712,6 +712,9 @@ async function editSettings() {
   const txLevel = h('input', { type: 'range', min: 1, max: 100, value: Math.round((f8.txLevel ?? 0.3) * 100) }) as HTMLInputElement;
   const watchdog = h('input', { type: 'number', min: 0, max: 60, value: f8.watchdogMin ?? 6 }) as HTMLInputElement;
   const autoLog = h('input', { type: 'checkbox', checked: !!f8.autoLog }) as HTMLInputElement;
+  const wsprDbm = h('select', {}, ...[0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60].map(d =>
+    h('option', { value: d, selected: (f8.wsprDbm ?? 37) === d }, `${d} dBm (${(10 ** (d / 10) / 1000).toFixed(d < 30 ? 3 : 0)} W)`))) as HTMLSelectElement;
+  const wsprPct = h('input', { type: 'number', min: 0, max: 100, value: f8.wsprPct ?? 20 }) as HTMLInputElement;
   const digiSection = [
     h('div', { class: 'full section-title' }, 'FT8 / FT4'),
     field('My grid', myGrid, '', 'Sent with CQ and when calling'),
@@ -721,6 +724,8 @@ async function editSettings() {
     field('Transmit level', txLevel, '', 'Set it so ALC barely moves; use Tune on the FT8 screen'),
     field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
     field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
+    field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
+    field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (Packet Terminal/FT8)'),
   ];
@@ -879,6 +884,7 @@ async function editSettings() {
       ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
       myGrid: myGrid.value.trim().toUpperCase() || undefined, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
+      wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
     };
     readRig();
     s.rig = { ...rs };

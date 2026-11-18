@@ -407,6 +407,9 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 .tx-auto label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .tx-auto label input { width: auto; accent-color: var(--err); }
 .tx-auto button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.wspr-note { display: none; }
+.ft8-tx.wspr .wspr-note { display: block; }
+.ft8-tx.wspr .tx-dx, .ft8-tx.wspr .tx-msgs, .ft8-tx.wspr > input, .ft8-tx.wspr .tx-auto, .ft8-tx.wspr .tx-hint { display: none; }
 .ft8-tx.no-tx > *:not(.tx-head):not(.tx-hint) { opacity: .4; pointer-events: none; }
 .ft8-tx.no-tx .tx-head::after { content: 'Receive only in this mode for now'; font-size: 12px; color: var(--warn); }
 .tx-log { display: none; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); font-size: 12.5px; }

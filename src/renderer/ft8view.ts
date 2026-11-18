@@ -172,6 +172,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   const txPanel = h('aside', { class: 'ft8-tx' },
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     txBanner,
+    h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
     autoRow,
     h('div', { class: 'tx-dx' }, dxCall, dxGrid, report),
     msgList,
@@ -259,6 +260,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     tabLabel.textContent = s.mode;
     (view.querySelector('.ft8-bar .title > span') as HTMLElement).textContent = s.mode;
     txPanel.classList.toggle('no-tx', !def.tx);
+    txPanel.classList.toggle('wspr', s.mode === 'WSPR');
     const bands = def.bands;
     band.replaceChildren(...bands.map(([name, hz]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}`)),
       ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));

@@ -41,7 +41,7 @@ type Parsed = { utc: string; snr: number; dt: number; freq: number; msg: string;
  * Seconds are absent for one-minute and longer periods.
  */
 export function parseJt9Line(line: string): Parsed | null {
-  const m = /^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d)\s+(\d+)\s+[~+#@$:`&*^%]\s+(.*?)\s*$/.exec(line);
+  const m = /^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d)\s+(\d+)\s+[~+#@$:`&^%]\*?\s+(.*?)\s*$/.exec(line);
   if (!m) return null;
   let msg = m[5];
   let doubtful = false;
@@ -105,7 +105,11 @@ export function findJt9(configured?: string): string | null {
   return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 }
 
-export interface DecodeOpts { mode: DigiMode; period?: number; submode?: string; depth?: number; dialHz?: number }
+export interface DecodeOpts {
+  mode: DigiMode; period?: number; submode?: string; depth?: number; dialHz?: number;
+  /** receive audio frequency, Hz (JT4 decodes only around it) */
+  rxFreq?: number;
+}
 
 function run(exe: string, args: string[], cwd: string, timeoutMs: number): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -125,6 +129,8 @@ export function jt9Args(o: DecodeOpts, wav: string, workDir: string): string[] {
   const period = o.period ?? def.defaultPeriod;
   const args = [def.flag!, '-p', String(Math.floor(period)), '-d', String(o.depth ?? 3), '-L', '200', '-H', '3000'];
   if (def.submodes) args.push('-b', o.submode || def.defaultSubmode || 'A');
+  if (o.rxFreq) args.push('-f', String(Math.round(o.rxFreq)));
+  if (o.mode === 'JT4') args.push('-F', '100'); // JT4 only looks within this tolerance of the Rx frequency
   args.push('-a', workDir, '-t', workDir, wav);
   return args;
 }
@@ -214,6 +220,8 @@ export class Ft8Engine extends EventEmitter {
   /** T/R period, seconds */
   period = 15;
   submode?: string;
+  /** receive audio frequency (follows the TX frequency) */
+  rxFreq = 1500;
   dialHz = 14_074_000;
   running = false;
   device?: string;
@@ -364,7 +372,7 @@ export class Ft8Engine extends EventEmitter {
       // WSJT-X names: yymmdd_hhmmss for short periods, yymmdd_hhmm from one minute up
       const wav = path.join(dir, `${ymd}_${slotMs >= 60000 ? hms.slice(0, 4) : hms}.wav`);
       fs.writeFileSync(wav, wavBytes(full));
-      const lines = await runJt9(jt9, wav, { mode, period: this.period, submode: this.submode, dialHz: this.dialHz }, dir, this.o.depth?.() ?? 3);
+      const lines = await runJt9(jt9, wav, { mode, period: this.period, submode: this.submode, dialHz: this.dialHz, rxFreq: this.rxFreq }, dir, this.o.depth?.() ?? 3);
       const keep = this.o.saveDir?.();
       if (keep) { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(wav, path.join(keep, path.basename(wav))); }
       else fs.rmSync(wav, { force: true });

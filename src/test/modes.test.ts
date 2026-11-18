@@ -27,6 +27,7 @@ test('decoder output lines for each mode parse', () => {
   assert.equal(parseJt9Line('1201 -18  0.0  700 `  CQ NA7KR CN84')!.msg, 'CQ NA7KR CN84');
   assert.equal(parseJt9Line('1201 -18  0.0  700 #  K1ABC W9XYZ EN37')!.utc, '120100');
   assert.equal(parseJt9Line('1201  -5  0.2 1210 @  K1ABC W9XYZ R-05')!.freq, 1210);
+  assert.equal(parseJt9Line('1200 -18 -0.1 1000 $* CQ NA7KR CN84          f  ')!.msg, 'CQ NA7KR CN84');
   assert.deepEqual(parseWsprdLine('1200   7 -0.0  14.097100  0  NA7KR CN84 37 ', 14_095_600),
     { utc: '120000', snr: 7, dt: -0.0, freq: 1500, msg: 'NA7KR CN84 37', doubtful: false, drift: 0 });
 });

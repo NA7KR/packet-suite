@@ -10,8 +10,9 @@ import { EventEmitter } from 'node:events';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AutoSettings, Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
+import type { AutoSettings, DigiMode, Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
 import { DEFAULT_AUTO } from '../shared/modes';
+import { makeTxAudio } from './txmodes';
 import type { Rig } from './rig';
 
 // ---------------------------------------------------------------- messages
@@ -231,11 +232,23 @@ export interface TxDeps {
   auto?(): AutoSettings;
   /** is this call already in the log on the current band */
   worked?(call: string): boolean;
+  /** current mode, T/R period (s) and submode; FT8 / 15 s if not given */
+  mode?(): DigiMode;
+  period?(): number;
+  submode?(): string | undefined;
+  /** WSJT-X's jt9 (its encoders sit beside it) */
+  jt9?(): string | null;
+  /** WSPR beacon: power to report, and share of periods to transmit in */
+  wspr?(): { dbm: number; pct: number };
   now?: () => number;
 }
 
-const SLOT = 15000;
 const RATE_OUT = 48000;
+
+interface Audio { wave: Float32Array; rate: number; startMs: number; decoded: string; kind: string }
+
+/** JT65, JT9 and JT4 end with RRR (their 72-bit messages have no RR73). */
+const JT_STYLE = new Set<DigiMode>(['JT65', 'JT9', 'JT4']);
 
 /** Events: 'state' (Ft8TxState), 'logged' ({qso, where}), 'error' (text). */
 export class Ft8Tx extends EventEmitter {
@@ -266,6 +279,7 @@ export class Ft8Tx extends EventEmitter {
 
   private remake() {
     this.st.msgs = standardMessages(this.d.me() || 'MYCALL', this.d.myGrid(), this.st.dxCall, this.st.report, this.auto().cqWord);
+    if (JT_STYLE.has(this.mode())) this.st.msgs[3] = this.st.msgs[3].replace(/RR73$/, 'RRR');
   }
 
   /** Working a station (not just calling CQ or idle). */
@@ -312,7 +326,9 @@ export class Ft8Tx extends EventEmitter {
 
   private cannotTransmit(): string | null {
     if (!this.d.me()) return 'Set your callsign in Settings before transmitting';
-    if (!this.d.ft8code()) return 'WSJT-X ft8code not found — it comes with WSJT-X, next to jt9';
+    const mode = this.mode();
+    if (mode === 'FT8' && !this.d.ft8code()) return 'WSJT-X ft8code not found — it comes with WSJT-X, next to jt9';
+    if (mode !== 'FT8' && !this.d.jt9?.()) return 'WSJT-X not found — its encoders are needed to transmit';
     return null;
   }
 
@@ -354,7 +370,7 @@ export class Ft8Tx extends EventEmitter {
     const me = this.d.me();
     const c = callFor(me, dec);
     if (!c) return;
-    const slotIdx = Math.floor(dec.slot / SLOT);
+    const slotIdx = Math.floor(dec.slot / this.periodMs());
     this.qso = { rstRcvd: c.rstRcvd, timeOn: this.now() };
     this.st.dxCall = c.dx.toUpperCase();
     this.st.dxGrid = c.grid.toUpperCase();
@@ -402,7 +418,7 @@ export class Ft8Tx extends EventEmitter {
         if (a.report !== undefined) this.st.report = a.report;
         if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
         this.st.next = a.next;
-        if (a.dx) this.st.parity = ((Math.floor(dec.slot / SLOT) + 1) % 2) as 0 | 1;
+        if (a.dx) this.st.parity = ((Math.floor(dec.slot / this.periodMs()) + 1) % 2) as 0 | 1;
         this.callingSince = this.now();
       } else {
         if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
@@ -432,7 +448,7 @@ export class Ft8Tx extends EventEmitter {
     const q: Ft8Qso = {
       call: this.st.dxCall, grid: this.st.dxGrid || undefined,
       rstSent: this.qso.rstSent ?? fmtReport(this.st.report), rstRcvd: this.qso.rstRcvd,
-      freqHz: this.d.dialHz() + this.st.txFreq, mode: 'FT8', timeOn: this.qso.timeOn ?? now, timeOff: now,
+      freqHz: this.d.dialHz() + this.st.txFreq, mode: this.mode(), timeOn: this.qso.timeOn ?? now, timeOff: now,
       myCall: this.d.me(), myGrid: this.d.myGrid(),
     };
     if (this.st.pendingLog?.call === q.call) return; // already waiting
@@ -451,30 +467,67 @@ export class Ft8Tx extends EventEmitter {
   dismissLog() { this.st.pendingLog = undefined; this.changed(); }
 
   /** audio made ahead of our next slot, so keying isn't delayed by encoding */
-  private prepared: { slot: number; msg: string; freq: number; wave: Float32Array } | null = null;
+  private prepared: { slot: number; key: string; audio: Audio } | null = null;
 
-  private nextMsg() { return (this.st.freeText || this.st.msgs[this.st.next]).toUpperCase(); }
+  private mode(): DigiMode { return this.d.mode?.() ?? 'FT8'; }
+  private periodMs() { return Math.round((this.d.period?.() ?? 15) * 1000); }
+  private isWspr() { return this.mode() === 'WSPR'; }
+
+  private nextMsg() {
+    if (this.isWspr()) {
+      const w = this.d.wspr?.() ?? { dbm: 37, pct: 20 };
+      return `${this.d.me()} ${grid4(this.d.myGrid())} ${w.dbm}`.toUpperCase();
+    }
+    return (this.st.freeText || this.st.msgs[this.st.next]).toUpperCase();
+  }
+
+  /** Tones and waveform for `msg` in the current mode. */
+  private async makeAudio(msg: string, freq: number): Promise<Audio> {
+    const mode = this.mode();
+    if (mode === 'FT8') {
+      const code = this.d.ft8code();
+      if (!code) throw new Error('ft8code not found');
+      const enc = await encodeFt8(code, msg);
+      return { wave: ft8Wave(enc.tones, freq, RATE_OUT, this.d.level()), rate: RATE_OUT, startMs: 500, decoded: enc.decoded, kind: enc.kind };
+    }
+    const jt9 = this.d.jt9?.();
+    if (!jt9) throw new Error('WSJT-X not found');
+    const a = await makeTxAudio({ jt9, mode, period: this.d.period?.() ?? 15, submode: this.d.submode?.(), msg, f0: freq, rate: RATE_OUT, amplitude: this.d.level() });
+    return { wave: a.samples, rate: a.rate, startMs: a.startMs, decoded: a.decoded, kind: a.kind };
+  }
+
+  private audioKey(msg: string) { return `${this.mode()}|${this.d.period?.()}|${this.d.submode?.()}|${this.st.txFreq}|${msg}`; }
 
   private async prepare(slot: number) {
     const msg = this.nextMsg();
-    const freq = this.st.txFreq;
-    if (this.prepared?.slot === slot && this.prepared.msg === msg && this.prepared.freq === freq) return;
-    const code = this.d.ft8code();
-    if (!code) return;
-    const enc = await encodeFt8(code, msg);
-    this.prepared = { slot, msg, freq, wave: ft8Wave(enc.tones, freq, RATE_OUT, this.d.level()) };
+    const key = this.audioKey(msg);
+    if (this.prepared?.slot === slot && this.prepared.key === key) return;
+    this.prepared = { slot, key, audio: await this.makeAudio(msg, this.st.txFreq) };
   }
+
+  /** WSPR: transmit in a random share of periods (never two in a row), like WSJT-X. */
+  private wsprWants(slot: number) {
+    if (this.wsprSlot?.slot !== slot) {
+      const pct = this.d.wspr?.().pct ?? 20;
+      const prevTx = this.wsprSlot?.tx && this.wsprSlot.slot === slot - this.periodMs();
+      this.wsprSlot = { slot, tx: !prevTx && Math.random() * 100 < pct };
+    }
+    return this.wsprSlot.tx;
+  }
+  private wsprSlot: { slot: number; tx: boolean } | null = null;
 
   private tick() {
     // Auto CQ: back to CQ whenever we're idle (after a QSO, or after giving up on a station)
-    if (!this.st.enabled && this.st.autoCq && !this.st.transmitting && !this.st.tuning && this.d.me()) this.callCq();
+    if (!this.st.enabled && this.st.autoCq && !this.st.transmitting && !this.st.tuning && this.d.me() && !this.isWspr()) this.callCq();
     if (!this.st.enabled || this.st.transmitting || this.st.tuning) return;
     const now = this.now();
-    const slot = Math.floor(now / SLOT) * SLOT;
-    const upcoming = slot + SLOT;
-    if ((upcoming / SLOT) % 2 === this.st.parity && upcoming - now < 1500) this.prepare(upcoming).catch(() => undefined);
-    if ((slot / SLOT) % 2 !== this.st.parity || slot === this.lastTxSlot) return;
-    if (now - slot > 2500) return; // too late to start in this slot
+    const P = this.periodMs();
+    const slot = Math.floor(now / P) * P;
+    const upcoming = slot + P;
+    const ours = (s: number) => (this.isWspr() ? this.wsprWants(s) : (s / P) % 2 === this.st.parity);
+    if (upcoming - now < 1500 && ours(upcoming)) this.prepare(upcoming).catch(() => undefined);
+    if (!ours(slot) || slot === this.lastTxSlot) return;
+    if (now - slot > (P >= 15000 ? 2500 : 1000)) return; // too late to start in this slot
     const wd = this.d.watchdogMin();
     if (wd > 0 && now - this.callingSince > wd * 60_000) {
       this.st.enabled = false;
@@ -497,23 +550,19 @@ export class Ft8Tx extends EventEmitter {
 
   private async transmit(slot: number) {
     const msg = this.nextMsg();
-    const sentIdx = this.st.freeText ? -1 : this.st.next;
-    const code = this.d.ft8code();
-    if (!code) throw new Error('ft8code not found');
-    const enc = await encodeFt8(code, msg);
-    if (enc.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${enc.decoded}" (${enc.kind})`);
+    const sentIdx = this.st.freeText || this.isWspr() ? -1 : this.st.next;
     const p = this.prepared;
-    const ready = p && p.slot === slot && p.msg === msg && p.freq === this.st.txFreq ? p.wave : null;
+    const audio = p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, this.st.txFreq);
     this.prepared = null;
-    const wave = ready ?? ft8Wave(enc.tones, this.st.txFreq, RATE_OUT, this.d.level());
+    if (audio.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${audio.decoded}" (${audio.kind})`);
     this.st.transmitting = true;
     this.st.lastSent = msg;
     if (sentIdx === 1 || sentIdx === 2) this.qso.rstSent = fmtReport(this.st.report);
     this.changed();
     const rig = this.d.rig();
     await rig?.ptt(true);
-    // FT8 signals start 0.5 s into the slot (DT = 0)
-    await this.d.play(wave, RATE_OUT, Math.max(slot + 500, this.now() + 200));
+    // each mode's signal starts a set time into the period (FT8 0.5 s, FT4 0.3 s, most others 1 s)
+    await this.d.play(audio.wave, audio.rate, Math.max(slot + audio.startMs, this.now() + 200));
     await rig?.ptt(false);
     this.st.transmitting = false;
     // RR73 or 73 sent: the QSO is complete. Stop; if they repeat their

@@ -38,31 +38,31 @@ export const MODES: ModeDef[] = [
   },
   {
     id: 'FT4', label: 'FT4', blurb: 'Faster than FT8 for contests, 7.5 s periods',
-    periods: [7.5], defaultPeriod: 7.5, decoder: 'jt9', flag: '-5', decodeEarlyMs: 700, tx: false,
+    periods: [7.5], defaultPeriod: 7.5, decoder: 'jt9', flag: '-5', decodeEarlyMs: 700, tx: true,
     bands: [['80m', 3_575_000], ['40m', 7_047_500], ['30m', 10_140_000], ['20m', 14_080_000], ['17m', 18_104_000], ['15m', 21_140_000],
       ['12m', 24_919_000], ['10m', 28_180_000], ['6m', 50_318_000], ['2m', 144_170_000]],
   },
   {
     id: 'JT65', label: 'JT65', blurb: 'One-minute mode, HF DX and EME',
-    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-6', submodes: ['A', 'B', 'C'], defaultSubmode: 'A', decodeEarlyMs: 8000, tx: false,
+    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-6', submodes: ['A', 'B', 'C'], defaultSubmode: 'A', decodeEarlyMs: 8000, tx: true,
     bands: [['160m', 1_838_000], ['80m', 3_576_000], ['40m', 7_076_000], ['30m', 10_138_000], ['20m', 14_076_000], ['17m', 18_102_000],
       ['15m', 21_076_000], ['12m', 24_917_000], ['10m', 28_076_000], ['6m', 50_310_000]],
   },
   {
     id: 'JT9', label: 'JT9', blurb: 'One-minute mode for LF/MF and HF',
-    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-9', decodeEarlyMs: 8000, tx: false,
+    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-9', decodeEarlyMs: 8000, tx: true,
     bands: [['2200m', 136_000], ['630m', 474_200], ['160m', 1_839_000], ['80m', 3_572_000], ['40m', 7_078_000], ['30m', 10_140_000],
       ['20m', 14_078_000], ['17m', 18_104_000], ['15m', 21_078_000], ['12m', 24_919_000], ['10m', 28_078_000], ['6m', 50_312_000]],
   },
   {
     id: 'JT4', label: 'JT4', blurb: 'Microwave EME and tropo',
-    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-4', submodes: ['A', 'B', 'C', 'D', 'E', 'F', 'G'], defaultSubmode: 'A', decodeEarlyMs: 8000, tx: false,
+    periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-4', submodes: ['A', 'B', 'C', 'D', 'E', 'F', 'G'], defaultSubmode: 'A', decodeEarlyMs: 8000, tx: true,
     bands: FT8_BANDS,
   },
   {
     id: 'Q65', label: 'Q65', blurb: 'Ionospheric/tropo scatter, EME and weak VHF+',
     periods: [15, 30, 60, 120, 300], defaultPeriod: 60, decoder: 'jt9', flag: '-3', submodes: ['A', 'B', 'C', 'D', 'E'], defaultSubmode: 'A',
-    decodeEarlyMs: 1500, tx: false,
+    decodeEarlyMs: 1500, tx: true,
     bands: [['6m', 50_275_000], ['2m', 144_116_000], ['70cm', 432_065_000], ...FT8_BANDS],
   },
   {
@@ -77,12 +77,12 @@ export const MODES: ModeDef[] = [
   },
   {
     id: 'MSK144', label: 'MSK144', blurb: 'Meteor scatter on 6 m and 2 m',
-    periods: [15], defaultPeriod: 15, decoder: 'jt9', flag: '-k', decodeEarlyMs: 300, tx: false,
+    periods: [15], defaultPeriod: 15, decoder: 'jt9', flag: '-k', decodeEarlyMs: 300, tx: true,
     bands: [['10m', 28_145_000], ['6m', 50_260_000], ['4m', 70_230_000], ['2m', 144_150_000], ['1.25m', 222_065_000], ['70cm', 432_065_000]],
   },
   {
     id: 'WSPR', label: 'WSPR', blurb: 'Propagation beacons, 2-minute periods',
-    periods: [120], defaultPeriod: 120, decoder: 'wsprd', decodeEarlyMs: 5000, tx: false,
+    periods: [120], defaultPeriod: 120, decoder: 'wsprd', decodeEarlyMs: 5000, tx: true,
     bands: [['2200m', 136_000], ['630m', 474_200], ['160m', 1_836_600], ['80m', 3_568_600], ['60m', 5_287_200], ['40m', 7_038_600],
       ['30m', 10_138_700], ['20m', 14_095_600], ['17m', 18_104_600], ['15m', 21_094_600], ['12m', 24_924_600], ['10m', 28_124_600],
       ['6m', 50_293_000], ['2m', 144_489_000]],

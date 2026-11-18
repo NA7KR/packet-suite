@@ -7,6 +7,7 @@ import net from 'node:net';
 import type { Ft8Decode, Ft8Qso } from '../shared/types';
 import { callFor, encodeFt8, findFt8code, fmtReport, ft8Wave, Ft8Tx, pickStation, sequence, standardMessages } from '../main/ft8tx';
 import { findJt9, runJt9, parseJt9Line, wavBytes } from '../main/ft8';
+// (findJt9 is also used by the multi-mode controller test)
 import { HamlibRig, HrdRig, hrdFrame, hrdUnframe, Rig } from '../main/rig';
 import { EventEmitter } from 'node:events';
 
@@ -188,6 +189,54 @@ test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, c
     const s = tx.state();
     assert.deepEqual([s.enabled, s.autoCq], [false, false]);
     assert.ok(errors.some(e => e.includes('watchdog') && e.includes('Auto CQ')));
+  } finally {
+    tx.stop();
+  }
+});
+
+const jt9path = findJt9();
+
+test('controller in other modes: JT65 one-minute periods with RRR, WSPR beacon timing', { skip: !jt9path && 'WSJT-X not installed' }, async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 59_500;
+  let mode: 'JT65' | 'WSPR' = 'JT65';
+  const plays: { at: number; n: number; rate: number }[] = [];
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, rig: () => null, rigLabel: () => 'VOX',
+    play: async (s, rate, at) => { plays.push({ at, n: s.length, rate }); }, stopPlay: () => undefined, level: () => 0.3,
+    watchdogMin: () => 0, autoLog: () => true, dialHz: () => 14_076_000, log: async () => 'log', now: () => now,
+    mode: () => mode, period: () => (mode === 'WSPR' ? 120 : 60), submode: () => 'A', jt9: () => jt9path,
+    wspr: () => ({ dbm: 37, pct: 100 }),
+  });
+  const until = async (cond: () => boolean) => { for (let i = 0; i < 60 && !cond(); i++) await new Promise(r => setTimeout(r, 50)); };
+  tx.start();
+  try {
+    tx.set({});
+    assert.equal(tx.state().msgs[3], 'DX NA7KR RRR', 'JT65 Tx4 is RRR');
+    // a CQ heard in the 12:00 minute → we answer in 12:01
+    tx.callStation({ ...dec('CQ K1ABC FN42', -18, t0), mode: 'JT65' });
+    assert.equal(tx.state().parity, 1);
+    now = t0 + 60_050;
+    await until(() => plays.length >= 1);
+    assert.equal(plays[0].at, t0 + 61_000, 'JT65 starts 1 s into the minute');
+    assert.ok(Math.abs(plays[0].n / plays[0].rate - 46.8) < 0.1, `JT65 lasts 46.8 s (got ${(plays[0].n / plays[0].rate).toFixed(2)})`);
+    tx.halt();
+
+    // WSPR beacon at 100%: transmits, but never two periods in a row
+    mode = 'WSPR';
+    now = t0 + 119_000;
+    tx.enable(true);
+    now = t0 + 120_050;
+    await until(() => plays.length >= 2);
+    assert.equal(tx.state().lastSent, 'NA7KR CN84 37');
+    assert.equal(plays[1].at, t0 + 121_000);
+    assert.ok(Math.abs(plays[1].n / plays[1].rate - 110.6) < 0.1, 'WSPR lasts 110.6 s');
+    now = t0 + 240_050;
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(plays.length, 2, 'skips the next period');
+    now = t0 + 360_050;
+    await until(() => plays.length >= 3);
+    assert.equal(plays[2].at, t0 + 361_000);
   } finally {
     tx.stop();
   }
