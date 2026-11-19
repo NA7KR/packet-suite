@@ -6,6 +6,9 @@ import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, SendRequest, Settin
 import { dirs } from './settings';
 import { Core } from './core';
 import { WebServer } from './web';
+import { migrateFromPacketTerminal } from './migrate';
+
+migrateFromPacketTerminal();
 
 let win: BrowserWindow | null = null;
 const core = new Core();
@@ -100,7 +103,7 @@ function createWindow() {
     height: 820,
     minWidth: 760,
     minHeight: 480,
-    title: 'Packet Terminal',
+    title: 'DigiStation',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1216' : '#f6f7f9',
     autoHideMenuBar: true,
     icon: path.join(rendererDir, 'icon.png'),

@@ -21,7 +21,7 @@ test('ADIF record has what a logbook needs', () => {
 
 test('UDP datagram to HRD Logbook (as WSJT-X\'s logged-contact ADIF broadcast)', async () => {
   const d = adifDatagram(qso).toString();
-  assert.ok(d.startsWith('<adif_ver:5>3.1.0\n<programid:15>Packet Terminal\n<EOH>\n<call:5>W9XYZ '));
+  assert.ok(d.startsWith('<adif_ver:5>3.1.0\n<programid:11>DigiStation\n<EOH>\n<call:5>W9XYZ '));
   assert.ok(d.endsWith('<my_gridsquare:4>CN84 <EOR>'));
 
   const rx = dgram.createSocket('udp4');

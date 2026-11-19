@@ -7,6 +7,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ADIF_NAME } from './migrate';
 import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
@@ -186,7 +187,7 @@ export class Core extends EventEmitter {
   private worked = { mtime: -1, set: new Set<string>() };
 
   workedBefore(kind: 'call' | 'grid', what: string, anyBand = false): boolean {
-    const file = path.join(dirs.logs(), 'packet-terminal.adi');
+    const file = path.join(dirs.logs(), ADIF_NAME);
     try {
       const m = fs.statSync(file).mtimeMs;
       if (m !== this.worked.mtime) {
@@ -208,11 +209,11 @@ export class Core extends EventEmitter {
     return this.worked.set.has(`${kind}|${key}|${anyBand ? '*' : bandOf(this.ft8.dialHz)}`);
   }
 
-  /** Append the QSO to the ADIF log (Packet Terminal/Logs/packet-terminal.adi). */
+  /** Append the QSO to the ADIF log (DigiStation/Logs/digistation.adi). */
   async logQso(q: Ft8Qso): Promise<string> {
-    const file = path.join(dirs.logs(), 'packet-terminal.adi');
+    const file = path.join(dirs.logs(), ADIF_NAME);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (!fs.existsSync(file)) fs.writeFileSync(file, 'Packet Terminal log\n<adif_ver:5>3.1.4 <programid:15>Packet Terminal <eoh>\n');
+    if (!fs.existsSync(file)) fs.writeFileSync(file, 'DigiStation log\n<adif_ver:5>3.1.4 <programid:11>DigiStation <eoh>\n');
     fs.appendFileSync(file, adifRecord(q) + '\n');
     const where = ['ADIF file'];
     const lg = getSettings().logging;

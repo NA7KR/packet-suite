@@ -75,7 +75,7 @@ export interface Ft8Settings {
   periods?: Partial<Record<DigiMode, number>>;
   /** submode letter, per mode (JT65, JT4, Q65) */
   submodes?: Partial<Record<DigiMode, string>>;
-  /** keep each slot's WAV file in Packet Terminal/FT8 */
+  /** keep each slot's WAV file in DigiStation/FT8 */
   saveWav: boolean;
   /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */
   myGrid?: string;

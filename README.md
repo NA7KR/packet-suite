@@ -1,6 +1,11 @@
-# Packet Terminal
+# DigiStation
 
-A modern packet-radio terminal for **Windows and Linux** with **automatic 7PLUS** and an optional **web interface**.
+An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
+the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
+HRD logging, and an optional **web interface**. More modes (CW, RTTY …) are planned.
+
+It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
+`Documents/Packet Terminal` folder and `packet-terminal.adi` over to the new name.
 
 ## Connections
 
@@ -46,7 +51,7 @@ screens to any browser (phones included), sharing the sessions open in the app, 
 
 1. Install Node.js 20+ and open this folder in VS Code.
 2. `npm install`, then `npx electron node_modules/electron/install.js` if npm skipped Electron's download.
-3. **Run and Debug → "Run Packet Terminal"** (F5). "App + Fake BBS" also starts a local test BBS:
+3. **Run and Debug → "Run DigiStation"** (F5). "App + Fake BBS" also starts a local test BBS:
    telnet `127.0.0.1:2323`, AGW `127.0.0.1:18000`, KISS `127.0.0.1:18001` (station N0BBS-1). `R 1` serves a 4-part
    7PLUS file, `R 2` a damaged one to try error reports on.
 
@@ -67,5 +72,5 @@ For serial ports on Linux, add yourself to the `dialout` group: `sudo usermod -a
 
 ## Where things go
 
-Settings live in the app's user-data folder. Downloads, 7PLUS parts and logs go to `Documents/Packet Terminal` by
+Settings live in the app's user-data folder. Downloads, 7PLUS parts and logs go to `Documents/DigiStation` by
 default (changeable in Settings).

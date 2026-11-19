@@ -1,7 +1,7 @@
 /*
  * window.packet for the web interface: the same API the desktop preload gives
  * the app, carried over a WebSocket. Loaded before app.js only when the page
- * is served by Packet Terminal's web server.
+ * is served by DigiStation's web server.
  */
 import type { PacketApi, PickedFile } from '../shared/types';
 
@@ -29,7 +29,7 @@ function connect() {
     if (msg.e) p.rej(new Error(msg.e)); else p.res(msg.r);
   };
   ws.onclose = async () => {
-    for (const p of pending.values()) p.rej(new Error('Connection to Packet Terminal lost'));
+    for (const p of pending.values()) p.rej(new Error('Connection to DigiStation lost'));
     pending.clear();
     // Signed out (or session expired)? Then go to the login page.
     try {
@@ -115,7 +115,7 @@ const api: PacketApi = {
   },
   openFolder: async which => { window.open(`/files/${which}`, '_blank'); },
   showFile: async p => { window.open(`/download?path=${encodeURIComponent(p)}`, '_blank'); },
-  chooseDataDir: async () => { alert('The data folder can only be changed on the computer running Packet Terminal.'); return null; },
+  chooseDataDir: async () => { alert('The data folder can only be changed on the computer running DigiStation.'); return null; },
 
   onSessionEvent: cb => { listeners.session.push(cb as Listener); },
   onTransfer: cb => { listeners.transfer.push(cb as Listener); },

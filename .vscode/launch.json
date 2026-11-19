@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Packet Terminal",
+      "name": "Run DigiStation",
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}",
@@ -36,7 +36,7 @@
   "compounds": [
     {
       "name": "App + Fake BBS",
-      "configurations": ["Fake BBS server", "Run Packet Terminal"]
+      "configurations": ["Fake BBS server", "Run DigiStation"]
     }
   ]
 }

@@ -727,7 +727,7 @@ async function editSettings() {
     field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking'),
-    h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (Packet Terminal/FT8)'),
+    h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
   ];
 
   // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio
@@ -808,7 +808,7 @@ async function editSettings() {
   const hrdPort = h('input', { type: 'number', min: 1, max: 65535, value: lg.hrdPort || 2333 }) as HTMLInputElement;
   const logSection = [
     h('div', { class: 'full section-title' }, 'Logging'),
-    h('div', { class: 'full note' }, 'Every logged QSO goes to Packet Terminal/Logs/packet-terminal.adi.'),
+    h('div', { class: 'full note' }, 'Every logged QSO goes to DigiStation/Logs/digistation.adi.'),
     h('label', { class: 'check full' }, hrdOn, 'Also log to HRD Logbook'),
     field('HRD Logbook computer', hrdHost, '', '127.0.0.1 if HRD runs on this computer'),
     field('UDP port', hrdPort),
@@ -834,7 +834,7 @@ async function editSettings() {
       h('div', { class: 'full row' }, h('span', { class: 'note' }, 'You are using the web interface. It is set up in the desktop app.'),
         h('button', { type: 'button', onclick: () => { location.href = '/logout'; } }, 'Sign out'))]
     : [h('div', { class: 'full section-title' }, 'Web access'),
-      h('label', { class: 'check full' }, webOn, 'Use Packet Terminal from a web browser (phone, tablet, another PC)'),
+      h('label', { class: 'check full' }, webOn, 'Use DigiStation from a web browser (phone, tablet, another PC)'),
       field('Port', webPort),
       h('label', { class: 'check' }, webAll, 'Listen on all network interfaces (otherwise this computer only)'),
       field('Callsign to sign in with', webUser),
@@ -863,7 +863,7 @@ async function editSettings() {
       ...rigSection,
       ...logSection,
       ...webSection,
-      h('div', { class: 'full note' }, api.isWeb ? 'Packet Terminal · web interface' : `Packet Terminal ${info.version} · ${info.platform}`),
+      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${info.version} · ${info.platform}`),
     ),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),

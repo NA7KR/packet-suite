@@ -1,8 +1,8 @@
 {
-  "name": "packet-terminal",
-  "productName": "Packet Terminal",
+  "name": "digistation",
+  "productName": "DigiStation",
   "version": "0.1.0",
-  "description": "Packet radio terminal for Windows and Linux: Telnet, AGWPE/Direwolf and serial TNC sessions with automatic 7PLUS decoding.",
+  "description": "All-in-one amateur radio digital-mode station for Windows and Linux: packet (Telnet, AGWPE/Direwolf, KISS, serial) with automatic 7PLUS, and the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR) with rig control and HRD logging.",
   "main": "dist/main/main.js",
   "author": "NA7KR",
   "homepage": "https://na7kr.us",
@@ -28,8 +28,8 @@
     "typescript": "~5.9.3"
   },
   "build": {
-    "appId": "us.na7kr.packetterminal",
-    "productName": "Packet Terminal",
+    "appId": "us.na7kr.digistation",
+    "productName": "DigiStation",
     "npmRebuild": false,
     "directories": {
       "output": "release"
@@ -45,10 +45,10 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "PacketTerminal-Setup-${version}.${ext}"
+      "artifactName": "DigiStation-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "PacketTerminal-${version}-portable.${ext}"
+      "artifactName": "DigiStation-${version}-portable.${ext}"
     },
     "deb": {
       "depends": [
@@ -74,8 +74,8 @@
         }
       },
       "maintainer": "NA7KR",
-      "artifactName": "packet-terminal-${version}-${arch}.${ext}",
-      "synopsis": "Packet radio terminal with auto 7PLUS"
+      "artifactName": "digistation-${version}-${arch}.${ext}",
+      "synopsis": "All-in-one digital-mode station: packet, FT8 and more"
     }
   }
 }

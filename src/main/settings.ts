@@ -29,7 +29,7 @@ const file = () => path.join(app.getPath('userData'), 'settings.json');
 export function defaults(): StoredSettings {
   return {
     mycall: '',
-    dataDir: path.join(app.getPath('documents'), 'Packet Terminal'),
+    dataDir: path.join(app.getPath('documents'), 'DigiStation'),
     theme: 'dark',
     fontSize: 14,
     auto7plus: true,
@@ -127,5 +127,5 @@ export const dirs = {
   outgoing: () => path.join(load().dataDir, '7plus', 'outgoing'),
   logs: () => path.join(load().dataDir, 'Logs'),
   ft8: () => path.join(load().dataDir, 'FT8'),
-  ft8Work: () => path.join(app.getPath('temp'), 'packet-terminal-jt9'),
+  ft8Work: () => path.join(app.getPath('temp'), 'digistation-jt9'),
 };

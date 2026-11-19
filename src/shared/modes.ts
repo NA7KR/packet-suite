@@ -1,5 +1,5 @@
 /*
- * The WSJT-X modes Packet Terminal decodes (with WSJT-X's own decoders) and
+ * The WSJT-X modes DigiStation decodes (with WSJT-X's own decoders) and
  * what they need: T/R period choices, decoder and flags, submodes, when to
  * decode, and the usual dial frequencies.
  */
@@ -43,7 +43,7 @@ export interface ModeDef {
   defaultSubmode?: string;
   /** decode this many ms before the end of the period (the signal must be complete) */
   decodeEarlyMs: number;
-  /** can Packet Terminal transmit it yet */
+  /** can DigiStation transmit it yet */
   tx: boolean;
   /** usual dial frequencies, USB, Hz */
   bands: [string, number][];

@@ -32,7 +32,7 @@ export function adifRecord(q: Ft8Qso): string {
 
 /** The datagram WSJT-X's "logged contact ADIF broadcast" sends: an ADIF header and one record. */
 export function adifDatagram(q: Ft8Qso): Buffer {
-  return Buffer.from(`<adif_ver:5>3.1.0\n<programid:15>Packet Terminal\n<EOH>\n${adifRecord(q).replace(/<eor>$/, '<EOR>')}`, 'utf8');
+  return Buffer.from(`<adif_ver:5>3.1.0\n<programid:11>DigiStation\n<EOH>\n${adifRecord(q).replace(/<eor>$/, '<EOR>')}`, 'utf8');
 }
 
 export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void> {

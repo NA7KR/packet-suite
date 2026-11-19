@@ -129,9 +129,9 @@ export class WebServer {
   private loginPage(res: http.ServerResponse, msg = '', status = 200) {
     res.writeHead(status, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Packet Terminal — sign in</title><link rel="stylesheet" href="/styles.css"></head>
+<title>DigiStation — sign in</title><link rel="stylesheet" href="/styles.css"></head>
 <body class="login-page"><form class="login-card" method="post" action="/login">
-<div class="brand"><div class="logo"><img src="/icon.png" alt="" width="34" height="34"></div><div class="brand-name">Packet Terminal</div></div>
+<div class="brand"><div class="logo"><img src="/icon.png" alt="" width="34" height="34"></div><div class="brand-name">DigiStation</div></div>
 ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 <label>Callsign<input name="user" autocomplete="username" autocapitalize="characters" required autofocus></label>
 <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
@@ -248,7 +248,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
         : `<tr><td>${esc(e.name)}/</td><td></td><td>${st.mtime.toLocaleString()}</td></tr>`).join('');
     res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(which)} — Packet Terminal</title><link rel="stylesheet" href="/styles.css"></head><body class="files-page">
+<title>${esc(which)} — DigiStation</title><link rel="stylesheet" href="/styles.css"></head><body class="files-page">
 <h1>${esc(which[0].toUpperCase() + which.slice(1))}</h1><table><thead><tr><th>File</th><th>Bytes</th><th>Modified</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Empty</td></tr>'}</tbody></table></body></html>`);
   }
 
