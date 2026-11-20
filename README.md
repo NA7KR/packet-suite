@@ -1,0 +1,92 @@
+# DXCluster-NG
+
+A DX cluster node for **Windows and Linux**, written in Node.js/TypeScript with no Perl and no native modules.
+It works like DXSpider: users telnet in and get the same commands, filters and output, and the node links
+with DXSpider, AR-Cluster and CC Cluster nodes over the PC protocol. A **web sysop console** on its own port
+replaces DXSpider's console.pl.
+
+## What is the same as DXSpider
+
+| DXSpider | DXCluster-NG |
+|---|---|
+| Node links | PC18/PC20/PC22 handshake in both directions. **PC92/PC93** routing with nodes that say `pc9x`, and **PC16/PC17/PC19/PC21** with older ones. PC11/PC61 spots, PC12 and PC93 announcements, PC10 and PC93 talk, PC23 WWV, PC73 WCY, PC41 user info, PC51 pings with link drop after missed pings, PC39. Hop counts and duplicate checks stop loops. |
+| Ports | Telnet (7300), and AX.25 radio through the AGWPE API (Direwolf, SoundModem, BPQ's AGW port). Outbound links go over telnet or AGW, with optional connect scripts. |
+| User commands | `DX`, `ANNOUNCE [FULL\|SYSOP]`, `WX`, `TALK`, `WWV`, `WCY`, `WHO`, `LINKS`, `PING`, `UPTIME`, `BYE`, `ECHO`, `BLANK`, `HELP`, `APROPOS` |
+| SHOW/ | `DX` (count, range, call/prefix/wildcards, `ON` band/mode, `BY`, `INFO`, `ORIGIN`, `DAY`, `DXCC`, `FILTER`), `MYDX`, `ANNOUNCE`, `WWV`, `WCY`, `USERS`, `CONFIGURATION` (`SH/C`), `CLUSTER`, `ROUTE`, `NODE`, `VERSION`, `DATE`/`TIME`, `PREFIX`, `DXCC`, `HEADING`, `QRA`, `STATION`, `SUN`, `MOTD`, `FILTER`, `BANDS`, `DXSTATS`, `HFSTATS`, `BUDDY`, `RBN`, sysop: `LOG`, `LOCKOUT`, `REGISTERED`, `CONNECT`, `ISOLATE` |
+| SET/ UNSET/ | `NAME QTH QRA LOCATION HOMENODE EMAIL ADDRESS PAGE PASSWORD BUDDY` and the switches `DX ANNOUNCE ANNTALK TALK WWV WCY WX BEEP HERE ECHO PROMPT LOGININFO DXCQ DXITU DXGRID SKIMMER VE7CC`. Sysop: `PRIVILEGE LOCKOUT REGISTER PASSWORD <call> SPIDER ARCLUSTER CLX CCLUSTER NODE USER ISOLATE` |
+| Filters | `ACCEPT/` `REJECT/` `CLEAR/` for `SPOTS ANNOUNCE WWV WCY`, slots 0–9, `input` filters, sysop filters for other calls. Words: `on` (band, band/mode, region, kHz range), `call`, `by`, `origin`, `info`, `call_dxcc`/`by_dxcc`, `call_itu`/`by_itu`, `call_zone`/`by_zone`, `call_cont`/`by_cont`, `wx`, with `and or not ( )` |
+| Mail | `SEND` (`SP`, `SB`), `READ`, `REPLY`, `DIRECTORY` (`L`, `LL`, `LM`), `KILL`, a "new mail" notice at login |
+| Sysop | `CONNECT`, `DISCONNECT`, `SHUTDOWN`, `PC` (raw sentence), `LOAD/CTY`, `DELETE/USER` |
+| Abbreviations | Every part of a command can be shortened (`sh/dx`, `acc/spot`), and DXSpider's aliases work (`a`, `b`, `d`, `l`, `r`, `s`, `t`, `w`, `sh/c`, `set/nobeep`, `sh/mydx` …). |
+| Output | `DX de` lines, `SH/DX` lines, the prompt (`CALL de NODE date time dxspider >`), and announce, talk, WWV and WCY lines have the same layout as DXSpider's, so logging programs and skimmer clients parse them. |
+| Data | Countries, zones and positions from AD1C's `cty.dat` (the same file DXSpider uses), with exact-call overrides. Band plan from DXSpider's `bands.pl`. |
+| RBN | Reverse Beacon Network CW/RTTY and FT8/FT4 skimmer spots for users who `SET/SKIMMER`, at most one per call per band every 10 minutes. They are never passed to other nodes. |
+
+## What is new
+
+- **Web console** (default http://127.0.0.1:8074/): a dashboard, live spots with band filters, country lookup, a spot form, and a
+  **Console** page that is a real cluster session, so every telnet command works there. It also has network and partner
+  links (connect, disconnect, edit), a user editor, WWV/WCY and announcements, a live PC-protocol monitor, the log,
+  and every setting. It comes in light and dark themes and works on a phone.
+- **SQLite storage** in one file (`dxcluster.db`) for users, spots, WWV/WCY, announcements, mail and filters,
+  instead of DXSpider's users.v3j, spot day files and msg folder.
+- **One settings file**, `dxcluster.json`, instead of DXVars.pm, Listeners.pm and connect scripts.
+- **Passwords** are stored as scrypt hashes. Anyone with a password must give it at login. Privileged users who log in by
+  telnet without a password get privilege 0, so nobody can claim the sysop's call.
+
+## Not done yet
+
+- PC28–PC33 mail forwarding between nodes: mail stays on this node. PC44–PC48 remote databases, `RCMD`,
+  and chat groups (`JOIN`, `CHAT`) are not done either.
+- PC92 routing learned from new-style nodes is not translated into PC16/PC19 for old-style links. Old links see this
+  node's own users and direct links only.
+- It has only been tested against itself (two DXCluster-NG nodes linking, in `npm test`). It has not yet been linked to a real
+  DXSpider, AR-Cluster or CC Cluster node.
+
+## Install
+
+Needs Node.js 22.13 or newer (24 LTS recommended).
+
+```bash
+npm ci
+npm run build
+node dist/main.js --data ./data
+```
+
+On first start it writes `data/dxcluster.json` and `data/INITIAL-SYSOP-PASSWORD.txt`. Open http://127.0.0.1:8074/,
+sign in with the sysop call and that password, set the node call (e.g. `NA7KR-2`), sysop call, QTH and locator
+under **Settings**, then use **Restart node**.
+
+### Keep it running all the time
+
+- **Windows**: `scripts\install-windows-task.ps1`, run from an elevated PowerShell, installs a scheduled task that starts the node at
+  boot, before anyone logs in. It restarts the node after a crash or a web-console restart.
+- **Linux**: `scripts/dxcluster-ng.service` is a systemd unit with `Restart=always`.
+
+### Linking with another node
+
+1. Under **Network → Add partner node**, enter its call, software and, if this node calls it, the host and port.
+2. On the partner, set this node up as a node. On DXSpider that's `set/spider NA7KR-2`, plus a connect script if it calls you.
+3. An outbound partner is connected 3 s after start and again whenever the link drops (Settings → Links).
+
+### Other commands
+
+```bash
+node dist/main.js --data ./data --passwd NA7KR newpassword --sysop   # set a password (and privilege 9)
+npm test                                                               # unit tests + two linked nodes
+```
+
+## Files
+
+| | |
+|---|---|
+| `src/node.ts` | users, routing table, spots, announce, talk, WWV/WCY |
+| `src/links.ts` | one node link: handshake, PC sentences in and out, pings |
+| `src/protocol.ts` | PC sentence formats |
+| `src/user/session.ts`, `src/user/commands.ts` | login and the commands |
+| `src/filter.ts` | filter language |
+| `src/prefix.ts`, `src/bands.ts` | cty.dat lookup, band plan |
+| `src/rbn.ts` | Reverse Beacon Network feed |
+| `src/web/server.ts`, `web/` | web console |
+
+`data-default/cty.dat` is AD1C's country file (country-files.com), as shipped with DXSpider. Load a newer one under Settings.

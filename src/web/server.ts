@@ -1,0 +1,380 @@
+/*
+ * Web console: REST API + WebSocket live feed + static UI. The sysop signs in
+ * with their callsign and password; the Console page is a real DX cluster
+ * session, so every command works there exactly as on telnet.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import type { Cluster } from '../node';
+import { Store, User, NODE_SORTS, FLAG_DEFAULTS } from '../db';
+import { bus } from '../bus';
+import { cty } from '../prefix';
+import { bandOf, bandRanges } from '../bands';
+import { Channel } from '../channel';
+import { runInbound } from '../user/session';
+import { SOFTWARE, VERSION } from '../protocol';
+import type { Config } from '../config';
+import type { RbnFeed } from '../rbn';
+
+const STATIC = path.join(__dirname, '..', '..', 'web');
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
+};
+
+interface Sess { call: string; priv: number; expires: number }
+
+/** A cluster session whose terminal is a browser tab. */
+class WebChannel extends Channel {
+  constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  queued() { return 0; }
+  disconnect() { this.ended('closed'); }
+}
+
+export class WebConsole {
+  private sessions = new Map<string, Sess>();
+  private wss: WebSocketServer;
+  private server: http.Server;
+  private fails = new Map<string, { n: number; until: number }>();
+  private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
+
+  constructor(private node: Cluster, private extra: { rbn: RbnFeed; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
+    this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
+      bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
+      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+    }));
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+    this.server.on('upgrade', (req, sock, head) => {
+      const s = this.auth(req);
+      if (!req.url?.startsWith('/ws') || !s || !this.sameOrigin(req)) { sock.destroy(); return; }
+      this.wss.handleUpgrade(req, sock, head, ws => this.onWs(ws, s));
+    });
+    this.wireEvents();
+  }
+
+  listen(bind: string, port: number) {
+    this.server.on('error', e => bus.error('web', `server: ${e.message}`));
+    this.server.listen(port, bind, () => bus.info('web', `console on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
+  }
+
+  close() { for (const c of this.wss.clients) c.terminate(); this.server.close(); this.wss.close(); }
+
+  // ------------------------------------------------------------ live feed
+
+  private broadcast(type: string, data: unknown) {
+    const msg = JSON.stringify({ type, data });
+    for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+  }
+
+  private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
+    const e = cty.lookup(s.call);
+    return { ...s, band: bandOf(s.freq), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '' };
+  }
+
+  private wireEvents() {
+    const n = this.node;
+    n.on('spot', s => this.broadcast('spot', this.spotOut(s)));
+    n.on('skimmer', s => this.broadcast('skimmer', this.spotOut(s)));
+    n.on('announce', a => this.broadcast('announce', a));
+    n.on('talk', t => this.broadcast('talk', t));
+    n.on('wwv', w => this.broadcast('wwv', w));
+    n.on('wcy', w => this.broadcast('wcy', w));
+    let t: NodeJS.Timeout | null = null;
+    const changed = () => { if (t) return; t = setTimeout(() => { t = null; this.broadcast('status', this.status()); }, 300); };
+    n.on('users', changed);
+    n.on('links', changed);
+    bus.on('log', e => this.broadcast('log', e));
+    n.on('pc', p => {
+      const e = { ts: Date.now(), ...p };
+      this.pcLog.push(e);
+      if (this.pcLog.length > 500) this.pcLog.splice(0, this.pcLog.length - 500);
+      this.broadcast('pc', e);
+    });
+  }
+
+  private onWs(ws: WebSocket, sess: Sess) {
+    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, status: this.status() } }));
+    let console: WebChannel | null = null;
+    ws.on('message', raw => {
+      let m: { type: string; text?: string };
+      try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (m.type === 'console-open' && !console) {
+        // the console logs in as CALL-15 so it does not bump the sysop's own telnet login
+        const base = sess.call.replace(/-\d+$/, '');
+        const call = `${base}-15`;
+        const st = this.node.store, b = st.getUser(base), u = st.ensureUser(call);
+        if (b) st.updateUser(call, { name: u.name || b.name, qth: u.qth || b.qth, qra: u.qra || b.qra, lat: u.lat ?? b.lat, lon: u.lon ?? b.lon, homenode: this.node.call });
+        console = new WebChannel(call, text => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'console', data: text })); });
+        void runInbound(this.node, console, 'web console', call, sess.priv).finally(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'console-closed' }));
+          console = null;
+        });
+      } else if (m.type === 'console' && console) {
+        console.input(String(m.text ?? ''));
+      } else if (m.type === 'console-close' && console) {
+        console.disconnect();
+      }
+    });
+    ws.on('close', () => console?.disconnect());
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private status() {
+    const n = this.node;
+    const total = [...n.route.values()].reduce((a, r) => a + r.users.size, 0);
+    return {
+      software: `${SOFTWARE} ${VERSION}`, call: n.call, sysop: n.sysop, qth: n.cfg.node.qth, locator: n.cfg.node.locator,
+      started: n.startedAt, node: process.version, platform: `${process.platform} ${process.arch}`,
+      nodes: n.route.size, localUsers: n.locals.size, totalUsers: total,
+      users: [...n.locals.values()].map(u => ({ call: u.call, name: u.user().name, kind: u.channel.kind, since: u.channel.started, here: u.here })),
+      links: [...n.links.values()].map(l => ({ call: l.call, outbound: l.outbound, pc9x: l.pc9x, state: l.state, software: l.software, rtt: l.rtt, started: l.started, kind: l.ch.kind, linesIn: l.linesIn, linesOut: l.linesOut })),
+      partners: n.cfg.partners.map(p => ({ ...p, up: n.links.has(p.call) })),
+      telnet: n.cfg.telnet, rbn: { enabled: n.cfg.rbn.enabled, count: this.extra.rbn.count },
+      spotsToday: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots WHERE time > ?').get(Date.now() - 86400_000) as any).c,
+      spotsTotal: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots').get() as any).c,
+      registeredUsers: (n.store.db.prepare(`SELECT COUNT(*) AS c FROM users WHERE sort = 'U'`).get() as any).c,
+      cty: { entities: cty.entities.length, version: cty.version, file: cty.loadedFrom },
+    };
+  }
+
+  private cookie(req: http.IncomingMessage, name: string) {
+    const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  private auth(req: http.IncomingMessage): Sess | null {
+    const tok = this.cookie(req, 'dxcsess');
+    const s = tok ? this.sessions.get(tok) : undefined;
+    if (!s) return null;
+    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    s.expires = Date.now() + 12 * 3600_000;
+    return s;
+  }
+
+  private sameOrigin(req: http.IncomingMessage) {
+    const o = req.headers.origin;
+    if (!o) return true;
+    try { return new URL(o).host === req.headers.host; } catch { return false; }
+  }
+
+  private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+    res.end(JSON.stringify(body));
+  }
+
+  private async body(req: http.IncomingMessage, max = 2_000_000): Promise<any> {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of req) { n += (c as Buffer).length; if (n > max) throw new Error('request too large'); chunks.push(c as Buffer); }
+    const s = Buffer.concat(chunks).toString('utf8');
+    return s ? JSON.parse(s) : {};
+  }
+
+  private publicUser(u: User) {
+    const { password, ...rest } = u;
+    const flags: Record<string, boolean> = {};
+    for (const k of Object.keys(FLAG_DEFAULTS)) flags[k] = Store.flag(u, k);
+    return { ...rest, has_password: !!password, node: NODE_SORTS.has(u.sort), flagValues: flags, online: this.node.locals.has(u.call) };
+  }
+
+  // ------------------------------------------------------------ routing
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const p = url.pathname;
+    const m = req.method ?? 'GET';
+    if (!p.startsWith('/api/')) return this.serveStatic(p, res);
+    const n = this.node, st = n.store;
+
+    if (p === '/api/login' && m === 'POST') {
+      const ip = req.socket.remoteAddress ?? '?';
+      const f = this.fails.get(ip);
+      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+      const { call, password } = await this.body(req);
+      const u = st.getUser(String(call ?? '').trim());
+      await new Promise(r => setTimeout(r, 300));
+      if (!u || u.priv < 5 || !u.password || u.lockout || !Store.checkPassword(u.password, String(password ?? ''))) {
+        const c = (f?.n ?? 0) + 1;
+        this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
+        bus.warn('web', `failed console login for ${call} from ${ip}`);
+        return this.json(res, 401, { error: 'Wrong callsign or password, or not a sysop (privilege 5 or more).' });
+      }
+      this.fails.delete(ip);
+      const tok = crypto.randomBytes(24).toString('base64url');
+      this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000 });
+      bus.info('web', `${u.call} signed in to the console from ${ip}`);
+      return this.json(res, 200, { call: u.call }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+    }
+
+    const sess = this.auth(req);
+    if (!sess) return this.json(res, 401, { error: 'not signed in' });
+    if (m !== 'GET' && (req.headers['x-dxc'] !== '1' || !this.sameOrigin(req))) return this.json(res, 403, { error: 'missing header' });
+    const seg = p.split('/').filter(Boolean).slice(1);
+
+    if (p === '/api/logout') {
+      this.sessions.delete(this.cookie(req, 'dxcsess'));
+      return this.json(res, 200, { ok: true }, { 'set-cookie': 'dxcsess=; Path=/; Max-Age=0' });
+    }
+    if (p === '/api/me') return this.json(res, 200, { call: sess.call, priv: sess.priv });
+    if (p === '/api/status') return this.json(res, 200, this.status());
+
+    // ---------------- spots
+    if (p === '/api/spots' && m === 'GET') {
+      const q = url.searchParams;
+      const where: string[] = [], params: (string | number)[] = [];
+      const band = q.get('band');
+      if (band) {
+        const r = bandRanges(band);
+        if (r) { const parts: string[] = []; for (let i = 0; i + 1 < r.length; i += 2) { parts.push('(freq >= ? AND freq <= ?)'); params.push(r[i], r[i + 1]); } where.push(`(${parts.join(' OR ')})`); }
+      }
+      const call = q.get('call');
+      if (call) { where.push('call LIKE ?'); params.push(call.toUpperCase().replace(/\*/g, '%') + (call.includes('*') ? '' : '%')); }
+      const text = q.get('q');
+      if (text) { where.push('(comment LIKE ? OR spotter LIKE ?)'); params.push(`%${text}%`, `%${text.toUpperCase()}%`); }
+      const rows = st.spots(where.join(' AND '), params, Math.min(1000, Number(q.get('limit') ?? 200)));
+      return this.json(res, 200, rows.map(r => this.spotOut(r)));
+    }
+    if (p === '/api/spot' && m === 'POST') {
+      const b = await this.body(req);
+      const freq = Number(b.freq), call = String(b.call ?? '').trim().toUpperCase();
+      if (!(freq > 0) || !call) return this.json(res, 400, { error: 'frequency (kHz) and callsign are needed' });
+      const err = n.spot({ freq, call, comment: String(b.comment ?? '').slice(0, 60), spotter: sess.call, origin: n.call });
+      return err ? this.json(res, 400, { error: err }) : this.json(res, 200, { ok: true });
+    }
+    if (p === '/api/announce' && m === 'POST') {
+      const b = await this.body(req);
+      if (!b.text) return this.json(res, 400, { error: 'text is needed' });
+      n.announce(sess.call, b.full ? '*' : 'LOCAL', String(b.text), {});
+      return this.json(res, 200, { ok: true });
+    }
+    if (p === '/api/talk' && m === 'POST') {
+      const b = await this.body(req);
+      const err = n.talk(sess.call, String(b.to ?? ''), String(b.text ?? ''));
+      return err ? this.json(res, 400, { error: err }) : this.json(res, 200, { ok: true });
+    }
+    if (p === '/api/announcements') return this.json(res, 200, st.anns(100));
+    if (p === '/api/wwv') return this.json(res, 200, { wwv: st.wwv(24), wcy: st.wcy(24) });
+    if (p === '/api/route') return this.json(res, 200, n.routeTable());
+    if (p === '/api/pc') return this.json(res, 200, this.pcLog);
+    if (p === '/api/logs') return this.json(res, 200, bus.recentLogs());
+    if (p === '/api/connects') return this.json(res, 200, st.lastConnects(200));
+    if (p === '/api/lookup') {
+      const c = url.searchParams.get('call') ?? '';
+      const e = cty.lookup(c);
+      const loc = n.locatorOf(c);
+      return this.json(res, 200, { entity: e, locator: loc });
+    }
+
+    // ---------------- links
+    if (seg[0] === 'links' && seg[1] && seg[2] === 'connect' && m === 'POST') return this.json(res, 200, { result: await this.extra.connectPartner(seg[1]) });
+    if (seg[0] === 'links' && seg[1] && seg[2] === 'disconnect' && m === 'POST') {
+      const l = n.links.get(seg[1].toUpperCase());
+      if (!l) return this.json(res, 404, { error: 'not linked' });
+      l.send(`PC39^${n.call}^Disconnected by sysop^`);
+      l.close();
+      return this.json(res, 200, { ok: true });
+    }
+
+    // ---------------- users
+    if (seg[0] === 'users') {
+      if (!seg[1]) return this.json(res, 200, st.listUsers(url.searchParams.get('q') ?? '', 2000).map(u => this.publicUser(u)));
+      const call = decodeURIComponent(seg[1]).toUpperCase();
+      if (seg[2] === 'disconnect' && m === 'POST') {
+        const u = n.locals.get(call);
+        if (u) { u.deliver('info', '*** You have been disconnected by the sysop.'); u.channel.disconnect(); }
+        return this.json(res, 200, { ok: !!u });
+      }
+      if (m === 'GET') {
+        const u = st.getUser(call);
+        if (!u) return this.json(res, 404, { error: 'no such user' });
+        return this.json(res, 200, { ...this.publicUser(u), connects: st.db.prepare('SELECT * FROM connects WHERE call = ? ORDER BY id DESC LIMIT 20').all(call) });
+      }
+      if (m === 'PUT' || m === 'PATCH') {
+        if (sess.priv < 9) return this.json(res, 403, { error: 'editing users needs privilege 9' });
+        const b = await this.body(req);
+        st.ensureUser(call);
+        const f: Partial<User> = {};
+        for (const k of ['name', 'qth', 'qra', 'homenode', 'email', 'notes'] as const) if (b[k] !== undefined) (f as any)[k] = String(b[k]);
+        for (const k of ['priv', 'lockout', 'registered', 'page'] as const) if (b[k] !== undefined) (f as any)[k] = Number(b[k]) || 0;
+        if (b.sort && /^[USRCLA]$/.test(b.sort)) f.sort = b.sort;
+        if (b.password) f.password = Store.hashPassword(String(b.password));
+        if (b.clear_password) f.password = '';
+        if (call === sess.call && f.priv !== undefined && f.priv < 9) return this.json(res, 400, { error: 'you cannot lower your own privilege' });
+        st.updateUser(call, f);
+        if (b.flagValues) for (const [k, v] of Object.entries(b.flagValues)) if (k in FLAG_DEFAULTS) st.setFlag(call, k, !!v);
+        n.reloadFilters(call);
+        return this.json(res, 200, this.publicUser(st.getUser(call)!));
+      }
+      if (m === 'DELETE') {
+        if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+        if (call === sess.call || call === n.call) return this.json(res, 400, { error: 'not that one' });
+        st.deleteUser(call);
+        return this.json(res, 200, { ok: true });
+      }
+    }
+
+    // ---------------- mail
+    if (p === '/api/mail') return this.json(res, 200, st.listMail(sess.call, true, 500));
+
+    // ---------------- country file
+    if (p === '/api/cty' && m === 'POST') {
+      if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const text = Buffer.concat(chunks).toString('latin1');
+      const test = new (cty.constructor as any)();
+      test.parse(text);
+      if (test.entities.length < 300) return this.json(res, 400, { error: `that does not look like cty.dat (${test.entities.length} entities)` });
+      fs.writeFileSync(path.join(this.extra.dataDir, 'cty.dat'), text, 'latin1');
+      let msg = '';
+      n.emit('reload-cty', (x: string) => { msg = x; });
+      return this.json(res, 200, { result: msg });
+    }
+
+    // ---------------- config
+    if (p === '/api/config') {
+      if (m === 'GET') return this.json(res, 200, n.cfg);
+      if (m === 'PUT') {
+        if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+        const next = await this.body(req) as Config;
+        const key = (c: Config) => JSON.stringify({ t: c.telnet, w: c.web, a: c.agw, r: c.rbn, c: c.node.call });
+        const before = key(n.cfg);
+        n.conf.replace(next);
+        n.ensureSysop();
+        bus.info('config', `settings saved by ${sess.call}`);
+        const restart = before !== key(n.cfg);
+        return this.json(res, 200, { ok: true, restartNeeded: restart });
+      }
+    }
+    if (p === '/api/restart' && m === 'POST') {
+      if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+      this.json(res, 200, { ok: true });
+      bus.warn('web', `restart requested by ${sess.call}`);
+      setTimeout(() => n.emit('shutdown', true), 300);
+      return;
+    }
+
+    this.json(res, 404, { error: 'not found' });
+  }
+
+  private serveStatic(p: string, res: http.ServerResponse) {
+    const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+    const full = path.resolve(STATIC, rel);
+    const ok = full.startsWith(path.resolve(STATIC) + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile();
+    const file = ok ? full : path.join(STATIC, 'index.html');
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)] ?? 'application/octet-stream',
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws: wss:; img-src 'self' data:",
+    });
+    fs.createReadStream(file).pipe(res);
+  }
+}

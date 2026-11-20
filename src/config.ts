@@ -1,0 +1,146 @@
+/*
+ * dxcluster.json in the data directory. Created with defaults on first run.
+ * Everything here is editable from the web console (Settings).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface ConnectStep { send?: string; expect?: string; timeoutSec?: number }
+
+export interface AgwConfig {
+  name: string;
+  enabled: boolean;
+  host: string;
+  port: number;
+  /** callsigns registered on this engine; the first is the node's RF call */
+  calls: string[];
+  monitor: boolean;
+  radioPorts?: number[];
+}
+
+/** Another cluster node we link with. */
+export interface Partner {
+  call: string;
+  enabled: boolean;
+  /** DXSpider (pc9x), AR-Cluster / CC Cluster / old DXSpider (pc11/pc16/pc19) */
+  kind: 'spider' | 'arcluster' | 'clx' | 'ccluster' | 'other';
+  /** we call them (and reconnect when the link drops); otherwise we only accept them */
+  outbound: boolean;
+  connect: {
+    via: 'telnet' | 'agw';
+    host?: string;
+    port?: number;
+    agw?: string;
+    radioPort?: number;
+    target?: string;
+    digis?: string[];
+    /** steps after the link is up; default: answer the login prompt with our node call */
+    script?: ConnectStep[];
+  };
+  /** don't pass routing for other nodes to / from this one (DXSpider "isolate") */
+  isolate?: boolean;
+}
+
+export interface Config {
+  node: {
+    call: string;
+    sysopCall: string;
+    sysopName: string;
+    qth: string;
+    locator: string;
+    email: string;
+    /** shown after login; $C node, $N name, $U user */
+    motd: string;
+  };
+  telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean; requirePassword: boolean };
+  web: { enabled: boolean; bind: string; port: number };
+  agw: AgwConfig[];
+  partners: Partner[];
+  spots: {
+    /** days of spots kept in the database */
+    keepDays: number;
+    /** a spot of the same call on the same frequency (± 1 kHz) within this many minutes is a dupe */
+    dupeMinutes: number;
+    /** default number of lines for SH/DX */
+    showLines: number;
+  };
+  rbn: {
+    /** Reverse Beacon Network skimmer spots, for users who SET/SKIMMER */
+    enabled: boolean;
+    host: string;
+    port: number;
+    ft8Port: number;
+    /** call to log in to the RBN with (default: the node call) */
+    call: string;
+  };
+  links: {
+    /** seconds between pings to linked nodes */
+    pingIntervalSec: number;
+    /** pings without an answer before the link is dropped */
+    pingObscount: number;
+    /** seconds before a dropped outbound link is retried */
+    retrySec: number;
+  };
+  limits: { idleTimeoutMin: number; maxUsers: number };
+}
+
+export function defaultConfig(): Config {
+  return {
+    node: {
+      call: 'N0CALL-2',
+      sysopCall: 'N0CALL',
+      sysopName: 'Sysop',
+      qth: 'Somewhere',
+      locator: 'AA00aa',
+      email: '',
+      motd: 'Welcome to the $C DX Cluster, $N.\nType HELP for a list of commands, SH/DX for the latest spots.',
+    },
+    telnet: { enabled: true, bind: '0.0.0.0', port: 7300, allowNewUsers: true, requirePassword: false },
+    web: { enabled: true, bind: '127.0.0.1', port: 8074 },
+    agw: [{ name: 'radio', enabled: false, host: '127.0.0.1', port: 8000, calls: ['N0CALL-2'], monitor: false }],
+    partners: [],
+    spots: { keepDays: 60, dupeMinutes: 60, showLines: 10 },
+    rbn: { enabled: false, host: 'telnet.reversebeacon.net', port: 7000, ft8Port: 7001, call: '' },
+    links: { pingIntervalSec: 300, pingObscount: 2, retrySec: 120 },
+    limits: { idleTimeoutMin: 0, maxUsers: 200 },
+  };
+}
+
+function merge<T>(base: T, over: any): T {
+  if (Array.isArray(base) || typeof base !== 'object' || base === null) return (over ?? base) as T;
+  const out: any = { ...base };
+  for (const k of Object.keys(over ?? {})) {
+    const b = (base as any)[k];
+    out[k] = b && typeof b === 'object' && !Array.isArray(b) ? merge(b, over[k]) : over[k];
+  }
+  return out;
+}
+
+export class ConfigStore {
+  cfg: Config;
+  readonly file: string;
+
+  constructor(readonly dataDir: string) {
+    this.file = path.join(dataDir, 'dxcluster.json');
+    if (fs.existsSync(this.file)) {
+      this.cfg = merge(defaultConfig(), JSON.parse(fs.readFileSync(this.file, 'utf8')));
+    } else {
+      this.cfg = defaultConfig();
+      this.save();
+    }
+  }
+
+  save() {
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2));
+    fs.renameSync(tmp, this.file);
+  }
+
+  replace(next: Config) {
+    this.cfg = merge(defaultConfig(), next);
+    this.cfg.node.call = this.cfg.node.call.trim().toUpperCase();
+    this.cfg.node.sysopCall = this.cfg.node.sysopCall.trim().toUpperCase();
+    for (const p of this.cfg.partners) p.call = p.call.trim().toUpperCase();
+    this.save();
+  }
+}
