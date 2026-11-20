@@ -5,7 +5,7 @@ import { cty, CountryFile } from '../prefix';
 import { compile, passes } from '../filter';
 import { bandOf, bandRanges } from '../bands';
 import { parsePc, decHops, dupeKey, pc, decode92, encode92 } from '../protocol';
-import { cldate, ztime, parseClDate, locatorToLatLon, latLonToLocator, bearingDistance, isCallsign, sunTimes } from '../util';
+import { cldate, ztime, parseClDate, locatorToLatLon, latLonToLocator, bearingDistance, isCallsign, sunTimes, isPublicIp } from '../util';
 import { resolve } from '../user/commands';
 
 cty.load(path.join(__dirname, '..', '..', 'data-default', 'cty.dat'));
@@ -66,6 +66,8 @@ test('dates, locators, headings', () => {
   const b = bearingDistance(51.5, 0, 40.7, -74);
   assert.ok(Math.abs(b.km - 5570) < 30 && Math.abs(b.bearing - 288) < 2);
   assert.ok(isCallsign('NA7KR') && isCallsign('DL/G4ABC') && isCallsign('VP8LP-2') && !isCallsign('HELLO') && !isCallsign('14025'));
+  assert.ok(isPublicIp('8.8.8.8') && isPublicIp('2001:db8::1'));
+  assert.ok(!isPublicIp('127.0.0.1') && !isPublicIp('192.168.10.50') && !isPublicIp('10.1.2.3') && !isPublicIp('172.20.0.1') && !isPublicIp('::1') && !isPublicIp('fd00::1') && !isPublicIp('::ffff:192.168.1.2'));
   const s = sunTimes(Date.UTC(2026, 5, 21), 51.5, 0);
   assert.ok(s.rise && s.set && s.set > s.rise);
 });

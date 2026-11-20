@@ -12,7 +12,7 @@ import type { Spot } from './db';
 import type { Partner } from './config';
 import { bus } from './bus';
 import { parsePc, decHops, dupeKey, pc, encode92, decode92, Pc, NODE_VERSION } from './protocol';
-import { parseClDate, isCallsign, secondsOfDay } from './util';
+import { parseClDate, isCallsign, secondsOfDay, isPublicIp } from './util';
 
 export class NodeLink {
   state: 'init' | 'normal' | 'closed' = 'init';
@@ -164,7 +164,8 @@ export class NodeLink {
 
   sendSpot(s: Spot, raw?: string) {
     if (raw && (raw.startsWith('PC11^') || (raw.startsWith('PC61^') && this.pc9x))) { this.send(raw); return; }
-    if (this.pc9x || this.partner?.kind === 'spider') this.send(pc[61](s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip));
+    // PC61 carries the spotter's IP; DXSpider drops it when that IP is private, so those go as PC11
+    if ((this.pc9x || this.partner?.kind === 'spider') && s.ip && isPublicIp(s.ip)) this.send(pc[61](s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip));
     else this.send(pc[11](s.freq, s.call, s.time, s.comment, s.spotter, s.origin));
   }
 

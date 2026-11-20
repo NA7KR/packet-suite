@@ -22,6 +22,16 @@ replaces DXSpider's console.pl.
 | Data | Countries, zones and positions from AD1C's `cty.dat` (the same file DXSpider uses), with exact-call overrides. Band plan from DXSpider's `bands.pl`. |
 | RBN | Reverse Beacon Network CW/RTTY and FT8/FT4 skimmer spots for users who `SET/SKIMMER`, at most one per call per band every 10 minutes. They are never passed to other nodes. |
 
+## Tested against real DXSpider
+
+On 2026-11-20 it was linked with DXSpider 1.57 (mojo, build 687) in both directions, DXSpider calling us and us calling DXSpider.
+The link uses PC92 routing, and pings are answered. Spots, ANNOUNCE FULL, TALK and WWV pass both ways, SH/C on each node shows
+the other node's users, and logouts are seen. DXSpider logged no protocol errors.
+Three things DXSpider does that its users will notice:
+- It holds new user spots for about 30 seconds before passing them on.
+- It accepts only one WWV per hour.
+- It drops PC61 spots carrying a private IP, so we send those as PC11.
+
 ## What is new
 
 - **Web console** (default http://127.0.0.1:8074/): a dashboard, live spots with band filters, country lookup, a spot form, and a
@@ -40,8 +50,7 @@ replaces DXSpider's console.pl.
   and chat groups (`JOIN`, `CHAT`) are not done either.
 - PC92 routing learned from new-style nodes is not translated into PC16/PC19 for old-style links. Old links see this
   node's own users and direct links only.
-- It has only been tested against itself (two DXCluster-NG nodes linking, in `npm test`). It has not yet been linked to a real
-  DXSpider, AR-Cluster or CC Cluster node.
+- Not yet linked to AR-Cluster or CC Cluster, or used on RF.
 
 ## Install
 

@@ -44,6 +44,18 @@ export function isCallsign(s: string) {
 /** "G1TLH-2" → "G1TLH" */
 export function baseCall(s: string) { return s.toUpperCase().replace(/-\d+$/, ''); }
 
+/** A public internet address? (not loopback, RFC1918, CGNAT, link-local or IPv6 ULA) — DXSpider drops PC61 with private ones */
+export function isPublicIp(ip: string): boolean {
+  const a = ip.trim().replace(/^::ffff:/i, '');
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(a);
+  if (v4) {
+    const [x, y] = [Number(v4[1]), Number(v4[2])];
+    return !(x === 10 || x === 127 || x === 0 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 169 && y === 254) || (x === 100 && y >= 64 && y <= 127));
+  }
+  if (a.includes(':')) return !/^(::1?$|fe[89ab]|f[cd])/i.test(a);
+  return false;
+}
+
 export function isLocator(s: string) { return /^[A-R]{2}[0-9]{2}([A-X]{2}([0-9]{2})?)?$/i.test(s); }
 
 /** Centre of a Maidenhead square → [lat, lon]. */

@@ -239,7 +239,8 @@ export class Cluster extends EventEmitter {
     if (!fromLink) {
       const k = `${spotter}|${call}|${Math.round(s.freq)}`;
       const last = this.lastSpotBy.get(k);
-      if (last && Date.now() - last < this.cfg.spots.dupeMinutes * 60_000) return `Duplicate spot: you spotted ${call} on ${s.freq.toFixed(1)} less than ${this.cfg.spots.dupeMinutes} minutes ago`;
+      const window = this.cfg.spots.dupeMinutes * 60_000;
+      if ((last && Date.now() - last < window) || this.store.isDupeSpot(call, s.freq, Date.now() - window, spotter)) return `Duplicate spot: you spotted ${call} on ${s.freq.toFixed(1)} less than ${this.cfg.spots.dupeMinutes} minutes ago`;
       this.lastSpotBy.set(k, Date.now());
     }
     const saved = this.store.addSpot({ freq: s.freq, call, time, comment: s.comment ?? '', spotter, origin: s.origin, ip: s.ip ?? '' });
@@ -302,6 +303,7 @@ export class Cluster extends EventEmitter {
   /** Talk to a user here or elsewhere. Returns a message for the sender. */
   talk(from: string, to: string, text: string, fromLink?: NodeLink, origin?: string): string | null {
     const dest = to.toUpperCase();
+    text = text.replace(/^#\d+ /, ''); // DXSpider numbers its PC93 talk lines
     const local = this.locals.get(dest) ?? [...this.locals.values()].find(u => baseCall(u.call) === dest);
     if (local) {
       if (!Store.flag(local.user(), 'talk')) return `${dest} is not accepting talk`;

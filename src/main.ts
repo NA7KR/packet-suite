@@ -93,6 +93,8 @@ export function boot(dataDir: string) {
         ch = await eng.connect(p.connect.radioPort ?? 0, eng.cfg.calls[0] ?? node.call, p.connect.target ?? p.call, p.connect.digis ?? []);
       } else {
         ch = await telnetConnect(p.connect.host ?? '', p.connect.port ?? 7300, p.call);
+        // cluster nodes read lines up to LF (DXSpider's ExtMsg ignores a lone CR)
+        ch.eol = '\r\n';
       }
     } catch (e) {
       connecting.delete(p.call);
