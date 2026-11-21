@@ -32,6 +32,21 @@ Three things DXSpider does that its users will notice:
 - It accepts only one WWV per hour.
 - It drops PC61 spots carrying a private IP, so we send those as PC11.
 
+On 2026-11-21 three nodes were linked in a chain both ways (DXSpider in the middle, then DXCluster-NG in the middle) and
+in a triangle. Every spot, announcement and talk line reached every user exactly once, with no loops, and every node's SH/C
+listed every user. DXSpider holds its outgoing user logins and logouts for 60 seconds and sends them as a batch, so SH/C
+on the far side lags by up to a minute.
+
+**Linking a DXSpider node:** when DXSpider first hears about a node through another node's routing, it creates that node's
+record **locked out**. If that node later tries to link directly, DXSpider refuses it at once. On the DXSpider side, use
+`set/spider <call>` and `unset/lockout <call>`.
+
+## Live on the network
+
+The live node NA7KR-2 links with AR-Cluster 6.6.247 W7JD-2 (k7ek.freeddns.org, node port 7300). The link uses PC92 routing,
+and spots and routing from the worldwide network arrive.
+W7JD-1 (CC Cluster 3.397, port 9000) logs NA7KR-2 in as a user, not a node, until its sysop sets it up as a node partner.
+
 ## What is new
 
 - **Web console** (default http://127.0.0.1:8074/): a dashboard, live spots with band filters, country lookup, a spot form, and a
@@ -50,7 +65,7 @@ Three things DXSpider does that its users will notice:
   and chat groups (`JOIN`, `CHAT`) are not done either.
 - PC92 routing learned from new-style nodes is not translated into PC16/PC19 for old-style links. Old links see this
   node's own users and direct links only.
-- Not yet linked to AR-Cluster or CC Cluster, or used on RF.
+- Not yet linked to a CC Cluster node or used on RF. AR-Cluster: see above.
 
 ## Desktop mode or service
 
