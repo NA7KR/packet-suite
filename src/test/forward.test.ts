@@ -221,3 +221,13 @@ test('wrong telnet password is refused', async () => {
   await t.waitFor('Invalid password', 6000);
   t.close();
 });
+
+test('partner SID is found even after a prompt without a line end (LinFBB)', () => {
+  const { sidFlags } = require('../forward/forwarder') as typeof import('../forward/forwarder');
+  assert.equal(sidFlags('[FBB-7.0.11-AB1FHMRX$]'), 'AB1FHMRX$');
+  assert.equal(sidFlags(' : [FBB-7.0.11-AB1FHMRX$]'), 'AB1FHMRX$');
+  assert.equal(sidFlags('[FBBNG-0.1-B1FHM$]'), 'B1FHM$');
+  assert.equal(sidFlags('[BPQ-6.0.24.1-B1FIHJM$]'), 'B1FIHJM$');
+  assert.equal(sidFlags('W0CALL BBS, QTH CN84KW.'), null);
+  assert.equal(sidFlags('(1) W0CALL BBS (H for help) >'), null);
+});

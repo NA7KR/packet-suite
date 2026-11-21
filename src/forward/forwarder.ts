@@ -119,8 +119,8 @@ export class Forwarder {
         const l = await ch.readLine(180_000);
         if (l === null) throw new Error('no prompt from partner');
         const t = l.trim();
-        const sid = /^\[([^\]]+)\]$/.exec(t);
-        if (sid && t.includes('-')) flags = sid[1].split('-').pop()!.toUpperCase();
+        const f = sidFlags(t);
+        if (f !== null) flags = f;
         if (t.endsWith('>')) break;
       }
       const mode = negotiate(p.protocol, flags);
@@ -140,4 +140,13 @@ export class Forwarder {
     }
     return stats;
   }
+}
+
+/**
+ * The flags of a partner's SID ("[FBB-7.0.11-AB1FHMRX$]" → "AB1FHMRX$"), or null when the line has none.
+ * The SID may follow the rest of a prompt that had no line end (" : [FBB-7.0.11-AB1FHMRX$]").
+ */
+export function sidFlags(line: string): string | null {
+  const m = /\[([A-Za-z0-9._]+(?:-[A-Za-z0-9._]+)*-([A-Za-z0-9$]+))\]\s*$/.exec(line.trim());
+  return m ? m[2].toUpperCase() : null;
 }
