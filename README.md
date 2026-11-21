@@ -52,6 +52,22 @@ Three things DXSpider does that its users will notice:
   node's own users and direct links only.
 - Not yet linked to AR-Cluster or CC Cluster, or used on RF.
 
+## Desktop mode or service
+
+The same program runs either way, and you can switch at any time. Both use the same data folder.
+
+- **Desktop:** install `DXCluster-NG-Setup-<version>.exe` (built by `npm run dist:win`; `npm run dist:linux` builds an AppImage and a .deb),
+  or run `npm run desktop` from source. DXCluster-NG opens in its own window, already signed in as the sysop, with a tray icon.
+  The tray menu has **Open console**, **Start/Stop**, **Keep running in the tray when the window is closed**, and **Start when I log in**.
+- **Service:** tick **Run as a Windows service** in the tray menu. Windows asks for administrator rights once. The program then runs
+  as a scheduled task at boot and keeps running when you log off, and the window just attaches to it. Untick it to bring
+  the program back into the app. On Linux the menu gives you the systemd commands to copy.
+- **Headless servers:** `node dist/main.js --data DIR` as before (`scripts/dxcluster-ng.service`, `scripts/install-windows-task.ps1`).
+  When building on a server, set `ELECTRON_SKIP_BINARY_DOWNLOAD=1` before `npm ci`; the desktop parts aren't needed there.
+
+The desktop window signs in with a token the program writes to `<data>/.desktop-session` at start. Anyone who can read the data
+folder can already read the database.
+
 ## Install
 
 Needs Node.js 22.13 or newer (24 LTS recommended).

@@ -55,6 +55,15 @@ export class WebConsole {
       this.wss.handleUpgrade(req, sock, head, ws => this.onWs(ws, s));
     });
     this.wireEvents();
+    this.desktopSession();
+  }
+
+  /** Sign-in for the desktop app on this computer: a sysop session whose token is in <data>/.desktop-session. */
+  private desktopSession() {
+    const call = this.node.sysop;
+    const tok = crypto.randomBytes(24).toString('base64url');
+    this.sessions.set(tok, { call, priv: Math.max(9, this.node.store.getUser(call)?.priv ?? 9), expires: Number.MAX_SAFE_INTEGER });
+    try { fs.writeFileSync(path.join(this.extra.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only data dir */ }
   }
 
   listen(bind: string, port: number) {
@@ -153,7 +162,7 @@ export class WebConsole {
     const s = tok ? this.sessions.get(tok) : undefined;
     if (!s) return null;
     if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
-    s.expires = Date.now() + 12 * 3600_000;
+    s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
     return s;
   }
 

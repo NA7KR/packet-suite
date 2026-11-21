@@ -43,7 +43,8 @@ export function loadCountryFile(dataDir: string): string {
   return `${cty.entities.length} countries loaded from ${file}${cty.version ? ` (${cty.version})` : ''}`;
 }
 
-export function boot(dataDir: string) {
+/** onExit: what SHUTDOWN / "Restart node" does once everything is closed (75 = restart). */
+export function boot(dataDir: string, onExit: (code: number) => void = code => process.exit(code)) {
   fs.mkdirSync(dataDir, { recursive: true });
   bus.setLogDir(path.join(dataDir, 'logs'));
   const conf = new ConfigStore(dataDir);
@@ -145,19 +146,24 @@ export function boot(dataDir: string) {
     closers.push(() => web!.close());
   }
 
-  /** restart: exit with 75 so the scheduled task / systemd unit starts us again */
-  const shutdown = (restart: unknown = false) => {
-    if (node.shuttingDown) return;
+  /** Stop everything and close the database, without ending the process (the desktop app reuses it). */
+  const stop = () => new Promise<void>(resolve => {
+    if (node.shuttingDown) { resolve(); return; }
     node.shuttingDown = true;
     bus.info('main', 'shutting down');
     node.broadcastLocal(`*** ${node.call} is shutting down. 73!`);
     for (const l of node.links.values()) { l.send(`PC39^${node.call}^Shutdown^`); l.close(); }
     for (const u of node.locals.values()) u.channel.disconnect();
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { store.close(); process.exit(restart === true ? 75 : 0); }, 1500);
+    setTimeout(() => { store.close(); resolve(); }, 1500);
+  });
+  /** restart: exit with 75 so the scheduled task / systemd unit (or the desktop app) starts us again */
+  const shutdown = (restart: unknown = false) => {
+    if (node.shuttingDown) return;
+    void stop().then(() => onExit(restart === true ? 75 : 0));
   };
   node.on('shutdown', shutdown);
-  return { node, web, rbn, shutdown };
+  return { node, web, rbn, shutdown, stop };
 }
 
 if (require.main === module) {
