@@ -23,6 +23,16 @@ It speaks the same protocols as FBB, so it forwards with FBB, LinFBB, BPQ/LinBPQ
 
 The LZHUF codec is byte-identical to the original `LZHUF_1` (checked against F6FBB's reference files in `test-fixtures/`).
 
+## Tested with real LinFBB
+
+On 2026-11-21 FBB-NG forwarded private mail both ways with LinFBB 7.0.11 (the real F6FBB BBS, built from its SourceForge source)
+over telnet, in B1F compressed mode: FBB-NG to LinFBB, and LinFBB proposing two messages (one imported, one typed by a user) that FBB-NG
+received with their MIDs, text and R: lines intact. Notes for linking with a LinFBB system:
+
+- LinFBB's telnet prompt  has no line end. Give the partner a connect script \n  (plus a password step if their passwd.sys needs one).
+- LinFBB asks first-time callers for name/QTH/ZIP unless  in its fbb.conf, or our call is already known there as a BBS.
+- FBB names a BBS by its call **without** SSID, so two BBSs that share a base call cannot forward to each other.
+
 ## What is new
 
 - Web console: live dashboard, channel monitor with sysop chat, message browser and editor, forwarding queue per partner,
