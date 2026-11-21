@@ -51,6 +51,8 @@ export interface User {
   last_listed: number;
   created: number;
   notes: string;
+  /** 1 = a temporary password from the sysop: the user must choose their own */
+  must_change: number;
 }
 
 export interface WpEntry { call: string; home_bbs: string; name: string; zip: string; qth: string; updated: number; source: string }
@@ -107,6 +109,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS heard (call TEXT NOT NULL, port TEXT NOT NULL, last INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (call, port));
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+    // columns added after the first release
+    const cols = (this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map(c => c.name);
+    if (!cols.includes('must_change')) this.db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
     const seq = this.db.prepare(`SELECT seq FROM sqlite_sequence WHERE name='messages'`).get() as { seq: number } | undefined;
     if (!seq && firstMsg > 1) {
       this.db.prepare(`INSERT INTO sqlite_sequence(name, seq) VALUES ('messages', ?)`).run(firstMsg - 1);

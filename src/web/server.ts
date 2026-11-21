@@ -13,6 +13,8 @@ import { bus } from '../bus';
 import type { Forwarder } from '../forward/forwarder';
 import { runHousekeeping } from '../housekeeping';
 import type { Config } from '../config';
+import { Channel } from '../channel';
+import { runInbound } from '../bbs/session';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
 const MIME: Record<string, string> = {
@@ -20,10 +22,21 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
 };
 
-interface Sess { call: string; expires: number }
+/** sysop: may use the sysop console; mustChange: signed in with a temporary password */
+interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boolean }
+
+/** A BBS session whose terminal is a browser tab (the Terminal page). */
+class WebChannel extends Channel {
+  constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  queued() { return 0; }
+  disconnect() { this.ended('closed'); }
+}
 
 export class WebConsole {
   private sessions = new Map<string, Sess>();
+  private fails = new Map<string, { n: number; until: number }>();
   private wss: WebSocketServer;
   private server: http.Server;
   private pages: { id: number; call: string; text: string; ts: number }[] = [];
@@ -36,10 +49,10 @@ export class WebConsole {
     }));
     this.wss = new WebSocketServer({ noServer: true });
     this.server.on('upgrade', (req, sock, head) => {
-      if (!req.url?.startsWith('/ws') || !this.auth(req)) { sock.destroy(); return; }
-      this.wss.handleUpgrade(req, sock, head, ws => this.wss.emit('connection', ws, req));
+      const s = this.auth(req);
+      if (!req.url?.startsWith('/ws') || !s) { sock.destroy(); return; }
+      this.wss.handleUpgrade(req, sock, head, ws => this.onWs(ws, s));
     });
-    this.wss.on('connection', ws => this.onWs(ws));
     this.wireBus();
     this.ensureSysop();
     this.desktopSession();
@@ -51,7 +64,7 @@ export class WebConsole {
       ?? this.bbs.store.listUsers().find(u => u.is_sysop);
     if (!sysop) return;
     const tok = crypto.randomBytes(24).toString('base64url');
-    this.sessions.set(tok, { call: sysop.call, expires: Number.MAX_SAFE_INTEGER });
+    this.sessions.set(tok, { call: sysop.call, expires: Number.MAX_SAFE_INTEGER, sysop: true });
     try { fs.writeFileSync(path.join(this.bbs.conf.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only data dir */ }
   }
 
@@ -78,9 +91,12 @@ export class WebConsole {
 
   // ------------------------------------------------------------ live feed
 
+  private wsSess = new WeakMap<WebSocket, Sess>();
+
+  /** The live feed (channels, traffic, mail, logs) is for the sysop only. */
   private broadcast(type: string, data: unknown) {
     const msg = JSON.stringify({ type, data });
-    for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+    for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN && this.wsSess.get(c)?.sysop) c.send(msg);
   }
 
   private wireBus() {
@@ -108,8 +124,25 @@ export class WebConsole {
     });
   }
 
-  private onWs(ws: WebSocket) {
-    ws.send(JSON.stringify({ type: 'hello', data: { channels: this.channels(), pages: this.pages } }));
+  private onWs(ws: WebSocket, sess: Sess) {
+    this.wsSess.set(ws, sess);
+    ws.send(JSON.stringify({ type: 'hello', data: sess.sysop ? { channels: this.channels(), pages: this.pages, me: sess.call } : { channels: [], pages: [], me: sess.call } }));
+    // Terminal page: a BBS session as the signed-in user, in the browser
+    let term: WebChannel | null = null;
+    ws.on('message', raw => {
+      let m: { type: string; text?: string };
+      try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (sess.mustChange) return;
+      if (m.type === 'term-open' && !term) {
+        term = new WebChannel(sess.call, text => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'term', data: text })); });
+        void runInbound(this.bbs, term).finally(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'term-closed' }));
+          term = null;
+        });
+      } else if (m.type === 'term' && term) term.input(String(m.text ?? ''));
+      else if (m.type === 'term-close' && term) term.disconnect();
+    });
+    ws.on('close', () => term?.disconnect());
   }
 
   // ------------------------------------------------------------ helpers
@@ -165,23 +198,65 @@ export class WebConsole {
     if (!p.startsWith('/api/')) return this.serveStatic(p, res);
 
     if (p === '/api/login' && m === 'POST') {
+      const ip = req.socket.remoteAddress ?? '?';
+      const f = this.fails.get(ip);
+      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const { call, password } = await this.body(req);
-      const u = this.bbs.store.getUser(String(call ?? ''));
+      const u = this.bbs.store.getUser(baseCall(String(call ?? '').trim()));
       await new Promise(r => setTimeout(r, 300));
-      if (!u || !u.is_sysop || !u.password || !Store.checkPassword(u.password, String(password ?? ''))) {
-        bus.warn('web', `failed console login for ${call} from ${req.socket.remoteAddress}`);
-        return this.json(res, 401, { error: 'Wrong callsign or password, or not a sysop.' });
+      // any user with a password may sign in (BBSs and excluded users may not); sysops get the console
+      if (!u || !u.password || u.excluded || u.is_bbs || !Store.checkPassword(u.password, String(password ?? ''))) {
+        const c = (f?.n ?? 0) + 1;
+        this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
+        bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
+        return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
+      this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
-      this.sessions.set(tok, { call: u.call, expires: Date.now() + 12 * 3600_000 });
-      bus.info('web', `${u.call} logged in to the console from ${req.socket.remoteAddress}`);
-      return this.json(res, 200, { call: u.call }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+      const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change };
+      this.sessions.set(tok, sess);
+      bus.info('web', `${u.call} signed in to the web page from ${ip}${sess.sysop ? ' (sysop)' : ''}`);
+      return this.json(res, 200, { call: u.call, sysop: sess.sysop, mustChange: sess.mustChange }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
     }
 
     const sess = this.auth(req);
     if (!sess) return this.json(res, 401, { error: 'not logged in' });
     // CSRF: state-changing calls must come from our own page
     if (m !== 'GET' && req.headers['x-fbb'] !== '1') return this.json(res, 403, { error: 'missing header' });
+
+    // ---------------- my account (any signed-in user)
+    if (p === '/api/password' && m === 'POST') {
+      const b = await this.body(req);
+      const u = this.bbs.store.getUser(sess.call);
+      if (!u?.password || !Store.checkPassword(u.password, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
+      const pw = String(b.new ?? '');
+      if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
+      if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
+      this.bbs.store.updateUser(sess.call, { password: Store.hashPassword(pw), must_change: 0 });
+      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      bus.info('web', `${sess.call} changed their password`);
+      return this.json(res, 200, { ok: true });
+    }
+    if (p === '/api/logout') {
+      this.sessions.delete(this.cookie(req, 'fbbsess'));
+      return this.json(res, 200, { ok: true }, { 'set-cookie': 'fbbsess=; Path=/; Max-Age=0' });
+    }
+    if (p === '/api/me') return this.json(res, 200, { call: sess.call, sysop: sess.sysop, mustChange: !!sess.mustChange });
+    if (sess.mustChange) return this.json(res, 403, { error: 'Choose a new password first.', mustChange: true });
+    if (p === '/api/account') {
+      const st0 = this.bbs.store;
+      if (m === 'POST') {
+        const b = await this.body(req);
+        const f: Partial<User> = {};
+        for (const k of ['name', 'qth', 'zip', 'home_bbs'] as const) if (b[k] !== undefined) (f as any)[k] = String(b[k]).slice(0, 40).trim();
+        if (b.home_bbs !== undefined) f.home_bbs = String(b.home_bbs).toUpperCase().trim();
+        st0.updateUser(sess.call, f);
+      }
+      const u = st0.getUser(sess.call)!;
+      return this.json(res, 200, { call: u.call, name: u.name, qth: u.qth, zip: u.zip, home_bbs: u.home_bbs, sysop: !!u.is_sysop, logins: u.logins, last_login: u.last_login });
+    }
+    // everything else is the sysop console
+    if (!sess.sysop) return this.json(res, 403, { error: 'Only the sysop can do that.' });
 
     const st = this.bbs.store;
     const seg = p.split('/').filter(Boolean).slice(1); // after 'api'
@@ -297,8 +372,13 @@ export class WebConsole {
         const f: any = {};
         for (const k of ['name', 'home_bbs', 'qth', 'zip', 'locator', 'notes']) if (b[k] !== undefined) f[k] = String(b[k]);
         for (const k of ['page_lines', 'expert', 'show_headers', 'is_sysop', 'is_bbs', 'excluded']) if (b[k] !== undefined) f[k] = Number(b[k]) || 0;
-        if (b.password) f.password = Store.hashPassword(String(b.password));
-        if (b.clear_password) f.password = '';
+        if (b.password) {
+          // a password the sysop sets is temporary unless they untick it: the user chooses their own at next sign-in
+          f.password = Store.hashPassword(String(b.password));
+          f.must_change = b.must_change === false ? 0 : 1;
+          bus.info('web', `${sess.call} set a ${f.must_change ? 'temporary ' : ''}password for ${call}`);
+        }
+        if (b.clear_password) { f.password = ''; f.must_change = 0; }
         if (call === sess.call && f.is_sysop === 0) return this.json(res, 400, { error: 'you cannot remove your own sysop flag' });
         st.updateUser(call, f);
         return this.json(res, 200, this.publicUser(st.getUser(call)!));

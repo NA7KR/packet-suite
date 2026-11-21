@@ -78,7 +78,7 @@ const yes = v => (v ? h('span', { class: 'pill ok' }, 'yes') : h('span', { class
 
 const S = {
   me: null, status: null, channels: [], pages: [], view: 'dashboard', sel: null,
-  logs: [], monitor: [], ws: null, live: {},
+  logs: [], monitor: [], ws: null, live: {}, termBuf: '', termOpen: false,
 };
 
 // ------------------------------------------------------------------ login
@@ -115,9 +115,10 @@ $('#menu-btn').addEventListener('click', () => $('.side').classList.toggle('open
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   S.ws = ws;
-  ws.onopen = () => $('#conn-state').classList.add('up');
+  ws.onopen = () => { $('#conn-state').classList.add('up'); S.live.wsOpen?.(); if (S.view === 'terminal') { S.termOpen = false; S.ws.send(JSON.stringify({ type: 'term-open' })); S.termOpen = true; } };
   ws.onclose = () => {
     $('#conn-state').classList.remove('up');
+    S.termOpen = false;
     setTimeout(async () => { try { await get('/api/me'); connectWs(); } catch { /* login shown */ } }, 3000);
   };
   ws.onmessage = ev => {
@@ -130,6 +131,8 @@ function connectWs() {
       case 'message': toast(`New ${typeName[data.type] || ''} #${data.num} ${data.from} → ${data.to}${data.at ? ' @ ' + data.at.split('.')[0] : ''}`); break;
       case 'fwdsession': toast(`Forward ${data.direction === 'in' ? 'from' : 'to'} ${data.partner}: ${data.sent} sent, ${data.received} received${data.error ? ' — ' + data.error : ''}`, !!data.error); break;
       case 'monitor': S.monitor.push(data); if (S.monitor.length > 300) S.monitor.shift(); break;
+      case 'term': S.termBuf = (S.termBuf + data.replace(/\r\n?/g, '\n')).slice(-200000); break;
+      case 'term-closed': S.termOpen = false; break;
     }
     S.live[type]?.(data);
   };
@@ -154,13 +157,22 @@ function renderPages() {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', channels: 'Channels', messages: 'Messages', forward: 'Forwarding', users: 'Users',
-  wp: 'White pages', files: 'Files', sevenplus: '7PLUS', monitor: 'Monitor', log: 'Log', settings: 'Settings' };
+  wp: 'White pages', files: 'Files', sevenplus: '7PLUS', monitor: 'Monitor', log: 'Log', settings: 'Settings',
+  terminal: 'Terminal', account: 'My account' };
+/** what a signed-in user who is not the sysop sees */
+const USER_VIEWS = new Set(['terminal', 'account']);
+const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
 
+function applyRole() {
+  for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
+}
+
 async function render() {
-  const v = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
-  S.view = VIEWS[v] ? v : 'dashboard';
+  const home = isSysop() ? 'dashboard' : 'terminal';
+  const v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
+  S.view = VIEWS[v] && (isSysop() || USER_VIEWS.has(v)) ? v : home;
   S.live = {};
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.view === S.view);
   $('#view-title').textContent = TITLES[S.view];
@@ -574,7 +586,7 @@ VIEWS.users = async view => {
 async function editUser(call, isNew = false) {
   const u = isNew ? { call, name: '', home_bbs: '', qth: '', zip: '', locator: '', page_lines: 0, expert: 0, show_headers: 0, is_sysop: 0, is_bbs: 0, excluded: 0, notes: '', connects: [] }
     : await get(`/api/users/${encodeURIComponent(call)}`);
-  const f = { ...u, password: '' };
+  const f = { ...u, password: '', must_change: 1 }; // a password the sysop types is temporary unless unticked
   openDrawer(drawerHead(isNew ? `New user ${call}` : call, u.is_sysop ? h('span', { class: 'pill ok' }, 'sysop') : null),
     h('div', { class: 'form-grid' },
       field(f, 'name', 'Name'), field(f, 'home_bbs', 'Home BBS'),
@@ -582,11 +594,12 @@ async function editUser(call, isNew = false) {
       field(f, 'locator', 'Locator'), field(f, 'page_lines', 'Lines per page', 'number'),
       field(f, 'is_sysop', 'Sysop', 'check'), field(f, 'is_bbs', 'Is a BBS (terse prompts, may send as others)', 'check'),
       field(f, 'excluded', 'Excluded (refused at connect)', 'check'), field(f, 'expert', 'Expert mode', 'check'),
-      field(f, 'password', u.has_password ? 'New telnet/console password (leave empty to keep)' : 'Telnet/console password', 'password', null, 'full'),
+      field(f, 'password', u.has_password ? 'New password for telnet and web (leave empty to keep)' : 'Password for telnet and web', 'password', null, 'full'),
+      field(f, 'must_change', 'Temporary: they must choose their own at next sign-in', 'check', null, 'full'),
       field(f, 'notes', 'Sysop notes', 'textarea', null, 'full')),
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', onclick: guard(async () => {
-        const body = { ...f }; delete body.connects; if (!body.password) delete body.password;
+        const body = { ...f, must_change: !!f.must_change }; delete body.connects; if (!body.password) delete body.password;
         await api('PUT', `/api/users/${encodeURIComponent(call)}`, body);
         toast('User saved'); closeDrawer(); if (S.view === 'users') render();
       }) }, 'Save'),
@@ -796,14 +809,88 @@ function rawConfig(cfg) {
 
 // ------------------------------------------------------------------ boot
 
+// ------------------------------------------------------------------ terminal (a BBS session in the browser)
+
+VIEWS.terminal = async view => {
+  const term = h('pre', { class: 'term', style: { height: 'calc(100vh - 230px)', minHeight: '300px', whiteSpace: 'pre-wrap', overflowY: 'auto' } });
+  const show = () => { term.textContent = S.termBuf; term.scrollTop = term.scrollHeight; };
+  const history = []; let hi = 0;
+  const input = h('input', { class: 'term-input', placeholder: 'Type a BBS command (L, R 123, SP call, H for help) and press Enter', autocomplete: 'off', spellcheck: false,
+    onkeydown: e => {
+      if (e.key === 'Enter') { const v = input.value; wsSend({ type: 'term', text: v }); if (v.trim()) { history.push(v); hi = history.length; } input.value = ''; }
+      else if (e.key === 'ArrowUp' && hi > 0) { input.value = history[--hi]; e.preventDefault(); }
+      else if (e.key === 'ArrowDown') { input.value = hi < history.length - 1 ? history[++hi] : ''; if (hi >= history.length - 1) hi = history.length; e.preventDefault(); }
+    } });
+  const open = () => { if (!S.termOpen) { S.termOpen = true; wsSend({ type: 'term-open' }); } };
+  S.live.term = show;
+  S.live['term-closed'] = () => { S.termOpen = false; S.termBuf += '\n*** session closed — press Reconnect\n'; show(); };
+  actions(h('button', { class: 'btn', onclick: () => { S.termBuf = ''; show(); } }, 'Clear'),
+    h('button', { class: 'btn', onclick: () => { wsSend({ type: 'term-close' }); S.termOpen = false; setTimeout(open, 300); } }, 'Reconnect'));
+  view.replaceChildren(h('div', { class: 'card' }, term, input),
+    h('div', { class: 'muted', style: { marginTop: '8px' } }, `Your own BBS session as ${S.me?.call}, the same as connecting by telnet. H lists the commands; NP changes your password.`));
+  if (S.ws && S.ws.readyState === 1) open(); else S.live.wsOpen = open;
+  show();
+  input.focus();
+};
+
+function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
+
+// ------------------------------------------------------------------ my account
+
+function passwordForm(onDone, forced) {
+  const p = { old: '', new: '', again: '' };
+  const err = h('div', { class: 'error' });
+  return h('form', { class: 'card-body form-grid', onsubmit: guard(async e => {
+    e.preventDefault();
+    err.textContent = '';
+    if (p.new !== p.again) { err.textContent = 'The two new passwords are not the same.'; return; }
+    await api('POST', '/api/password', { old: p.old, new: p.new });
+    toast('Password changed');
+    e.target.reset();
+    onDone?.();
+  }) },
+    h('label', {}, forced ? 'Temporary password (from the sysop)' : 'Current password', h('input', { type: 'password', autocomplete: 'current-password', required: true, oninput: e => { p.old = e.target.value; } })),
+    h('label', {}, 'New password (6 or more characters)', h('input', { type: 'password', autocomplete: 'new-password', minlength: 6, required: true, oninput: e => { p.new = e.target.value; } })),
+    h('label', {}, 'New password again', h('input', { type: 'password', autocomplete: 'new-password', minlength: 6, required: true, oninput: e => { p.again = e.target.value; } })),
+    err, h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Change password')));
+}
+
+VIEWS.account = async view => {
+  const a = await get('/api/account');
+  const edit = { name: a.name, qth: a.qth, zip: a.zip, home_bbs: a.home_bbs };
+  view.replaceChildren(
+    card(`${a.call}${a.sysop ? ' · sysop' : ''}`, h('div', { class: 'card-body form-grid' },
+      field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'zip', 'Zip'), field(edit, 'home_bbs', 'Home BBS (e.g. NA7KR.#WOR.OR.USA.NOAM)'),
+      h('div', {}, h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/account', edit); toast('Saved'); }) }, 'Save')),
+      h('div', { class: 'muted' }, `Signed in ${a.logins} time${a.logins === 1 ? '' : 's'}. The same details are used on telnet (N, NQ, NZ, NH).`))),
+    card('Change password', passwordForm()),
+    card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
+};
+
+function forcedChange() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  const box = h('div', { class: 'login' }, h('div', { class: 'login-card' },
+    h('div', { class: 'brand big' }, h('span', { class: 'logo' }, '◆'), ' FBB', h('span', { class: 'ng' }, '-NG')),
+    h('p', {}, `Welcome ${S.me.call}. You signed in with a temporary password; please choose your own now.`),
+    passwordForm(() => { box.remove(); S.me.mustChange = false; start(); }, true)));
+  document.body.append(box);
+}
+
 async function start() {
+  if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  try {
-    const s = await get('/api/status');
-    $('#bbs-id').textContent = s.hierarchy;
-    document.title = `${s.call} · FBB-NG`;
-  } catch { /* shown by view */ }
+  applyRole();
+  if (isSysop()) {
+    try {
+      const s = await get('/api/status');
+      $('#bbs-id').textContent = s.hierarchy;
+      document.title = `${s.call} · FBB-NG`;
+    } catch { /* shown by view */ }
+  } else {
+    $('#bbs-id').textContent = S.me.call;
+  }
   connectWs();
   render();
 }

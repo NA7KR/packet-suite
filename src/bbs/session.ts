@@ -56,6 +56,8 @@ class Session {
       const call = baseCall(ch.call);
       if (!isCallsign(call)) { this.w('Invalid callsign.'); return; }
       this.user = this.store.ensureUser(call).user;
+      // the web Terminal page: the user already signed in to the web page with their password
+      if (ch.kind === 'local') this.sysop = !!this.user.is_sysop;
     }
     const isNew = this.user.logins === 0;
     if (this.user.excluded) {
@@ -157,6 +159,24 @@ class Session {
         ch.call = c;
         this.user = this.store.ensureUser(call).user;
         this.sysop = !!this.user.is_sysop;
+        if (this.user.must_change && !partner) {
+          // a temporary password from the sysop: choose your own now
+          this.w('You signed in with a temporary password. Please choose your own now.');
+          for (;;) {
+            ch.echo(false);
+            const p1 = await this.ask('New password : ', 120_000);
+            const p2 = p1 !== null ? await this.ask('\nRepeat password : ', 120_000) : null;
+            ch.echo(true);
+            this.w('');
+            if (p1 === null || p2 === null) return false;
+            if (p1.trim().length >= 6 && p1.trim() === p2.trim() && !Store.checkPassword(stored, p1.trim())) {
+              this.store.updateUser(call, { password: Store.hashPassword(p1.trim()), must_change: 0 });
+              this.w('Password changed.');
+              break;
+            }
+            this.w('Passwords must match, be at least 6 characters, and differ from the temporary one.');
+          }
+        }
         return true;
       }
       if (!this.cfg.telnet.allowNewUsers) {
@@ -236,6 +256,7 @@ class Session {
     if (word === 'IH' || word === 'IZ' || word === 'IN') return this.wpSearch(word, args);
     if (word === 'J' || word === 'JK' || word === 'JH' || word === 'JA' || word === 'JB') return this.heard(word);
     if (word === 'O' || word.startsWith('O') && word.length === 2) return this.options(word, args);
+    if (word === 'NP') return this.changePassword();
     if (word === 'N' || word === 'NH' || word === 'NQ' || word === 'NZ' || word === 'NL' || word === 'NE') return this.setInfo(word, arg);
     if (word === 'T' || word === 'PAGE') return this.talk(arg);
     if (word === 'C' || word === 'CONF') return this.conference();
@@ -357,6 +378,27 @@ class Session {
     }
     if (word === 'OL') { this.w('Only English (EN) is available.'); return; }
     this.w('Unknown option. O lists them.');
+  }
+
+  /** NP: change your own password (as on LinFBB). Clears a temporary password from the sysop. */
+  private async changePassword() {
+    const u = this.store.getUser(this.user.call)!;
+    this.ch.echo(false);
+    try {
+      if (u.password) {
+        const old = await this.ask('Current password : ', 120_000);
+        this.w('');
+        if (old === null) return;
+        if (!Store.checkPassword(u.password, old.trim())) { this.w('That is not your password.'); return; }
+      }
+      const p1 = await this.ask('New password : ', 120_000);
+      const p2 = p1 !== null ? await this.ask('\nRepeat password : ', 120_000) : null;
+      this.w('');
+      if (p1 === null || p2 === null) return;
+      if (p1.trim().length < 6 || p1.trim() !== p2.trim()) { this.w('Passwords must match and be at least 6 characters. Not changed.'); return; }
+      this.store.updateUser(u.call, { password: Store.hashPassword(p1.trim()), must_change: 0 });
+      this.w('Password changed.');
+    } finally { this.ch.echo(true); }
   }
 
   private setInfo(word: string, arg: string) {
@@ -575,7 +617,7 @@ class Session {
       if (a === '+sysop') f.is_sysop = 1; else if (a === '-sysop') f.is_sysop = 0;
       else if (a === '+bbs') f.is_bbs = 1; else if (a === '-bbs') f.is_bbs = 0;
       else if (a === '+excl') f.excluded = 1; else if (a === '-excl') f.excluded = 0;
-      else if (a === 'pw' && args[i + 1]) { f.password = Store.hashPassword(args[++i]); }
+      else if (a === 'pw' && args[i + 1]) { f.password = Store.hashPassword(args[++i]); f.must_change = 1; } // temporary: they choose their own at next login
     }
     this.store.updateUser(call, f);
     const u = { ...user, ...f };

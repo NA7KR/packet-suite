@@ -33,6 +33,7 @@ const TOPICS: Record<string, string[]> = {
     'Personal information (also sent to the white pages):',
     '  N name    NH homebbs (full address, e.g. NA7KR.#WOR.OR.USA.NOAM)',
     '  NQ qth    NZ zip     NL locator     N alone shows what is set',
+    '  NP        change your password',
   ],
   O: ['Options:', '  O       show options       OP n   lines per page (0 = no paging)', '  OH      show/hide R: lines  X     expert mode (short prompt)'],
   I: ['Information:', '  I         about this BBS     I call    white pages entry for a call', '  IH bbs    users of a BBS     IZ zip    users in a zip code   IN name   by name'],
