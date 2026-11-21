@@ -31,6 +31,8 @@ const MIME: Record<string, string> = {
 /** priv >= 5 is a sysop session; mustChange: signed in with a temporary password */
 interface Sess { call: string; priv: number; expires: number; mustChange?: boolean }
 const SYSOP = 5;
+/** changes on every start: open pages reload themselves after an update */
+const BUILD = String(Date.now());
 /** live events only sysops get */
 const SYSOP_EVENTS = new Set(['log', 'pc', 'status']);
 
@@ -128,7 +130,7 @@ export class WebConsole {
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
     const sysop = sess.priv >= SYSOP;
-    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, priv: sess.priv, status: sysop ? this.status() : this.publicStatus() } }));
+    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, priv: sess.priv, build: BUILD, status: sysop ? this.status() : this.publicStatus() } }));
     let console: WebChannel | null = null;
     ws.on('message', raw => {
       let m: { type: string; text?: string };
@@ -532,6 +534,13 @@ export class WebConsole {
     const full = path.resolve(STATIC, rel);
     const ok = full.startsWith(path.resolve(STATIC) + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile();
     const file = ok ? full : path.join(STATIC, 'index.html');
+    if (path.basename(file) === 'index.html') {
+      const html = fs.readFileSync(file, 'utf8').replace(/(src|href)="(app.js|styles.css)"/g, `$1="$2?v=${BUILD}"`);
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws: wss:; img-src 'self' data:" });
+      res.end(html);
+      return;
+    }
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] ?? 'application/octet-stream',
       'cache-control': 'no-cache',

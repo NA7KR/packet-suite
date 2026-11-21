@@ -115,7 +115,11 @@ function connectWs() {
   ws.onmessage = ev => {
     const { type, data } = JSON.parse(ev.data);
     switch (type) {
-      case 'hello': setStatus(data.status); break;
+      case 'hello':
+        // the node was updated and restarted since this page loaded: load the new page
+        if (S.build && data.build && S.build !== data.build) { location.reload(); return; }
+        S.build = data.build;
+        setStatus(data.status); break;
       case 'status': setStatus(data); break;
       case 'log': S.logs.push(data); if (S.logs.length > 1000) S.logs.shift(); break;
       case 'pc': S.pc.push(data); if (S.pc.length > 500) S.pc.shift(); break;
