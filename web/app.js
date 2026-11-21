@@ -71,7 +71,7 @@ const yes = v => (v ? h('span', { class: 'pill ok' }, 'yes') : h('span', { class
 
 // ------------------------------------------------------------------ state
 
-const S = { me: null, status: null, view: 'dashboard', live: {}, logs: [], pc: [], ws: null, consoleBuf: '', consoleOpen: false };
+const S = { me: null, status: null, view: 'dashboard', live: {}, logs: [], pc: [], ws: null, consoleBuf: '', consoleOpen: false, hits: new Set() };
 
 function showLogin() {
   $('#app').classList.add('hidden');
@@ -122,6 +122,7 @@ function connectWs() {
       case 'talk': toast(`Talk ${data.from} → ${data.to}: ${data.text}`); break;
       case 'console': S.consoleBuf = (S.consoleBuf + data).slice(-200000); break;
       case 'console-closed': S.consoleOpen = false; break;
+      case 'watchhit': S.hits.add(data.spot.call + '|' + data.spot.freq); toast('★ ' + data.spot.call + ' ' + data.spot.freq.toFixed(1) + ' ' + (data.mode || data.band) + (data.country ? ' · ' + data.country : '')); break;
     }
     S.live[type]?.(data);
   };
@@ -139,9 +140,9 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', spots: 'Spots', console: 'Console', network: 'Network', users: 'Users',
-  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account' };
+  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account', watch: 'Watch list' };
 /** what a signed-in user who is not the sysop sees */
-const USER_VIEWS = new Set(['spots', 'console', 'propagation', 'account']);
+const USER_VIEWS = new Set(['spots', 'watch', 'console', 'propagation', 'account']);
 const isSysop = () => (S.me?.priv ?? 0) >= 5;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -203,7 +204,8 @@ const SPOT_COLS = [
   { t: 'Time', f: s => utc(s.time), cls: 'mono' },
   { t: 'kHz', num: true, f: s => s.freq.toFixed(1), cls: 'mono' },
   { t: 'Band', f: s => s.band ? h('span', { class: 'band' }, s.band) : '' },
-  { t: 'DX', cls: 'call', f: s => s.call },
+  { t: 'Mode', f: s => s.mode ? h('span', { class: `mode m-${s.mode.toLowerCase()}` }, s.mode) : '' },
+  { t: 'DX', cls: 'call', f: s => S.hits.has(`${s.call}|${s.freq}`) ? h('span', { class: 'watched-call', title: 'On your watch list' }, '★ ', s.call) : s.call },
   { t: 'Country', f: s => s.country ? `${s.country}${s.cont ? ' · ' + s.cont : ''}` : '' },
   { t: 'Comment', cls: 'cmt', f: s => s.comment },
   { t: 'Spotter', f: s => s.spotter, cls: 'mono' },
@@ -281,24 +283,46 @@ VIEWS.dashboard = async view => {
 
 // ------------------------------------------------------------------ spots
 
+const ALL_BANDS = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '4m', '2m', '70cm'];
+const ALL_MODES = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'DIGI', 'FM', 'AM'];
+
+/** A row of on/off chips. Nothing selected = everything. */
+function chips(options, selected, onChange, allLabel = 'All') {
+  const sel = new Set(selected);
+  const bar = h('div', { class: 'filters' });
+  const draw = () => bar.replaceChildren(
+    h('button', { class: 'btn small' + (sel.size ? '' : ' sel'), type: 'button', onclick: () => { sel.clear(); draw(); onChange([...sel]); } }, allLabel),
+    ...options.map(o => h('button', { class: 'btn small' + (sel.has(o) ? ' sel' : ''), type: 'button', onclick: () => {
+      if (sel.has(o)) sel.delete(o); else sel.add(o);
+      draw(); onChange([...sel]);
+    } }, o)));
+  draw();
+  return bar;
+}
+
 VIEWS.spots = async view => {
-  const st = { band: '', call: '', q: '' };
-  const bands = ['', '160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '2m', 'hf', 'vhf'];
+  const prefs = await get('/api/prefs');
+  const st = { bands: prefs.bands || [], modes: prefs.modes || [], call: '', q: '' };
   const box = h('div');
+  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes }).catch(() => {});
   const load = async () => {
-    const qs = new URLSearchParams({ limit: '300', ...(st.band ? { band: st.band } : {}), ...(st.call ? { call: st.call } : {}), ...(st.q ? { q: st.q } : {}) });
+    const qs = new URLSearchParams({ limit: '300' });
+    if (st.bands.length) qs.set('bands', st.bands.join(','));
+    if (st.modes.length) qs.set('modes', st.modes.join(','));
+    if (st.call) qs.set('call', st.call);
+    if (st.q) qs.set('q', st.q);
     const t = spotsTable(await get('/api/spots?' + qs));
     box.replaceChildren(t);
     S.live.spot = sp => {
-      if (st.band && sp.band !== st.band && !(st.band === 'hf' && sp.freq < 30000) && !(st.band === 'vhf' && sp.freq >= 30000)) return;
+      if (st.bands.length && !st.bands.includes(sp.band)) return;
+      if (st.modes.length && !st.modes.includes(sp.mode)) return;
       if (st.call && !sp.call.startsWith(st.call.toUpperCase().replace(/\*/g, ''))) return;
       if (st.q && !(`${sp.comment} ${sp.spotter}`.toLowerCase().includes(st.q.toLowerCase()))) return;
       t.prepend1(sp);
     };
   };
-  const bandBar = h('div', { class: 'filters' }, bands.map(b => h('button', { class: 'btn small' + (b === st.band ? ' sel' : ''), onclick: e => {
-    st.band = b; for (const x of bandBar.children) x.classList.remove('sel'); e.target.classList.add('sel'); load();
-  } }, b || 'All')));
+  const bandBar = chips(ALL_BANDS, st.bands, v => { st.bands = v; save(); load(); }, 'All bands');
+  const modeBar = chips(ALL_MODES, st.modes, v => { st.modes = v; save(); load(); }, 'All modes');
   const callIn = h('input', { placeholder: 'Call or prefix (K1*, VP8)', oninput: e => { st.call = e.target.value.trim(); clearTimeout(callIn.t); callIn.t = setTimeout(load, 300); } });
   const textIn = h('input', { placeholder: 'Comment or spotter contains…', oninput: e => { st.q = e.target.value.trim(); clearTimeout(textIn.t); textIn.t = setTimeout(load, 300); } });
 
@@ -316,8 +340,105 @@ VIEWS.spots = async view => {
 
   view.replaceChildren(
     card('Post a spot', form),
-    card('Spots', h('div', {}, bandBar, h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px' } }, callIn, textIn), box), h('span', { class: 'muted' }, 'live')));
+    card('Spots', h('div', {}, bandBar, modeBar, h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px' } }, callIn, textIn), box),
+      h('span', { class: 'muted' }, 'live · your band and mode choice is remembered')));
   await load();
+};
+
+// ------------------------------------------------------------------ watch list
+
+VIEWS.watch = async view => {
+  const [prefs, countries] = await Promise.all([get('/api/prefs'), S.countries ? Promise.resolve(S.countries) : get('/api/countries')]);
+  S.countries = countries;
+  const byPrefix = Object.fromEntries(countries.map(c => [c.prefix.toUpperCase(), c]));
+  const listBox = h('div');
+
+  // ---- where alerts go: email, plus the phone/app method this user picks
+  const push = { ...prefs.push };
+  const METHODS = [
+    ['none', 'No phone alerts (email only)'], ['ntfy', 'ntfy (free app)'], ['pushover', 'Pushover'], ['telegram', 'Telegram'],
+    ['discord', 'Discord'], ...(prefs.webhooksAllowed ? [['webhook', 'Home Assistant / webhook']] : [])];
+  const inp = (k, label, ph, secret) => h('label', { class: 'full' }, label, h('input', {
+    value: push[k] || '', placeholder: ph, type: secret && push[k] ? 'text' : 'text', autocomplete: 'off', spellcheck: false,
+    onfocus: e => { if (String(e.target.value).includes('••')) e.target.value = ''; }, oninput: e => { push[k] = e.target.value.trim(); },
+  }));
+  const help = (...t) => h('div', { class: 'full muted' }, ...t);
+  const fieldsBox = h('div', { class: 'form-grid' });
+  const drawFields = () => fieldsBox.replaceChildren(...({
+    none: [help('Matches are emailed (if you tick Email on a watch) and marked ★ on the Spots page.')],
+    ntfy: [
+      h('label', { class: 'full' }, 'ntfy topic', h('div', { class: 'row' }, h('input', { value: push.ntfyTopic || '', placeholder: 'e.g. na7kr-dx-k3f9q2', oninput: e => { push.ntfyTopic = e.target.value.trim(); } }),
+        h('button', { class: 'btn small', type: 'button', onclick: e => { push.ntfyTopic = `${S.me.call.toLowerCase().replace(/[^a-z0-9]/g, '')}-dx-${Math.random().toString(36).slice(2, 9)}`; e.target.previousSibling.value = push.ntfyTopic; } }, 'Make one'))),
+      help('Install the free ntfy app (Android or iPhone), tap +, and subscribe to this topic on ', h('b', {}, prefs.ntfyServer),
+        '. Anyone who knows the topic name can read it, so use a hard-to-guess one ("Make one").')],
+    pushover: [inp('pushoverUser', 'Your Pushover user key', '30-character key from the top of pushover.net', true),
+      inp('pushoverToken', 'App token', 'Create an application on pushover.net (free) and paste its API token', true),
+      help('Pushover is a reliable push app ($5 one-time per phone platform). Log in at pushover.net: your user key is on the front page; under "Create an Application" make one called DX Cluster and copy its token.')],
+    telegram: [inp('telegramToken', 'Bot token', 'from @BotFather, e.g. 123456789:AA…', true), inp('telegramChat', 'Your chat ID', 'a number, e.g. 123456789'),
+      help('In Telegram: talk to @BotFather, send /newbot, and copy the token. Then send any message to your new bot, and get your chat ID from @userinfobot. Alerts come as messages from your bot.')],
+    discord: [inp('discordUrl', 'Channel webhook URL', 'https://discord.com/api/webhooks/…', true),
+      help('In a Discord server you manage: channel settings → Integrations → Webhooks → New Webhook → Copy URL.')],
+    webhook: [inp('webhookUrl', 'Webhook URL', 'e.g. http://homeassistant.local:8123/api/webhook/dx-alert', true),
+      help('The node POSTs JSON {title, message, call, freq, band, mode, country, comment, spotter, time}. In Home Assistant make an automation with a Webhook trigger and a notify.mobile_app_… action using {{ trigger.json.title }} and {{ trigger.json.message }}.')],
+  }[push.type || 'none'] || []));
+  const methodSel = h('select', { onchange: e => { push.type = e.target.value; drawFields(); } }, METHODS.map(([k, t]) => h('option', { value: k, selected: (push.type || 'none') === k }, t)));
+  drawFields();
+  const savePush = () => api('POST', '/api/prefs', { push });
+  const where = card('Where alerts go', h('div', { class: 'card-body form-grid' },
+    h('label', {}, 'Email', h('div', { class: 'row' }, h('input', { value: prefs.email || '(none — set it in My account)', readonly: true }),
+      h('button', { class: 'btn small', type: 'button', onclick: () => go('account') }, 'Change'))),
+    h('label', {}, 'Phone / app alerts', methodSel),
+    h('div', { class: 'full' }, fieldsBox),
+    h('div', { class: 'full actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: guard(async () => { await savePush(); toast('Saved'); render(); }) }, 'Save'),
+      h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+        await savePush();
+        const r = await api('POST', '/api/watch/test', {});
+        toast(`Email: ${r.email} · App: ${r.push}`, /failed|only/.test(r.email + r.push));
+      }) }, 'Send test')),
+    prefs.alertsOn ? null : h('div', { class: 'full error' }, 'Alerts are switched off on this node (Settings → Alerts).')));
+
+  // ---- add a watch
+  const nw = { kind: 'country', value: '', bands: [], modes: [], email: true, push: true };
+  const valueBox = h('div');
+  const drawValue = () => valueBox.replaceChildren(nw.kind === 'country'
+    ? h('label', {}, 'Country', h('input', { list: 'country-list', placeholder: 'Type a country or prefix, e.g. Bouvet or 3Y/B',
+      oninput: e => { const v = e.target.value; const c = countries.find(x => `${x.name} (${x.prefix})` === v || x.prefix.toUpperCase() === v.toUpperCase()); nw.value = c ? c.prefix : ''; } }),
+      h('datalist', { id: 'country-list' }, countries.map(c => h('option', { value: `${c.name} (${c.prefix})` }))))
+    : h('label', {}, 'DX call (* for wildcards, commas for several)', h('input', { placeholder: 'e.g. 3Y0K or VP8* or 3B8XX,3B9AB', oninput: e => { nw.value = e.target.value; } })));
+  drawValue();
+  const add = card('Add a watch', h('div', { class: 'card-body' },
+    h('div', { class: 'filters', style: { padding: '0 0 8px' } },
+      ['country', 'call'].map(k => h('button', { class: 'btn small' + (nw.kind === k ? ' sel' : ''), type: 'button', onclick: e => {
+        nw.kind = k; nw.value = ''; for (const b of e.target.parentNode.children) b.classList.remove('sel'); e.target.classList.add('sel'); drawValue();
+      } }, k === 'country' ? 'Country' : 'DX call'))),
+    valueBox,
+    h('div', { class: 'muted', style: { marginTop: '8px' } }, 'Only on these bands (none = any):'), chips(ALL_BANDS, [], v => { nw.bands = v; }, 'Any band'),
+    h('div', { class: 'muted' }, 'Only these modes (none = any):'), chips(ALL_MODES, [], v => { nw.modes = v; }, 'Any mode'),
+    h('div', { class: 'row', style: { gap: '16px', margin: '8px 0' } },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: e => { nw.email = e.target.checked; } }), 'Email'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, onchange: e => { nw.push = e.target.checked; } }), 'Phone')),
+    h('button', { class: 'btn primary', type: 'button', onclick: guard(async () => {
+      if (!nw.value) throw new Error(nw.kind === 'country' ? 'Pick a country from the list.' : 'Type a call.');
+      await api('POST', '/api/watch', nw);
+      toast('Watch added'); render();
+    }) }, 'Add watch')));
+
+  // ---- the list
+  const ws = await get('/api/watch');
+  listBox.replaceChildren(ws.length ? table([
+    { t: 'Watching', f: w => w.kind === 'country' ? `${byPrefix[w.value]?.name ?? w.value} (${w.value})` : h('span', { class: 'call' }, w.value) },
+    { t: 'Bands', f: w => w.bands || 'any' }, { t: 'Modes', f: w => w.modes || 'any' },
+    { t: 'Alerts', f: w => [w.email ? 'email' : null, w.push ? 'phone' : null].filter(Boolean).join(' + ') || 'page only' },
+    { t: 'Hits', num: true, f: w => w.hits },
+    { t: 'Last', f: w => w.last_hit ? ago(w.last_hit) : '—' },
+    { t: '', f: w => h('div', { class: 'actions' },
+      h('button', { class: 'btn small', onclick: guard(async ev => { ev.stopPropagation(); await api('PATCH', `/api/watch/${w.id}`, { active: !w.active }); render(); }) }, w.active ? 'Pause' : 'Resume'),
+      h('button', { class: 'btn small danger', onclick: guard(async ev => { ev.stopPropagation(); await api('DELETE', `/api/watch/${w.id}`); render(); }) }, 'Delete')) },
+  ], ws, null, w => (w.active ? '' : 'muted')) : h('div', { class: 'empty' }, 'Nothing watched yet. Add a country or a call above.'));
+
+  view.replaceChildren(card(`Your watch list (${ws.length})`, listBox), add, where,
+    h('div', { class: 'muted' }, 'A station alerts again on the same band and mode only after a pause, so a busy DXpedition does not flood you. Matching spots are also marked ★ on the Spots page while it is open.'));
 };
 
 // ------------------------------------------------------------------ console
@@ -570,6 +691,9 @@ VIEWS.settings = async view => {
       field(cfg, 'rbn.port', 'CW/RTTY port', 'number'), field(cfg, 'rbn.ft8Port', 'FT8/FT4 port (0 = off)', 'number'), field(cfg, 'rbn.call', 'Log in as (empty = node call)')),
     sec('Links', field(cfg, 'links.pingIntervalSec', 'Ping interval (s)', 'number'), field(cfg, 'links.pingObscount', 'Unanswered pings before dropping', 'number'),
       field(cfg, 'links.retrySec', 'Reconnect after (s)', 'number')),
+    sec('Alerts (watch list)', field(cfg, 'alerts.enabled', 'Send watch-list alerts', 'check'), field(cfg, 'alerts.smtpHost', 'Mail server (SMTP)'), field(cfg, 'alerts.smtpPort', 'SMTP port', 'number'),
+      field(cfg, 'alerts.from', 'From address (empty = dxcluster@this host)'), field(cfg, 'alerts.ntfyServer', 'ntfy server'), field(cfg, 'alerts.repeatMinutes', 'Same station alerts again after (min)', 'number'),
+      field(cfg, 'alerts.userWebhooks', 'Users may use webhooks (the node then calls any address they type; the sysop always may)', 'check', null, 'full')),
     sec('Limits', field(cfg, 'limits.maxUsers', 'Most users at once', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Disconnect idle users after (min, 0 = never)', 'number')),
     card('Country file (cty.dat)', h('div', { class: 'card-body' },
       h('div', { class: 'muted' }, `${S.status?.cty?.entities ?? '?'} countries, ${S.status?.cty?.version || 'version unknown'}. Get the latest cty.dat from country-files.com and load it here.`),

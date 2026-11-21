@@ -245,3 +245,8 @@ td.call { font-family: var(--mono); font-weight: 600; }
 .route-node { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .route-node .users { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 @media (max-width: 700px) { .spot-form { grid-template-columns: 1fr 1fr; } }
+.mode { display: inline-block; min-width: 34px; text-align: center; border-radius: 6px; padding: 1px 6px; font-size: 12px; background: color-mix(in srgb, var(--muted) 18%, transparent); }
+.mode.m-cw { background: color-mix(in srgb, #60a5fa 22%, transparent); }
+.mode.m-ssb { background: color-mix(in srgb, #34d399 22%, transparent); }
+.mode.m-ft8, .mode.m-ft4 { background: color-mix(in srgb, #f472b6 22%, transparent); }
+.watched-call { color: var(--accent); font-weight: 700; }

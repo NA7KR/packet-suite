@@ -82,6 +82,21 @@ export interface Config {
     retrySec: number;
   };
   limits: { idleTimeoutMin: number; maxUsers: number };
+  /** watch-list alerts (web page → Watch list) */
+  alerts: {
+    enabled: boolean;
+    /** SMTP server for email alerts (the lab VM: its own Postfix on 127.0.0.1:25) */
+    smtpHost: string;
+    smtpPort: number;
+    /** sender address; empty = dxcluster@<hostname> */
+    from: string;
+    /** ntfy server users' topics live on */
+    ntfyServer: string;
+    /** the same station on the same band and mode alerts again only after this long */
+    repeatMinutes: number;
+    /** let ordinary users use a webhook URL (the node then calls any address they type); the sysop always may */
+    userWebhooks: boolean;
+  };
 }
 
 export function defaultConfig(): Config {
@@ -103,6 +118,7 @@ export function defaultConfig(): Config {
     rbn: { enabled: false, host: 'telnet.reversebeacon.net', port: 7000, ft8Port: 7001, call: '' },
     links: { pingIntervalSec: 300, pingObscount: 2, retrySec: 120 },
     limits: { idleTimeoutMin: 0, maxUsers: 200 },
+    alerts: { enabled: true, smtpHost: '127.0.0.1', smtpPort: 25, from: '', ntfyServer: 'https://ntfy.sh', repeatMinutes: 30, userWebhooks: false },
   };
 }
 

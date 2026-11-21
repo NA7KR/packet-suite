@@ -18,6 +18,7 @@ import { AgwEngine } from './transports/agw';
 import { runInbound } from './user/session';
 import { NodeLink } from './links';
 import { RbnFeed } from './rbn';
+import { WatchService } from './watch';
 import { WebConsole } from './web/server';
 import { SOFTWARE, VERSION } from './protocol';
 import type { Channel } from './channel';
@@ -131,6 +132,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   setTimeout(() => { for (const p of conf.cfg.partners) if (p.enabled && p.outbound) void connectPartner(p); }, 3000);
   closers.push(() => clearInterval(retry));
 
+  const watch = new WatchService(node);
   const rbn = new RbnFeed(node);
   rbn.start();
   closers.push(() => rbn.stop());
@@ -141,7 +143,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
 
   let web: WebConsole | null = null;
   if (conf.cfg.web.enabled) {
-    web = new WebConsole(node, { rbn, dataDir, connectPartner: c => node.connectPartner!(c) });
+    web = new WebConsole(node, { rbn, watch, dataDir, connectPartner: c => node.connectPartner!(c) });
     web.listen(conf.cfg.web.bind, conf.cfg.web.port);
     closers.push(() => web!.close());
   }
@@ -163,7 +165,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     void stop().then(() => onExit(restart === true ? 75 : 0));
   };
   node.on('shutdown', shutdown);
-  return { node, web, rbn, shutdown, stop };
+  return { node, web, rbn, watch, shutdown, stop };
 }
 
 if (require.main === module) {

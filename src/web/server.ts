@@ -18,6 +18,9 @@ import { runInbound } from '../user/session';
 import { SOFTWARE, VERSION } from '../protocol';
 import type { Config } from '../config';
 import type { RbnFeed } from '../rbn';
+import type { WatchService } from '../watch';
+import { spotMode, MODES } from '../mode';
+import { PUSH_SECRETS, PushPrefs } from '../notify';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
 const MIME: Record<string, string> = {
@@ -47,7 +50,7 @@ export class WebConsole {
   private fails = new Map<string, { n: number; until: number }>();
   private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
 
-  constructor(private node: Cluster, private extra: { rbn: RbnFeed; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
+  constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
       if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
@@ -93,7 +96,7 @@ export class WebConsole {
 
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
     const e = cty.lookup(s.call);
-    return { ...s, band: bandOf(s.freq), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '' };
+    return { ...s, band: bandOf(s.freq), mode: spotMode(s.freq, s.comment), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '' };
   }
 
   private wireEvents() {
@@ -104,6 +107,11 @@ export class WebConsole {
     n.on('talk', t => this.broadcast('talk', t));
     n.on('wwv', w => this.broadcast('wwv', w));
     n.on('wcy', w => this.broadcast('wcy', w));
+    // a watch-list hit goes only to its owner's open pages
+    n.on('watchhit', (h: { owner: string; spot: any }) => {
+      const msg = JSON.stringify({ type: 'watchhit', data: { ...h, spot: this.spotOut(h.spot) } });
+      for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN && this.wsSess.get(c)?.call === h.owner) c.send(msg);
+    });
     let t: NodeJS.Timeout | null = null;
     const changed = () => { if (t) return; t = setTimeout(() => { t = null; this.broadcast('status', this.status()); }, 300); };
     n.on('users', changed);
@@ -148,6 +156,14 @@ export class WebConsole {
   }
 
   // ------------------------------------------------------------ helpers
+
+  /** bands (lower case, known) or modes (upper case, known) from an array or comma list */
+  private cleanList(v: unknown, modes: boolean): string {
+    const a = (Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => String(x).trim()).filter(Boolean);
+    return [...new Set(modes
+      ? a.map(x => x.toUpperCase()).filter(x => (MODES as readonly string[]).includes(x))
+      : a.map(x => x.toLowerCase()).filter(x => bandRanges(x)))].join(',');
+  }
 
   /** What a signed-in user (not sysop) may see about the node. */
   private publicStatus() {
@@ -294,24 +310,94 @@ export class WebConsole {
     if (p === '/api/status') return this.json(res, 200, sess.priv >= SYSOP ? this.status() : this.publicStatus());
 
     // ---------------- open to every signed-in user: spots, posting, announcements, WWV/WCY, lookups
-    const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route'];
-    if (sess.priv < SYSOP && !userOk.includes(p)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+    const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route',
+      '/api/prefs', '/api/countries', '/api/watch'];
+    if (sess.priv < SYSOP && !userOk.includes(p) && !(seg[0] === 'watch' && seg.length <= 3)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
 
     // ---------------- spots
     if (p === '/api/spots' && m === 'GET') {
       const q = url.searchParams;
       const where: string[] = [], params: (string | number)[] = [];
-      const band = q.get('band');
-      if (band) {
-        const r = bandRanges(band);
-        if (r) { const parts: string[] = []; for (let i = 0; i + 1 < r.length; i += 2) { parts.push('(freq >= ? AND freq <= ?)'); params.push(r[i], r[i + 1]); } where.push(`(${parts.join(' OR ')})`); }
+      // band=20m or bands=20m,40m (any of them)
+      const bandList = (q.get('bands') ?? q.get('band') ?? '').split(',').map(b => b.trim()).filter(Boolean);
+      if (bandList.length) {
+        const parts: string[] = [];
+        for (const b of bandList) { const r = bandRanges(b); if (r) for (let i = 0; i + 1 < r.length; i += 2) { parts.push('(freq >= ? AND freq <= ?)'); params.push(r[i], r[i + 1]); } }
+        if (parts.length) where.push(`(${parts.join(' OR ')})`);
       }
       const call = q.get('call');
       if (call) { where.push('call LIKE ?'); params.push(call.toUpperCase().replace(/\*/g, '%') + (call.includes('*') ? '' : '%')); }
       const text = q.get('q');
       if (text) { where.push('(comment LIKE ? OR spotter LIKE ?)'); params.push(`%${text}%`, `%${text.toUpperCase()}%`); }
-      const rows = st.spots(where.join(' AND '), params, Math.min(1000, Number(q.get('limit') ?? 200)));
-      return this.json(res, 200, rows.map(r => this.spotOut(r)));
+      const limit = Math.min(1000, Number(q.get('limit') ?? 200));
+      const modes = (q.get('modes') ?? '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+      // the mode comes from the comment or band plan, so it is filtered after the query
+      let rows = st.spots(where.join(' AND '), params, modes.length ? limit * 10 : limit).map(r => this.spotOut(r));
+      if (modes.length) rows = rows.filter(r => modes.includes(r.mode)).slice(0, limit);
+      return this.json(res, 200, rows);
+    }
+
+    // ---------------- my web settings, countries, watch list (every user, their own)
+    if (p === '/api/prefs') {
+      const cur = st.prefs(sess.call);
+      if (m === 'POST') {
+        const b = await this.body(req);
+        if (Array.isArray(b.bands)) cur.bands = b.bands.map(String).slice(0, 30);
+        if (Array.isArray(b.modes)) cur.modes = b.modes.map((x: unknown) => String(x).toUpperCase()).filter((x: string) => (MODES as readonly string[]).includes(x));
+        if (b.push && typeof b.push === 'object') {
+          const types = ['none', 'ntfy', 'pushover', 'telegram', 'discord', 'webhook'];
+          const type = types.includes(b.push.type) ? b.push.type : 'none';
+          if (type === 'webhook' && sess.priv < SYSOP && !n.cfg.alerts.userWebhooks) return this.json(res, 400, { error: 'Webhooks are for the sysop only on this node.' });
+          const next: PushPrefs = { ...(cur.push ?? { type: 'none' }), type };
+          // a secret left empty keeps what was saved; anything typed replaces it
+          for (const k of ['ntfyTopic', 'telegramChat', ...PUSH_SECRETS] as const) {
+            const v = b.push[k];
+            if (typeof v === 'string' && v.trim() && !v.includes('••')) (next as any)[k] = v.trim();
+            if (v === null) delete (next as any)[k];
+          }
+          if (next.ntfyTopic && !/^[A-Za-z0-9_-]{6,64}$/.test(next.ntfyTopic)) return this.json(res, 400, { error: 'An ntfy topic is 6–64 letters, digits, - or _.' });
+          if (next.discordUrl && !/^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\//.test(next.discordUrl)) return this.json(res, 400, { error: 'That is not a Discord webhook URL.' });
+          if (next.webhookUrl && !/^https?:\/\/\S+$/.test(next.webhookUrl)) return this.json(res, 400, { error: 'That is not a web address.' });
+          cur.push = next;
+        }
+        st.setPrefs(sess.call, cur);
+      }
+      // secrets go back masked: the page only needs to know they are set
+      const push: Record<string, unknown> = { ...(cur.push ?? { type: 'none' }) };
+      for (const k of PUSH_SECRETS) if (push[k]) push[k] = '••••' + String(push[k]).slice(-4);
+      return this.json(res, 200, { bands: cur.bands, modes: cur.modes, push, ntfyServer: n.cfg.alerts.ntfyServer, email: st.getUser(sess.call)?.email ?? '',
+        alertsOn: n.cfg.alerts.enabled, webhooksAllowed: sess.priv >= SYSOP || n.cfg.alerts.userWebhooks, modesAll: MODES });
+    }
+    if (p === '/api/countries') return this.json(res, 200, cty.entities.filter(e => !e.waeOnly).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont })).sort((a, b) => a.name.localeCompare(b.name)));
+    if (seg[0] === 'watch') {
+      if (seg[1] === 'test' && m === 'POST') return this.json(res, 200, await this.extra.watch.test(sess.call));
+      if (!seg[1]) {
+        if (m === 'GET') return this.json(res, 200, st.watches(sess.call));
+        if (m === 'POST') {
+          const b = await this.body(req);
+          const kind = b.kind === 'country' ? 'country' : b.kind === 'call' ? 'call' : '';
+          let value = String(b.value ?? '').trim().toUpperCase();
+          if (!kind || !value) return this.json(res, 400, { error: 'Choose a country or type a call.' });
+          if (kind === 'country' && !cty.entities.some(e => e.prefix.toUpperCase() === value)) return this.json(res, 400, { error: 'Unknown country.' });
+          if (kind === 'call' && !/^[A-Z0-9/*,\s-]{2,60}$/.test(value)) return this.json(res, 400, { error: 'Type a call, a prefix with *, or several separated by commas.' });
+          value = value.replace(/\s+/g, '');
+          if (st.watches(sess.call).length >= 100) return this.json(res, 400, { error: 'That is 100 watches already.' });
+          const w = st.addWatch({ owner: sess.call, kind, value, bands: this.cleanList(b.bands, false), modes: this.cleanList(b.modes, true), email: b.email === false ? 0 : 1, push: b.push === false ? 0 : 1, active: 1 });
+          return this.json(res, 200, w);
+        }
+      }
+      const w = st.getWatch(Number(seg[1]));
+      if (!w || (w.owner !== sess.call && sess.priv < SYSOP)) return this.json(res, 404, { error: 'No such watch.' });
+      if (m === 'PATCH') {
+        const b = await this.body(req);
+        const f: Partial<typeof w> = {};
+        if (b.bands !== undefined) f.bands = this.cleanList(b.bands, false);
+        if (b.modes !== undefined) f.modes = this.cleanList(b.modes, true);
+        for (const k of ['email', 'push', 'active'] as const) if (b[k] !== undefined) f[k] = b[k] ? 1 : 0;
+        st.updateWatch(w.id, f);
+        return this.json(res, 200, st.getWatch(w.id));
+      }
+      if (m === 'DELETE') { st.deleteWatch(w.id); return this.json(res, 200, { ok: true }); }
     }
     if (p === '/api/spot' && m === 'POST') {
       const b = await this.body(req);

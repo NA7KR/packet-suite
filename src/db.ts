@@ -57,6 +57,17 @@ export interface Spot {
   ip: string;
 }
 
+/** A watch-list entry: alert the owner when a country ('country', value = cty primary prefix) or a call ('call', wildcards) is spotted. */
+export interface Watch {
+  id: number; owner: string; kind: 'country' | 'call'; value: string;
+  /** comma lists; empty = any */
+  bands: string; modes: string;
+  email: number; push: number; active: number; created: number; hits: number; last_hit: number;
+}
+
+/** Per-user web settings (band/mode chips, how they get alerts), kept as JSON in kv under prefs:<call>. */
+export interface Prefs { bands?: string[]; modes?: string[]; push?: import('./notify').PushPrefs }
+
 export interface Wwv { id: number; time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }
 export interface Wcy { id: number; time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }
 export interface Ann { id: number; time: number; from_call: string; to: string; text: string; origin: string; sysop: number }
@@ -116,6 +127,14 @@ export class Store {
     // columns added after the first release
     const cols = (this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map(c => c.name);
     if (!cols.includes('must_change')) this.db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS watch (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+        bands TEXT NOT NULL DEFAULT '', modes TEXT NOT NULL DEFAULT '', email INTEGER NOT NULL DEFAULT 1, push INTEGER NOT NULL DEFAULT 1,
+        active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0, last_hit INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS watch_owner ON watch(owner);
+    `);
   }
 
   close() { try { this.db.close(); } catch { /* already */ } }
@@ -245,6 +264,28 @@ export class Store {
   }
   markRead(num: number) { this.db.prepare('UPDATE mail SET read = 1 WHERE num = ?').run(num); }
   deleteMail(num: number) { this.db.prepare('UPDATE mail SET deleted = 1 WHERE num = ?').run(num); }
+
+  // ------------------------------------------------------------ watch list and web prefs
+
+  watches(owner?: string): Watch[] {
+    return (owner
+      ? this.db.prepare('SELECT * FROM watch WHERE owner = ? ORDER BY id').all(owner.toUpperCase())
+      : this.db.prepare('SELECT * FROM watch WHERE active = 1').all()) as unknown as Watch[];
+  }
+  getWatch(id: number): Watch | undefined { return this.db.prepare('SELECT * FROM watch WHERE id = ?').get(id) as unknown as Watch | undefined; }
+  addWatch(w: Omit<Watch, 'id' | 'created' | 'hits' | 'last_hit'>): Watch {
+    const r = this.db.prepare('INSERT INTO watch(owner, kind, value, bands, modes, email, push, active, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(w.owner.toUpperCase(), w.kind, w.value, w.bands, w.modes, w.email, w.push, w.active, Date.now());
+    return this.getWatch(Number(r.lastInsertRowid))!;
+  }
+  updateWatch(id: number, f: Partial<Watch>) {
+    const keys = Object.keys(f).filter(k => ['value', 'bands', 'modes', 'email', 'push', 'active', 'hits', 'last_hit'].includes(k));
+    if (keys.length) this.db.prepare(`UPDATE watch SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map(k => (f as any)[k]), id);
+  }
+  deleteWatch(id: number) { this.db.prepare('DELETE FROM watch WHERE id = ?').run(id); }
+
+  prefs(call: string): Prefs { try { return JSON.parse(this.kvGet(`prefs:${call.toUpperCase()}`) ?? '{}'); } catch { return {}; } }
+  setPrefs(call: string, p: Prefs) { this.kvSet(`prefs:${call.toUpperCase()}`, JSON.stringify(p)); }
 
   // ------------------------------------------------------------ connection log
 
