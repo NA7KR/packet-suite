@@ -117,6 +117,12 @@ export class CountryFile {
     };
   }
 
+  /** Our entity number (position in cty.dat, from 1). DXSpider likewise uses its own numbers, not ADIF. */
+  number(e: Entity): number {
+    const i = this.entities.findIndex(x => x.name === e.name && x.prefix === e.prefix);
+    return i + 1;
+  }
+
   /** Entities whose name or primary prefix matches (for SH/DXCC, filters given a country name). */
   find(q: string): Entity[] {
     const u = q.toUpperCase();

@@ -384,7 +384,8 @@ def('show/dx', 0, (s, a) => {
   }
   if (post) rows = rows.slice(0, q.limit);
   if (!rows.length) { s.writeLine('No spots found'); return; }
-  for (const r of rows) s.writeLine(s.node.formatShow(r));
+  const cc = Store.flag(s.user(), 've7cc');
+  for (const r of rows) s.writeLine(cc ? s.node.formatCC11(r) : s.node.formatShow(r));
 });
 
 def('show/announce', 0, (s, a) => {

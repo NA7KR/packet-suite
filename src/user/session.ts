@@ -146,6 +146,7 @@ export async function runInbound(node: Cluster, ch: Channel, addr: string, prese
   const users = [...node.route.values()].reduce((a, n) => a + n.users.size, 0) + 1;
   ch.writeLine(`Hello ${u.name || call}, this is ${node.call} in ${cfg.node.qth}`);
   ch.writeLine(`running ${SOFTWARE} ${VERSION}`);
+  ch.writeLine('Capabilities: ve7cc rbn'); // DXSpider says this; CC User looks for it
   ch.writeLine();
   ch.writeLine(`Cluster: ${node.route.size} nodes, ${node.locals.size + 1} local / ${users} total users  Uptime ${uptime(Date.now() - node.startedAt)}`);
   ch.writeLine();

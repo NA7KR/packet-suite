@@ -99,6 +99,20 @@ test('two nodes link and pass spots, announcements and talk', async () => {
   const got = await u2.waitFor(/DX de K1ONE:.*VP8LP.*\d{4}Z/);
   assert.match(got, /DX de K1ONE:\s+14025\.0\s+VP8LP\s+up 2/);
 
+  // a CC User client (SET/VE7CC) gets the same spot as a CC11 line
+  u2.send('set/ve7cc');
+  await u2.waitFor(/VE7CC client mode enabled/);
+  u1.send('dx 21074 VP8CC ft8');
+  const cc = await u2.waitFor(/CC11\^21074\.0\^VP8CC\^[^\r\n]*/);
+  const f = /CC11\^[^\r\n]*/.exec(cc)![0].split('^');
+  assert.equal(f.length, 20, 'CC11 has 19 fields after the tag, as DXSpider sends');
+  assert.equal(f[5], 'ft8');
+  assert.equal(f[6], 'K1ONE');
+  assert.equal(f[9], 'AA7AA-2');
+  assert.match(f[16], /Falkland|Georgia|Sandwich|Shetland|Orkney/);
+  u2.send('unset/ve7cc');
+  await u2.waitFor(/VE7CC client mode disabled/);
+
   // the same spot again is refused as a duplicate
   u1.send('dx 14025 VP8LP again');
   await u1.waitFor(/Duplicate spot/);

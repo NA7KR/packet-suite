@@ -217,6 +217,24 @@ export class Cluster extends EventEmitter {
     return `${front} ${comment} ${ztime(s.time!)}${slot2}`;
   }
 
+  /**
+   * VE7CC / CC User client format (after SET/VE7CC), field for field as DXSpider's VE7CC.pm:
+   * CC11^freq^call^date^time^comment^spotter^call dxcc^spotter dxcc^origin^call itu^call cq^spotter itu^spotter cq^
+   *      call state^spotter state^call country^spotter country^call grid^spotter grid
+   */
+  formatCC11(s: { freq: number; call: string; time: number; comment: string; spotter: string; origin: string }): string {
+    const a = cty.lookup(s.call), b = cty.lookup(s.spotter);
+    const num = (e: typeof a) => (e ? cty.number(e) : 0);
+    const name = (e: typeof a) => (e ? `${e.name}-${e.prefix}`.replace(/[\s^]+/g, '-') : '');
+    const grid = (c: string) => (this.store.getUser(baseCall(c))?.qra ?? '').slice(0, 4);
+    const f = [
+      s.freq.toFixed(1), s.call, cldate(s.time), ztime(s.time), (s.comment || '').replace(/\^/g, '~'), s.spotter,
+      num(a), num(b), s.origin, a?.itu ?? '', a?.cq ?? '', b?.itu ?? '', b?.cq ?? '', '', '',
+      name(a), name(b), grid(s.call), grid(s.spotter),
+    ];
+    return 'CC11^' + f.join('^');
+  }
+
   /** SH/DX line: "  14025.0 K1ABC       20-Nov-2026 1234Z comment       <G4XYZ>" */
   formatShow(s: Spot, width = 80) {
     const head = `${s.freq.toFixed(1).padStart(9)} ${s.call.padEnd(11)} ${cldate(s.time)} ${ztime(s.time)}`;
@@ -261,6 +279,7 @@ export class Cluster extends EventEmitter {
       const usr = u.user();
       if (!Store.flag(usr, 'dx')) continue;
       if (!passes(u.filters, 'spots', item)) continue;
+      if (Store.flag(usr, 've7cc')) { u.deliver('dx', this.formatCC11(s)); continue; }
       u.deliver('dx', this.formatDx(s, usr) + (Store.flag(usr, 'beep') ? '\x07' : ''));
     }
   }
@@ -273,7 +292,7 @@ export class Cluster extends EventEmitter {
       const usr = u.user();
       if (!Store.flag(usr, 'skimmer') && !Store.flag(usr, 'rbn')) continue;
       if (!passes(u.filters, 'spots', item)) continue;
-      u.deliver('dx', line);
+      u.deliver('dx', Store.flag(usr, 've7cc') ? this.formatCC11(s) : line);
     }
     this.emit('skimmer', s);
   }
