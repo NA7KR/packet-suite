@@ -103,11 +103,13 @@ export async function runInbound(node: Cluster, ch: Channel, addr: string, prese
   }
   if (node.locals.size >= cfg.limits.maxUsers) { ch.writeLine('Sorry, the node is full. Try again later.'); ch.disconnect(); return; }
 
-  // ---- password: whoever has one set must give it; privileged users without one get priv 0
+  // ---- password. Like DXSpider: logging programs only send the call, so by default nobody is asked for one.
+  // Privileged users then start at privilege 0 and type SYSOP (password) to get their privilege.
+  // With "users must have a password" on, everyone who has one is asked at login.
   let priv = existing?.priv ?? 0;
   if (authed !== false) {
     priv = authed; // signed in to the web console already
-  } else if (existing?.password) {
+  } else if (existing?.password && cfg.telnet.requirePassword) {
     ch.write('password: ');
     ch.echo(false);
     const pw = await ch.readLine(120_000);
@@ -122,7 +124,7 @@ export async function runInbound(node: Cluster, ch: Channel, addr: string, prese
     }
   } else {
     if (cfg.telnet.requirePassword && existing) { ch.writeLine('Ask the sysop to set a password for you.'); ch.disconnect(); return; }
-    if (priv > 0 && ch.kind === 'telnet') priv = 0;
+    if (priv > 0) priv = 0; // SYSOP raises it again with the password
   }
 
   // one login per call: the newer one wins (DXSpider $bumpexisting)

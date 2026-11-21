@@ -143,13 +143,22 @@ test('two nodes link and pass spots, announcements and talk', async () => {
   u2.close();
 });
 
-test('sysop needs the password; wrong one is refused', async () => {
+test('sysop logs in like any user, and needs SYSOP + password for privileges', async () => {
   const c = new Client(BASE);
   await c.waitFor(/login: /);
   c.send('AA7AA');
+  await c.waitFor(/dxspider >/);          // no password prompt: logging programs only send the call
+  c.send('set/privilege K1XYZ 5');
+  await c.waitFor(/needs privilege 9/);
+  c.send('sysop');
   await c.waitFor(/password: /);
   c.send('wrong');
-  await c.waitFor(/wrong password/);
+  await c.waitFor(/Sorry\./);
+  const pw = fs.readFileSync(path.join(dirs[0], 'INITIAL-SYSOP-PASSWORD.txt'), 'utf8').match(/password: (\S+)/)![1];
+  c.send('sysop');
+  await c.waitFor(/password: /);
+  c.send(pw);
+  await c.waitFor(/now privilege 9/);
   c.close();
 });
 

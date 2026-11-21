@@ -751,7 +751,28 @@ def('shutdown', 5, s => {
 def('load/cty', 5, s => { s.node.emit('reload-cty', (msg: string) => s.writeLine(msg)); });
 def('load/prefixes', 5, s => { s.node.emit('reload-cty', (msg: string) => s.writeLine(msg)); });
 def('delete/user', 9, (s, a) => { for (const c of words(a.toUpperCase())) { if (c === s.call || c === s.node.call) continue; s.node.store.deleteUser(c); s.writeLine(`${c} deleted`); } });
-def('sysop', 0, s => s.writeLine(s.priv >= 5 ? `You are already privilege ${s.priv}.` : 'Log in with your password to get sysop privilege (the sysop sets it with SET/PASSWORD).'));
+def('sysop', 0, async s => {
+  const u = s.user();
+  if (s.priv >= u.priv && s.priv > 0) { s.writeLine(`You are already privilege ${s.priv}.`); return; }
+  if (u.priv <= 0 || !u.password) { s.writeLine('Sorry, you have no sysop privilege here.'); return; }
+  s.holding = true;
+  try {
+    s.channel.write('password: ');
+    s.channel.echo(false);
+    const pw = await s.readLine(120_000);
+    s.channel.echo(true);
+    s.writeLine();
+    if (pw === null || !Store.checkPassword(u.password, pw.trim())) {
+      bus.warn('login', `wrong SYSOP password for ${s.call} from ${s.addr}`);
+      await new Promise(r => setTimeout(r, 1500));
+      s.writeLine('Sorry.');
+      return;
+    }
+    s.priv = u.priv;
+    bus.info('sysop', `${s.call} is now privilege ${s.priv}`);
+    s.writeLine(`You are now privilege ${s.priv}.`);
+  } finally { s.releaseHeld(); }
+});
 def('announce/sysop', 5, (s, a) => s.node.announce(s.call, 'SYSOP', a, { sysop: true }));
 def('dbavail', 0, s => s.writeLine('No databases are configured on this node.'));
 def('chat', 0, s => s.writeLine('Chat groups are not available on this node yet.'));

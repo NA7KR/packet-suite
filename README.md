@@ -56,8 +56,9 @@ W7JD-1 (CC Cluster 3.397, port 9000) logs NA7KR-2 in as a user, not a node, unti
 - **SQLite storage** in one file (`dxcluster.db`) for users, spots, WWV/WCY, announcements, mail and filters,
   instead of DXSpider's users.v3j, spot day files and msg folder.
 - **One settings file**, `dxcluster.json`, instead of DXVars.pm, Listeners.pm and connect scripts.
-- **Passwords** are stored as scrypt hashes. Anyone with a password must give it at login. Privileged users who log in by
-  telnet without a password get privilege 0, so nobody can claim the sysop's call.
+- **Passwords** are stored as scrypt hashes. As on DXSpider, nobody is asked for one at login (logging programs only send the call);
+  privileged users start at privilege 0 and type `SYSOP` and their password to get their privilege. Settings → Telnet
+  "Users must have a password" asks everyone who has one at login instead.
 
 ## Not done yet
 
