@@ -5,3 +5,4 @@ demo/
 *.log
 .claude/
 demo-k7bbs/
+release/

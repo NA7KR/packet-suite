@@ -81,13 +81,16 @@ export function boot(dataDir: string) {
   closers.push(() => forwarder.stop());
   scheduleHousekeeping(bbs);
 
-  const shutdown = () => {
+  /** Stop everything and close the database, without ending the process (the desktop app reuses it). */
+  let stopping: Promise<void> | null = null;
+  const stop = () => stopping ??= new Promise<void>(resolve => {
     bus.info('main', 'shutting down');
     for (const ch of bbs.channels) { ch.writeLine(`\n*** ${bbs.call} BBS is shutting down. 73!`); ch.disconnect(); }
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { store.close(); process.exit(0); }, 1500);
-  };
-  return { bbs, forwarder, web, shutdown };
+    setTimeout(() => { store.close(); resolve(); }, 1500);
+  });
+  const shutdown = () => { void stop().then(() => process.exit(0)); };
+  return { bbs, forwarder, web, shutdown, stop };
 }
 
 if (require.main === module) {
