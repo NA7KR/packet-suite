@@ -139,13 +139,25 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', spots: 'Spots', console: 'Console', network: 'Network', users: 'Users',
-  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings' };
+  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account' };
+/** what a signed-in user who is not the sysop sees */
+const USER_VIEWS = new Set(['spots', 'console', 'propagation', 'account']);
+const isSysop = () => (S.me?.priv ?? 0) >= 5;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
 
+/** Show only the pages this user may use. */
+function applyRole() {
+  for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
+  const c = document.querySelector('#nav a[data-view="console"]');
+  if (c) c.lastChild.textContent = isSysop() ? 'Console' : 'Terminal';
+  TITLES.console = isSysop() ? 'Console' : 'Terminal';
+}
+
 async function render() {
-  const v = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
-  S.view = VIEWS[v] ? v : 'dashboard';
+  const home = isSysop() ? 'dashboard' : 'spots';
+  const v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
+  S.view = VIEWS[v] && (isSysop() || USER_VIEWS.has(v)) ? v : home;
   S.live = {};
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.view === S.view);
   $('#view-title').textContent = TITLES[S.view];
@@ -334,7 +346,9 @@ VIEWS.console = async view => {
     h('button', { class: 'btn', onclick: () => { S.consoleBuf = ''; show(); } }, 'Clear'),
     h('button', { class: 'btn', onclick: () => { wsSend({ type: 'console-close' }); S.consoleOpen = false; setTimeout(open, 300); } }, 'Reconnect'));
   view.replaceChildren(h('div', { class: 'card console' }, term, input),
-    h('div', { class: 'muted', style: { marginTop: '8px' } }, `This is a cluster session as ${(S.me?.call || '').replace(/-\d+$/, '')}-15 with your privilege. Every telnet command works here; HELP lists them.`));
+    h('div', { class: 'muted', style: { marginTop: '8px' } }, isSysop()
+      ? `This is a cluster session as ${(S.me?.call || '').replace(/-\d+$/, '')}-15 with your privilege. Every telnet command works here; HELP lists them.`
+      : `This is your own cluster session as ${S.me?.call}, the same as connecting by telnet. Type HELP for the commands, SH/DX for spots.`));
   open();
   show();
   input.focus();
@@ -436,13 +450,14 @@ async function editUser(call, isNew = false) {
   let u;
   try { u = await get(`/api/users/${encodeURIComponent(call)}`); } catch { if (!isNew) throw new Error('not found'); }
   u = u || { call, sort: 'U', name: '', qth: '', qra: '', homenode: '', email: '', priv: 0, lockout: 0, registered: 0, flagValues: {}, connects: [] };
-  const edit = { ...u, password: '' };
+  const edit = { ...u, password: '', must_change: 1 }; // a password the sysop types is temporary unless unticked
   openDrawer(drawerHead(call, u.online ? h('button', { class: 'btn small', onclick: guard(async () => { await api('POST', `/api/users/${call}/disconnect`, {}); toast('Disconnected'); }) }, 'Disconnect') : null),
     h('div', { class: 'form-grid' },
       field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'qra', 'Locator'), field(edit, 'homenode', 'Home node'),
       field(edit, 'email', 'Email'), field(edit, 'priv', 'Privilege (0 user … 9 sysop)', 'number'),
       field(edit, 'sort', 'Type', 'select', [['U', 'User'], ['S', 'DXSpider node'], ['R', 'AR-Cluster node'], ['L', 'CC Cluster node'], ['C', 'CLX node'], ['A', 'Other node']]),
-      field(edit, 'password', u.has_password ? 'New password (empty = keep)' : 'Password', 'password'),
+      field(edit, 'password', u.has_password ? 'New password (empty = keep)' : 'Password (lets them sign in on the web)', 'password'),
+      field(edit, 'must_change', 'Temporary: they must choose their own at next sign-in', 'check'),
       field(edit, 'lockout', 'Locked out', 'check'), field(edit, 'registered', 'Registered', 'check')),
     h('div', { class: 'section-title' }, 'Switches (SET/ and UNSET/)'),
     h('div', { class: 'chips' }, Object.keys(edit.flagValues || {}).map(k => field(edit, `flagValues.${k}`, k, 'check'))),
@@ -453,7 +468,7 @@ async function editUser(call, isNew = false) {
       !isNew ? h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Delete ${call}?`)) return; await api('DELETE', `/api/users/${call}`); closeDrawer(); render(); }) }, 'Delete') : null,
       u.has_password ? h('button', { class: 'btn', onclick: guard(async () => { await api('PATCH', `/api/users/${call}`, { clear_password: true }); toast('Password removed'); closeDrawer(); render(); }) }, 'Remove password') : null,
       h('button', { class: 'btn primary', onclick: guard(async () => {
-        const body = { ...edit };
+        const body = { ...edit, must_change: !!edit.must_change };
         if (!body.password) delete body.password;
         await api('PATCH', `/api/users/${call}`, body);
         toast('Saved'); closeDrawer(); render();
@@ -573,9 +588,54 @@ function rawConfig(cfg) {
 
 // ------------------------------------------------------------------ boot
 
+// ------------------------------------------------------------------ my account
+
+function passwordForm(onDone, forced) {
+  const f = { old: '', new: '', again: '' };
+  const err = h('div', { class: 'error' });
+  return h('form', { class: 'card-body form-grid', onsubmit: guard(async e => {
+    e.preventDefault();
+    err.textContent = '';
+    if (f.new !== f.again) { err.textContent = 'The two new passwords are not the same.'; return; }
+    await api('POST', '/api/password', { old: f.old, new: f.new });
+    toast('Password changed');
+    e.target.reset();
+    onDone?.();
+  }) },
+    h('label', {}, forced ? 'Temporary password (from the sysop)' : 'Current password', h('input', { type: 'password', autocomplete: 'current-password', required: true, oninput: e => { f.old = e.target.value; } })),
+    h('label', {}, 'New password (6 or more characters)', h('input', { type: 'password', autocomplete: 'new-password', minlength: 6, required: true, oninput: e => { f.new = e.target.value; } })),
+    h('label', {}, 'New password again', h('input', { type: 'password', autocomplete: 'new-password', minlength: 6, required: true, oninput: e => { f.again = e.target.value; } })),
+    err, h('div', {}, h('button', { class: 'btn primary', type: 'submit' }, 'Change password')));
+}
+
+VIEWS.account = async view => {
+  const a = await get('/api/account');
+  const edit = { name: a.name, qth: a.qth, qra: a.qra, email: a.email };
+  view.replaceChildren(
+    card(`${a.call}${a.priv >= 5 ? ' · sysop' : ''}`, h('div', { class: 'card-body form-grid' },
+      field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'qra', 'Locator (e.g. CN84kw)'), field(edit, 'email', 'Email'),
+      h('div', {}, h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/account', edit); toast('Saved'); }) }, 'Save')),
+      h('div', { class: 'muted full' }, `Signed in ${a.logins} time${a.logins === 1 ? '' : 's'}${a.last_in ? ', last ' + utcDate(a.last_in) : ''}. The same details are used on telnet (SET/NAME, SET/QTH, SET/QRA).`))),
+    card('Change password', passwordForm()),
+    card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
+};
+
+/** Signed in with a temporary password: nothing else until a new one is chosen. */
+function forcedChange() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  const box = h('div', { class: 'login' }, h('div', { class: 'login-card' },
+    h('div', { class: 'brand big' }, h('span', { class: 'logo' }, '◉'), ' DXCluster', h('span', { class: 'ng' }, '-NG')),
+    h('p', {}, `Welcome ${S.me.call}. You signed in with a temporary password; please choose your own now.`),
+    passwordForm(() => { box.remove(); S.me.mustChange = false; start(); }, true)));
+  document.body.append(box);
+}
+
 async function start() {
+  if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
+  applyRole();
   try { setStatus(await get('/api/status')); } catch { /* shown by view */ }
   connectWs();
   render();

@@ -35,6 +35,8 @@ export interface User {
   logins: number;
   created: number;
   notes: string;
+  /** 1 = signed in with a temporary password from the sysop: must choose a new one */
+  must_change: number;
 }
 
 /** SET/x and UNSET/x switches, with their defaults. */
@@ -111,6 +113,9 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+    // columns added after the first release
+    const cols = (this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map(c => c.name);
+    if (!cols.includes('must_change')) this.db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
   }
 
   close() { try { this.db.close(); } catch { /* already */ } }

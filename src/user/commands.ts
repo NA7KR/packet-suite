@@ -632,8 +632,8 @@ def('set/password', 0, async (s, a) => {
   const w = words(a);
   if (s.priv >= 9 && w.length >= 2) {
     s.node.store.ensureUser(w[0]);
-    s.node.store.updateUser(w[0], { password: Store.hashPassword(w.slice(1).join(' ')) });
-    s.writeLine(`Password set for ${w[0].toUpperCase()}`);
+    s.node.store.updateUser(w[0], { password: Store.hashPassword(w.slice(1).join(' ')), must_change: 1 });
+    s.writeLine(`Temporary password set for ${w[0].toUpperCase()}: they choose their own at the next sign-in (web) or with SET/PASSWORD`);
     return;
   }
   const u = s.user();
@@ -648,8 +648,8 @@ def('set/password', 0, async (s, a) => {
     const p1 = await s.readLine(120_000); s.writeLine();
     s.channel.write('Re-enter new password: ');
     const p2 = await s.readLine(120_000); s.channel.echo(true); s.writeLine();
-    if (!p1 || p1 !== p2 || p1.trim().length < 4) { s.writeLine('Passwords did not match (or were shorter than 4 characters); not changed'); return; }
-    s.node.store.updateUser(s.call, { password: Store.hashPassword(p1.trim()) });
+    if (!p1 || p1 !== p2 || p1.trim().length < 6) { s.writeLine('Passwords did not match (or were shorter than 6 characters); not changed'); return; }
+    s.node.store.updateUser(s.call, { password: Store.hashPassword(p1.trim()), must_change: 0 });
     s.writeLine('Password changed');
   } finally { s.releaseHeld(); }
 });

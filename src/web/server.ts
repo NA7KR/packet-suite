@@ -25,7 +25,11 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
 };
 
-interface Sess { call: string; priv: number; expires: number }
+/** priv >= 5 is a sysop session; mustChange: signed in with a temporary password */
+interface Sess { call: string; priv: number; expires: number; mustChange?: boolean }
+const SYSOP = 5;
+/** live events only sysops get */
+const SYSOP_EVENTS = new Set(['log', 'pc', 'status']);
 
 /** A cluster session whose terminal is a browser tab. */
 class WebChannel extends Channel {
@@ -75,9 +79,16 @@ export class WebConsole {
 
   // ------------------------------------------------------------ live feed
 
+  private wsSess = new WeakMap<WebSocket, Sess>();
+
   private broadcast(type: string, data: unknown) {
     const msg = JSON.stringify({ type, data });
-    for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+    for (const c of this.wss.clients) {
+      if (c.readyState !== WebSocket.OPEN) continue;
+      const s = this.wsSess.get(c);
+      if (SYSOP_EVENTS.has(type) && (!s || s.priv < SYSOP)) continue;
+      c.send(msg);
+    }
   }
 
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
@@ -107,17 +118,21 @@ export class WebConsole {
   }
 
   private onWs(ws: WebSocket, sess: Sess) {
-    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, status: this.status() } }));
+    this.wsSess.set(ws, sess);
+    const sysop = sess.priv >= SYSOP;
+    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, priv: sess.priv, status: sysop ? this.status() : this.publicStatus() } }));
     let console: WebChannel | null = null;
     ws.on('message', raw => {
       let m: { type: string; text?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (sess.mustChange) return;
       if (m.type === 'console-open' && !console) {
-        // the console logs in as CALL-15 so it does not bump the sysop's own telnet login
+        // the sysop's console logs in as CALL-15 so it does not bump their own telnet login;
+        // a user's terminal is simply them, with their own privilege
         const base = sess.call.replace(/-\d+$/, '');
-        const call = `${base}-15`;
+        const call = sysop ? `${base}-15` : sess.call;
         const st = this.node.store, b = st.getUser(base), u = st.ensureUser(call);
-        if (b) st.updateUser(call, { name: u.name || b.name, qth: u.qth || b.qth, qra: u.qra || b.qra, lat: u.lat ?? b.lat, lon: u.lon ?? b.lon, homenode: this.node.call });
+        if (sysop && b) st.updateUser(call, { name: u.name || b.name, qth: u.qth || b.qth, qra: u.qra || b.qra, lat: u.lat ?? b.lat, lon: u.lon ?? b.lon, homenode: this.node.call });
         console = new WebChannel(call, text => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'console', data: text })); });
         void runInbound(this.node, console, 'web console', call, sess.priv).finally(() => {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'console-closed' }));
@@ -133,6 +148,17 @@ export class WebConsole {
   }
 
   // ------------------------------------------------------------ helpers
+
+  /** What a signed-in user (not sysop) may see about the node. */
+  private publicStatus() {
+    const n = this.node;
+    return {
+      software: `${SOFTWARE} ${VERSION}`, call: n.call, qth: n.cfg.node.qth, locator: n.cfg.node.locator, started: n.startedAt,
+      nodes: n.route.size, localUsers: n.locals.size, totalUsers: [...n.route.values()].reduce((a, r) => a + r.users.size, 0),
+      links: [], partners: [], users: [],
+      spotsToday: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots WHERE time > ?').get(Date.now() - 86400_000) as any).c,
+    };
+  }
 
   private status() {
     const n = this.node;
@@ -208,17 +234,19 @@ export class WebConsole {
       const { call, password } = await this.body(req);
       const u = st.getUser(String(call ?? '').trim());
       await new Promise(r => setTimeout(r, 300));
-      if (!u || u.priv < 5 || !u.password || u.lockout || !Store.checkPassword(u.password, String(password ?? ''))) {
+      // any user with a password may sign in; what they can do depends on their privilege
+      if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !Store.checkPassword(u.password, String(password ?? ''))) {
         const c = (f?.n ?? 0) + 1;
         this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
-        bus.warn('web', `failed console login for ${call} from ${ip}`);
-        return this.json(res, 401, { error: 'Wrong callsign or password, or not a sysop (privilege 5 or more).' });
+        bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
+        return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
       this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
-      this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000 });
-      bus.info('web', `${u.call} signed in to the console from ${ip}`);
-      return this.json(res, 200, { call: u.call }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+      const mustChange = !!u.must_change;
+      this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange });
+      bus.info('web', `${u.call} signed in to the web page from ${ip}${u.priv >= SYSOP ? ' (sysop)' : ''}`);
+      return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
     }
 
     const sess = this.auth(req);
@@ -230,8 +258,44 @@ export class WebConsole {
       this.sessions.delete(this.cookie(req, 'dxcsess'));
       return this.json(res, 200, { ok: true }, { 'set-cookie': 'dxcsess=; Path=/; Max-Age=0' });
     }
-    if (p === '/api/me') return this.json(res, 200, { call: sess.call, priv: sess.priv });
-    if (p === '/api/status') return this.json(res, 200, this.status());
+    if (p === '/api/me') return this.json(res, 200, { call: sess.call, priv: sess.priv, mustChange: !!sess.mustChange });
+
+    // ---------------- my account (any signed-in user)
+    if (p === '/api/password' && m === 'POST') {
+      const b = await this.body(req);
+      const u = st.getUser(sess.call);
+      if (!u?.password || !Store.checkPassword(u.password, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
+      const pw = String(b.new ?? '');
+      if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
+      if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
+      st.updateUser(sess.call, { password: Store.hashPassword(pw), must_change: 0 });
+      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      bus.info('web', `${sess.call} changed their password`);
+      return this.json(res, 200, { ok: true });
+    }
+    if (sess.mustChange) return this.json(res, 403, { error: 'Choose a new password first.', mustChange: true });
+    if (p === '/api/account') {
+      if (m === 'POST') {
+        const b = await this.body(req);
+        const f: Partial<User> = {};
+        if (b.name !== undefined) f.name = String(b.name).slice(0, 30);
+        if (b.qth !== undefined) f.qth = String(b.qth).slice(0, 40);
+        if (b.qra !== undefined) {
+          const q = String(b.qra).trim();
+          if (q && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(q)) return this.json(res, 400, { error: 'That is not a Maidenhead locator (e.g. CN84kw).' });
+          f.qra = q;
+        }
+        if (b.email !== undefined) f.email = String(b.email).slice(0, 80);
+        st.updateUser(sess.call, f);
+      }
+      const u = st.getUser(sess.call)!;
+      return this.json(res, 200, { call: u.call, name: u.name, qth: u.qth, qra: u.qra, email: u.email, priv: u.priv, last_in: u.last_in, logins: u.logins });
+    }
+    if (p === '/api/status') return this.json(res, 200, sess.priv >= SYSOP ? this.status() : this.publicStatus());
+
+    // ---------------- open to every signed-in user: spots, posting, announcements, WWV/WCY, lookups
+    const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route'];
+    if (sess.priv < SYSOP && !userOk.includes(p)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
 
     // ---------------- spots
     if (p === '/api/spots' && m === 'GET') {
@@ -312,7 +376,12 @@ export class WebConsole {
         for (const k of ['name', 'qth', 'qra', 'homenode', 'email', 'notes'] as const) if (b[k] !== undefined) (f as any)[k] = String(b[k]);
         for (const k of ['priv', 'lockout', 'registered', 'page'] as const) if (b[k] !== undefined) (f as any)[k] = Number(b[k]) || 0;
         if (b.sort && /^[USRCLA]$/.test(b.sort)) f.sort = b.sort;
-        if (b.password) f.password = Store.hashPassword(String(b.password));
+        if (b.password) {
+          // a password the sysop sets is temporary unless they untick it: the user must choose their own at next sign-in
+          f.password = Store.hashPassword(String(b.password));
+          f.must_change = b.must_change === false ? 0 : 1;
+          bus.info('web', `${sess.call} set a ${f.must_change ? 'temporary ' : ''}password for ${call}`);
+        }
         if (b.clear_password) f.password = '';
         if (call === sess.call && f.priv !== undefined && f.priv < 9) return this.json(res, 400, { error: 'you cannot lower your own privilege' });
         st.updateUser(call, f);
