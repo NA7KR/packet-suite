@@ -84,6 +84,9 @@ test('PC sentences', () => {
   assert.equal(pc[11](14025, 'K1ABC', t, 'up 2', 'NA7KR', 'NA7KR-2'), 'PC11^14025.0^K1ABC^20-Nov-2026^1234Z^up 2^NA7KR^NA7KR-2^H25^~');
   assert.equal(pc[12]('NA7KR', '*', 'a^b', false, 'NA7KR-2'), 'PC12^NA7KR^*^a~b^ ^NA7KR-2^0^H25^~');
   assert.equal(encode92('NA7KR-2', true, true, 5457), '5NA7KR-2:5457');
+  // one event, one time stamp: the same sentence must go to every link
+  assert.equal(pc[92]('NA7KR-2', 'A', ['', '1K1ABC'], '6732'), 'PC92^NA7KR-2^6732^A^^1K1ABC^H99^');
+  assert.equal(pc[93]('NA7KR-2', '*', 'K1ABC', '*', 'hi', undefined, '6733.01'), 'PC93^NA7KR-2^6733.01^*^K1ABC^*^hi^H99^');
   assert.deepEqual(decode92('5GB7DJK:5457'), { call: 'GB7DJK', node: true, ext: false, here: true, version: 5457 });
   assert.equal(decode92('1G1TLH')?.node, false);
 });

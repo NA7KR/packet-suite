@@ -90,6 +90,7 @@ test('two nodes link and pass spots, announcements and talk', async () => {
 
   // routing: each node learns the other's user
   await new Promise(r => setTimeout(r, 500));
+  assert.equal(B.node.route.get('AA7AA-2')?.version, 5457, 'a DXCluster-NG partner reports our node version, not 5310');
   assert.equal(A.node.findUser('W2TWO')?.node, 'BB7BB-2');
   assert.equal(B.node.findUser('K1ONE')?.node, 'AA7AA-2');
 

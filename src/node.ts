@@ -8,7 +8,7 @@ import { Store, User, Spot, NODE_SORTS } from './db';
 import { bus } from './bus';
 import { cty } from './prefix';
 import { passes, parseFilters, FilterItem, FilterSet } from './filter';
-import { pc, encode92, NODE_VERSION } from './protocol';
+import { pc, encode92, pc9xT, NODE_VERSION } from './protocol';
 import { baseCall, cldate, ztime, latLonToLocator, locatorToLatLon } from './util';
 import type { Channel } from './channel';
 import type { NodeLink } from './links';
@@ -108,7 +108,7 @@ export class Cluster extends EventEmitter {
     this.locals.set(u.call, u);
     this.route.get(this.call)!.users.add(u.call);
     bus.info('node', `${u.call} logged in from ${addr}`);
-    this.broadcastRoute(link => link.userAdded(u.call, u.here));
+    this.broadcastRoute((link, t) => link.userAdded(u.call, u.here, t));
     this.emit('users');
   }
 
@@ -117,7 +117,7 @@ export class Cluster extends EventEmitter {
     this.locals.delete(u.call);
     this.route.get(this.call)!.users.delete(u.call);
     bus.info('node', `${u.call} logged out`);
-    this.broadcastRoute(link => link.userGone(u.call));
+    this.broadcastRoute((link, t) => link.userGone(u.call, t));
     this.emit('users');
   }
 
@@ -128,7 +128,7 @@ export class Cluster extends EventEmitter {
     n.updated = Date.now();
     this.route.set(link.call, n);
     this.route.get(this.call)!.nodes.add(link.call);
-    this.broadcastRoute(l => l.nodeAdded(link.call, link.version), link);
+    this.broadcastRoute((l, t) => l.nodeAdded(link.call, link.version, t), link);
     this.emit('links');
   }
 
@@ -138,13 +138,15 @@ export class Cluster extends EventEmitter {
     this.route.get(this.call)!.nodes.delete(link.call);
     const gone: string[] = [];
     for (const [k, n] of this.route) if (n.via === link.call && k !== this.call) { this.route.delete(k); gone.push(k); }
-    this.broadcastRoute(l => l.nodeGone(link.call));
+    this.broadcastRoute((l, t) => l.nodeGone(link.call, t));
     bus.info('node', `link to ${link.call} down; ${gone.length} node(s) dropped from the routing table`);
     this.emit('links');
   }
 
-  private broadcastRoute(f: (l: NodeLink) => void, except?: NodeLink) {
-    for (const l of this.links.values()) if (l !== except && l.ready && !l.isolate) { try { f(l); } catch (e) { bus.error('route', String(e)); } }
+  /** One routing event to every link, with a single PC92 time stamp (DXSpider dedupes on origin + stamp). */
+  private broadcastRoute(f: (l: NodeLink, t: string) => void, except?: NodeLink) {
+    const t = pc9xT();
+    for (const l of this.links.values()) if (l !== except && l.ready && !l.isolate) { try { f(l, t); } catch (e) { bus.error('route', String(e)); } }
   }
 
   /** Learned from a link: a user is at a node. */
@@ -297,7 +299,8 @@ export class Cluster extends EventEmitter {
     }
     this.emit('announce', { time: Date.now(), from, to, text, origin, wx: !!opts.wx });
     if (to === 'LOCAL' || to === this.call) return;
-    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendAnnounce(from, to, text, !!opts.sysop, !!opts.wx, origin, fromLink ? rawLine : undefined);
+    const t = pc9xT();
+    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendAnnounce(from, to, text, !!opts.sysop, !!opts.wx, origin, fromLink ? rawLine : undefined, t);
   }
 
   /** Talk to a user here or elsewhere. Returns a message for the sender. */
@@ -312,7 +315,8 @@ export class Cluster extends EventEmitter {
       return null;
     }
     const where = this.findUser(dest);
-    const send = (l: NodeLink) => l.sendTalk(from, dest, text, where?.node ?? '', origin ?? this.call);
+    const t = pc9xT();
+    const send = (l: NodeLink) => l.sendTalk(from, dest, text, where?.node ?? '', origin ?? this.call, t);
     if (where?.via && this.links.get(where.via)?.ready) { send(this.links.get(where.via)!); return null; }
     if (fromLink) return null; // we don't know them either; don't bounce
     let n = 0;

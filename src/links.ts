@@ -143,20 +143,21 @@ export class NodeLink {
 
   // ------------------------------------------------------------ incremental routing
 
-  userAdded(call: string, here: boolean) {
-    if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, false, here)]));
+  // t: one PC92 time stamp per event, the same on every link
+  userAdded(call: string, here: boolean, t: string) {
+    if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, false, here)], t));
     else this.send(pc[16](this.node.call, [{ call, here }]));
   }
-  userGone(call: string) {
-    if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, false, true)]));
+  userGone(call: string, t: string) {
+    if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, false, true)], t));
     else this.send(pc[17](call, this.node.call));
   }
-  nodeAdded(call: string, version: number) {
-    if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, true, true, version)]));
+  nodeAdded(call: string, version: number, t: string) {
+    if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, true, true, version)], t));
     else this.send(pc[19]([{ call, here: true, version }]));
   }
-  nodeGone(call: string) {
-    if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, true, true)]));
+  nodeGone(call: string, t: string) {
+    if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, true, true)], t));
     else this.send(pc[21](call));
   }
 
@@ -169,14 +170,14 @@ export class NodeLink {
     else this.send(pc[11](s.freq, s.call, s.time, s.comment, s.spotter, s.origin));
   }
 
-  sendAnnounce(from: string, to: string, text: string, sysop: boolean, wx: boolean, origin: string, raw?: string) {
+  sendAnnounce(from: string, to: string, text: string, sysop: boolean, wx: boolean, origin: string, raw: string | undefined, t: string) {
     if (raw && raw.startsWith(this.pc9x ? 'PC93^' : 'PC12^')) { this.send(raw); return; }
-    if (this.pc9x) this.send(pc[93](origin, wx ? 'WX' : sysop ? 'SYSOP' : to, from, '*', text));
+    if (this.pc9x) this.send(pc[93](origin, wx ? 'WX' : sysop ? 'SYSOP' : to, from, '*', text, undefined, t));
     else this.send(pc[12](from, to, text, sysop, origin, wx));
   }
 
-  sendTalk(from: string, to: string, text: string, toNode: string, origin: string) {
-    if (this.pc9x) this.send(pc[93](origin, to, from, toNode || '*', text));
+  sendTalk(from: string, to: string, text: string, toNode: string, origin: string, t: string) {
+    if (this.pc9x) this.send(pc[93](origin, to, from, toNode || '*', text, undefined, t));
     else this.send(pc[10](from, to, text, toNode, origin));
   }
 
@@ -199,7 +200,8 @@ export class NodeLink {
       case 18: {
         this.software = (f[1] ?? '').trim();
         const v = /Version:\s*(\d+(?:\.\d+)?)/i.exec(this.software);
-        if (v) this.version = Number(v[1]) < 100 ? Math.round(Number(v[1]) * 100) + 5300 : Number(v[1]);
+        if (/DXCluster-NG/i.test(this.software)) this.version = NODE_VERSION; // our own version numbers aren't DXSpider's
+        else if (v) this.version = Number(v[1]) < 100 ? Math.round(Number(v[1]) * 100) + 5300 : Number(v[1]);
         if (/\bpc9x\b/i.test(this.software) || /CC\s*Cluster/i.test(this.software)) this.pc9x = true;
         if (this.outbound) { this.sendConfig(); this.send(pc[20]()); }
         return;

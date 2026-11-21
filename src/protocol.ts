@@ -96,10 +96,11 @@ export const pc = {
   73: (t: number, w: { sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string }, logger: string, origin: string) =>
     `PC73^${cldate(t)}^${new Date(t).getUTCHours()}^${w.sfi}^${w.a}^${w.k}^${w.expk}^${w.r}^${w.sa}^${w.gmf}^${w.aurora}^${logger}^${origin}^${H(73)}^`,
   /** PC92 A/D/C: slot strings already encoded with encode92 */
-  92: (origin: string, sort: 'A' | 'D' | 'C' | 'K', slots: string[]) =>
-    `PC92^${origin}^${pc9xT()}^${sort}${slots.map(s => '^' + s).join('')}^H99^`,
-  93: (origin: string, to: string, from: string, via: string, text: string, onode?: string) =>
-    `PC93^${origin}^${pc9xT()}^${to}^${from}^${via || '*'}^${clean(text)}${onode ? '^' + onode : ''}^H99^`,
+  /** t: the event's time stamp — pass the same one when the event goes to several links (DXSpider dedupes on origin + t) */
+  92: (origin: string, sort: 'A' | 'D' | 'C' | 'K', slots: string[], t = pc9xT()) =>
+    `PC92^${origin}^${t}^${sort}${slots.map(s => '^' + s).join('')}^H99^`,
+  93: (origin: string, to: string, from: string, via: string, text: string, onode?: string, t = pc9xT()) =>
+    `PC93^${origin}^${t}^${to}^${from}^${via || '*'}^${clean(text)}${onode ? '^' + onode : ''}^H99^`,
 };
 
 /** PC92 slot: flag digit (4 node, 2 external/old-protocol node, 1 here) + call [+ :version]. */
