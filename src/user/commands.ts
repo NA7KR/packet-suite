@@ -272,7 +272,7 @@ def('wcy', 5, (s, a) => {
   const g = (re: RegExp) => Number(re.exec(a)?.[1] ?? 0);
   const t = new Date();
   const time = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate(), t.getUTCHours(), 18);
-  s.node.wcy({ time, sfi: g(/SFI\s*=\s*(\d+)/i), a: g(/\bA\s*=\s*(\d+)/i), k: g(/\bK\s*=\s*(\d+)/i), expk: g(/expK\s*=\s*(\d+)/i), r: g(/\bR\s*=\s*(\d+)/i),
+  s.node.wcy({ time, sfi: g(/\bSFI?\s*=\s*(\d+)/i) /* DK0WCY and DXSpider write sf= */, a: g(/\bA\s*=\s*(\d+)/i), k: g(/\bK\s*=\s*(\d+)/i), expk: g(/expK\s*=\s*(\d+)/i), r: g(/\bR\s*=\s*(\d+)/i),
     sa: /SA\s*=\s*(\w+)/i.exec(a)?.[1] ?? '', gmf: /GMF\s*=\s*(\w+)/i.exec(a)?.[1] ?? '', aurora: /Au\s*=\s*(\w+)/i.exec(a)?.[1] ?? 'no', logger: s.call, origin: s.node.call });
 });
 
