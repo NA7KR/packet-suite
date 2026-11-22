@@ -285,9 +285,14 @@ VIEWS.terminal = async view => {
       ? `A node session as ${S.me.call}-15 with sysop rights, the same as telnet. Ctrl-T (or the Escape button) drops an outgoing connection.`
       : `Your own node session as ${S.me.call}, the same as telnet. Ctrl-T (or the Escape button) drops an outgoing connection.`));
   open();
+  if (S.termConnect) { const c = `C ${S.termConnect}`; S.termConnect = null; wsSend({ type: 'term', text: c }); S.termBuf += c + '\n'; }
   show();
   input.focus();
 };
+
+/** Nodes page → Connect: open the Terminal and connect to that node. */
+function connectTo(target) { S.termConnect = target; go('terminal'); }
+const connectBtn = target => h('button', { class: 'btn small', title: `Open the Terminal and connect to ${target}`, onclick: e => { e.stopPropagation(); connectTo(target); } }, 'Connect');
 
 // ------------------------------------------------------------------ nodes
 
@@ -304,6 +309,7 @@ VIEWS.nodes = async view => {
     { t: 'Via', f: n => n.via === n.call ? h('span', { class: 'muted' }, 'direct') : n.via },
     { t: 'Port', f: n => n.port },
     { t: 'Routes', num: true, f: n => n.routes },
+    { t: '', f: n => connectBtn(n.alias || n.call) },
   ], r.nodes.filter(n => !q || `${n.alias} ${n.call}`.toLowerCase().includes(q)), null, 'No nodes yet. They are learned from neighbours’ NODES broadcasts.'));
   draw();
   view.replaceChildren(
@@ -311,7 +317,7 @@ VIEWS.nodes = async view => {
     card('Neighbours (routes)', table([
       { t: 'Port', f: n => n.port }, { t: 'Neighbour', cls: 'call', f: n => n.call },
       { t: 'Quality', num: true, f: n => `${n.quality}${n.locked ? ' (fixed)' : ''}` }, { t: 'Nodes', num: true, f: n => n.dests },
-      { t: 'Link', f: n => n.link || '—' }, { t: 'Last NODES', f: n => ago(n.lastHeard) },
+      { t: 'Link', f: n => n.link || '—' }, { t: 'Last NODES', f: n => ago(n.lastHeard) }, { t: '', f: n => connectBtn(`${n.port} ${n.call}`) },
     ], r.routes, null, 'No neighbours yet.')));
 };
 
