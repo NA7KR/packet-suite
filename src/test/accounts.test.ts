@@ -51,3 +51,34 @@ test('one password for all apps, and which apps each call may use', () => {
   node.close(); bbs.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('the app menu: one-time passes follow each account’s access', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-pass-'));
+  const file = path.join(dir, 'accounts.db');
+  const bbs = new SharedAccounts(file, 'bbs'), node = new SharedAccounts(file, 'node'), dxc = new SharedAccounts(file, 'cluster');
+  bbs.setLinks({ bbs: 'https://bbs.example.org/', node: 'http://192.168.1.5:8076', cluster: '' });
+  assert.throws(() => bbs.setLinks({ cluster: 'javascript:alert(1)' }));
+  bbs.setPassword('W1AW', Store.hashPassword('pw-123456'), false, 'test');
+  bbs.setApps('W1AW', ['bbs', 'node'], 'test');
+
+  // the menu lists all three, with which ones this account may use
+  const menu = SharedAccounts.userApi(bbs, 'bbs', 'GET', ['apps'], {}, 'W1AW').body as any;
+  assert.deepEqual(menu.apps.map((a: any) => [a.app, a.allowed]), [['bbs', true], ['cluster', false], ['node', true]]);
+
+  // going to the node: a pass in the page address, good once, only on the node
+  const go = SharedAccounts.userApi(bbs, 'bbs', 'POST', ['apps', 'go'], { to: 'node' }, 'W1AW');
+  assert.equal(go.code, 200);
+  const url = (go.body as any).url as string;
+  assert.ok(url.startsWith('http://192.168.1.5:8076/#handoff='));
+  const tok = url.split('#handoff=')[1];
+  assert.equal(dxc.takeHandoff(tok), null);            // not meant for the cluster (and now used up)
+  const go2 = SharedAccounts.userApi(bbs, 'bbs', 'POST', ['apps', 'go'], { to: 'node' }, 'W1AW');
+  const tok2 = ((go2.body as any).url as string).split('#handoff=')[1];
+  assert.equal(node.takeHandoff(tok2), 'W1AW');
+  assert.equal(node.takeHandoff(tok2), null);           // only once
+
+  // no access, no pass
+  assert.equal(SharedAccounts.userApi(bbs, 'bbs', 'POST', ['apps', 'go'], { to: 'cluster' }, 'W1AW').code, 403);
+  bbs.close(); node.close(); dxc.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
