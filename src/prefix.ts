@@ -124,6 +124,12 @@ export class CountryFile {
   }
 
   /** Entities whose name or primary prefix matches (for SH/DXCC, filters given a country name). */
+  /** The DXCC entity whose primary prefix is exactly this (not a name search like find()). */
+  byPrefix(prefix: string): Entity | undefined {
+    const u = prefix.toUpperCase();
+    return this.entities.find(e => e.prefix.toUpperCase() === u && !e.waeOnly) ?? this.entities.find(e => e.prefix.toUpperCase() === u);
+  }
+
   find(q: string): Entity[] {
     const u = q.toUpperCase();
     return this.entities.filter(e => e.prefix.toUpperCase() === u || e.name.toUpperCase().includes(u));

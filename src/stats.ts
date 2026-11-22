@@ -167,7 +167,7 @@ export class Stats {
       loginsByKind: list(kinds),
       bands: list(bands),
       modes: list(modes),
-      countries: countries.map(r => ({ k: String(r.k), name: cty.find(String(r.k))[0]?.name ?? String(r.k), n: num(r.n), calls: num(r.calls) })),
+      countries: countries.map(r => ({ k: String(r.k), name: cty.byPrefix(String(r.k))?.name ?? String(r.k), n: num(r.n), calls: num(r.calls) })),
       dxCalls: list(dxCalls),
       spotters: list(spotters),
       users: users.map(r => ({ k: String(r.k), n: num(r.n), secs: num(r.secs) })),

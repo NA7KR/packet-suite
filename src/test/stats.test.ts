@@ -80,13 +80,16 @@ test('stats from SQLite: spots, countries, bands, modes, logins', async () => {
   assert.equal(day.countries[0].n, 2);
   assert.match(day.countries[0].name, /Falkland/);
   assert.equal(day.dxCalls[0].k, 'VP8LP');
+  // a USA call is "United States", not the first country whose name contains a K
+  st.addSpot({ freq: 14030, call: 'KM7W', time: now - 30_000, comment: '', spotter: 'W1AAA', origin: 'X', ip: '' });
+  assert.ok((await u('GET', '/api/stats?range=week')).body.countries.some((c: any) => c.k === 'K' && c.name === 'United States'));
   // a telnet login plus this web sign-in; the node link is not counted
   assert.equal(day.totals.logins, 2);
   assert.deepEqual(day.loginsByKind.map((k: any) => k.k).sort(), ['telnet', 'web']);
   assert.equal(day.users, undefined, 'per-user list is for the sysop');
-  assert.equal((await u('GET', '/api/stats?range=week')).body.totals.spots, 4);
+  assert.equal((await u('GET', '/api/stats?range=week')).body.totals.spots, 5);
   const year = (await u('GET', '/api/stats?range=year')).body;
-  assert.equal(year.totals.spots, 5);
+  assert.equal(year.totals.spots, 6);
   assert.equal(year.buckets.length, 12);
   assert.equal((await u('GET', '/api/stats?range=bogus')).status, 400);
   assert.equal((await u('GET', '/api/mysql/status')).status, 403);

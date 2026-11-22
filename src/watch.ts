@@ -72,7 +72,7 @@ export class WatchService {
     const body = [
       `${s.call}${h.country ? ` (${h.country})` : ''} on ${s.freq.toFixed(1)} kHz ${h.band}${h.mode ? ' ' + h.mode : ''}`,
       `${s.comment ? `"${s.comment}" ` : ''}spotted by ${s.spotter} at ${ztime(s.time)} via ${s.origin}`,
-      `Watch: ${h.watch.kind === 'country' ? 'country ' + (cty.find(h.watch.value)[0]?.name ?? h.watch.value) : 'call ' + h.watch.value} — ${this.node.call}`,
+      `Watch: ${h.watch.kind === 'country' ? 'country ' + (cty.byPrefix(h.watch.value)?.name ?? h.watch.value) : 'call ' + h.watch.value} — ${this.node.call}`,
     ].join('\n');
     return { title, body };
   }

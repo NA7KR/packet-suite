@@ -158,7 +158,7 @@ export class MysqlArchive {
       if (!c.enabled || !c.host) { if (this.pool) { await this.closePool(); bus.info('mysql', 'archive switched off'); } return; }
       const key = JSON.stringify([c.host, c.port, c.user, c.password, c.database]);
       if (key !== this.poolKey) { await this.closePool(); this.pool = makePool(c); this.poolKey = key; }
-      if (!this.schemaOk) { for (const s of SCHEMA) await this.pool!.query(s); this.schemaOk = true; }
+      if (!this.schemaOk) { for (const s of SCHEMA) await this.pool!.query(s); this.schemaOk = true; await this.fixCountryNames(); }
       if (!this.st.connected) bus.info('mysql', `archive connected to ${c.user}@${c.host}/${c.database}`);
       await this.sendSpots();
       await this.sendConnects();
@@ -172,6 +172,20 @@ export class MysqlArchive {
     }
   }
 
+  /** Country names follow cty.dat: correct any that differ (a newer cty.dat, or names stored wrong). */
+  private async fixCountryNames() {
+    const rows = await this.query<{ dxcc: string; country: string }>("SELECT DISTINCT dxcc, country FROM spots WHERE node = ? AND dxcc <> ''", [this.node.call]);
+    let fixed = 0;
+    for (const r of rows) {
+      const name = cut(cty.byPrefix(r.dxcc)?.name ?? '', 48);
+      if (name && name !== r.country) {
+        await this.query('UPDATE spots SET country = ? WHERE node = ? AND dxcc = ? AND country = ?', [name, this.node.call, r.dxcc, r.country]);
+        fixed++;
+      }
+    }
+    if (fixed) bus.info('mysql', `corrected the country name of ${fixed} prefixes in the archive`);
+  }
+
   private async sendSpots() {
     const st = this.node.store;
     const call = this.node.call;
@@ -180,7 +194,7 @@ export class MysqlArchive {
       const rows = st.db.prepare('SELECT * FROM spots WHERE id > ? ORDER BY id LIMIT ?').all(last, BATCH) as any[];
       if (!rows.length) return;
       const values = rows.map(r => [call, r.id, sqlTime(r.time), r.freq, cut(r.call, 20), cut(r.comment, 80), cut(r.spotter, 20), cut(r.origin, 16),
-        cut(r.band, 8), cut(r.mode, 8), cut(r.dxcc, 10), cut(r.dxcc ? cty.find(r.dxcc)[0]?.name ?? '' : '', 48)]);
+        cut(r.band, 8), cut(r.mode, 8), cut(r.dxcc, 10), cut(r.dxcc ? cty.byPrefix(r.dxcc)?.name ?? '' : '', 48)]);
       await this.pool!.query('INSERT IGNORE INTO spots (node, src_id, ts, freq, `call`, comment, spotter, origin, band, mode, dxcc, country) VALUES ?', [values]);
       st.kvSet('mysql.spotId', String(rows[rows.length - 1].id));
       if (rows.length < BATCH) return;
