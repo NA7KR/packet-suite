@@ -580,7 +580,8 @@ VIEWS.users = async view => {
   };
   q.addEventListener('input', draw);
   draw();
-  view.replaceChildren(h('div', { class: 'toolbar' }, q, h('span', { class: 'muted' }, `${users.length} users`)), h('div', { class: 'card' }, out));
+  const acc = await sharedAccountsCard(() => render()).catch(() => null);
+  view.replaceChildren(...(acc ? [acc] : []), h('div', { class: 'toolbar' }, q, h('span', { class: 'muted' }, `${users.length} users`)), h('div', { class: 'card' }, out));
 };
 
 async function editUser(call, isNew = false) {
@@ -772,7 +773,8 @@ VIEWS.settings = async view => {
         field(cfg, 'telnet.bind', 'Listen address'), field(cfg, 'telnet.port', 'Port', 'number')),
       sec('Web console', field(cfg, 'web.enabled', 'Enabled', 'check'), h('div'),
         field(cfg, 'web.bind', 'Listen address (127.0.0.1 = this machine only)'), field(cfg, 'web.port', 'Port', 'number'),
-        field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs; visitor addresses then come from X-Forwarded-For)', 'list', null, 'full'))),
+        field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs; visitor addresses then come from X-Forwarded-For)', 'list', null, 'full'),
+        field(cfg, 'accounts.file', 'Shared accounts file (one password for BBS, cluster and node on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full'))),
     card('AX.25 radio ports via AGWPE', h('div', { class: 'card-body' }, agwBox)),
     h('div', { class: 'grid g2' },
       sec('Forwarding', field(cfg, 'forwarding.enabled', 'Enabled', 'check'), field(cfg, 'forwarding.blockSize', 'Default block size (bytes)', 'number')),

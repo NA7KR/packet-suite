@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigStore } from './config';
+import { SharedAccounts } from './accounts';
 import { Store } from './db';
 import { Bbs, baseCall, SOFTWARE, VERSION } from './core';
 import { bus } from './bus';
@@ -36,6 +37,7 @@ export function boot(dataDir: string) {
   bus.setLogDir(path.join(dataDir, 'logs'));
   const conf = new ConfigStore(dataDir);
   const store = new Store(path.join(dataDir, 'fbb.db'), conf.cfg.bbs.firstMessageNumber);
+  if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'bbs');
   const bbs = new Bbs(conf, store);
   fs.mkdirSync(conf.filesRoot, { recursive: true });
 
@@ -101,6 +103,7 @@ if (require.main === module) {
     if (!call || !pw) { console.error('usage: --passwd CALL PASSWORD [--sysop]'); process.exit(1); }
     const conf = new ConfigStore(dataDir);
     const store = new Store(path.join(dataDir, 'fbb.db'), conf.cfg.bbs.firstMessageNumber);
+    if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'bbs');
     store.ensureUser(call);
     store.updateUser(call, { password: Store.hashPassword(pw), ...(process.argv.includes('--sysop') ? { is_sysop: 1 } : {}) });
     console.log(`password set for ${call.toUpperCase()}${process.argv.includes('--sysop') ? ' (sysop)' : ''}`);

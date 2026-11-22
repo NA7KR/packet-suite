@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Bbs, baseCall, SOFTWARE, VERSION, wireText } from '../core';
+import { SharedAccounts } from '../accounts';
 import { Store, User } from '../db';
 import { bus } from '../bus';
 import type { Forwarder } from '../forward/forwarder';
@@ -78,9 +79,11 @@ export class WebConsole {
   /** First run: make sure the sysop can log in. */
   private ensureSysop() {
     const st = this.bbs.store;
+    const call = baseCall(this.bbs.cfg.bbs.sysopCall || this.bbs.call);
+    // shared accounts: a sysop who already has a password there just gets the BBS added
+    if (st.shared?.ensureApp(call, 'bbs start-up')) { st.ensureUser(call); if (!st.getUser(call)?.is_sysop) st.updateUser(call, { is_sysop: 1 }); return; }
     const hasSysop = st.listUsers().some(u => u.is_sysop && u.password);
     if (hasSysop) return;
-    const call = baseCall(this.bbs.cfg.bbs.sysopCall || this.bbs.call);
     st.ensureUser(call);
     const pw = crypto.randomBytes(9).toString('base64url');
     st.updateUser(call, { is_sysop: 1, password: Store.hashPassword(pw), name: this.bbs.cfg.bbs.sysopName });
@@ -270,6 +273,14 @@ export class WebConsole {
     }
     // everything else is the sysop console
     if (!sess.sysop) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+
+    // ---------------- shared accounts with DXCluster-NG and URONode-NG (one password, which apps each call may use)
+    if (p.startsWith('/api/accounts')) {
+      const seg = p.split('/').filter(Boolean).slice(1);
+      const r = SharedAccounts.api(this.bbs.store.shared, 'bbs', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
+      return this.json(res, r.code, r.body);
+    }
 
     const st = this.bbs.store;
     const seg = p.split('/').filter(Boolean).slice(1); // after 'api'

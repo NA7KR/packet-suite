@@ -152,6 +152,12 @@ class Session {
         return true;
       }
       const stored = existing?.password || '';
+      const acct = this.store.shared?.get(call);
+      if (acct && !stored && !partner && (acct.password || !acct.apps.includes('bbs'))) {
+        this.w(acct.apps.includes('bbs') ? 'Your account has no password yet. Please ask the sysop.' : 'Your account does not include this BBS. Please ask the sysop.');
+        bus.warn('telnet', `${call}: shared account without the BBS, telnet login refused`);
+        return false;
+      }
       if (stored || partner?.password) {
         ch.echo(false);
         const pw = await this.ask('Password : ', 60_000);

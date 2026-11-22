@@ -4,6 +4,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { SharedAccounts } from './accounts';
 
 export type MsgType = 'P' | 'B' | 'T';
 /** N new, Y read, F forwarded, $ bulletin, K killed, H held, A archived */
@@ -62,6 +63,15 @@ const now = () => Date.now();
 
 export class Store {
   db: DatabaseSync;
+  /** shared accounts (Settings → accounts.file): users' passwords live there, not in this database */
+  shared: SharedAccounts | null = null;
+
+  /** A user's password and must_change come from the shared accounts when they are on (not partner BBSs). */
+  private overlay(u: User | undefined): User | undefined {
+    if (!u || !this.shared || u.is_bbs) return u;
+    const p = this.shared.passwordFor(u.call);
+    return { ...u, password: p.password, must_change: p.mustChange ? 1 : 0 };
+  }
 
   constructor(file: string, firstMsg = 1) {
     this.db = new DatabaseSync(file);
@@ -118,7 +128,7 @@ export class Store {
     }
   }
 
-  close() { this.db.close(); }
+  close() { this.shared?.close(); this.db.close(); }
 
   // ------------------------------------------------------------ messages
 
@@ -247,7 +257,13 @@ export class Store {
   // ------------------------------------------------------------ users
 
   getUser(call: string): User | undefined {
-    return this.db.prepare(`SELECT * FROM users WHERE call = ?`).get(call.toUpperCase()) as User | undefined;
+    let r = this.db.prepare(`SELECT * FROM users WHERE call = ?`).get(call.toUpperCase()) as User | undefined;
+    // a shared account made in another app's page: the first sign-in here creates the user
+    if (!r && this.shared && this.shared.mayUse(call) && /^[A-Z0-9]+$/i.test(call)) {
+      this.db.prepare(`INSERT OR IGNORE INTO users (call, created) VALUES (?, ?)`).run(call.toUpperCase(), now());
+      r = this.db.prepare(`SELECT * FROM users WHERE call = ?`).get(call.toUpperCase()) as User | undefined;
+    }
+    return this.overlay(r);
   }
 
   ensureUser(call: string): { user: User; isNew: boolean } {
@@ -258,6 +274,13 @@ export class Store {
   }
 
   updateUser(call: string, fields: Partial<User>) {
+    if (this.shared && ('password' in fields || 'must_change' in fields)) {
+      const u = this.db.prepare(`SELECT is_bbs FROM users WHERE call = ?`).get(call.toUpperCase()) as { is_bbs?: number } | undefined;
+      if (!u?.is_bbs) {
+        if ('password' in fields) this.shared.setPassword(call, String(fields.password ?? ''), !!fields.must_change, 'bbs');
+        else this.shared.setMustChange(call, !!fields.must_change, 'bbs');
+      }
+    }
     const keys = Object.keys(fields).filter(k => k !== 'call');
     if (!keys.length) return;
     this.db.prepare(`UPDATE users SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE call = ?`)
@@ -265,7 +288,7 @@ export class Store {
   }
 
   listUsers(): User[] {
-    return this.db.prepare(`SELECT * FROM users ORDER BY call`).all() as unknown as User[];
+    return (this.db.prepare(`SELECT * FROM users ORDER BY call`).all() as unknown as User[]).map(u => this.overlay(u)!);
   }
 
   deleteUser(call: string) { this.db.prepare(`DELETE FROM users WHERE call = ?`).run(call.toUpperCase()); }

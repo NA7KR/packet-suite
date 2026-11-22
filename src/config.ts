@@ -77,6 +77,8 @@ export interface Config {
   telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean; trustedHosts?: string[] };
   /** trustProxy: reverse proxies (Apache on .50 for https) whose X-Forwarded-For is believed */
   web: { enabled: boolean; bind: string; port: number; trustProxy?: string[] };
+  /** shared accounts with DXCluster-NG and URONode-NG on this computer: one password per call (empty = this app's own) */
+  accounts?: { file: string };
   agw: AgwConfig[];
   forwarding: { enabled: boolean; blockSize: number; partners: Partner[] };
   housekeeping: {
@@ -133,6 +135,7 @@ export function defaultConfig(): Config {
     },
     telnet: { enabled: true, bind: '0.0.0.0', port: 6300, allowNewUsers: true, trustedHosts: [] },
     web: { enabled: true, bind: '127.0.0.1', port: 8088 },
+    accounts: { file: '' },
     agw: [
       { name: 'radio', enabled: false, host: '127.0.0.1', port: 8000, calls: ['N0CALL-1'], monitor: true },
     ],
