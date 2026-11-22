@@ -75,7 +75,8 @@ export interface Config {
   };
   /** trustedHosts: addresses of packet nodes (e.g. URONode-NG on 127.0.0.1) whose users log in by callsign only, as on RF; never as sysop */
   telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean; trustedHosts?: string[] };
-  web: { enabled: boolean; bind: string; port: number };
+  /** trustProxy: reverse proxies (Apache on .50 for https) whose X-Forwarded-For is believed */
+  web: { enabled: boolean; bind: string; port: number; trustProxy?: string[] };
   agw: AgwConfig[];
   forwarding: { enabled: boolean; blockSize: number; partners: Partner[] };
   housekeeping: {

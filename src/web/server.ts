@@ -155,6 +155,19 @@ export class WebConsole {
     return this.bbs.engines.map(e => ({ name: e.cfg.name, host: e.cfg.host, port: e.cfg.port, up: e.up, ports: e.ports, calls: e.cfg.calls }));
   }
 
+  /** Through a trusted reverse proxy (web.trustProxy): the visitor's address is the last X-Forwarded-For entry. */
+  private viaProxy(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    return (this.bbs.cfg.web.trustProxy ?? []).includes(peer);
+  }
+
+  private clientIp(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
+    if (!this.viaProxy(req)) return peer;
+    const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map(x => x.trim()).filter(Boolean);
+    return xff.length ? xff[xff.length - 1] : peer;
+  }
+
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
     return m ? decodeURIComponent(m[1]) : '';
@@ -198,7 +211,7 @@ export class WebConsole {
     if (!p.startsWith('/api/')) return this.serveStatic(p, res);
 
     if (p === '/api/login' && m === 'POST') {
-      const ip = req.socket.remoteAddress ?? '?';
+      const ip = this.clientIp(req);
       const f = this.fails.get(ip);
       if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const { call, password } = await this.body(req);
@@ -216,7 +229,7 @@ export class WebConsole {
       const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change };
       this.sessions.set(tok, sess);
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sess.sysop ? ' (sysop)' : ''}`);
-      return this.json(res, 200, { call: u.call, sysop: sess.sysop, mustChange: sess.mustChange }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+      return this.json(res, 200, { call: u.call, sysop: sess.sysop, mustChange: sess.mustChange }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
     const sess = this.auth(req);
