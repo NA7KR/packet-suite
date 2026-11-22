@@ -73,7 +73,8 @@ export interface Config {
     sysPassword: string;
     firstMessageNumber: number;
   };
-  telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean };
+  /** trustedHosts: addresses of packet nodes (e.g. URONode-NG on 127.0.0.1) whose users log in by callsign only, as on RF; never as sysop */
+  telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean; trustedHosts?: string[] };
   web: { enabled: boolean; bind: string; port: number };
   agw: AgwConfig[];
   forwarding: { enabled: boolean; blockSize: number; partners: Partner[] };
@@ -129,7 +130,7 @@ export function defaultConfig(): Config {
       sysPassword: 'CHANGE-ME-SYS-PASSWORD-0123456789',
       firstMessageNumber: 1,
     },
-    telnet: { enabled: true, bind: '0.0.0.0', port: 6300, allowNewUsers: true },
+    telnet: { enabled: true, bind: '0.0.0.0', port: 6300, allowNewUsers: true, trustedHosts: [] },
     web: { enabled: true, bind: '127.0.0.1', port: 8088 },
     agw: [
       { name: 'radio', enabled: false, host: '127.0.0.1', port: 8000, calls: ['N0CALL-1'], monitor: true },

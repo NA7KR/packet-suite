@@ -142,6 +142,15 @@ class Session {
       const call = baseCall(c);
       const existing = this.store.getUser(call);
       const partner = this.bbs.partner(call);
+      // a packet node we trust (its users came in on RF / NET/ROM): callsign only, like an RF login, never sysop
+      const from = String((ch as any).remote ?? '').replace(/:\d+$/, '').replace(/^::ffff:/, '');
+      if (!partner && (this.cfg.telnet.trustedHosts ?? []).includes(from)) {
+        ch.call = c;
+        this.user = this.store.ensureUser(call).user;
+        this.sysop = false;
+        bus.info('telnet', `${call} logged in through the node at ${from} (no password, no sysop rights)`);
+        return true;
+      }
       const stored = existing?.password || '';
       if (stored || partner?.password) {
         ch.echo(false);

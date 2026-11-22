@@ -768,6 +768,7 @@ VIEWS.settings = async view => {
       field(cfg, 'bbs.sysPassword', 'SYS password string (RF sysop challenge, 30+ characters)', 'password', null, 'full')),
     h('div', { class: 'grid g2' },
       sec('Telnet', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.allowNewUsers', 'New users may register a password', 'check'),
+        field(cfg, 'telnet.trustedHosts', 'Packet nodes trusted to log users in by callsign (IPs, e.g. 127.0.0.1 for URONode-NG; never sysop)', 'list', null, 'full'),
         field(cfg, 'telnet.bind', 'Listen address'), field(cfg, 'telnet.port', 'Port', 'number')),
       sec('Web console', field(cfg, 'web.enabled', 'Enabled', 'check'), h('div'),
         field(cfg, 'web.bind', 'Listen address (127.0.0.1 = this machine only)'), field(cfg, 'web.port', 'Port', 'number'))),
