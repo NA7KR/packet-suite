@@ -21,6 +21,7 @@
     "dist:linux": "npm run build && electron-builder --linux AppImage deb"
   },
   "dependencies": {
+    "mysql2": "^3.24.6",
     "ws": "^8.18.0"
   },
   "devDependencies": {

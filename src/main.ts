@@ -19,6 +19,8 @@ import { runInbound } from './user/session';
 import { NodeLink } from './links';
 import { RbnFeed } from './rbn';
 import { WatchService } from './watch';
+import { MysqlArchive } from './archive';
+import { Stats } from './stats';
 import { WebConsole } from './web/server';
 import { SOFTWARE, VERSION } from './protocol';
 import type { Channel } from './channel';
@@ -54,6 +56,8 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   bus.info('main', `${SOFTWARE} ${VERSION} starting as ${node.call}, data in ${path.resolve(dataDir)}`);
   if (node.call.startsWith('N0CALL')) bus.warn('main', `edit ${conf.file} (or Settings in the web console) to set the node's callsign`);
   bus.info('main', loadCountryFile(dataDir));
+  const filled = store.fillSpotDetails();
+  if (filled) bus.info('main', `added band, mode and country to ${filled} stored spots`);
   node.ensureSysop();
 
   // first run: a password for the sysop, so the web console can be used
@@ -133,6 +137,10 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   closers.push(() => clearInterval(retry));
 
   const watch = new WatchService(node);
+  const archive = new MysqlArchive(node);
+  archive.start();
+  closers.push(() => archive.stop());
+  const stats = new Stats(node, archive);
   const rbn = new RbnFeed(node);
   rbn.start();
   closers.push(() => rbn.stop());
@@ -143,7 +151,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
 
   let web: WebConsole | null = null;
   if (conf.cfg.web.enabled) {
-    web = new WebConsole(node, { rbn, watch, dataDir, connectPartner: c => node.connectPartner!(c) });
+    web = new WebConsole(node, { rbn, watch, archive, stats, dataDir, connectPartner: c => node.connectPartner!(c) });
     web.listen(conf.cfg.web.bind, conf.cfg.web.port);
     closers.push(() => web!.close());
   }
@@ -165,7 +173,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     void stop().then(() => onExit(restart === true ? 75 : 0));
   };
   node.on('shutdown', shutdown);
-  return { node, web, rbn, watch, shutdown, stop };
+  return { node, web, rbn, watch, archive, stats, shutdown, stop };
 }
 
 if (require.main === module) {

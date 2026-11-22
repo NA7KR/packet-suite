@@ -97,6 +97,15 @@ export interface Config {
     /** let ordinary users use a webhook URL (the node then calls any address they type); the sysop always may */
     userWebhooks: boolean;
   };
+  /** copy every spot and login to a MySQL / MariaDB database (kept for years; the Stats page then reads from it) */
+  mysql: {
+    enabled: boolean;
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+  };
 }
 
 export function defaultConfig(): Config {
@@ -119,6 +128,7 @@ export function defaultConfig(): Config {
     links: { pingIntervalSec: 300, pingObscount: 2, retrySec: 120 },
     limits: { idleTimeoutMin: 0, maxUsers: 200 },
     alerts: { enabled: true, smtpHost: '127.0.0.1', smtpPort: 25, from: '', ntfyServer: 'https://ntfy.sh', repeatMinutes: 30, userWebhooks: false },
+    mysql: { enabled: false, host: '', port: 3306, user: '', password: '', database: 'dxcluster' },
   };
 }
 

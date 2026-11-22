@@ -4,6 +4,9 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { bandOf } from './bands';
+import { spotMode } from './mode';
+import { cty } from './prefix';
 
 /** U user, S DXSpider node, R AR-Cluster, C CLX, L CC Cluster, A AK1A/other node, W web */
 export type UserSort = 'U' | 'S' | 'R' | 'C' | 'L' | 'A';
@@ -55,6 +58,10 @@ export interface Spot {
   spotter: string;
   origin: string;     // node it entered the network at
   ip: string;
+  /** filled in when it is stored, for the stats page: band, mode, cty.dat primary prefix */
+  band?: string;
+  mode?: string;
+  dxcc?: string;
 }
 
 /** A watch-list entry: alert the owner when a country ('country', value = cty primary prefix) or a call ('call', wildcards) is spotted. */
@@ -134,7 +141,28 @@ export class Store {
         active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0, last_hit INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS watch_owner ON watch(owner);
+      CREATE INDEX IF NOT EXISTS connects_t_in ON connects(t_in);
     `);
+    // band / mode / country on each spot, for the stats page
+    const scols = (this.db.prepare('PRAGMA table_info(spots)').all() as { name: string }[]).map(c => c.name);
+    if (!scols.includes('band')) this.db.exec(`ALTER TABLE spots ADD COLUMN band TEXT; ALTER TABLE spots ADD COLUMN mode TEXT; ALTER TABLE spots ADD COLUMN dxcc TEXT;`);
+  }
+
+  /** Band, mode and country for spots stored before those columns existed (run after cty.dat is loaded). */
+  fillSpotDetails(): number {
+    const rows = this.db.prepare('SELECT id, freq, call, comment FROM spots WHERE band IS NULL').all() as unknown as Spot[];
+    if (!rows.length) return 0;
+    const up = this.db.prepare('UPDATE spots SET band = ?, mode = ?, dxcc = ? WHERE id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const r of rows) { const d = Store.spotDetails(r.freq, r.call, r.comment); up.run(d.band, d.mode, d.dxcc, r.id); }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    return rows.length;
+  }
+
+  static spotDetails(freq: number, call: string, comment: string) {
+    return { band: bandOf(freq) ?? '', mode: spotMode(freq, comment), dxcc: cty.lookup(call)?.prefix ?? '' };
   }
 
   close() { try { this.db.close(); } catch { /* already */ } }
@@ -201,9 +229,10 @@ export class Store {
   // ------------------------------------------------------------ spots
 
   addSpot(s: Omit<Spot, 'id'>): Spot {
-    const r = this.db.prepare('INSERT INTO spots(freq, call, time, comment, spotter, origin, ip) VALUES(?, ?, ?, ?, ?, ?, ?)')
-      .run(s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip);
-    return { id: Number(r.lastInsertRowid), ...s };
+    const d = Store.spotDetails(s.freq, s.call, s.comment);
+    const r = this.db.prepare('INSERT INTO spots(freq, call, time, comment, spotter, origin, ip, band, mode, dxcc) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip, d.band, d.mode, d.dxcc);
+    return { id: Number(r.lastInsertRowid), ...s, ...d };
   }
 
   /** Spots newest first. `where` is built by the caller from trusted pieces with ? params. */

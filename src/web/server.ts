@@ -21,6 +21,8 @@ import type { RbnFeed } from '../rbn';
 import type { WatchService } from '../watch';
 import { spotMode, MODES } from '../mode';
 import { PUSH_SECRETS, PushPrefs } from '../notify';
+import { MysqlArchive } from '../archive';
+import { Stats, RANGES, Range } from '../stats';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
 const MIME: Record<string, string> = {
@@ -31,6 +33,7 @@ const MIME: Record<string, string> = {
 /** priv >= 5 is a sysop session; mustChange: signed in with a temporary password */
 interface Sess { call: string; priv: number; expires: number; mustChange?: boolean }
 const SYSOP = 5;
+const MASK = '••••••••';
 /** changes on every start: open pages reload themselves after an update */
 const BUILD = String(Date.now());
 /** live events only sysops get */
@@ -52,7 +55,7 @@ export class WebConsole {
   private fails = new Map<string, { n: number; until: number }>();
   private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
 
-  constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
+  constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; archive: MysqlArchive; stats: Stats; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
       if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
@@ -264,6 +267,7 @@ export class WebConsole {
       const mustChange = !!u.must_change;
       this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${u.priv >= SYSOP ? ' (sysop)' : ''}`);
+      st.logDisconnect(st.logConnect(u.call, 'web', ip));
       return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
     }
 
@@ -313,7 +317,7 @@ export class WebConsole {
 
     // ---------------- open to every signed-in user: spots, posting, announcements, WWV/WCY, lookups
     const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route',
-      '/api/prefs', '/api/countries', '/api/watch'];
+      '/api/prefs', '/api/countries', '/api/watch', '/api/stats'];
     if (sess.priv < SYSOP && !userOk.includes(p) && !(seg[0] === 'watch' && seg.length <= 3)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
 
     // ---------------- spots
@@ -369,6 +373,20 @@ export class WebConsole {
       for (const k of PUSH_SECRETS) if (push[k]) push[k] = '••••' + String(push[k]).slice(-4);
       return this.json(res, 200, { bands: cur.bands, modes: cur.modes, push, ntfyServer: n.cfg.alerts.ntfyServer, email: st.getUser(sess.call)?.email ?? '',
         alertsOn: n.cfg.alerts.enabled, webhooksAllowed: sess.priv >= SYSOP || n.cfg.alerts.userWebhooks, modesAll: MODES });
+    }
+    if (p === '/api/stats') {
+      const r = String(url.searchParams.get('range') ?? 'day') as Range;
+      if (!RANGES.includes(r)) return this.json(res, 400, { error: 'range is day, week, month, year or years' });
+      const out = await this.extra.stats.get(r, sess.priv >= SYSOP);
+      return this.json(res, 200, { ...out, archive: sess.priv >= SYSOP ? await this.extra.archive.status() : undefined });
+    }
+    if (p === '/api/mysql/status') return this.json(res, 200, await this.extra.archive.status());
+    if (p === '/api/mysql/test' && m === 'POST') {
+      if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+      const b = await this.body(req);
+      const c = { ...n.cfg.mysql, ...b, port: Number(b?.port) || 3306 };
+      if (c.password === MASK) c.password = n.cfg.mysql.password;
+      return this.json(res, 200, { result: await MysqlArchive.test(c) });
     }
     if (p === '/api/countries') return this.json(res, 200, cty.entities.filter(e => !e.waeOnly).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont })).sort((a, b) => a.name.localeCompare(b.name)));
     if (seg[0] === 'watch') {
@@ -505,10 +523,12 @@ export class WebConsole {
 
     // ---------------- config
     if (p === '/api/config') {
-      if (m === 'GET') return this.json(res, 200, n.cfg);
+      // the MySQL password never goes back to the browser; the mask means "keep it"
+      if (m === 'GET') return this.json(res, 200, { ...n.cfg, mysql: { ...n.cfg.mysql, password: n.cfg.mysql.password ? MASK : '' } });
       if (m === 'PUT') {
         if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
         const next = await this.body(req) as Config;
+        if (next.mysql && (next.mysql.password === MASK || next.mysql.password === undefined)) next.mysql.password = n.cfg.mysql.password;
         const key = (c: Config) => JSON.stringify({ t: c.telnet, w: c.web, a: c.agw, r: c.rbn, c: c.node.call });
         const before = key(n.cfg);
         n.conf.replace(next);

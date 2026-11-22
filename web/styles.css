@@ -250,3 +250,17 @@ td.call { font-family: var(--mono); font-weight: 600; }
 .mode.m-ssb { background: color-mix(in srgb, #34d399 22%, transparent); }
 .mode.m-ft8, .mode.m-ft4 { background: color-mix(in srgb, #f472b6 22%, transparent); }
 .watched-call { color: var(--accent); font-weight: 700; }
+
+/* ---------- stats */
+.chart-wrap { padding: 8px 12px 12px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.chart rect:hover { opacity: .75; }
+.rank { padding: 6px 12px 12px; display: grid; gap: 4px; }
+.rank-row { position: relative; display: flex; gap: 10px; align-items: center; padding: 4px 8px; border-radius: 6px; overflow: hidden; }
+.rank-bar { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 16%, transparent); border-right: 2px solid var(--accent); z-index: 0; }
+.rank-k, .rank-x, .rank-n { position: relative; z-index: 1; }
+.rank-k { flex: 1; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-x { font-size: 12px; }
+.rank-n { font-variant-numeric: tabular-nums; font-weight: 600; }

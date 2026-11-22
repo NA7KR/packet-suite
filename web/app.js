@@ -144,9 +144,9 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', spots: 'Spots', console: 'Console', network: 'Network', users: 'Users',
-  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account', watch: 'Watch list' };
+  propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account', watch: 'Watch list', stats: 'Stats' };
 /** what a signed-in user who is not the sysop sees */
-const USER_VIEWS = new Set(['spots', 'watch', 'console', 'propagation', 'account']);
+const USER_VIEWS = new Set(['spots', 'watch', 'stats', 'console', 'propagation', 'account']);
 const isSysop = () => (S.me?.priv ?? 0) >= 5;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -642,6 +642,97 @@ VIEWS.log = async view => {
   view.replaceChildren(card('Log', log));
 };
 
+// ------------------------------------------------------------------ stats
+
+const RANGE_NAMES = { day: 'Day', week: 'Week', month: 'Month', year: 'Year', years: 'All years' };
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+const nf = n => Number(n || 0).toLocaleString();
+
+/** Bar chart of one value per time bucket, with a hover title per bar. */
+function barChart(buckets, keyOf, valueOf, tipOf, color = 'var(--accent)') {
+  const W = 900, H = 220, L = 48, B = 24, T = 10;
+  const max = Math.max(1, ...buckets.map(valueOf));
+  const nice = (() => { const p = 10 ** Math.floor(Math.log10(max)); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= max) return m * p; return max; })();
+  const n = buckets.length, slot = (W - L) / n, bw = Math.max(2, slot * 0.72);
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img' });
+  for (let i = 0; i <= 4; i++) {
+    const y = T + (H - T - B) * (1 - i / 4);
+    g.append(svg('line', { x1: L, x2: W, y1: y, y2: y, class: 'grid-line' }),
+      svg('text', { x: L - 6, y: y + 4, 'text-anchor': 'end', class: 'axis' }, nf(Math.round(nice * i / 4))));
+  }
+  const every = Math.ceil(n / 12);
+  buckets.forEach((b, i) => {
+    const v = valueOf(b), hgt = (H - T - B) * v / nice, x = L + i * slot + (slot - bw) / 2;
+    const r = svg('rect', { x, y: H - B - hgt, width: bw, height: Math.max(hgt, v ? 1 : 0), rx: 2, fill: color }, svg('title', {}, tipOf(b)));
+    g.append(r);
+    if (i % every === 0) g.append(svg('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis' }, keyOf(b)));
+  });
+  return h('div', { class: 'chart-wrap' }, g);
+}
+
+/** Ranked list with a proportional bar behind each row. */
+function rankList(rows, name = r => r.k, extra = null) {
+  if (!rows.length) return h('div', { class: 'empty' }, 'Nothing in this period.');
+  const max = Math.max(...rows.map(r => r.n));
+  return h('div', { class: 'rank' }, rows.map(r => h('div', { class: 'rank-row' },
+    h('span', { class: 'rank-bar', style: { width: `${(100 * r.n / max).toFixed(1)}%` } }),
+    h('span', { class: 'rank-k' }, name(r)), extra ? h('span', { class: 'muted rank-x' }, extra(r)) : null, h('span', { class: 'rank-n' }, nf(r.n)))));
+}
+
+VIEWS.stats = async view => {
+  const want = new URLSearchParams(location.hash.split('?')[1] || '').get('r');
+  let range = RANGE_NAMES[want] ? want : (S.statsRange || 'day');
+  const tabs = h('div', { class: 'filters' });
+  const body = h('div', { class: 'grid' });
+  const short = (k, r) => r === 'day' ? k.slice(11) + 'Z' : r === 'year' ? k.slice(0, 7) : r === 'years' ? k : k.slice(5);
+  const drawTabs = () => tabs.replaceChildren(...Object.entries(RANGE_NAMES).map(([k, t]) =>
+    h('button', { class: 'btn small' + (k === range ? ' sel' : ''), type: 'button', onclick: () => { range = k; S.statsRange = k; drawTabs(); load(); } }, t)));
+  const load = guard(async () => {
+    body.replaceChildren(h('div', { class: 'muted' }, 'Counting…'));
+    const s = await get('/api/stats?range=' + range);
+    const t = s.totals;
+    const stat = (k, v, sub, accent) => h('div', { class: 'card stat' + (accent ? ' accent' : '') }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, nf(v)), h('div', { class: 's' }, sub));
+    const per = { day: 'hour', week: 'day', month: 'day', year: 'month', years: 'year' }[range];
+    const src = s.source === 'mysql'
+      ? `From the MySQL archive (spots since ${utcDate(s.since).slice(0, 10)}). Times are UTC.`
+      : `From this node's own database, which keeps spots for ${s.keepDays} days${s.since < Date.now() ? ` (oldest ${utcDate(s.since).slice(0, 10)})` : ''}. Times are UTC.` +
+        (range === 'year' || range === 'years' ? ' Longer periods need the MySQL archive (Settings).' : '');
+    const kinds = s.loginsByKind.map(k => `${nf(k.n)} ${k.k}`).join(', ') || 'none';
+    body.replaceChildren(
+      h('div', { class: 'stats' },
+        stat('Spots', t.spots, `${nf(Math.round(t.spots / s.buckets.length))} per ${per} on average`, true),
+        stat('DX stations', t.dx, 'different calls spotted'),
+        stat('Countries', t.countries, 'DXCC entities spotted'),
+        stat('Spotters', t.spotters, 'different calls spotting'),
+        stat('Logins', t.logins, kinds),
+        stat('Users', t.users, 'different calls logged in')),
+      card(`Spots per ${per}`, barChart(s.buckets, b => short(b.key, range), b => b.spots,
+        b => `${b.key}${range === 'day' ? 'Z' : ''}: ${nf(b.spots)} spots, ${nf(b.dx)} DX calls, ${nf(b.spotters)} spotters`)),
+      card(`Logins per ${per}`, barChart(s.buckets, b => short(b.key, range), b => b.logins,
+        b => `${b.key}${range === 'day' ? 'Z' : ''}: ${nf(b.logins)} logins by ${nf(b.users)} users`, 'var(--bull)')),
+      h('div', { class: 'grid g2' },
+        card('Bands', rankList(s.bands)),
+        card('Modes', rankList(s.modes))),
+      h('div', { class: 'grid g2' },
+        card('Top countries', rankList(s.countries, r => `${r.name} (${r.k})`, r => `${nf(r.calls)} calls`)),
+        card('Most spotted', rankList(s.dxCalls, r => h('a', { onclick: () => lookupDrawer(r.k) }, r.k)))),
+      h('div', { class: 'grid g2' },
+        card('Top spotters', rankList(s.spotters)),
+        s.users ? card('Logins by user', rankList(s.users, r => r.k, r => dur(Date.now() - r.secs * 1000) + ' on')) : null),
+      h('div', { class: 'muted' }, src));
+  });
+  actions(h('button', { class: 'btn', onclick: () => load() }, 'Refresh'));
+  view.replaceChildren(tabs, body);
+  drawTabs();
+  await load();
+};
+
 // ------------------------------------------------------------------ settings
 
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -698,11 +789,34 @@ VIEWS.settings = async view => {
     sec('Alerts (watch list)', field(cfg, 'alerts.enabled', 'Send watch-list alerts', 'check'), field(cfg, 'alerts.smtpHost', 'Mail server (SMTP)'), field(cfg, 'alerts.smtpPort', 'SMTP port', 'number'),
       field(cfg, 'alerts.from', 'From address (empty = dxcluster@this host)'), field(cfg, 'alerts.ntfyServer', 'ntfy server'), field(cfg, 'alerts.repeatMinutes', 'Same station alerts again after (min)', 'number'),
       field(cfg, 'alerts.userWebhooks', 'Users may use webhooks (the node then calls any address they type; the sysop always may)', 'check', null, 'full')),
+    mysqlSection(cfg, sec),
     sec('Limits', field(cfg, 'limits.maxUsers', 'Most users at once', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Disconnect idle users after (min, 0 = never)', 'number')),
     card('Country file (cty.dat)', h('div', { class: 'card-body' },
       h('div', { class: 'muted' }, `${S.status?.cty?.entities ?? '?'} countries, ${S.status?.cty?.version || 'version unknown'}. Get the latest cty.dat from country-files.com and load it here.`),
       h('div', { style: { marginTop: '8px' } }, ctyIn))));
 };
+
+/** Settings → MySQL archive: the switch, the connection, Test, and how far along the copy is. */
+function mysqlSection(cfg, sec) {
+  const state = h('div', { class: 'muted full' }, 'Checking…');
+  const result = h('div', { class: 'full' });
+  const fmtN = n => Number(n || 0).toLocaleString();
+  get('/api/mysql/status').then(a => {
+    state.textContent = !a.enabled ? 'Off: spots and logins stay in this node\'s own database only (spots for the days set under Spots).'
+      : a.connected ? `On and connected. ${fmtN(a.spots)} spots in MySQL${a.since ? ' since ' + utcDate(a.since).slice(0, 10) : ''}${a.behind ? `, ${fmtN(a.behind)} still to copy` : ', all copied'}.`
+      : `On, but not connected${a.error ? ': ' + a.error : ''}. ${fmtN(a.behind)} spots waiting; they are sent when it connects.`;
+  }).catch(() => { state.textContent = ''; });
+  const test = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+    result.textContent = 'Testing…';
+    result.textContent = (await api('POST', '/api/mysql/test', cfg.mysql)).result;
+  }) }, 'Test connection');
+  return sec('MySQL archive (spots and logins, kept for years)',
+    field(cfg, 'mysql.enabled', 'Copy every spot and login to MySQL / MariaDB (the Stats page then reads from it)', 'check', null, 'full'),
+    field(cfg, 'mysql.host', 'Server'), field(cfg, 'mysql.port', 'Port', 'number'), field(cfg, 'mysql.database', 'Database'),
+    field(cfg, 'mysql.user', 'User'), field(cfg, 'mysql.password', 'Password', 'password'),
+    h('div', { class: 'full', style: { display: 'flex', gap: '10px', alignItems: 'center' } }, test, h('span', { class: 'muted' }, 'creates the tables if they are missing; Save to switch it on')),
+    result, state);
+}
 
 function rawConfig(cfg) {
   const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });
