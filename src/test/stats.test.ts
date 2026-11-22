@@ -105,3 +105,23 @@ test('stats from SQLite: spots, countries, bands, modes, logins', async () => {
   assert.equal(N.node.cfg.mysql.password, 'secret-pw');
   assert.match((await s('POST', '/api/mysql/test', { ...c.mysql, host: '127.0.0.1', port: 1 })).body.result, /^Failed/);
 });
+
+test('map: home is the user locator, else the node; spots carry a position and a time window', async () => {
+  const u = await signIn('K7USR', 'user-pass-1');
+  let home = (await u('GET', '/api/home')).body;
+  assert.equal(home.own, false);
+  assert.equal(home.call, 'AA7AL-2');
+  N.node.store.updateUser('K7USR', { qra: 'JO01aa' });
+  home = (await u('GET', '/api/home')).body;
+  assert.equal(home.own, true);
+  assert.equal(home.loc, 'JO01aa');
+  assert.ok(Math.abs(home.lat - 51) < 1 && Math.abs(home.lon - 0) < 2, JSON.stringify(home));
+  const spots = (await u('GET', '/api/spots?minutes=60&limit=50')).body as any[];
+  assert.ok(spots.length > 0);
+  for (const s of spots) assert.ok(s.time >= Date.now() - 3600_000 - 5000);
+  const vp8 = spots.find(s => s.call === 'VP8LP');
+  assert.ok(vp8 && typeof vp8.lat === 'number' && typeof vp8.lon === 'number' && vp8.lat < -40, JSON.stringify(vp8));
+  const w = await fetch(`http://127.0.0.1:${WEB}/world.json`);
+  assert.equal(w.status, 200);
+  assert.ok(((await w.json()) as any).rings.length > 200);
+});

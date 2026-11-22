@@ -102,7 +102,9 @@ export class WebConsole {
 
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
     const e = cty.lookup(s.call);
-    return { ...s, band: bandOf(s.freq), mode: spotMode(s.freq, s.comment), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '' };
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return { ...s, band: bandOf(s.freq), mode: spotMode(s.freq, s.comment), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '',
+      lat: e ? r2(e.lat) : null, lon: e ? r2(e.lon) : null };
   }
 
   private wireEvents() {
@@ -318,8 +320,18 @@ export class WebConsole {
 
     // ---------------- open to every signed-in user: spots, posting, announcements, WWV/WCY, lookups
     const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route',
-      '/api/prefs', '/api/countries', '/api/watch', '/api/stats'];
+      '/api/prefs', '/api/countries', '/api/watch', '/api/stats', '/api/home'];
     if (sess.priv < SYSOP && !userOk.includes(p) && !(seg[0] === 'watch' && seg.length <= 3)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+
+    // ---------------- where distances on the map are measured from: the user's locator, else the node's
+    if (p === '/api/home') {
+      const found = n.locatorOf(sess.call);
+      const mine = found?.from === 'user' ? found : null;
+      const [lat, lon] = n.myLatLon;
+      return this.json(res, 200, mine
+        ? { call: sess.call, lat: mine.lat, lon: mine.lon, loc: mine.loc, own: true }
+        : { call: n.call, lat, lon, loc: n.cfg.node.locator, own: false });
+    }
 
     // ---------------- spots
     if (p === '/api/spots' && m === 'GET') {
@@ -334,6 +346,8 @@ export class WebConsole {
       }
       const call = q.get('call');
       if (call) { where.push('call LIKE ?'); params.push(call.toUpperCase().replace(/\*/g, '%') + (call.includes('*') ? '' : '%')); }
+      const mins = Number(q.get('minutes') ?? 0);
+      if (mins > 0) { where.push('time >= ?'); params.push(Date.now() - Math.min(mins, 7 * 1440) * 60_000); }
       const text = q.get('q');
       if (text) { where.push('(comment LIKE ? OR spotter LIKE ?)'); params.push(`%${text}%`, `%${text.toUpperCase()}%`); }
       const limit = Math.min(1000, Number(q.get('limit') ?? 200));

@@ -143,10 +143,10 @@ function setStatus(s) {
 // ------------------------------------------------------------------ router
 
 const VIEWS = {};
-const TITLES = { dashboard: 'Dashboard', spots: 'Spots', console: 'Console', network: 'Network', users: 'Users',
+const TITLES = { dashboard: 'Dashboard', spots: 'Spots', map: 'World map', console: 'Console', network: 'Network', users: 'Users',
   propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account', watch: 'Watch list', stats: 'Stats' };
 /** what a signed-in user who is not the sysop sees */
-const USER_VIEWS = new Set(['spots', 'watch', 'stats', 'console', 'propagation', 'account']);
+const USER_VIEWS = new Set(['spots', 'map', 'watch', 'stats', 'console', 'propagation', 'account']);
 const isSysop = () => (S.me?.priv ?? 0) >= 5;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -640,6 +640,213 @@ VIEWS.log = async view => {
   S.live.log = () => draw();
   actions(h('input', { placeholder: 'Filter', oninput: e => { filter = e.target.value.toLowerCase(); draw(); } }));
   view.replaceChildren(card('Log', log));
+};
+
+// ------------------------------------------------------------------ map
+
+const BAND_COLORS = { '160m': '#94a3b8', '80m': '#a78bfa', '60m': '#c084fc', '40m': '#60a5fa', '30m': '#22d3ee', '20m': '#34d399', '17m': '#a3e635',
+  '15m': '#facc15', '12m': '#fb923c', '10m': '#f87171', '6m': '#f472b6', '4m': '#e879f9', '2m': '#fda4af', '70cm': '#fde68a' };
+const bandColor = b => BAND_COLORS[b] || '#cbd5e1';
+let WORLD = null;
+const toRad = d => d * Math.PI / 180, toDeg = r => r * 180 / Math.PI;
+
+/** Great-circle distance (km) and short-path bearing from a to b. */
+function gcPath(a, b) {
+  const p1 = toRad(a.lat), p2 = toRad(b.lat), dl = toRad(b.lon - a.lon);
+  const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  const hv = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return { km: 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(hv))), bearing: (toDeg(Math.atan2(y, x)) + 360) % 360 };
+}
+/** Point at a fraction of the great circle from a to b (for drawing the path). */
+function gcPoint(a, b, f) {
+  const p1 = toRad(a.lat), l1 = toRad(a.lon), p2 = toRad(b.lat), l2 = toRad(b.lon);
+  const d = 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin((l2 - l1) / 2) ** 2));
+  if (d < 1e-9) return { lat: a.lat, lon: a.lon };
+  const A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+  const x = A * Math.cos(p1) * Math.cos(l1) + B * Math.cos(p2) * Math.cos(l2), y = A * Math.cos(p1) * Math.sin(l1) + B * Math.cos(p2) * Math.sin(l2), z = A * Math.sin(p1) + B * Math.sin(p2);
+  return { lat: toDeg(Math.atan2(z, Math.hypot(x, y))), lon: toDeg(Math.atan2(y, x)) };
+}
+const unitOf = () => { try { return localStorage.getItem('dxc.units') === 'mi' ? 'mi' : 'km'; } catch { return 'km'; } };
+const fmtDist = (km, u) => `${nf(Math.round(u === 'mi' ? km * 0.621371 : km))} ${u}`;
+
+/** Projections: flat world (equirectangular) or centred on home (azimuthal equidistant: distance = radius, bearing = angle). */
+function projection(kind, home) {
+  if (kind === 'flat') {
+    const W = 1000, H = 500;
+    return { W, H, kind, xy: p => [(p.lon + 180) / 360 * W, (90 - p.lat) / 180 * H], jump: 500 };
+  }
+  const W = 820, H = 820, R = 400, cx = W / 2, cy = H / 2;
+  return { W, H, R, cx, cy, kind, jump: 120, xy: p => {
+    const g = gcPath(home, p), r = g.km / 20015 * R, t = toRad(g.bearing);
+    return [cx + r * Math.sin(t), cy - r * Math.cos(t)];
+  } };
+}
+
+function drawWorld(pr, home) {
+  const g = svg('g', {});
+  if (pr.kind === 'flat') {
+    g.append(svg('rect', { x: 0, y: 0, width: pr.W, height: pr.H, class: 'map-ocean' }));
+    for (let lon = -150; lon <= 150; lon += 30) { const [x] = pr.xy({ lat: 0, lon }); g.append(svg('line', { x1: x, x2: x, y1: 0, y2: pr.H, class: 'map-grid' })); }
+    for (let lat = -60; lat <= 60; lat += 30) { const [, y] = pr.xy({ lat, lon: 0 }); g.append(svg('line', { x1: 0, x2: pr.W, y1: y, y2: y, class: 'map-grid' })); }
+  } else {
+    g.append(svg('circle', { cx: pr.cx, cy: pr.cy, r: pr.R, class: 'map-ocean' }));
+  }
+  // land: a ring that jumps across the map (antimeridian, or near the far side of the globe) is drawn as outline only
+  let filled = '', lines = '';
+  for (const ring of WORLD.rings) {
+    let d = '', broke = false, px = null, py = null;
+    for (let i = 0; i < ring.length; i += 2) {
+      const [x, y] = pr.xy({ lon: ring[i], lat: ring[i + 1] });
+      const jump = px !== null && Math.hypot(x - px, y - py) > pr.jump;
+      if (jump) broke = true;
+      d += `${px === null || jump ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+      px = x; py = y;
+    }
+    if (broke) lines += d; else filled += d + 'Z';
+  }
+  g.append(svg('path', { d: filled, class: 'map-land' }), svg('path', { d: lines, class: 'map-land-line' }));
+  if (pr.kind !== 'flat') {
+    for (const km of [5000, 10000, 15000]) {
+      const r = km / 20015 * pr.R;
+      g.append(svg('circle', { cx: pr.cx, cy: pr.cy, r, class: 'map-grid' }),
+        svg('text', { x: pr.cx + 4, y: pr.cy - r - 3, class: 'map-label' }, fmtDist(km, unitOf())));
+    }
+    for (let b = 0; b < 360; b += 30) {
+      const t = toRad(b);
+      g.append(svg('line', { x1: pr.cx, y1: pr.cy, x2: pr.cx + pr.R * Math.sin(t), y2: pr.cy - pr.R * Math.cos(t), class: 'map-grid' }));
+      g.append(svg('text', { x: pr.cx + (pr.R + 12) * Math.sin(t), y: pr.cy - (pr.R + 12) * Math.cos(t) + 4, 'text-anchor': 'middle', class: 'map-label' }, `${b}°`));
+    }
+  }
+  return g;
+}
+
+VIEWS.map = async view => {
+  const [prefs, home] = await Promise.all([get('/api/prefs'), get('/api/home')]);
+  if (!WORLD) WORLD = await get('/world.json');
+  const keep = k => { try { return localStorage.getItem('dxc.map.' + k); } catch { return null; } };
+  const remember = (k, v) => { try { localStorage.setItem('dxc.map.' + k, v); } catch { /* private window */ } };
+  const st = { bands: prefs.bands || [], modes: prefs.modes || [], minutes: Number(keep('minutes')) || 60, proj: keep('proj') || 'home', sort: keep('sort') || 'new', sel: null };
+  let spots = [];
+  const mapBox = h('div', { class: 'map-wrap' }), info = h('div'), listBox = h('div'), legend = h('div', { class: 'map-legend' });
+  const pass = sp => (!st.bands.length || st.bands.includes(sp.band)) && (!st.modes.length || st.modes.includes(sp.mode));
+
+  /** latest spot per call and band inside the window, with distance from home */
+  const current = () => {
+    const cut = Date.now() - st.minutes * 60_000, seen = new Map();
+    for (const sp of spots) {
+      if (sp.time < cut || sp.lat == null || !pass(sp)) continue;
+      const k = sp.call + '|' + sp.band;
+      if (!seen.has(k) || seen.get(k).time < sp.time) seen.set(k, sp);
+    }
+    return [...seen.values()].map(sp => ({ ...sp, ...gcPath(home, sp) }));
+  };
+
+  const draw = () => {
+    const u = unitOf(), rows = current(), pr = projection(st.proj === 'flat' ? 'flat' : 'home', home);
+    const root = svg('svg', { viewBox: `-30 -20 ${pr.W + 60} ${pr.H + 40}`, class: 'map', role: 'img' });
+    root.append(drawWorld(pr, home));
+    // one dot per place (spots get their country's position), sized by how many stations are there
+    const places = new Map();
+    for (const r of rows) {
+      const k = `${r.lat},${r.lon}`;
+      if (!places.has(k)) places.set(k, { lat: r.lat, lon: r.lon, km: r.km, bearing: r.bearing, country: r.country, list: [] });
+      places.get(k).list.push(r);
+    }
+    const sel = st.sel && places.get(st.sel);
+    if (sel) {
+      let d = '', px = null;
+      for (let i = 0; i <= 64; i++) {
+        const [x, y] = pr.xy(gcPoint(home, sel, i / 64));
+        d += `${px === null || Math.abs(x - px) > pr.W / 2 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`; px = x;
+      }
+      root.append(svg('path', { d, class: 'map-path' }));
+    }
+    const dots = [...places.entries()].sort((a, b) => b[1].list.length - a[1].list.length);
+    for (const [k, p] of dots) {
+      const [x, y] = pr.xy(p), newest = p.list.reduce((a, b) => (b.time > a.time ? b : a));
+      const r = Math.min(14, 3.5 + Math.sqrt(p.list.length) * 1.6);
+      const calls = p.list.sort((a, b) => b.time - a.time).slice(0, 12).map(s => `${s.call} ${s.freq.toFixed(1)} ${s.mode}`).join('\n');
+      const c = svg('circle', { cx: x, cy: y, r, fill: bandColor(newest.band), class: 'map-dot' + (k === st.sel ? ' sel' : ''),
+        tabindex: 0, role: 'button' },
+        svg('title', {}, `${p.country}: ${fmtDist(p.km, u)}, ${Math.round(p.bearing)}°\n${p.list.length} station${p.list.length === 1 ? '' : 's'}\n${calls}${p.list.length > 12 ? '\n…' : ''}`));
+      c.addEventListener('click', () => { st.sel = st.sel === k ? null : k; draw(); });
+      root.append(c);
+    }
+    const [hx, hy] = pr.xy(home);
+    root.append(svg('circle', { cx: hx, cy: hy, r: 6, class: 'map-home' }, svg('title', {}, `${home.call} ${home.loc}`)),
+      svg('text', { x: hx + 9, y: hy - 7, class: 'map-home-label' }, home.call));
+    mapBox.replaceChildren(root);
+
+    const bands = [...new Set(rows.map(r => r.band))].sort((a, b) => ALL_BANDS.indexOf(a) - ALL_BANDS.indexOf(b));
+    legend.replaceChildren(...bands.map(b => h('span', { class: 'map-key' }, h('i', { style: { background: bandColor(b) } }), b)));
+
+    if (sel) {
+      info.replaceChildren(card(`${sel.country}: ${fmtDist(sel.km, u)}, bearing ${Math.round(sel.bearing)}° (long path ${Math.round((sel.bearing + 180) % 360)}°)`,
+        listTable(sel.list.sort((a, b) => b.time - a.time), u)));
+    } else info.replaceChildren();
+
+    const sorted = rows.slice().sort(st.sort === 'far' ? (a, b) => b.km - a.km : st.sort === 'near' ? (a, b) => a.km - b.km : (a, b) => b.time - a.time);
+    const far = rows.reduce((a, b) => (!a || b.km > a.km ? b : a), null);
+    listBox.replaceChildren(card(`${nf(rows.length)} station${rows.length === 1 ? '' : 's'} in ${nf(places.size)} place${places.size === 1 ? '' : 's'}` +
+      (far ? ` · farthest ${far.call} (${far.country}) ${fmtDist(far.km, u)}` : ''), listTable(sorted.slice(0, 300), u)));
+  };
+
+  const listTable = (rows, u) => {
+    if (!rows.length) return h('div', { class: 'empty' }, 'No spots in this window.');
+    const cols = [
+      { t: 'Time', v: r => utc(r.time), cls: 'mono' },
+      { t: 'Call', v: r => h('b', { class: 'mono' }, r.call) },
+      { t: 'Freq', v: r => r.freq.toFixed(1), num: true, cls: 'mono' },
+      { t: 'Band', v: r => h('span', { class: 'map-key' }, h('i', { style: { background: bandColor(r.band) } }), r.band) },
+      { t: 'Mode', v: r => r.mode },
+      { t: 'Country', v: r => r.country },
+      { t: 'Distance', v: r => fmtDist(r.km, u), num: true },
+      { t: 'Bearing', v: r => `${Math.round(r.bearing)}°`, num: true },
+      { t: 'Spotter', v: r => r.spotter, cls: 'mono' },
+    ];
+    return h('div', { class: 'table-wrap' }, h('table', { class: 'spots' },
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.num ? 'num' : '' }, c.t)))),
+      h('tbody', {}, rows.map(r => h('tr', { onclick: () => lookupDrawer(r.call), style: { cursor: 'pointer' } },
+        cols.map(c => h('td', { class: [c.num ? 'num' : '', c.cls || ''].join(' ') }, c.v(r))))))));
+  };
+
+  const load = guard(async () => {
+    const qs = new URLSearchParams({ minutes: String(st.minutes), limit: '1000' });
+    if (st.bands.length) qs.set('bands', st.bands.join(','));
+    if (st.modes.length) qs.set('modes', st.modes.join(','));
+    spots = await get('/api/spots?' + qs);
+    draw();
+  });
+  let pending = null;
+  S.live.spot = sp => {
+    spots.unshift(sp);
+    if (spots.length > 5000) spots.length = 5000;
+    if (pass(sp) && !pending) pending = setTimeout(() => { pending = null; if (S.view === 'map') draw(); }, 2000);
+  };
+
+  const pick = (opts, cur, set) => {
+    const bar = h('div', { class: 'filters' });
+    const paint = () => bar.replaceChildren(...opts.map(([k, t]) => h('button', { class: 'btn small' + (String(k) === String(cur()) ? ' sel' : ''), type: 'button',
+      onclick: () => { set(k); paint(); } }, t)));
+    paint();
+    return bar;
+  };
+  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes }).catch(() => {});
+  const controls = h('div', { class: 'map-controls' },
+    pick([['home', 'Centred on me'], ['flat', 'Flat world']], () => st.proj, v => { st.proj = v; remember('proj', v); draw(); }),
+    pick([[15, '15 min'], [30, '30 min'], [60, '1 hour'], [180, '3 hours'], [720, '12 hours']], () => st.minutes, v => { st.minutes = v; remember('minutes', v); load(); }),
+    pick([['km', 'km'], ['mi', 'miles']], unitOf, v => { try { localStorage.setItem('dxc.units', v); } catch { /* ignore */ } draw(); }),
+    pick([['new', 'Newest'], ['far', 'Farthest'], ['near', 'Nearest']], () => st.sort, v => { st.sort = v; remember('sort', v); draw(); }));
+  const note = h('div', { class: 'muted map-note' }, home.own
+    ? `Distances and bearings are from your locator ${home.loc}. Each spot is placed at its country's centre (from cty.dat), so they are approximate. Click a dot for the path and its stations.`
+    : `You have no locator set, so distances are from the node (${home.loc}). Set your locator in My account (or SET/QRA on telnet) to measure from your own station.`);
+  view.replaceChildren(
+    card('World map', h('div', { class: 'card-body' }, controls,
+      chips(ALL_BANDS, st.bands, v => { st.bands = v; save(); load(); }, 'All bands'),
+      chips(ALL_MODES, st.modes, v => { st.modes = v; save(); load(); }, 'All modes'),
+      mapBox, legend, note)),
+    info, listBox);
+  await load();
 };
 
 // ------------------------------------------------------------------ stats

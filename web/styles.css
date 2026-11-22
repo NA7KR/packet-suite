@@ -85,7 +85,7 @@ main { min-width: 0; display: flex; flex-direction: column; }
 .top h1 { font-size: 20px; margin: 0; font-weight: 650; }
 .top-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .menu { display: none; }
-.view { padding: 24px 28px 48px; display: grid; gap: 20px; align-content: start; }
+.view { padding: 24px 28px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; }
 .pages:empty { display: none; }
 .pages { padding: 12px 28px 0; display: grid; gap: 8px; }
 
@@ -264,3 +264,22 @@ td.call { font-family: var(--mono); font-weight: 600; }
 .rank-k { flex: 1; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-x { font-size: 12px; }
 .rank-n { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* world map */
+.map-controls { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.map-wrap { margin-top: 10px; }
+.map { width: 100%; height: auto; max-height: 78vh; display: block; margin: 0 auto; }
+.map-ocean { fill: color-mix(in srgb, var(--bull) 10%, var(--panel2)); stroke: var(--line); }
+.map-land { fill: color-mix(in srgb, var(--muted) 28%, var(--panel)); stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: .5; }
+.map-land-line { fill: none; stroke: color-mix(in srgb, var(--muted) 55%, transparent); stroke-width: .5; }
+.map-grid { fill: none; stroke: var(--line); stroke-width: .6; }
+.map-label { fill: var(--muted); font-size: 11px; }
+.map-dot { stroke: var(--bg); stroke-width: 1; fill-opacity: .85; cursor: pointer; }
+.map-dot:hover, .map-dot.sel { stroke: var(--text); stroke-width: 2; fill-opacity: 1; }
+.map-path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
+.map-home { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.map-home-label { fill: var(--text); font-size: 12px; font-weight: 600; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; }
+.map-key { display: inline-flex; align-items: center; gap: 6px; }
+.map-key i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.map-note { margin-top: 8px; font-size: 12.5px; }
