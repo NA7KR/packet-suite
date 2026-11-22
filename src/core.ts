@@ -87,7 +87,9 @@ export class Bbs {
 
   get cfg() { return this.conf.cfg; }
   get call() { return this.cfg.bbs.call.toUpperCase(); }
-  get hierarchy() { return (this.cfg.bbs.hierarchy || this.call).toUpperCase(); }
+  /** the call in mail addresses, BIDs and forwarding logins: no SSID, as in FBB (NA7KR-1 on the air is NA7KR in addresses) */
+  get mailCall() { return this.call.replace(/-\d+$/, ''); }
+  get hierarchy() { return (this.cfg.bbs.hierarchy || this.mailCall).toUpperCase(); }
 
   sid() { return `[${SOFTWARE.replace('-', '')}-${VERSION}-B1FHM$]`; }
 
@@ -113,7 +115,7 @@ export class Bbs {
   isLocal(at: string): boolean {
     if (!at) return true;
     const first = at.toUpperCase().split('.')[0];
-    return first === this.call;
+    return first === this.mailCall || first === this.call;
   }
 
   makeRLine(num: number, bid: string, when = new Date()): string {
@@ -163,7 +165,7 @@ export class Bbs {
     if (type !== 'B' && at && this.isLocal(at)) at = this.hierarchy;
 
     const num = this.store.nextNumber();
-    const bid = (inp.bid || `${num}_${this.call}`).toUpperCase().slice(0, 12);
+    const bid = (inp.bid || `${num}_${this.mailCall}`).toUpperCase().slice(0, 12);
     const rline = this.makeRLine(num, bid);
     const headers = inp.headers ? `${rline}\n${inp.headers}` : rline;
 

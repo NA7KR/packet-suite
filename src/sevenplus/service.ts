@@ -52,7 +52,7 @@ export class SevenPlus {
   private posting = false;
   private post(p: Omit<PostInput, 'type' | 'from'>) {
     this.posting = true;
-    try { return this.bbs.post({ type: 'P', from: this.bbs.call, ...p }); } finally { this.posting = false; }
+    try { return this.bbs.post({ type: 'P', from: this.bbs.mailCall, ...p }); } finally { this.posting = false; }
   }
 
   /** Called for every new message. */
@@ -297,7 +297,7 @@ export class SevenPlus {
       if (server === 'REQDIR') return this.reqdir(arg, reply);
       // an error report sent to 7PLSRV/REQFIL is a request for a correction file
       if (msg.body.includes('7PLUS error report:')) { this.onMessageErrOnly(msg); return; }
-      if (!arg) return reply(`${server}: no file name`, `Put the file name in the title, e.g.  SP ${server} @ ${this.bbs.call}  title: /public/readme.txt\nUse REQDIR to list the files.`);
+      if (!arg) return reply(`${server}: no file name`, `Put the file name in the title, e.g.  SP ${server} @ ${this.bbs.mailCall}  title: /public/readme.txt\nUse REQDIR to list the files.`);
       const f = this.resolve(arg);
       if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) return reply(`${server}: ${arg} not found`, `File ${arg} was not found on ${this.bbs.call}. Use REQDIR to list the files.`);
       const size = fs.statSync(f).size;
@@ -340,8 +340,8 @@ export class SevenPlus {
     }
     if (!ents.length) rows.push('(empty)');
     rows.push('', `${ents.length} entries, ${total} bytes in files.`,
-      `Get a file with:  SP REQFIL @ ${this.bbs.call}   title: ${shown === '/.' ? '' : shown}/<name>`,
-      `Binary files come as 7PLUS. Another folder:  SP REQDIR @ ${this.bbs.call}   title: /<folder>`);
+      `Get a file with:  SP REQFIL @ ${this.bbs.mailCall}   title: ${shown === '/.' ? '' : shown}/<name>`,
+      `Binary files come as 7PLUS. Another folder:  SP REQDIR @ ${this.bbs.mailCall}   title: /<folder>`);
     reply(`REQDIR ${shown === '/.' ? '/' : shown}`, rows.join('\n'));
     bus.info('server', `REQDIR ${shown} sent`);
   }

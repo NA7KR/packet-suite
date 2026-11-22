@@ -52,7 +52,7 @@ export function sendWpUpdates(bbs: Bbs) {
     return `On ${p2(d.getUTCFullYear() % 100)}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())} ${e.call}/U @ ${e.home_bbs || bbs.hierarchy} zip ${e.zip || '?'} ${e.name || '?'} ${e.qth || '?'}`;
   });
   for (const p of bbs.cfg.forwarding.partners.filter(x => x.enabled)) {
-    bbs.post({ type: 'P', from: bbs.call, to: bbs.cfg.wp.updateTo || 'WP', at: p.call, subject: 'WP Update', body: lines.join('\n') });
+    bbs.post({ type: 'P', from: bbs.mailCall, to: bbs.cfg.wp.updateTo || 'WP', at: p.call, subject: 'WP Update', body: lines.join('\n') });
   }
   bbs.store.kvSet('wp.lastSent', String(Date.now()));
 }

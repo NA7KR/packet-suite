@@ -46,7 +46,7 @@ const checksumOf = (lines: string[]) => {
   return ((-s) & 0xff).toString(16).toUpperCase().padStart(2, '0');
 };
 
-function atOf(bbs: Bbs, m: Message) { return m.at_bbs || bbs.call; }
+function atOf(bbs: Bbs, m: Message) { return m.at_bbs || bbs.mailCall; }
 
 /**
  * Run the proposal / FS / data cycle until both sides are empty.

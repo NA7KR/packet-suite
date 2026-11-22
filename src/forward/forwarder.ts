@@ -102,7 +102,7 @@ export class Forwarder {
       let script = p.connect.script ?? [];
       if (!script.length && p.connect.via === 'telnet' && p.connect.password) {
         script = [
-          { expect: 'callsign' }, { send: this.bbs.call },
+          { expect: 'callsign' }, { send: this.bbs.mailCall },
           { expect: 'password' }, { send: p.connect.password },
         ];
       }
