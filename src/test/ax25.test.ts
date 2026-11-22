@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { encode, decode, fcs, withFcs, checkFcs, parseCall, PID_NONE, Frame } from '../ax25/frame';
+import { kissEncode, KissDecoder } from '../transports/kiss';
+import { Port } from '../transports/port';
+import { Ax25Stack } from '../ax25/stack';
+import { Store } from '../store';
+import { defaultConfig, PortConfig } from '../config';
+import type { Ax25Link } from '../ax25/link';
+
+process.env.URO_QUIET = '1';
+
+test('FCS is CRC-16/X.25', () => {
+  assert.equal(fcs(Buffer.from('123456789')), 0x906e);
+  const f = withFcs(Buffer.from('hello'));
+  assert.deepEqual(checkFcs(f), Buffer.from('hello'));
+  f[1] ^= 1;
+  assert.equal(checkFcs(f), null);
+});
+
+test('frames encode and decode', () => {
+  const f: Frame = {
+    dest: parseCall('N0CALL-2')!, src: parseCall('W1AW-15')!, digis: [{ ...parseCall('WIDE1-1')!, h: true }, { ...parseCall('RELAY')!, h: false }],
+    cmd: true, type: 'I', pf: true, ns: 5, nr: 3, pid: PID_NONE, info: Buffer.from('hi there'),
+  };
+  const d = decode(encode(f))!;
+  assert.equal(d.type, 'I'); assert.equal(d.ns, 5); assert.equal(d.nr, 3); assert.equal(d.pf, true); assert.equal(d.cmd, true);
+  assert.equal(d.src.call, 'W1AW'); assert.equal(d.src.ssid, 15); assert.equal(d.dest.ssid, 2);
+  assert.equal(d.digis.length, 2); assert.equal(d.digis[0].h, true); assert.equal(d.digis[1].h, false);
+  assert.equal(d.info!.toString(), 'hi there');
+  for (const t of ['SABM', 'UA', 'DISC', 'DM', 'RR', 'REJ', 'RNR'] as const) {
+    const x = decode(encode({ ...f, digis: [], type: t, cmd: t === 'SABM' || t === 'DISC', info: undefined, pid: undefined }))!;
+    assert.equal(x.type, t);
+    assert.equal(x.cmd, t === 'SABM' || t === 'DISC');
+  }
+});
+
+test('KISS framing escapes FEND and FESC', () => {
+  const data = Buffer.from([1, 0xc0, 2, 0xdb, 3]);
+  const k = kissEncode(data, 1);
+  const out: Buffer[] = [];
+  const dec = new KissDecoder();
+  dec.push(k.subarray(0, 3), (ch, cmd, d) => { assert.equal(ch, 1); assert.equal(cmd, 0); out.push(d); });
+  dec.push(k.subarray(3), (ch, cmd, d) => { assert.equal(ch, 1); assert.equal(cmd, 0); out.push(d); });
+  assert.deepEqual(out, [data]);
+});
+
+/** Two ports joined back to back that lose some frames. */
+class LossyPort extends Port {
+  other!: LossyPort;
+  n = 0;
+  constructor(cfg: PortConfig, private drop: (n: number) => boolean) { super(cfg); this.up = true; }
+  start() {}
+  stop() {}
+  detail() { return 'test'; }
+  send(frame: Buffer) {
+    this.txFrames++;
+    if (this.drop(++this.n)) return;
+    const o = this.other;
+    setTimeout(() => (o as any).received(Buffer.from(frame)), 2);
+  }
+}
+
+test('AX.25 link survives lost frames and delivers everything in order', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-'));
+  const pc: PortConfig = { ...defaultConfig().ports[0], name: 'p', frack: 1, retries: 20, maxframe: 4, paclen: 100 };
+  const a = new LossyPort(pc, n => n % 5 === 3), b = new LossyPort(pc, n => n % 7 === 4);
+  a.other = b; b.other = a;
+  const sa = new Ax25Stack(new Store(path.join(tmp))), sb = new Ax25Stack(new Store(path.join(tmp)));
+  sa.addPort(a); sb.addPort(b);
+  sb.listen('B1B-1');
+  let got = '';
+  const incoming = new Promise<Ax25Link>(r => sb.once('incoming', ({ link }) => r(link)));
+  const link = await sa.connect('p', 'A1A-2', 'B1B-1');
+  const lb = await incoming;
+  lb.on('data', (_pid: number, d: Buffer) => { got += d.toString(); });
+  const text = Array.from({ length: 200 }, (_, i) => `line ${i} ${'x'.repeat(i % 30)}\r`).join('');
+  link.send(Buffer.from(text));
+  const deadline = Date.now() + 60_000;
+  while (got.length < text.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 50));
+  assert.equal(got, text);
+  const closed = Promise.all([new Promise<string>(r => lb.once('closed', r)), new Promise<string>(r => link.once('closed', r))]);
+  link.disconnect();
+  await closed;
+  assert.equal(sa.links.size, 0);
+  assert.equal(sb.links.size, 0);
+});

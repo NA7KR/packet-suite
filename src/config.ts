@@ -1,0 +1,216 @@
+/*
+ * uronode.json in the data directory. Created with defaults on first run.
+ * Everything here is editable from the web console (Settings / Ports / Network).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** One AXUDP partner: frames to `call` go to host:port over UDP. */
+export interface AxudpPeer {
+  call: string;
+  /** DNS name or IP; empty = dynamic (learned from the first frame that arrives from this call) */
+  host: string;
+  port: number;
+  /** also send broadcasts (NODES, beacons) to this peer */
+  broadcast: boolean;
+  enabled: boolean;
+  /** a NET/ROM neighbour with a fixed quality (0 = learn from its broadcasts, using the port quality) */
+  quality?: number;
+}
+
+export interface PortConfig {
+  /** short name used in commands: "Connect udp N0CALL" */
+  name: string;
+  enabled: boolean;
+  kind: 'axudp' | 'kiss-tcp';
+  description: string;
+  /** axudp: local UDP port to listen on (BPQ's default is 10093) */
+  udpPort?: number;
+  udpBind?: string;
+  peers?: AxudpPeer[];
+  /** kiss-tcp: Direwolf / SoundModem / QtSoundModem KISS over TCP */
+  host?: string;
+  tcpPort?: number;
+  /** KISS channel (radio port) on that TNC */
+  channel?: number;
+  /** maximum info bytes per frame */
+  paclen: number;
+  /** I frames outstanding (AX.25 window) */
+  maxframe: number;
+  /** T1: seconds before an unacknowledged frame is polled / sent again */
+  frack: number;
+  /** N2 */
+  retries: number;
+  /** NET/ROM quality for neighbours heard on this port (0 = no NET/ROM on this port) */
+  quality: number;
+  /** send NODES broadcasts on this port */
+  nodesBroadcast: boolean;
+  /** users may connect in on this port */
+  users: boolean;
+  /** act as a digipeater for our calls */
+  digipeat: boolean;
+  /** ID beacon text sent every beaconMin minutes (0 = none) */
+  beacon: string;
+  beaconMin: number;
+}
+
+/** A fixed AX.25 destination users can reach by name ("Connect W7XYZ" or an alias). */
+export interface FixedLink { name: string; port: string; call: string; digis: string[] }
+
+/** A command alias: typed name → node command. %u = user call, %U = user call without SSID, %1.. = arguments. */
+export interface Alias {
+  name: string;
+  /** letters that must be typed (BBS: 1 lets "B" work) */
+  minLen: number;
+  command: string;
+  /** after a telnet connect, answer the remote's call / login prompt with the user's callsign */
+  sendCall: boolean;
+  description: string;
+}
+
+export interface Config {
+  node: {
+    /** NET/ROM + AX.25 node callsign, e.g. NA7KR-3 */
+    call: string;
+    /** NET/ROM alias, up to 6 characters, e.g. SALEM */
+    alias: string;
+    sysopCall: string;
+    hostName: string;
+    email: string;
+    qth: string;
+    locator: string;
+    /** shown after login; $C node call, $A alias, $U user */
+    motd: string;
+    /** INFO command text */
+    info: string;
+    /** ANNOUNCE command text */
+    announce: string;
+    /** prompt; $C node call, $A alias, $U user */
+    prompt: string;
+  };
+  telnet: { enabled: boolean; bind: string; port: number; requirePassword: boolean; allowNewUsers: boolean };
+  web: { enabled: boolean; bind: string; port: number; trustProxy: string[] };
+  ports: PortConfig[];
+  netrom: {
+    enabled: boolean;
+    /** minutes between NODES broadcasts */
+    nodesIntervalMin: number;
+    /** routes below this quality are not kept or broadcast */
+    minQuality: number;
+    /** broadcasts a learned route survives without being heard again */
+    obsInit: number;
+    /** routes with obsolescence below this are not broadcast */
+    obsMinBroadcast: number;
+    ttl: number;
+    /** L4 */
+    window: number;
+    timeoutSec: number;
+    retries: number;
+    /** minutes an idle NET/ROM neighbour link stays up */
+    linkIdleMin: number;
+  };
+  links: FixedLink[];
+  aliases: Alias[];
+  limits: { idleTimeoutMin: number; connTimeoutMin: number; maxUsers: number };
+  /** outgoing AX.25 connects from the node: 'invert' = the user's call with SSID 15-n (as the Linux node does), 'node' = the node's call */
+  gatewayCall: 'invert' | 'node';
+  /** what users may do without a password-protected account (sysop can widen per user) */
+  perms: { rf: boolean; netrom: boolean; telnetLocal: boolean; telnetInternet: boolean };
+  /** escape back to the node while connected out: a line holding just this (default ^T) */
+  escapeChar: string;
+}
+
+export function defaultConfig(): Config {
+  return {
+    node: {
+      call: 'N0CALL-3',
+      alias: 'NODE',
+      sysopCall: 'N0CALL',
+      hostName: 'localhost',
+      email: '',
+      qth: 'Somewhere',
+      locator: 'AA00aa',
+      motd: 'Welcome to $A:$C, $U.\nType ? for a list of commands, H <command> for help.',
+      info: 'URONode-NG packet node.\nAX.25 over AXUDP and KISS, NET/ROM, telnet.',
+      announce: 'No announcements.',
+      prompt: '$A:$C} ',
+    },
+    telnet: { enabled: true, bind: '0.0.0.0', port: 3694, requirePassword: true, allowNewUsers: false },
+    web: { enabled: true, bind: '127.0.0.1', port: 8076, trustProxy: [] },
+    ports: [
+      {
+        name: 'udp', enabled: true, kind: 'axudp', description: 'AXUDP internet links', udpPort: 10093, udpBind: '0.0.0.0', peers: [],
+        paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: false, beacon: '', beaconMin: 0,
+      },
+      {
+        name: 'vhf', enabled: false, kind: 'kiss-tcp', description: '2 m 1200 bd (Direwolf KISS)', host: '127.0.0.1', tcpPort: 8001, channel: 0,
+        paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node, connect for ?', beaconMin: 20,
+      },
+    ],
+    netrom: { enabled: true, nodesIntervalMin: 60, minQuality: 50, obsInit: 6, obsMinBroadcast: 3, ttl: 16, window: 4, timeoutSec: 120, retries: 3, linkIdleMin: 30 },
+    links: [],
+    aliases: [
+      { name: 'BBS', minLen: 3, command: 'telnet 127.0.0.1 6300', sendCall: true, description: 'Mailbox (FBB-NG)' },
+      { name: 'DXCluster', minLen: 2, command: 'telnet 127.0.0.1 7300', sendCall: true, description: 'DX cluster' },
+    ],
+    limits: { idleTimeoutMin: 15, connTimeoutMin: 10, maxUsers: 50 },
+    gatewayCall: 'invert',
+    perms: { rf: true, netrom: true, telnetLocal: true, telnetInternet: false },
+    escapeChar: '^T',
+  };
+}
+
+function merge<T>(base: T, over: any): T {
+  if (Array.isArray(base) || typeof base !== 'object' || base === null) return (over ?? base) as T;
+  const out: any = { ...base };
+  for (const k of Object.keys(over ?? {})) {
+    const b = (base as any)[k];
+    out[k] = b && typeof b === 'object' && !Array.isArray(b) ? merge(b, over[k]) : over[k];
+  }
+  return out;
+}
+
+export class ConfigStore {
+  cfg: Config;
+  readonly file: string;
+
+  constructor(readonly dataDir: string) {
+    this.file = path.join(dataDir, 'uronode.json');
+    if (fs.existsSync(this.file)) {
+      this.cfg = merge(defaultConfig(), JSON.parse(fs.readFileSync(this.file, 'utf8')));
+    } else {
+      this.cfg = defaultConfig();
+      this.save();
+    }
+    this.tidy();
+  }
+
+  private tidy() {
+    const c = this.cfg;
+    c.node.call = c.node.call.trim().toUpperCase();
+    c.node.alias = c.node.alias.trim().toUpperCase().slice(0, 6);
+    c.node.sysopCall = c.node.sysopCall.trim().toUpperCase();
+    for (const p of c.ports) {
+      p.name = p.name.trim().toLowerCase();
+      for (const x of p.peers ?? []) x.call = x.call.trim().toUpperCase();
+    }
+    for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }
+  }
+
+  save() {
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2));
+    fs.renameSync(tmp, this.file);
+  }
+
+  replace(next: Config) {
+    this.cfg = merge(defaultConfig(), next);
+    this.tidy();
+    this.save();
+  }
+}
+
+/** $C node call, $A alias, $U user, $H host name */
+export function expand(text: string, cfg: Config, user = ''): string {
+  return text.replace(/\$C/g, cfg.node.call).replace(/\$A/g, cfg.node.alias).replace(/\$U/g, user).replace(/\$H/g, cfg.node.hostName);
+}

@@ -1,0 +1,541 @@
+/*
+ * NET/ROM: NODES broadcasts and the routing table (layer 3), packets
+ * forwarded between neighbours over AX.25 links with PID 0xCF, and
+ * layer-4 circuits for users connecting node to node. Compatible with
+ * BPQ32/LinBPQ, Xrouter, JNOS and the Linux kernel's netrom.
+ */
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import { Addr, callStr, encodeAddr, decodeAddr, parseCall, PID_NETROM, Frame } from '../ax25/frame';
+import type { Ax25Stack } from '../ax25/stack';
+import type { Ax25Link } from '../ax25/link';
+import type { Port } from '../transports/port';
+import type { Config } from '../config';
+import { bus } from '../bus';
+
+const OP_CONREQ = 1, OP_CONACK = 2, OP_DISREQ = 3, OP_DISACK = 4, OP_INFO = 5, OP_INFOACK = 6;
+const CHOKE = 0x80, NAK = 0x40, MORE = 0x20;
+const MAX_DATA = 236;
+
+export interface Neighbour {
+  key: string;
+  port: string;
+  call: string;
+  digis: string[];
+  quality: number;
+  locked: boolean;
+  link: Ax25Link | null;
+  connecting: boolean;
+  queue: Buffer[];
+  lastUsed: number;
+  lastHeard: number;
+}
+
+export interface Route { nb: string; quality: number; obs: number; locked: boolean }
+export interface Dest { call: string; alias: string; routes: Route[]; heard: number }
+
+// ---------------------------------------------------------------- layer 4 circuit
+
+export type CircuitState = 'connecting' | 'connected' | 'disconnecting' | 'closed';
+
+export class NrCircuit extends EventEmitter {
+  state: CircuitState = 'connecting';
+  yourIdx = 0;
+  yourId = 0;
+  window: number;
+  vs = 0;
+  vr = 0;
+  va = 0;
+  retries = 0;
+  peerChoked = false;
+  readonly started = Date.now();
+  bytesQueued = 0;
+  private sent = new Map<number, Buffer>();
+  private txq: Buffer[] = [];
+  private timer: NodeJS.Timeout | null = null;
+  private closeWhenDrained = false;
+
+  constructor(
+    private nr: NetRom,
+    readonly myIdx: number,
+    readonly myId: number,
+    /** the far node */
+    readonly remoteNode: string,
+    /** the user this circuit carries: who they are and which node they came from */
+    readonly user: string,
+    readonly userNode: string,
+    readonly outgoing: boolean,
+  ) {
+    super();
+    this.window = nr.cfg.netrom.window;
+  }
+
+  private get outstanding() { return (this.vs - this.va + 256) % 256; }
+
+  private hdr(op: number, a: number, b: number, c: number, d: number): Buffer { return Buffer.from([a, b, c, d, op]); }
+
+  private l3(l4: Buffer, data?: Buffer) { this.nr.sendL3(this.remoteNode, data ? Buffer.concat([l4, data]) : l4); }
+
+  startConnect() {
+    const data = Buffer.concat([Buffer.from([this.window]), encodeAddr(parseCall(this.user)!, false, false), encodeAddr(parseCall(this.userNode)!, false, false)]);
+    this.l3(this.hdr(OP_CONREQ, this.myIdx, this.myId, 0, 0), data);
+    this.arm();
+  }
+
+  /** Answer an incoming connect request. */
+  acceptFrom(yourIdx: number, yourId: number, window: number) {
+    this.yourIdx = yourIdx; this.yourId = yourId;
+    this.window = Math.max(1, Math.min(this.window, window || this.window));
+    this.state = 'connected';
+    this.l3(this.hdr(OP_CONACK, yourIdx, yourId, this.myIdx, this.myId), Buffer.from([this.window]));
+  }
+
+  send(data: Buffer) {
+    if (this.state === 'closed' || this.state === 'disconnecting') return;
+    for (let i = 0; i < data.length; i += MAX_DATA) { const c = Buffer.from(data.subarray(i, i + MAX_DATA)); this.txq.push(c); this.bytesQueued += c.length; }
+    this.pump();
+  }
+
+  get queued() { return this.bytesQueued; }
+
+  disconnect() {
+    if (this.state === 'closed' || this.state === 'disconnecting') return;
+    if (this.state === 'connecting') { this.close('cancelled'); return; }
+    this.closeWhenDrained = true;
+    this.maybeClose();
+    setTimeout(() => { if (this.state === 'connected') this.sendDisc(); }, 120_000).unref();
+  }
+
+  private maybeClose() {
+    if (this.closeWhenDrained && this.state === 'connected' && !this.txq.length && this.outstanding === 0) this.sendDisc();
+  }
+
+  private sendDisc() {
+    this.state = 'disconnecting';
+    this.retries = 0;
+    this.l3(this.hdr(OP_DISREQ, this.yourIdx, this.yourId, 0, 0));
+    this.arm();
+  }
+
+  private pump() {
+    if (this.state !== 'connected' || this.peerChoked) return;
+    while (this.txq.length && this.outstanding < this.window) {
+      const d = this.txq.shift()!;
+      this.bytesQueued -= d.length;
+      this.sent.set(this.vs, d);
+      this.l3(this.hdr(OP_INFO, this.yourIdx, this.yourId, this.vs, this.vr), d);
+      this.vs = (this.vs + 1) % 256;
+      if (!this.timer) this.arm();
+    }
+  }
+
+  private arm() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = null; this.onTimeout(); }, this.nr.cfg.netrom.timeoutSec * 1000);
+  }
+
+  private disarm() { if (this.timer) clearTimeout(this.timer); this.timer = null; }
+
+  private onTimeout() {
+    if (++this.retries > this.nr.cfg.netrom.retries) {
+      this.close(this.state === 'connecting' ? `no answer from ${this.remoteNode}` : `circuit to ${this.remoteNode} timed out`);
+      return;
+    }
+    if (this.state === 'connecting') { this.startConnect(); return; }
+    if (this.state === 'disconnecting') { this.l3(this.hdr(OP_DISREQ, this.yourIdx, this.yourId, 0, 0)); this.arm(); return; }
+    // send everything unacknowledged again
+    for (let k = this.va; k !== this.vs; k = (k + 1) % 256) {
+      const d = this.sent.get(k);
+      if (d) this.l3(this.hdr(OP_INFO, this.yourIdx, this.yourId, k, this.vr), d);
+    }
+    if (this.outstanding) this.arm();
+  }
+
+  private ack(nr: number) {
+    const n = (nr - this.va + 256) % 256;
+    if (n > this.outstanding) return;
+    for (let i = 0; i < n; i++) { this.sent.delete(this.va); this.va = (this.va + 1) % 256; }
+    if (n) { this.retries = 0; if (this.outstanding) this.arm(); else this.disarm(); }
+  }
+
+  /** L4 packet for this circuit. */
+  handle(op: number, flags: number, tx: number, rx: number, data: Buffer) {
+    switch (op) {
+      case OP_CONACK:
+        if (this.state !== 'connecting') return;
+        this.disarm();
+        if (flags & CHOKE) { this.close(`${this.remoteNode} refused the connection (busy)`); return; }
+        this.yourIdx = tx; this.yourId = rx;
+        if (data.length) this.window = Math.max(1, Math.min(this.window, data[0]));
+        this.state = 'connected';
+        this.retries = 0;
+        this.emit('connected');
+        this.pump();
+        return;
+      case OP_DISREQ:
+        this.nr.sendL3(this.remoteNode, this.hdr(OP_DISACK, this.yourIdx, this.yourId, 0, 0));
+        this.close(`${this.remoteNode} disconnected`);
+        return;
+      case OP_DISACK:
+        this.close('disconnected');
+        return;
+      case OP_INFO:
+        if (this.state !== 'connected' && this.state !== 'disconnecting') return;
+        this.peerChoked = !!(flags & CHOKE);
+        this.ack(rx);
+        if (tx === this.vr) {
+          this.vr = (this.vr + 1) % 256;
+          this.emit('data', data);
+        }
+        // acknowledge (an in-order packet, or tell them where we are)
+        this.l3(this.hdr(OP_INFOACK, this.yourIdx, this.yourId, 0, this.vr));
+        this.pump();
+        this.maybeClose();
+        return;
+      case OP_INFOACK:
+        this.peerChoked = !!(flags & CHOKE);
+        this.ack(rx);
+        if (flags & NAK) {
+          // resend from what they asked for
+          for (let k = this.va; k !== this.vs; k = (k + 1) % 256) { const d = this.sent.get(k); if (d) this.l3(this.hdr(OP_INFO, this.yourIdx, this.yourId, k, this.vr), d); }
+        }
+        this.pump();
+        this.maybeClose();
+        return;
+    }
+  }
+
+  close(reason: string) {
+    if (this.state === 'closed') return;
+    this.state = 'closed';
+    this.disarm();
+    this.txq = []; this.sent.clear(); this.bytesQueued = 0;
+    this.nr.circuitClosed(this);
+    this.emit('closed', reason);
+  }
+
+  info() {
+    return { idx: this.myIdx, remoteNode: this.remoteNode, user: this.user, userNode: this.userNode, state: this.state, outgoing: this.outgoing, started: this.started, window: this.window, outstanding: this.outstanding, queued: this.bytesQueued };
+  }
+}
+
+// ---------------------------------------------------------------- routing + layer 3
+
+export class NetRom extends EventEmitter {
+  neighbours = new Map<string, Neighbour>();
+  dests = new Map<string, Dest>();
+  circuits = new Map<number, NrCircuit>();
+  private timers: NodeJS.Timeout[] = [];
+  l3In = 0;
+  l3Out = 0;
+  l3Fwd = 0;
+
+  constructor(public cfg: Config, private stack: Ax25Stack) { super(); }
+
+  get myCall() { return this.cfg.node.call; }
+
+  start() {
+    if (!this.cfg.netrom.enabled) return;
+    this.stack.on('ui', (port: Port, f: Frame) => { if (f.pid === PID_NETROM && callStr(f.dest) === 'NODES') this.onNodes(port, f); });
+    this.loadLocked();
+    // first broadcast soon after start, then every interval
+    this.timers.push(setTimeout(() => this.broadcast(), 15_000));
+    this.timers.push(setInterval(() => { this.age(); this.broadcast(); }, Math.max(1, this.cfg.netrom.nodesIntervalMin) * 60_000));
+    this.timers.push(setInterval(() => this.idleLinks(), 60_000));
+  }
+
+  stop() {
+    for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
+    this.timers = [];
+    for (const c of [...this.circuits.values()]) c.close('node shutting down');
+    for (const n of this.neighbours.values()) n.link?.disconnect();
+  }
+
+  /** Neighbours with a fixed quality (Ports → peer quality). */
+  loadLocked() {
+    for (const p of this.cfg.ports) {
+      if (!p.enabled || p.kind !== 'axudp') continue;
+      for (const peer of p.peers ?? []) {
+        if (!peer.enabled || !peer.quality) continue;
+        const nb = this.neighbour(p.name, peer.call, []);
+        nb.quality = peer.quality;
+        nb.locked = true;
+      }
+    }
+  }
+
+  private neighbour(port: string, call: string, digis: string[]): Neighbour {
+    const key = `${port}|${call}`;
+    let nb = this.neighbours.get(key);
+    if (!nb) {
+      const pc = this.cfg.ports.find(p => p.name === port);
+      nb = { key, port, call, digis, quality: pc?.quality ?? 0, locked: false, link: null, connecting: false, queue: [], lastUsed: 0, lastHeard: 0 };
+      this.neighbours.set(key, nb);
+    }
+    return nb;
+  }
+
+  // ---------------------------------------------------------------- NODES
+
+  private onNodes(port: Port, f: Frame) {
+    const info = f.info ?? Buffer.alloc(0);
+    if (!info.length || info[0] !== 0xff) return;
+    if (f.digis.length) return; // only from direct neighbours
+    const pq = port.cfg.quality;
+    if (!pq) return;
+    const from = callStr(f.src);
+    if (from === this.myCall) return;
+    const alias = info.subarray(1, 7).toString('latin1').replace(/[\0 ]+$/, '').trim();
+    const nb = this.neighbour(port.name, from, []);
+    nb.lastHeard = Date.now();
+    const q = nb.locked ? nb.quality : pq;
+    if (!nb.locked) nb.quality = pq;
+    const ttlObs = this.cfg.netrom.obsInit;
+    this.setRoute(from, alias, nb.key, q, ttlObs);
+    let n = 0;
+    for (let off = 7; off + 21 <= info.length; off += 21) {
+      const dest = callStr(decodeAddr(info, off).a);
+      const dAlias = info.subarray(off + 7, off + 13).toString('latin1').replace(/[\0 ]+$/, '').trim();
+      const best = callStr(decodeAddr(info, off + 13).a);
+      const eq = info[off + 20];
+      if (dest === this.myCall || best === this.myCall) continue; // split horizon
+      const quality = Math.floor((eq * q + 128) / 256);
+      if (quality < this.cfg.netrom.minQuality) continue;
+      this.setRoute(dest, dAlias, nb.key, quality, ttlObs);
+      n++;
+    }
+    bus.emit('nodes:changed');
+    void n;
+  }
+
+  private setRoute(call: string, alias: string, nbKey: string, quality: number, obs: number) {
+    let d = this.dests.get(call);
+    if (!d) { d = { call, alias, routes: [], heard: Date.now() }; this.dests.set(call, d); }
+    if (alias) d.alias = alias;
+    d.heard = Date.now();
+    let r = d.routes.find(x => x.nb === nbKey);
+    if (!r) { r = { nb: nbKey, quality, obs, locked: false }; d.routes.push(r); }
+    if (!r.locked) { r.quality = quality; r.obs = obs; }
+    d.routes.sort((a, b) => b.quality - a.quality);
+    if (d.routes.length > 3) d.routes.length = 3;
+  }
+
+  /** each broadcast interval routes we have not heard again lose a point; at 0 they are gone */
+  private age() {
+    for (const [k, d] of this.dests) {
+      d.routes = d.routes.filter(r => r.locked || --r.obs > 0);
+      if (!d.routes.length) this.dests.delete(k);
+    }
+    bus.emit('nodes:changed');
+  }
+
+  broadcast() {
+    if (!this.cfg.netrom.enabled) return;
+    const entries: Buffer[] = [];
+    for (const d of this.dests.values()) {
+      const r = d.routes[0];
+      if (!r || r.quality < this.cfg.netrom.minQuality || (!r.locked && r.obs < this.cfg.netrom.obsMinBroadcast)) continue;
+      const nb = this.neighbours.get(r.nb);
+      const dc = parseCall(d.call), nc = nb && parseCall(nb.call);
+      if (!dc || !nc) continue;
+      const e = Buffer.alloc(21, 0x20);
+      encodeAddr(dc, false, false).copy(e, 0);
+      e.write(d.alias.padEnd(6, ' ').slice(0, 6), 7, 'latin1');
+      encodeAddr(nc, false, false).copy(e, 13);
+      e[20] = r.quality;
+      entries.push(e);
+    }
+    const head = Buffer.concat([Buffer.from([0xff]), Buffer.from(this.cfg.node.alias.padEnd(6, ' ').slice(0, 6), 'latin1')]);
+    for (const port of this.stack.ports.values()) {
+      if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
+      // split horizon per port: don't tell neighbours on this port about routes through them
+      const mine = entries.filter((_, i) => i >= 0);
+      const chunks: Buffer[][] = [];
+      for (let i = 0; i < mine.length; i += 11) chunks.push(mine.slice(i, i + 11));
+      if (!chunks.length) chunks.push([]);
+      for (const c of chunks) this.stack.sendUI(port, this.myCall, 'NODES', PID_NETROM, Buffer.concat([head, ...c]));
+    }
+    bus.info('netrom', `NODES broadcast: ${entries.length} destination(s)`);
+  }
+
+  // ---------------------------------------------------------------- lookups
+
+  findDest(name: string): Dest | undefined {
+    const n = name.toUpperCase();
+    if (this.dests.has(n)) return this.dests.get(n);
+    const c = parseCall(n);
+    if (c && this.dests.has(callStr(c))) return this.dests.get(callStr(c));
+    for (const d of this.dests.values()) if (d.alias === n) return d;
+    return undefined;
+  }
+
+  // ---------------------------------------------------------------- layer 3 out
+
+  sendL3(dest: string, l4: Buffer, ttl = this.cfg.netrom.ttl) {
+    const o = parseCall(this.myCall), d = parseCall(dest);
+    if (!o || !d) return;
+    const pkt = Buffer.concat([encodeAddr(o, false, false), encodeAddr(d, false, true), Buffer.from([ttl]), l4]);
+    this.l3Out++;
+    this.route(dest, pkt);
+  }
+
+  private route(dest: string, pkt: Buffer, exclude?: string): boolean {
+    const d = this.dests.get(dest);
+    const r = d?.routes.find(x => x.nb !== exclude && this.neighbours.has(x.nb));
+    if (!r) return false;
+    this.toNeighbour(this.neighbours.get(r.nb)!, pkt);
+    return true;
+  }
+
+  private toNeighbour(nb: Neighbour, pkt: Buffer) {
+    nb.lastUsed = Date.now();
+    if (nb.link && (nb.link.state === 'connected' || nb.link.state === 'recovery')) { nb.link.send(pkt, PID_NETROM); return; }
+    nb.queue.push(pkt);
+    if (nb.queue.length > 200) nb.queue.shift();
+    if (nb.connecting) return;
+    nb.connecting = true;
+    this.stack.connect(nb.port, this.myCall, nb.call, nb.digis).then(link => {
+      nb.connecting = false;
+      this.attach(nb, link);
+    }, e => {
+      nb.connecting = false;
+      nb.queue = [];
+      bus.warn('netrom', `link to neighbour ${nb.call} on ${nb.port} failed: ${(e as Error).message}`);
+    });
+  }
+
+  private attach(nb: Neighbour, link: Ax25Link) {
+    if (nb.link && nb.link !== link && nb.link.state !== 'closed') nb.link.disconnect();
+    nb.link = link;
+    link.owner = 'netrom';
+    link.on('data', (pid: number, d: Buffer) => { if (pid === PID_NETROM) this.l3Received(nb, d); });
+    link.once('closed', () => { if (nb.link === link) nb.link = null; });
+    const q = nb.queue; nb.queue = [];
+    for (const p of q) link.send(p, PID_NETROM);
+    bus.info('netrom', `link to neighbour ${nb.call} on ${nb.port} is up`);
+  }
+
+  /** An incoming AX.25 link turned out to carry NET/ROM (first I frame had PID 0xCF). */
+  adoptLink(link: Ax25Link, first: Buffer) {
+    const nb = this.neighbour(link.port.name, link.remoteCall, link.digis.map(callStr));
+    nb.lastHeard = Date.now();
+    this.attach(nb, link);
+    this.l3Received(nb, first);
+  }
+
+  private idleLinks() {
+    const limit = Date.now() - this.cfg.netrom.linkIdleMin * 60_000;
+    for (const nb of this.neighbours.values()) {
+      if (!nb.link || nb.lastUsed > limit || nb.link.lastActivity > limit) continue;
+      const used = [...this.circuits.values()].some(c => this.dests.get(c.remoteNode)?.routes[0]?.nb === nb.key);
+      if (!used) { nb.link.disconnect(); }
+    }
+  }
+
+  // ---------------------------------------------------------------- layer 3 in
+
+  private l3Received(nb: Neighbour, pkt: Buffer) {
+    nb.lastUsed = Date.now();
+    if (pkt.length < 20) return;
+    const origin = callStr(decodeAddr(pkt, 0).a);
+    const dest = callStr(decodeAddr(pkt, 7).a);
+    const ttl = pkt[14];
+    if (dest === 'L3RTT' || origin === this.myCall) return;
+    // make sure we can answer: a node we hear traffic from is reachable through this neighbour
+    if (!this.dests.has(origin) || !this.dests.get(origin)!.routes.length) {
+      this.setRoute(origin, '', nb.key, Math.max(this.cfg.netrom.minQuality, Math.floor(nb.quality / 2)), this.cfg.netrom.obsInit);
+    }
+    if (dest !== this.myCall) {
+      if (ttl <= 1) return;
+      const fwd = Buffer.from(pkt);
+      fwd[14] = ttl - 1;
+      if (this.route(dest, fwd, nb.key) || this.route(dest, fwd)) this.l3Fwd++;
+      return;
+    }
+    this.l3In++;
+    const l4 = pkt.subarray(15);
+    const [a, b, tx, rx, opf] = l4;
+    const op = opf & 0x0f, flags = opf & 0xf0, data = Buffer.from(l4.subarray(5));
+    if (op === OP_CONREQ) { this.onConnectRequest(origin, a, b, data); return; }
+    // everything else is addressed to one of our circuits by our index / id
+    const c = this.circuits.get(a);
+    if (!c || c.myId !== b) {
+      if (op === OP_DISREQ) this.sendL3(origin, Buffer.from([a, b, 0, 0, OP_DISACK]));
+      return;
+    }
+    c.handle(op, flags, tx, rx, data);
+  }
+
+  private newIndex(): number | null {
+    for (let i = 0; i < 256; i++) {
+      const k = (crypto.randomInt(0, 256) + i) % 256;
+      if (!this.circuits.has(k)) return k;
+    }
+    return null;
+  }
+
+  private onConnectRequest(origin: string, yourIdx: number, yourId: number, data: Buffer) {
+    // a repeat of a request we already answered
+    for (const c of this.circuits.values()) {
+      if (!c.outgoing && c.remoteNode === origin && c.yourIdx === yourIdx && c.yourId === yourId) { c.acceptFrom(yourIdx, yourId, c.window); return; }
+    }
+    if (data.length < 15) return;
+    const window = data[0];
+    const user = callStr(decodeAddr(data, 1).a);
+    const userNode = callStr(decodeAddr(data, 8).a);
+    const idx = this.newIndex();
+    if (idx === null || this.listenerCount('incoming') === 0) {
+      this.sendL3(origin, Buffer.from([yourIdx, yourId, 0, 0, OP_CONACK | CHOKE]), this.cfg.netrom.ttl);
+      return;
+    }
+    const c = new NrCircuit(this, idx, crypto.randomInt(0, 256), origin, user, userNode, false);
+    this.circuits.set(idx, c);
+    c.acceptFrom(yourIdx, yourId, window);
+    bus.info('netrom', `circuit from ${user} at ${userNode} via ${origin}`);
+    bus.emit('circuits:changed');
+    this.emit('incoming', c);
+  }
+
+  /** Open a circuit to a NET/ROM node, carrying `user`. */
+  connect(destName: string, user: string): Promise<NrCircuit> {
+    const d = this.findDest(destName);
+    if (!d) return Promise.reject(new Error(`${destName} is not in the nodes list`));
+    const idx = this.newIndex();
+    if (idx === null) return Promise.reject(new Error('no free circuits'));
+    const c = new NrCircuit(this, idx, crypto.randomInt(0, 256), d.call, user, this.myCall, true);
+    this.circuits.set(idx, c);
+    bus.emit('circuits:changed');
+    return new Promise((resolve, reject) => {
+      const up = () => { c.off('closed', fail); resolve(c); };
+      const fail = (why: string) => { c.off('connected', up); reject(new Error(why)); };
+      c.once('connected', up);
+      c.once('closed', fail);
+      c.startConnect();
+    });
+  }
+
+  circuitClosed(c: NrCircuit) {
+    if (this.circuits.get(c.myIdx) === c) this.circuits.delete(c.myIdx);
+    bus.emit('circuits:changed');
+  }
+
+  // ---------------------------------------------------------------- views
+
+  nodesList() {
+    return [...this.dests.values()].map(d => {
+      const r = d.routes[0];
+      const nb = r && this.neighbours.get(r.nb);
+      return { call: d.call, alias: d.alias, quality: r?.quality ?? 0, obs: r?.obs ?? 0, via: nb?.call ?? '', port: nb?.port ?? '', routes: d.routes.length };
+    }).sort((a, b) => (a.alias || a.call).localeCompare(b.alias || b.call));
+  }
+
+  routesList() {
+    return [...this.neighbours.values()].map(n => ({
+      port: n.port, call: n.call, quality: n.quality, locked: n.locked, link: n.link?.state ?? '',
+      dests: [...this.dests.values()].filter(d => d.routes.some(r => r.nb === n.key)).length,
+      lastHeard: n.lastHeard,
+    }));
+  }
+}
+
+export type { Addr };

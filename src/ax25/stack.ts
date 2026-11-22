@@ -1,0 +1,158 @@
+/*
+ * The AX.25 stack: takes frames from every port, keeps the heard list,
+ * digipeats, hands UI frames (NODES broadcasts) up, and runs the connected
+ * links for our own callsigns.
+ */
+import { EventEmitter } from 'node:events';
+import { Addr, Frame, decode, encode, callStr, parseCall, describe, PID_NONE } from './frame';
+import { Ax25Link, LinkSink } from './link';
+import type { Port } from '../transports/port';
+import type { Store } from '../store';
+import { bus } from '../bus';
+
+export interface MonitorEvent { ts: number; port: string; dir: 'rx' | 'tx'; text: string; info: string }
+
+export interface IncomingCall {
+  link: Ax25Link;
+  /** which of our calls they connected to */
+  to: string;
+}
+
+export class Ax25Stack extends EventEmitter implements LinkSink {
+  ports = new Map<string, Port>();
+  links = new Map<string, Ax25Link>();
+  /** our callsigns: frames to these are for us */
+  private mine = new Set<string>();
+  /** decides whether an incoming SABM is answered (UA) or refused (DM) */
+  acceptCall: (port: Port, from: string, to: string) => boolean = () => true;
+
+  constructor(private store: Store) { super(); }
+
+  listen(call: string) { const c = parseCall(call); if (c) this.mine.add(callStr(c)); }
+  unlisten(call: string) { this.mine.delete(call); }
+  isMine(call: string) { return this.mine.has(call); }
+
+  addPort(p: Port) {
+    this.ports.set(p.name, p);
+    p.on('frame', (b: Buffer) => this.receive(p, b));
+  }
+
+  removePort(name: string) {
+    const p = this.ports.get(name);
+    if (!p) return;
+    for (const l of [...this.links.values()]) if (l.port === p) l.abort('port removed');
+    p.removeAllListeners('frame');
+    p.stop();
+    this.ports.delete(name);
+  }
+
+  // ---------------------------------------------------------------- out
+
+  sendFrame(port: Port, f: Frame) {
+    const raw = encode(f);
+    const next = f.digis.find(d => !d.h);
+    const broadcast = f.type === 'UI' && !next && ['NODES', 'ID', 'BEACON', 'CQ', 'MAIL', 'QST'].includes(f.dest.call);
+    port.send(raw, callStr(next ?? f.dest), broadcast);
+    this.monitor(port, 'tx', f);
+  }
+
+  sendUI(port: Port, from: string, to: string, pid: number, info: Buffer, digis: string[] = []) {
+    const s = parseCall(from), d = parseCall(to);
+    if (!s || !d) return;
+    this.sendFrame(port, { dest: d, src: s, digis: digis.map(x => ({ ...parseCall(x)!, h: false })).filter(x => x.call), cmd: true, type: 'UI', pf: false, ns: 0, nr: 0, pid, info });
+  }
+
+  /** Open a link from `local` to `remote` on a port; resolves when connected. */
+  connect(portName: string, local: string, remote: string, digis: string[] = []): Promise<Ax25Link> {
+    const port = this.ports.get(portName);
+    if (!port) return Promise.reject(new Error(`no port ${portName}`));
+    if (!port.up) return Promise.reject(new Error(`port ${portName} is not up`));
+    const l = parseCall(local), r = parseCall(remote);
+    if (!l || !r) return Promise.reject(new Error(`bad callsign ${!l ? local : remote}`));
+    const via: Addr[] = [];
+    for (const d of digis) { const a = parseCall(d); if (!a) return Promise.reject(new Error(`bad digipeater ${d}`)); via.push(a); }
+    if (via.length > 7) return Promise.reject(new Error('at most 7 digipeaters'));
+    const k = Ax25Link.key(port.name, callStr(l), callStr(r));
+    if (this.links.has(k)) return Promise.reject(new Error(`already connected to ${callStr(r)} from ${callStr(l)}`));
+    const link = new Ax25Link(this, port, l, r, via, true);
+    this.links.set(k, link);
+    bus.emit('links:changed');
+    return new Promise((resolve, reject) => {
+      const onUp = () => { link.off('closed', onFail); resolve(link); };
+      const onFail = (why: string) => { link.off('connected', onUp); reject(new Error(why)); };
+      link.once('connected', onUp);
+      link.once('closed', onFail);
+      link.connect();
+    });
+  }
+
+  linkClosed(l: Ax25Link) {
+    if (this.links.get(l.key) === l) this.links.delete(l.key);
+    bus.emit('links:changed');
+  }
+
+  // ---------------------------------------------------------------- in
+
+  private monitor(port: Port, dir: 'rx' | 'tx', f: Frame) {
+    if (!bus.listenerCount('monitor')) return;
+    let info = '';
+    if (f.info && f.info.length && (f.pid === PID_NONE || f.pid === undefined)) info = f.info.toString('latin1').replace(/\r/g, '\n').replace(/[^\n\t\x20-\x7e\xa0-\xff]/g, '.');
+    else if (f.info && f.info.length) info = `[${f.info.length} bytes]`;
+    bus.emit('monitor', { ts: Date.now(), port: port.name, dir, text: describe(f), info } as MonitorEvent);
+  }
+
+  receive(port: Port, raw: Buffer) {
+    const f = decode(raw);
+    if (!f) { port.rxErrors++; return; }
+    this.monitor(port, 'rx', f);
+    const src = callStr(f.src), dest = callStr(f.dest);
+    const next = f.digis.find(d => !d.h);
+
+    // heard: only frames heard directly (or the last digi that repeated it)
+    const lastRepeated = [...f.digis].reverse().find(d => d.h);
+    const via = f.digis.map(d => callStr(d) + (d.h ? '*' : '')).join(',');
+    if (!lastRepeated) this.store.hear(port.name, src, dest, via, f.pid === 0xcf && dest === 'NODES' ? 'node' : undefined);
+    else this.store.hear(port.name, callStr(lastRepeated), 'digi', '', undefined);
+
+    if (next) {
+      // still being digipeated: is it us?
+      if (port.cfg.digipeat && this.mine.has(callStr(next))) {
+        next.h = true;
+        this.sendFrame(port, f);
+      }
+      return;
+    }
+
+    if (f.type === 'UI') { this.emit('ui', port, f); return; }
+
+    // a link we have up (also gateway calls like USER-8 that are not "ours" otherwise)
+    const k = Ax25Link.key(port.name, dest, src);
+    const link = this.links.get(k);
+    if (link) { link.handle(f); return; }
+    if (!this.mine.has(dest)) return;
+
+    // no link yet
+    const back = f.digis.slice().reverse().map(d => ({ call: d.call, ssid: d.ssid }));
+    if (f.type === 'SABM') {
+      if (!this.acceptCall(port, src, dest)) {
+        this.sendFrame(port, { dest: f.src, src: f.dest, digis: back.map(d => ({ ...d, h: false })), cmd: false, type: 'DM', pf: f.pf, ns: 0, nr: 0 });
+        return;
+      }
+      const l = new Ax25Link(this, port, f.dest, f.src, back, false);
+      this.links.set(k, l);
+      l.accept();
+      bus.info('ax25', `${port.name}: ${src} connected to ${dest}${back.length ? ' via ' + back.map(callStr).join(',') : ''}`);
+      bus.emit('links:changed');
+      this.emit('incoming', { link: l, to: dest } as IncomingCall);
+      return;
+    }
+    if (f.type === 'SABME') {
+      // we only do modulo 8: refuse, the caller falls back to SABM
+      this.sendFrame(port, { dest: f.src, src: f.dest, digis: back.map(d => ({ ...d, h: false })), cmd: false, type: 'DM', pf: f.pf, ns: 0, nr: 0 });
+      return;
+    }
+    if (f.type === 'DISC' || (f.cmd && f.pf && f.type !== 'UA' && f.type !== 'DM')) {
+      this.sendFrame(port, { dest: f.src, src: f.dest, digis: back.map(d => ({ ...d, h: false })), cmd: false, type: 'DM', pf: f.pf, ns: 0, nr: 0 });
+    }
+  }
+}

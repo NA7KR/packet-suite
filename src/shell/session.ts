@@ -1,0 +1,150 @@
+/*
+ * A user on the node: login (callsign, and a password over telnet), the
+ * greeting, then the command prompt until they leave.
+ */
+import { Channel } from '../channel';
+import { Store, User, Perms, LastLog } from '../store';
+import { expand } from '../config';
+import { parseCall, normCall } from '../ax25/frame';
+import { bus } from '../bus';
+import { runCommand } from './commands';
+import { SOFTWARE, VERSION } from '../node';
+import type { Node } from '../node';
+
+export type Via = 'ax25' | 'netrom' | 'telnet' | 'web';
+
+export class Session {
+  call = '';
+  state = 'login';
+  readonly started = Date.now();
+  lastCmd = Date.now();
+  invalid = 0;
+  log: LastLog | null = null;
+  /** what they are connected out to, if anything */
+  remote = '';
+
+  constructor(readonly node: Node, readonly ch: Channel, readonly via: Via, readonly from: string, public sysop = false) {}
+
+  user(): User { return this.node.store.ensureUser(this.call); }
+
+  perms(): Perms {
+    const d = this.node.cfg.perms;
+    if (this.sysop) return { rf: true, netrom: true, telnetLocal: true, telnetInternet: true };
+    const u = this.node.store.getUser(this.call)?.perms ?? {};
+    return { rf: u.rf ?? d.rf, netrom: u.netrom ?? d.netrom, telnetLocal: u.telnetLocal ?? d.telnetLocal, telnetInternet: u.telnetInternet ?? d.telnetInternet };
+  }
+
+  /** NET/ROM users get node replies prefixed with ALIAS:CALL} and no prompt, as on other nodes */
+  get prefix() { return this.via === 'netrom' ? `${this.node.nodeId}} ` : ''; }
+
+  say(text: string) { this.ch.writeLine(text); }
+
+  setState(s: string) { this.state = s; this.ch.setState(s); bus.emit('sessions:changed'); }
+
+  info() {
+    return { call: this.call, via: this.via, from: this.from, state: this.state, started: this.started, idle: Date.now() - this.lastCmd, remote: this.remote, sysop: this.sysop, channel: this.ch.id };
+  }
+}
+
+async function login(s: Session, presetCall?: string): Promise<boolean> {
+  const { node, ch } = s;
+  const cfg = node.cfg;
+  if (presetCall) {
+    s.call = normCall(presetCall) || presetCall.toUpperCase();
+  } else {
+    ch.write(`(${cfg.node.hostName}:uronode-ng) login: `);
+    const line = await ch.readLine(180_000);
+    if (line === null) return false;
+    s.call = normCall(line.trim());
+    if (!s.call) { s.say(`${cfg.node.call} - Invalid callsign`); bus.warn('login', `invalid callsign "${line.trim().slice(0, 20)}" from ${s.from}`); return false; }
+  }
+  if (!parseCall(s.call)) { s.say('Invalid callsign'); return false; }
+  const u = node.store.getUser(s.call);
+  let authed = false;
+  if (u?.lockout) { s.say(`${s.prefix}Sorry, ${s.call} is not allowed on this node.`); bus.warn('login', `${s.call} is locked out (${s.via} ${s.from})`); return false; }
+  if (s.via === 'telnet') {
+    const need = cfg.telnet.requirePassword || !!u?.password;
+    if (need) {
+      if (!u?.password) {
+        s.say(`*** Password required! If you don't have a password please ask the sysop${cfg.node.email ? ` (${cfg.node.email})` : ''} for one.`);
+        bus.warn('login', `${s.call} has no password (telnet ${s.from})`);
+        return false;
+      }
+      ch.write('Password: ');
+      ch.echo(false);
+      const pw = await ch.readLine(120_000);
+      ch.echo(true);
+      ch.write('\n');
+      if (pw === null || !Store.checkPassword(u.password, pw)) {
+        await new Promise(r => setTimeout(r, 1500));
+        s.say('Invalid or incorrect password...');
+        bus.warn('login', `wrong password for ${s.call} from ${s.from}`);
+        return false;
+      }
+      authed = true;
+      if (u.mustChange) s.say('*** The sysop set a temporary password: choose your own in the web console (My account).');
+    } else if (!cfg.telnet.allowNewUsers && !u) {
+      s.say('Sorry, this node only takes known users over telnet.');
+      return false;
+    }
+  }
+  // sysop rights only after a password (telnet) or a web sign-in, never on RF / NET/ROM
+  if (!s.sysop && s.via === 'telnet' && authed) s.sysop = !!u?.sysop || Store.base(s.call) === Store.base(cfg.node.sysopCall);
+  return true;
+}
+
+export async function runSession(node: Node, ch: Channel, via: Via, from: string, call?: string, sysop = false): Promise<void> {
+  const s = new Session(node, ch, via, from, sysop);
+  ch.setState('login');
+  if (!(await login(s, call))) { ch.disconnect(); return; }
+  ch.call = s.call;
+  node.sessions.add(s);
+  s.log = node.store.logIn(s.call, via, from);
+  bus.info('login', `${s.call} logged in (${via} ${from})${s.sysop ? ' as sysop' : ''}`);
+  bus.emit('sessions:changed');
+  const cfg = node.cfg;
+
+  try {
+    if (via === 'netrom') s.say(`${node.nodeId}} Welcome ${s.call}.`);
+    else if (via === 'telnet' || via === 'web') s.say(`\n[${SOFTWARE} v${VERSION}]\nWelcome ${s.call} to the ${cfg.node.hostName} packet shell.`);
+    else s.say(`[${SOFTWARE} v${VERSION}] - Welcome to ${node.nodeId}`);
+    if (via !== 'netrom') {
+      const motd = expand(cfg.node.motd, cfg, s.call).trim();
+      if (motd) s.say(motd);
+      const last = node.store.lastlog.find(e => e !== s.log && e.call === s.call);
+      if (last) s.say(`Last login: ${new Date(last.in).toUTCString().replace(' GMT', 'Z')} via ${last.via}`);
+    }
+
+    for (;;) {
+      if (ch.closed || node.shuttingDown) break;
+      s.setState('idle');
+      if (via !== 'netrom') ch.write(expand(cfg.node.prompt, cfg, s.call));
+      const idleMs = cfg.limits.idleTimeoutMin > 0 && !s.sysop ? cfg.limits.idleTimeoutMin * 60_000 : 0;
+      const line = await ch.readLine(idleMs);
+      if (line === null) {
+        if (!ch.closed && idleMs) { s.say(`\n${s.prefix}Idle timeout, disconnecting. 73!`); }
+        break;
+      }
+      s.lastCmd = Date.now();
+      const text = line.trim();
+      if (!text) continue;
+      const r = await runCommand(s, text);
+      if (r === 'bye') break;
+      if (r === 'unknown') {
+        if (++s.invalid >= 3) { s.say(`${s.prefix}Too many invalid commands, disconnecting you...`); break; }
+        s.say(via === 'netrom' ? `${s.prefix}What?\x07` : via === 'telnet' || via === 'web' ? 'Huh?\x07' : 'Eh?\x07');
+      } else s.invalid = 0;
+    }
+  } catch (e) {
+    bus.error('session', `${s.call}: ${(e as Error).stack || e}`);
+  } finally {
+    node.sessions.delete(s);
+    if (s.log) node.store.logOut(s.log);
+    bus.info('login', `${s.call} logged out`);
+    bus.emit('sessions:changed');
+    if (!ch.closed) {
+      await ch.drain(0).catch(() => {});
+      ch.disconnect();
+    }
+  }
+}
