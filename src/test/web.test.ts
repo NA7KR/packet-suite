@@ -18,7 +18,7 @@ const cfg = defaultConfig();
 cfg.node.call = 'AA7WB-2';
 cfg.node.sysopCall = 'AA7WB';
 cfg.telnet.enabled = false;
-cfg.web = { enabled: true, bind: '127.0.0.1', port: PORT };
+cfg.web = { enabled: true, bind: '127.0.0.1', port: PORT, trustProxy: [] };
 fs.writeFileSync(path.join(dir, 'dxcluster.json'), JSON.stringify(cfg));
 const N = boot(dir);
 after(() => { N.web?.close(); N.node.store.close(); fs.rmSync(dir, { recursive: true, force: true }); });

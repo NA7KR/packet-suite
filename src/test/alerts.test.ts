@@ -75,7 +75,7 @@ const cfg = defaultConfig();
 cfg.node.call = 'AA7AL-2';
 cfg.node.sysopCall = 'AA7AL';
 cfg.telnet.enabled = false;
-cfg.web = { enabled: true, bind: '127.0.0.1', port: WEB };
+cfg.web = { enabled: true, bind: '127.0.0.1', port: WEB, trustProxy: [] };
 cfg.alerts = { enabled: true, smtpHost: '127.0.0.1', smtpPort: SMTP, from: 'dx@test.invalid', ntfyServer: `http://127.0.0.1:${HOOK}`, repeatMinutes: 30, userWebhooks: false };
 fs.writeFileSync(path.join(dir, 'dxcluster.json'), JSON.stringify(cfg));
 const N = boot(dir);

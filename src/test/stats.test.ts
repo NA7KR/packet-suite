@@ -33,7 +33,7 @@ const cfg = defaultConfig();
 cfg.node.call = 'AA7AL-2';
 cfg.node.sysopCall = 'AA7AL';
 cfg.telnet.enabled = false;
-cfg.web = { enabled: true, bind: '127.0.0.1', port: WEB };
+cfg.web = { enabled: true, bind: '127.0.0.1', port: WEB, trustProxy: [] };
 cfg.mysql = { enabled: false, host: 'db.invalid', port: 3306, user: 'dx', password: 'secret-pw', database: 'dxcluster' };
 fs.writeFileSync(path.join(dir, 'dxcluster.json'), JSON.stringify(cfg));
 const N = boot(dir);
@@ -124,4 +124,16 @@ test('map: home is the user locator, else the node; spots carry a position and a
   const w = await fetch(`http://127.0.0.1:${WEB}/world.json`);
   assert.equal(w.status, 200);
   assert.ok(((await w.json()) as any).rings.length > 200);
+});
+
+test('behind a trusted proxy: lockout is per visitor (X-Forwarded-For), cookie Secure on https', async () => {
+  N.node.cfg.web.trustProxy = ['127.0.0.1'];
+  const login = (password: string, ip: string) => fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': `9.9.9.9, ${ip}`, 'x-forwarded-proto': 'https' }, body: JSON.stringify({ call: 'K7USR', password }) });
+  for (let i = 0; i < 5; i++) assert.equal((await login('wrong', '203.0.113.7')).status, 401);
+  assert.equal((await login('user-pass-1', '203.0.113.7')).status, 429);
+  const ok = await login('user-pass-1', '198.51.100.20');
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('set-cookie') ?? '', /; Secure/);
+  N.node.cfg.web.trustProxy = [];
 });

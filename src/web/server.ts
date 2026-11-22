@@ -216,6 +216,19 @@ export class WebConsole {
     return s;
   }
 
+  /** Through a trusted reverse proxy: the visitor's address is the last X-Forwarded-For entry (the one the proxy added). */
+  private viaProxy(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    return (this.node.cfg.web.trustProxy ?? []).includes(peer);
+  }
+
+  private clientIp(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
+    if (!this.viaProxy(req)) return peer;
+    const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map(x => x.trim()).filter(Boolean);
+    return xff.length ? xff[xff.length - 1] : peer;
+  }
+
   private sameOrigin(req: http.IncomingMessage) {
     const o = req.headers.origin;
     if (!o) return true;
@@ -252,7 +265,7 @@ export class WebConsole {
     const n = this.node, st = n.store;
 
     if (p === '/api/login' && m === 'POST') {
-      const ip = req.socket.remoteAddress ?? '?';
+      const ip = this.clientIp(req);
       const f = this.fails.get(ip);
       if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const { call, password } = await this.body(req);
@@ -271,7 +284,7 @@ export class WebConsole {
       this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${u.priv >= SYSOP ? ' (sysop)' : ''}`);
       st.logDisconnect(st.logConnect(u.call, 'web', ip));
-      return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200` });
+      return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
     const sess = this.auth(req);

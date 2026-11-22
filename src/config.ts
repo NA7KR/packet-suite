@@ -53,7 +53,8 @@ export interface Config {
     motd: string;
   };
   telnet: { enabled: boolean; bind: string; port: number; allowNewUsers: boolean; requirePassword: boolean };
-  web: { enabled: boolean; bind: string; port: number };
+  /** trustProxy: reverse proxies (e.g. Apache in front for https) whose X-Forwarded-For / X-Forwarded-Proto are believed */
+  web: { enabled: boolean; bind: string; port: number; trustProxy: string[] };
   agw: AgwConfig[];
   partners: Partner[];
   spots: {
@@ -125,7 +126,7 @@ export function defaultConfig(): Config {
       motd: 'Welcome to the $C DX Cluster, $N.\nType HELP for a list of commands, SH/DX for the latest spots.',
     },
     telnet: { enabled: true, bind: '0.0.0.0', port: 7300, allowNewUsers: true, requirePassword: false },
-    web: { enabled: true, bind: '127.0.0.1', port: 8074 },
+    web: { enabled: true, bind: '127.0.0.1', port: 8074, trustProxy: [] },
     agw: [{ name: 'radio', enabled: false, host: '127.0.0.1', port: 8000, calls: ['N0CALL-2'], monitor: false }],
     partners: [],
     spots: { keepDays: 60, dupeMinutes: 60, showLines: 10 },
