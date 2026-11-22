@@ -269,12 +269,15 @@ export class WebConsole {
       const ip = this.clientIp(req);
       const f = this.fails.get(ip);
       if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
-      const { call, password } = await this.body(req);
+      const lb = await this.body(req);
+      // a one-time pass from another packet app's page (the switcher): signed in there, allowed here
+      const handed = lb.handoff ? st.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
+      const call = handed ?? lb.call, password = lb.password;
       const u = st.getUser(String(call ?? '').trim());
       await new Promise(r => setTimeout(r, 300));
       // any user with a password may sign in; what they can do depends on their privilege
       if (u && st.shared && !st.shared.mayUse(u.call) && st.shared.get(u.call)?.password) bus.warn('web', `${u.call}'s shared account does not include the DX cluster`);
-      if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !Store.checkPassword(u.password, String(password ?? ''))) {
+      if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
         const c = (f?.n ?? 0) + 1;
         this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
         bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
@@ -314,6 +317,12 @@ export class WebConsole {
       return this.json(res, 200, { ok: true });
     }
     if (sess.mustChange) return this.json(res, 403, { error: 'Choose a new password first.', mustChange: true });
+
+    // ---------------- the switcher to the other packet apps' pages (shared accounts)
+    if (p === '/api/apps' || p === '/api/apps/go') {
+      const r = SharedAccounts.userApi(st.shared, 'cluster', m, p.split('/').filter(Boolean).slice(1), m === 'POST' ? await this.body(req) : {}, sess.call);
+      return this.json(res, r.code, r.body);
+    }
     if (p === '/api/account') {
       if (m === 'POST') {
         const b = await this.body(req);

@@ -14,6 +14,7 @@
  * with each app.
  */
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -44,6 +45,66 @@ export class SharedAccounts {
     this.db.exec(`CREATE TABLE IF NOT EXISTS accounts (
       call TEXT PRIMARY KEY, password TEXT NOT NULL DEFAULT '', must_change INTEGER NOT NULL DEFAULT 0,
       apps TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '')`);
+    // the three web pages' addresses, for the switcher (set once, used by all)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS links (app TEXT PRIMARY KEY, url TEXT NOT NULL DEFAULT '')`);
+    // one-time passes from one app's page to another's (only a hash is kept)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS handoff (token TEXT PRIMARY KEY, call TEXT NOT NULL, app TEXT NOT NULL, expires INTEGER NOT NULL)`);
+  }
+
+  links(): Record<AppName, string> {
+    const out = { bbs: '', cluster: '', node: '' } as Record<AppName, string>;
+    for (const r of this.db.prepare('SELECT app, url FROM links').all() as { app: AppName; url: string }[]) if (r.app in out) out[r.app] = r.url;
+    return out;
+  }
+
+  setLinks(l: Partial<Record<AppName, string>>) {
+    for (const a of APP_NAMES) {
+      if (l[a] === undefined) continue;
+      const url = String(l[a]).trim().replace(/\/+$/, '');
+      if (url && !/^https?:\/\/[^\s/]+(:\d+)?$/i.test(url)) throw new Error(`${APP_LABELS[a]}: give the address like https://bbs.example.org or http://192.168.1.5:8088`);
+      this.db.prepare('INSERT INTO links (app, url) VALUES (?, ?) ON CONFLICT(app) DO UPDATE SET url = excluded.url').run(a, url);
+    }
+  }
+
+  /** A one-time pass for `call` to the `to` app's web page, good for a minute. */
+  createHandoff(call: string, to: AppName): string {
+    const tok = crypto.randomBytes(24).toString('base64url');
+    this.db.prepare('DELETE FROM handoff WHERE expires < ?').run(Date.now());
+    this.db.prepare('INSERT INTO handoff (token, call, app, expires) VALUES (?, ?, ?, ?)')
+      .run(crypto.createHash('sha256').update(tok).digest('hex'), baseOf(call), to, Date.now() + 60_000);
+    return tok;
+  }
+
+  /** Use a pass meant for this app: the call it was made for, or null. A pass works once. */
+  takeHandoff(tok: string): string | null {
+    const h = crypto.createHash('sha256').update(String(tok ?? '')).digest('hex');
+    const r = this.db.prepare('SELECT call, app, expires FROM handoff WHERE token = ?').get(h) as { call: string; app: string; expires: number } | undefined;
+    if (!r) return null;
+    this.db.prepare('DELETE FROM handoff WHERE token = ?').run(h);
+    if (r.app !== this.app || r.expires < Date.now() || !this.mayUse(r.call)) return null;
+    return r.call;
+  }
+
+  /**
+   * The switcher, for any signed-in user (not before a temporary password is changed):
+   *   GET  /api/apps        → { enabled, current, apps: [{ app, label, url, allowed }] }
+   *   POST /api/apps/go     { to } → { url } (the other page, with a one-time pass after #handoff=)
+   */
+  static userApi(shared: SharedAccounts | null, app: AppName, method: string, seg: string[], body: any, call: string): { code: number; body: unknown } {
+    if (!shared) return { code: 200, body: { enabled: false, current: app, apps: [] } };
+    const links = shared.links();
+    const acct = shared.get(call);
+    if (method === 'GET') {
+      return { code: 200, body: { enabled: true, current: app, apps: APP_NAMES.map(a => ({ app: a, label: APP_LABELS[a], url: links[a], allowed: !!acct?.apps.includes(a) })) } };
+    }
+    if (method === 'POST' && seg[1] === 'go') {
+      const to = String(body?.to) as AppName;
+      if (!APP_NAMES.includes(to) || to === app) return { code: 400, body: { error: 'No such app.' } };
+      if (!acct?.apps.includes(to)) return { code: 403, body: { error: `Your account does not include the ${APP_LABELS[to]}.` } };
+      if (!links[to]) return { code: 400, body: { error: `The ${APP_LABELS[to]}'s address is not set (Users → Shared accounts).` } };
+      return { code: 200, body: { url: `${links[to]}/#handoff=${shared.createHandoff(call, to)}` } };
+    }
+    return { code: 405, body: { error: 'method not allowed' } };
   }
 
   close() { try { this.db.close(); } catch { /* closed */ } }
@@ -122,7 +183,11 @@ export class SharedAccounts {
    */
   static api(shared: SharedAccounts | null, app: AppName, method: string, seg: string[], body: any, by: string, hash: (pw: string) => string): { code: number; body: unknown } {
     if (!shared) return { code: 200, body: { enabled: false, app, labels: APP_LABELS, accounts: [] } };
-    if (method === 'GET') return { code: 200, body: { enabled: true, app, labels: APP_LABELS, file: shared.file, accounts: shared.publicList() } };
+    if (method === 'GET') return { code: 200, body: { enabled: true, app, labels: APP_LABELS, file: shared.file, links: shared.links(), accounts: shared.publicList() } };
+    if (method === 'POST' && seg[1] === 'links') {
+      try { shared.setLinks(body?.links ?? {}); } catch (e) { return { code: 400, body: { error: (e as Error).message } }; }
+      return { code: 200, body: { links: shared.links() } };
+    }
     if (method === 'DELETE' && seg[1]) {
       if (baseOf(decodeURIComponent(seg[1])) === baseOf(by)) return { code: 400, body: { error: 'You cannot delete your own account.' } };
       shared.delete(decodeURIComponent(seg[1]));
