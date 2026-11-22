@@ -791,10 +791,32 @@ VIEWS.settings = async view => {
       field(cfg, 'alerts.userWebhooks', 'Users may use webhooks (the node then calls any address they type; the sysop always may)', 'check', null, 'full')),
     mysqlSection(cfg, sec),
     sec('Limits', field(cfg, 'limits.maxUsers', 'Most users at once', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Disconnect idle users after (min, 0 = never)', 'number')),
-    card('Country file (cty.dat)', h('div', { class: 'card-body' },
-      h('div', { class: 'muted' }, `${S.status?.cty?.entities ?? '?'} countries, ${S.status?.cty?.version || 'version unknown'}. Get the latest cty.dat from country-files.com and load it here.`),
-      h('div', { style: { marginTop: '8px' } }, ctyIn))));
+    ctySection(cfg, ctyIn));
 };
+
+/** Settings → Country file: automatic updates from country-files.com, Check now, or upload by hand. */
+function ctySection(cfg, ctyIn) {
+  const line = h('div', { class: 'muted' });
+  const show = c => {
+    const parts = [`${c?.entities ?? '?'} countries, ${c?.version ? 'released ' + c.version : 'release date unknown'}.`];
+    if (c?.lastCheck) parts.push(`Last checked ${utcDate(c.lastCheck)} (${ago(c.lastCheck)}): ${c.lastResult}`);
+    if (c?.auto !== 'off' && c?.nextCheck) parts.push(`Next check about ${utcDate(c.nextCheck)}.`);
+    line.textContent = parts.join(' ');
+  };
+  show(S.status?.cty);
+  const check = guard(async () => {
+    const r = await api('POST', '/api/cty/update', {});
+    toast(r.result);
+    if (S.status) S.status.cty = r.cty;
+    show(r.cty);
+  });
+  return card('Country file (cty.dat)', h('div', { class: 'card-body form-grid' },
+    field(cfg, 'cty.auto', 'Update automatically (Save to apply)', 'select', [['weekly', 'Every week'], ['monthly', 'Every month'], ['off', 'Off (load it by hand)']]),
+    field(cfg, 'cty.url', 'Download from'),
+    h('div', { class: 'full' }, line),
+    h('div', { class: 'full', style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
+      h('button', { class: 'btn', onclick: check }, 'Check now'), h('span', { class: 'muted' }, 'or load a cty.dat file:'), ctyIn)));
+}
 
 /** Settings → MySQL archive: the switch, the connection, Test, and how far along the copy is. */
 function mysqlSection(cfg, sec) {

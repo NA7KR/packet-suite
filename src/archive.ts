@@ -129,6 +129,9 @@ export class MysqlArchive {
     return s;
   }
 
+  /** a new cty.dat was loaded: correct the stored country names on the next run */
+  namesChanged() { this.schemaOk = false; }
+
   private behind() {
     const last = Number(this.node.store.kvGet('mysql.spotId') ?? 0);
     return Number((this.node.store.db.prepare('SELECT COUNT(*) n FROM spots WHERE id > ?').get(last) as { n: number }).n);

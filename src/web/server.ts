@@ -12,6 +12,7 @@ import type { Cluster } from '../node';
 import { Store, User, NODE_SORTS, FLAG_DEFAULTS } from '../db';
 import { bus } from '../bus';
 import { cty } from '../prefix';
+import { installCty, type CtyUpdater } from '../ctyupdate';
 import { bandOf, bandRanges } from '../bands';
 import { Channel } from '../channel';
 import { runInbound } from '../user/session';
@@ -55,7 +56,7 @@ export class WebConsole {
   private fails = new Map<string, { n: number; until: number }>();
   private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
 
-  constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; archive: MysqlArchive; stats: Stats; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
+  constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; archive: MysqlArchive; stats: Stats; ctyUpd: CtyUpdater; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
       if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
@@ -195,7 +196,7 @@ export class WebConsole {
       spotsToday: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots WHERE time > ?').get(Date.now() - 86400_000) as any).c,
       spotsTotal: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots').get() as any).c,
       registeredUsers: (n.store.db.prepare(`SELECT COUNT(*) AS c FROM users WHERE sort = 'U'`).get() as any).c,
-      cty: { entities: cty.entities.length, version: cty.version, file: cty.loadedFrom },
+      cty: this.extra.ctyUpd.status(),
     };
   }
 
@@ -511,14 +512,19 @@ export class WebConsole {
       if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
-      const text = Buffer.concat(chunks).toString('latin1');
-      const test = new (cty.constructor as any)();
-      test.parse(text);
-      if (test.entities.length < 300) return this.json(res, 400, { error: `that does not look like cty.dat (${test.entities.length} entities)` });
-      fs.writeFileSync(path.join(this.extra.dataDir, 'cty.dat'), text, 'latin1');
-      let msg = '';
-      n.emit('reload-cty', (x: string) => { msg = x; });
-      return this.json(res, 200, { result: msg });
+      try {
+        const result = installCty(this.extra.dataDir, Buffer.concat(chunks).toString('latin1'), () => {
+          let msg = ''; n.emit('reload-cty', (x: string) => { msg = x; }); return msg;
+        });
+        this.extra.archive.namesChanged();
+        return this.json(res, 200, { result });
+      } catch (e) {
+        return this.json(res, 400, { error: (e as Error).message });
+      }
+    }
+    if (p === '/api/cty/update' && m === 'POST') {
+      if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
+      return this.json(res, 200, { result: await this.extra.ctyUpd.check(true), cty: this.extra.ctyUpd.status() });
     }
 
     // ---------------- config

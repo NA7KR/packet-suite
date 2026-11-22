@@ -13,6 +13,7 @@ import { Store } from './db';
 import { Cluster } from './node';
 import { bus } from './bus';
 import { cty } from './prefix';
+import { CtyUpdater } from './ctyupdate';
 import { startTelnetServer, telnetConnect } from './transports/telnet';
 import { AgwEngine } from './transports/agw';
 import { runInbound } from './user/session';
@@ -145,13 +146,17 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   rbn.start();
   closers.push(() => rbn.stop());
 
+  const ctyUpd = new CtyUpdater(node, dataDir, () => loadCountryFile(dataDir), () => archive.namesChanged());
+  ctyUpd.start();
+  closers.push(() => ctyUpd.stop());
+
   node.on('reload-cty', (reply: (m: string) => void) => {
     try { reply(loadCountryFile(dataDir)); } catch (e) { reply(`Could not load cty.dat: ${(e as Error).message}`); }
   });
 
   let web: WebConsole | null = null;
   if (conf.cfg.web.enabled) {
-    web = new WebConsole(node, { rbn, watch, archive, stats, dataDir, connectPartner: c => node.connectPartner!(c) });
+    web = new WebConsole(node, { rbn, watch, archive, stats, ctyUpd, dataDir, connectPartner: c => node.connectPartner!(c) });
     web.listen(conf.cfg.web.bind, conf.cfg.web.port);
     closers.push(() => web!.close());
   }
@@ -173,7 +178,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     void stop().then(() => onExit(restart === true ? 75 : 0));
   };
   node.on('shutdown', shutdown);
-  return { node, web, rbn, watch, archive, stats, shutdown, stop };
+  return { node, web, rbn, watch, archive, stats, ctyUpd, shutdown, stop };
 }
 
 if (require.main === module) {

@@ -73,8 +73,9 @@ export class CountryFile {
         }
       }
     }
-    const v = this.exact.get('VERSION');
-    if (v) this.version = v.entity.name;
+    // AD1C marks the release with an exact call like =VER20261114
+    const v = [...this.exact.keys()].find(k => /^VER\d{8}$/.test(k));
+    this.version = v ? `${v.slice(3, 7)}-${v.slice(7, 9)}-${v.slice(9, 11)}` : '';
   }
 
   /** Which part of a call decides its country: "DL/G4ABC" → DL, "G4ABC/P" → G4ABC, "G4ABC/DL" → DL. */
