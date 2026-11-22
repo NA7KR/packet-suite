@@ -217,11 +217,14 @@ export class WebConsole {
       const ip = this.clientIp(req);
       const f = this.fails.get(ip);
       if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
-      const { call, password } = await this.body(req);
+      const lb = await this.body(req);
+      // a one-time pass from another packet app's page (the switcher): signed in there, allowed here
+      const handed = lb.handoff ? this.bbs.store.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
+      const call = handed ?? lb.call, password = lb.password;
       const u = this.bbs.store.getUser(baseCall(String(call ?? '').trim()));
       await new Promise(r => setTimeout(r, 300));
       // any user with a password may sign in (BBSs and excluded users may not); sysops get the console
-      if (!u || !u.password || u.excluded || u.is_bbs || !Store.checkPassword(u.password, String(password ?? ''))) {
+      if (!u || !u.password || u.excluded || u.is_bbs || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
         const c = (f?.n ?? 0) + 1;
         this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
         bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
@@ -259,6 +262,12 @@ export class WebConsole {
     }
     if (p === '/api/me') return this.json(res, 200, { call: sess.call, sysop: sess.sysop, mustChange: !!sess.mustChange });
     if (sess.mustChange) return this.json(res, 403, { error: 'Choose a new password first.', mustChange: true });
+
+    // ---------------- the switcher to the other packet apps' pages (shared accounts)
+    if (p === '/api/apps' || p === '/api/apps/go') {
+      const r = SharedAccounts.userApi(this.bbs.store.shared, 'bbs', m, p.split('/').filter(Boolean).slice(1), m === 'POST' ? await this.body(req) : {}, sess.call);
+      return this.json(res, r.code, r.body);
+    }
     if (p === '/api/account') {
       const st0 = this.bbs.store;
       if (m === 'POST') {
