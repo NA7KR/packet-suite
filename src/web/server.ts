@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Cluster } from '../node';
+import { SharedAccounts } from '../accounts';
 import { Store, User, NODE_SORTS, FLAG_DEFAULTS } from '../db';
 import { bus } from '../bus';
 import { cty } from '../prefix';
@@ -272,6 +273,7 @@ export class WebConsole {
       const u = st.getUser(String(call ?? '').trim());
       await new Promise(r => setTimeout(r, 300));
       // any user with a password may sign in; what they can do depends on their privilege
+      if (u && st.shared && !st.shared.mayUse(u.call) && st.shared.get(u.call)?.password) bus.warn('web', `${u.call}'s shared account does not include the DX cluster`);
       if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !Store.checkPassword(u.password, String(password ?? ''))) {
         const c = (f?.n ?? 0) + 1;
         this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
@@ -335,6 +337,13 @@ export class WebConsole {
     const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route',
       '/api/prefs', '/api/countries', '/api/watch', '/api/stats', '/api/home'];
     if (sess.priv < SYSOP && !userOk.includes(p) && !(seg[0] === 'watch' && seg.length <= 3)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+
+    // ---------------- shared accounts with FBB-NG and URONode-NG (one password, which apps each call may use)
+    if (seg[0] === 'accounts') {
+      const r = SharedAccounts.api(st.shared, 'cluster', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
+      return this.json(res, r.code, r.body);
+    }
 
     // ---------------- where distances on the map are measured from: the user's locator, else the node's
     if (p === '/api/home') {

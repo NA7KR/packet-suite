@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ConfigStore, Partner } from './config';
 import { Store } from './db';
+import { SharedAccounts } from './accounts';
 import { Cluster } from './node';
 import { bus } from './bus';
 import { cty } from './prefix';
@@ -59,11 +60,15 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   bus.info('main', loadCountryFile(dataDir));
   const filled = store.fillSpotDetails();
   if (filled) bus.info('main', `added band, mode and country to ${filled} stored spots`);
+  if (conf.cfg.accounts?.file) {
+    store.shared = new SharedAccounts(conf.cfg.accounts.file, 'cluster');
+    bus.info('main', `passwords are shared with the other packet apps in ${conf.cfg.accounts.file}`);
+  }
   node.ensureSysop();
 
-  // first run: a password for the sysop, so the web console can be used
+  // first run: a password for the sysop, so the web console can be used (not when the shared accounts already have one)
   const sysop = store.getUser(node.sysop)!;
-  if (!sysop.password) {
+  if (!sysop.password && !store.shared?.ensureApp(node.sysop, 'cluster start-up')) {
     const pw = crypto.randomBytes(9).toString('base64url');
     store.updateUser(node.sysop, { password: Store.hashPassword(pw) });
     const f = path.join(dataDir, 'INITIAL-SYSOP-PASSWORD.txt');
@@ -188,6 +193,8 @@ if (require.main === module) {
     const call = arg('--passwd'), pw = process.argv[process.argv.indexOf('--passwd') + 2];
     if (!call || !pw) { console.error('usage: --passwd CALL PASSWORD [--sysop]'); process.exit(1); }
     const store = new Store(path.join(dataDir, 'dxcluster.db'));
+    const accFile = new ConfigStore(dataDir).cfg.accounts?.file;
+    if (accFile) store.shared = new SharedAccounts(accFile, 'cluster');
     store.ensureUser(call);
     store.updateUser(call, { password: Store.hashPassword(pw), ...(process.argv.includes('--sysop') ? { priv: 9 } : {}) });
     console.log(`password set for ${call.toUpperCase()}${process.argv.includes('--sysop') ? ' (privilege 9)' : ''}`);

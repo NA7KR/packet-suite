@@ -567,7 +567,8 @@ VIEWS.users = async view => {
   };
   actions(h('input', { placeholder: 'Search call or name', oninput: e => { q = e.target.value; clearTimeout(box.t); box.t = setTimeout(load, 250); } }),
     h('button', { class: 'btn primary', onclick: () => { const c = prompt('Callsign'); if (c) editUser(c.trim().toUpperCase(), true); } }, '＋ Add'));
-  view.replaceChildren(card('Users and nodes', box));
+  const acc = await sharedAccountsCard(load).catch(() => null);
+  view.replaceChildren(...(acc ? [acc] : []), card('Users and nodes', box));
   await load();
 };
 
@@ -985,7 +986,8 @@ VIEWS.settings = async view => {
     sec('Telnet (users and nodes)', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.bind', 'Listen on (0.0.0.0 = everywhere)'), field(cfg, 'telnet.port', 'Port', 'number'),
       field(cfg, 'telnet.allowNewUsers', 'Let new users log in', 'check'), field(cfg, 'telnet.requirePassword', 'Users must have a password', 'check')),
     sec('Web console', field(cfg, 'web.bind', 'Listen on (127.0.0.1 = this computer only)'), field(cfg, 'web.port', 'Port', 'number'),
-      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs; visitor addresses then come from X-Forwarded-For)', 'list', null, 'full')),
+      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs; visitor addresses then come from X-Forwarded-For)', 'list', null, 'full'),
+      field(cfg, 'accounts.file', 'Shared accounts file (one password for BBS, cluster and node on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')),
     sec('Radio (AGWPE: Direwolf, SoundModem)', field(agw, 'enabled', 'Enabled', 'check'), field(agw, 'host', 'Host'), field(agw, 'port', 'Port', 'number'),
       field(agw, 'calls', 'Callsigns to answer on', 'list')),
     sec('Spots', field(cfg, 'spots.keepDays', 'Keep spots for (days)', 'number'), field(cfg, 'spots.dupeMinutes', 'Same spot again refused for (minutes)', 'number'),

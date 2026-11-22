@@ -112,6 +112,8 @@ export interface Config {
     password: string;
     database: string;
   };
+  /** shared accounts with FBB-NG and URONode-NG on this computer: one password per call (empty = this app's own) */
+  accounts: { file: string };
 }
 
 export function defaultConfig(): Config {
@@ -136,6 +138,7 @@ export function defaultConfig(): Config {
     alerts: { enabled: true, smtpHost: '127.0.0.1', smtpPort: 25, from: '', ntfyServer: 'https://ntfy.sh', repeatMinutes: 30, userWebhooks: false },
     cty: { auto: 'weekly', url: 'https://www.country-files.com/cty/cty.dat' },
     mysql: { enabled: false, host: '', port: 3306, user: '', password: '', database: 'dxcluster' },
+    accounts: { file: '' },
   };
 }
 

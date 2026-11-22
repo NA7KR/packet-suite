@@ -4,6 +4,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { SharedAccounts, baseOf } from './accounts';
 import { bandOf } from './bands';
 import { spotMode } from './mode';
 import { cty } from './prefix';
@@ -87,6 +88,15 @@ const now = () => Date.now();
 
 export class Store {
   db: DatabaseSync;
+  /** shared accounts (Settings → accounts.file): passwords live there, not in this database */
+  shared: SharedAccounts | null = null;
+
+  /** A user's password and must_change come from the shared accounts when they are on (base calls of users only). */
+  private overlay(u: User | undefined): User | undefined {
+    if (!u || !this.shared || u.sort !== 'U' || u.call !== baseOf(u.call)) return u;
+    const p = this.shared.passwordFor(u.call);
+    return { ...u, password: p.password, must_change: p.mustChange ? 1 : 0 };
+  }
 
   constructor(file: string) {
     this.db = new DatabaseSync(file);
@@ -165,7 +175,7 @@ export class Store {
     return { band: bandOf(freq) ?? '', mode: spotMode(freq, comment), dxcc: cty.lookup(call)?.prefix ?? '' };
   }
 
-  close() { try { this.db.close(); } catch { /* already */ } }
+  close() { this.shared?.close(); try { this.db.close(); } catch { /* already */ } }
 
   kvGet(k: string): string | undefined { return (this.db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as any)?.v; }
   kvSet(k: string, v: string) { this.db.prepare('INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, v); }
@@ -173,7 +183,13 @@ export class Store {
   // ------------------------------------------------------------ users
 
   getUser(call: string): User | undefined {
-    return this.db.prepare('SELECT * FROM users WHERE call = ?').get(call.toUpperCase()) as unknown as User | undefined;
+    let r = this.db.prepare('SELECT * FROM users WHERE call = ?').get(call.toUpperCase()) as unknown as User | undefined;
+    // a shared account made in another app's page: the first sign-in here creates the user
+    if (!r && this.shared && call.toUpperCase() === baseOf(call) && this.shared.mayUse(call)) {
+      this.db.prepare('INSERT OR IGNORE INTO users(call, sort, created) VALUES(?, ?, ?)').run(call.toUpperCase(), 'U', now());
+      r = this.db.prepare('SELECT * FROM users WHERE call = ?').get(call.toUpperCase()) as unknown as User | undefined;
+    }
+    return this.overlay(r);
   }
 
   ensureUser(call: string, sort: UserSort = 'U'): User {
@@ -183,6 +199,13 @@ export class Store {
   }
 
   updateUser(call: string, f: Partial<User>) {
+    if (this.shared && call.toUpperCase() === baseOf(call) && ('password' in f || 'must_change' in f)) {
+      const u = this.db.prepare('SELECT sort FROM users WHERE call = ?').get(call.toUpperCase()) as { sort?: string } | undefined;
+      if (!u || u.sort === 'U') {
+        if ('password' in f) this.shared.setPassword(call, String(f.password ?? ''), !!f.must_change, 'cluster');
+        else this.shared.setMustChange(call, !!f.must_change, 'cluster');
+      }
+    }
     const keys = Object.keys(f).filter(k => k !== 'call');
     if (!keys.length) return;
     this.db.prepare(`UPDATE users SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE call = ?`)
@@ -192,9 +215,9 @@ export class Store {
   deleteUser(call: string) { this.db.prepare('DELETE FROM users WHERE call = ?').run(call.toUpperCase()); }
 
   listUsers(q = '', limit = 2000): User[] {
-    if (!q) return this.db.prepare('SELECT * FROM users ORDER BY call LIMIT ?').all(limit) as unknown as User[];
-    return this.db.prepare('SELECT * FROM users WHERE call LIKE ? OR name LIKE ? ORDER BY call LIMIT ?')
-      .all(`%${q.toUpperCase()}%`, `%${q}%`, limit) as unknown as User[];
+    const rows = !q ? this.db.prepare('SELECT * FROM users ORDER BY call LIMIT ?').all(limit) as unknown as User[]
+      : this.db.prepare('SELECT * FROM users WHERE call LIKE ? OR name LIKE ? ORDER BY call LIMIT ?').all(`%${q.toUpperCase()}%`, `%${q}%`, limit) as unknown as User[];
+    return rows.map(u => this.overlay(u)!);
   }
 
   static flag(u: User | undefined, name: string): boolean {
