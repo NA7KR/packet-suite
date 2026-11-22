@@ -720,11 +720,11 @@ VIEWS.stats = async view => {
         card('Bands', rankList(s.bands)),
         card('Modes', rankList(s.modes))),
       h('div', { class: 'grid g2' },
-        card('Top countries', rankList(s.countries, r => `${r.name} (${r.k})`, r => `${nf(r.calls)} calls`)),
+        card('Top countries', rankList(s.countries, r => `${r.name} (${r.k})`, r => `${nf(r.calls)} call${r.calls === 1 ? '' : 's'}`)),
         card('Most spotted', rankList(s.dxCalls, r => h('a', { onclick: () => lookupDrawer(r.k) }, r.k)))),
       h('div', { class: 'grid g2' },
         card('Top spotters', rankList(s.spotters)),
-        s.users ? card('Logins by user', rankList(s.users, r => r.k, r => dur(Date.now() - r.secs * 1000) + ' on')) : null),
+        s.users ? card('Logins by user', rankList(s.users, r => r.k, r => r.secs >= 1 ? dur(Date.now() - r.secs * 1000) + ' on' : '—')) : null),
       h('div', { class: 'muted' }, src));
   });
   actions(h('button', { class: 'btn', onclick: () => load() }, 'Refresh'));
