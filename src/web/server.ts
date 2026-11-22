@@ -11,6 +11,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { Node } from '../node';
 import { SOFTWARE, VERSION } from '../node';
 import { Store, User } from '../store';
+import { SharedAccounts } from '../accounts';
 import { bus } from '../bus';
 import { Channel } from '../channel';
 import { runSession } from '../shell/session';
@@ -295,6 +296,13 @@ export class WebConsole {
       return this.json(res, 200, this.maskedConfig());
     }
 
+    // ---------------- shared accounts with FBB-NG and DXCluster-NG (one password, which apps each call may use)
+    if (seg[0] === 'accounts') {
+      const r = SharedAccounts.api(st.shared, 'node', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
+      return this.json(res, r.code, r.body);
+    }
+
     if (p === '/api/nodes/broadcast' && m === 'POST') { n.netrom.broadcast(); return this.json(res, 200, { ok: true }); }
 
     if (p === '/api/restart' && m === 'POST') {
@@ -335,7 +343,7 @@ export class WebConsole {
         st.flush();
         return this.json(res, 200, this.publicUser(st.getUser(call)!));
       }
-      return this.json(res, 200, [...st.users.values()].sort((a, b) => b.lastIn - a.lastIn).map(u => this.publicUser(u)));
+      return this.json(res, 200, st.listUsers().sort((a, b) => b.lastIn - a.lastIn).map(u => this.publicUser(u)));
     }
     if (seg[0] === 'users' && seg[1]) {
       const call = decodeURIComponent(seg[1]);

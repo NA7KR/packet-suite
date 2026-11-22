@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ConfigStore } from './config';
 import { Store } from './store';
+import { SharedAccounts } from './accounts';
 import { Node, SOFTWARE, VERSION } from './node';
 import { bus } from './bus';
 import { startTelnetServer } from './transports/telnet';
@@ -27,14 +28,16 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   bus.setLogDir(path.join(dataDir, 'logs'));
   const conf = new ConfigStore(dataDir);
   const store = new Store(dataDir);
+  if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'node');
   const node = new Node(conf, store);
   node.runSession = (ch, via, from, call, sysop) => runSession(node, ch, via, from, call, sysop);
   bus.info('main', `${SOFTWARE} ${VERSION} starting as ${node.nodeId}, data in ${path.resolve(dataDir)}`);
   if (node.call.startsWith('N0CALL')) bus.warn('main', `edit ${conf.file} (or Settings in the web console) to set the node's callsign`);
 
   // first run: a password for the sysop, so the web console can be used
-  const sysop = store.ensureUser(node.sysop);
-  if (!sysop.password) {
+  store.ensureUser(node.sysop);
+  const sysop = store.getUser(node.sysop)!;
+  if (!sysop.password && !store.shared?.ensureApp(node.sysop, 'node start-up')) {
     const pw = crypto.randomBytes(9).toString('base64url');
     store.updateUser(node.sysop, { password: Store.hashPassword(pw), sysop: true });
     store.flush();
@@ -81,6 +84,8 @@ if (require.main === module) {
     const call = arg('--passwd'), pw = process.argv[process.argv.indexOf('--passwd') + 2];
     if (!call || !pw) { console.error('usage: --passwd CALL PASSWORD [--sysop]'); process.exit(1); }
     const store = new Store(dataDir);
+    const accFile = new ConfigStore(dataDir).cfg.accounts?.file;
+    if (accFile) store.shared = new SharedAccounts(accFile, 'node');
     store.updateUser(call, { password: Store.hashPassword(pw), ...(process.argv.includes('--sysop') ? { sysop: true } : {}) });
     store.close();
     console.log(`password set for ${Store.base(call)}${process.argv.includes('--sysop') ? ' (sysop)' : ''}`);

@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { SharedAccounts } from './accounts';
 
 export interface Perms { rf: boolean; netrom: boolean; telnetLocal: boolean; telnetInternet: boolean }
 
@@ -51,6 +52,8 @@ function writeJson(file: string, v: unknown) {
 
 export class Store {
   users = new Map<string, User>();
+  /** shared accounts (Settings → accounts.file): passwords live there, not in users.json */
+  shared: SharedAccounts | null = null;
   lastlog: LastLog[] = [];
   heard = new Map<string, Heard>();
   private dirty = new Set<string>();
@@ -75,14 +78,25 @@ export class Store {
     this.dirty.clear();
   }
 
-  close() { clearInterval(this.timer); this.flush(); }
+  close() { clearInterval(this.timer); this.flush(); this.shared?.close(); }
 
   // ---------------------------------------------------------------- users
 
   static base(call: string) { return call.toUpperCase().replace(/-\d+$/, ''); }
 
   /** Accounts are per base call: N0CALL-7 signs in as N0CALL. */
-  getUser(call: string): User | undefined { return this.users.get(Store.base(call)); }
+  getUser(call: string): User | undefined {
+    let u = this.users.get(Store.base(call));
+    if (this.shared) {
+      // a shared account made in another app's page: the first sign-in here creates the user
+      if (!u && this.shared.mayUse(call)) u = this.ensureUser(call);
+      if (u) { const p = this.shared.passwordFor(u.call); u.password = p.password; u.mustChange = p.mustChange; }
+    }
+    return u;
+  }
+
+  /** All users, with passwords from the shared accounts when those are on. */
+  listUsers(): User[] { return [...this.users.keys()].map(k => this.getUser(k)!); }
 
   ensureUser(call: string): User {
     const k = Store.base(call);
@@ -96,6 +110,10 @@ export class Store {
   }
 
   updateUser(call: string, f: Partial<User>) {
+    if (this.shared && ('password' in f || 'mustChange' in f)) {
+      if ('password' in f) this.shared.setPassword(call, String(f.password ?? ''), !!f.mustChange, 'node');
+      else this.shared.setMustChange(call, !!f.mustChange, 'node');
+    }
     const u = this.ensureUser(call);
     Object.assign(u, f, { call: u.call });
     this.dirty.add('users');

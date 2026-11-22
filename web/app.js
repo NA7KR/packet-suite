@@ -499,7 +499,8 @@ VIEWS.users = async view => {
     await api('POST', '/api/users', { call });
     editUser(call.toUpperCase().replace(/-\d+$/, ''));
   }) }, '+ Add user'));
-  view.replaceChildren(card(`Users (${users.length})`, table([
+  const acc = await sharedAccountsCard(() => render()).catch(() => null);
+  view.replaceChildren(...(acc ? [acc] : []), card(`Users (${users.length})`, table([
     { t: 'Call', cls: 'call', f: u => u.call }, { t: 'Name', f: u => u.name },
     { t: '', f: u => [u.sysop ? h('span', { class: 'pill ok' }, 'sysop') : null, u.lockout ? h('span', { class: 'pill warn' }, 'locked out') : null, u.online ? h('span', { class: 'pill ok' }, 'on now') : null] },
     { t: 'Password', f: u => u.hasPassword ? (u.mustChange ? 'temporary' : 'set') : h('span', { class: 'muted' }, 'none') },
@@ -579,7 +580,8 @@ VIEWS.settings = async view => {
     sec('Telnet (users)', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.bind', 'Listen on (0.0.0.0 = everywhere)'), field(cfg, 'telnet.port', 'Port (URONode uses 3694)', 'number'),
       field(cfg, 'telnet.requirePassword', 'A password is needed over telnet', 'check'), field(cfg, 'telnet.allowNewUsers', 'Without a password: let unknown calls in', 'check')),
     sec('Web console', field(cfg, 'web.bind', 'Listen on (127.0.0.1 = this computer only)'), field(cfg, 'web.port', 'Port', 'number'),
-      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs)', 'list', null, 'full')),
+      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs)', 'list', null, 'full'),
+      field(cfg, 'accounts.file', 'Shared accounts file (one password for BBS, cluster and node on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')),
     sec('NET/ROM', field(cfg, 'netrom.enabled', 'Enabled', 'check'), field(cfg, 'netrom.nodesIntervalMin', 'NODES broadcast every (min)', 'number'),
       field(cfg, 'netrom.minQuality', 'Lowest quality kept', 'number'), field(cfg, 'netrom.obsInit', 'Obsolescence start', 'number'),
       field(cfg, 'netrom.obsMinBroadcast', 'Lowest obsolescence broadcast', 'number'), field(cfg, 'netrom.ttl', 'Time to live (hops)', 'number'),

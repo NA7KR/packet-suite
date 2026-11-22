@@ -118,6 +118,8 @@ export interface Config {
   perms: { rf: boolean; netrom: boolean; telnetLocal: boolean; telnetInternet: boolean };
   /** escape back to the node while connected out: a line holding just this (default ^T) */
   escapeChar: string;
+  /** shared accounts with FBB-NG and DXCluster-NG on this computer: one password per call (empty = this app's own) */
+  accounts: { file: string };
 }
 
 export function defaultConfig(): Config {
@@ -157,6 +159,7 @@ export function defaultConfig(): Config {
     gatewayCall: 'invert',
     perms: { rf: true, netrom: true, telnetLocal: true, telnetInternet: false },
     escapeChar: '^T',
+    accounts: { file: '' },
   };
 }
 
