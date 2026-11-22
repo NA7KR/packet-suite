@@ -394,7 +394,9 @@ export async function runCommand(s: Session, line: string): Promise<Result> {
   const alias = s.node.cfg.aliases.find(a => matches(word, a.name, Math.max(1, a.minLen)));
   if (alias) {
     let cmd = alias.command.replace(/%u/g, s.call).replace(/%U/g, s.call.replace(/-\d+$/, ''));
-    cmd = cmd.replace(/%(\d)/g, (_, n) => args[Number(n) - 1] ?? '');
+    // without %1.. in the alias, what the user typed after it goes on the end ("BBS s" stays on the node)
+    if (/%\d/.test(cmd)) cmd = cmd.replace(/%(\d)/g, (_, n) => args[Number(n) - 1] ?? '');
+    else if (args.length) cmd += ' ' + args.join(' ');
     const parts = cmd.trim().split(/\s+/);
     const w = parts.shift() ?? '';
     if (matches(w, 'Telnet')) return (await doTelnet(s, parts, alias.sendCall)) ?? 'ok';
