@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
-import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, SendRequest, Settings } from '../shared/types';
+import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
 import { Core } from './core';
 import { WebServer } from './web';
@@ -22,6 +22,7 @@ core.on('session', e => toWindow('session', e));
 core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
+core.on('mail', e => toWindow('mail', e));
 
 // ---------------------------------------------------------------- audio capture window
 
@@ -196,6 +197,14 @@ ipcMain.handle('audio:list', () => core.audioDevices());
 ipcMain.handle('ft8:tx', (_e, c: Ft8TxCommand) => core.ft8Tx(c));
 ipcMain.handle('ft8:txState', () => core.ft8TxState());
 ipcMain.handle('hamlib:models', () => core.hamlibModels());
+ipcMain.handle('mail:view', (_e, p: string) => core.mailView(p));
+ipcMain.handle('mail:run', (_e, id: string) => core.mailRun(id));
+ipcMain.handle('mail:stop', (_e, id: string) => core.mailStop(id));
+ipcMain.handle('mail:rules', (_e, p: string, r: MailRules) => core.mailSetRules(p, r));
+ipcMain.handle('mail:pick', (_e, p: string, nums: number[], on: boolean) => core.mailPick(p, nums, on));
+ipcMain.handle('mail:read', (_e, p: string, n: number) => core.mailRead(p, n));
+ipcMain.handle('mail:forget', (_e, p: string, nums: number[]) => core.mailForget(p, nums));
+ipcMain.handle('mail:auto', (_e, p: string, on: boolean) => core.mailSetAuto(p, on));
 
 ipcMain.handle('app:info',(): AppInfo => ({
   version: app.getVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,

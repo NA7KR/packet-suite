@@ -19,6 +19,12 @@ export class Session {
   private sending = false;
   private cancelSend = false;
   connected = false;
+  /** the mini BBS takes the incoming bytes while it runs a command (not shown on screen) */
+  tap: ((d: Buffer) => void) | null = null;
+  /** when data last came in */
+  lastRx = 0;
+  /** the first few kB after connecting: the BBS's SID ([FBBNG-…]) is in here */
+  private greeting = '';
 
   constructor(
     readonly id: string,
@@ -91,7 +97,17 @@ export class Session {
     this.emit({ id: this.id, type: 'data', text });
     this.writeLog(text);
     this.recent = (this.recent + text).slice(-200);
+    if (this.greeting.length < 4000) this.greeting += text;
     this.autoLogin(text);
+  }
+
+  greetingText() { return this.greeting; }
+  tailText() { return this.recent; }
+
+  /** A command from the mini BBS: sent without echo; the screen shows a short note instead. */
+  writeCmd(line: string) {
+    this.writeRaw(line + EOL[this.profile.eol]);
+    this.recent = '';
   }
 
   /** Last bit of what the remote sent; used to spot a password prompt. */
@@ -132,6 +148,8 @@ export class Session {
       this.transport = null;
     }
     this.login = { user: false, pass: false };
+    this.greeting = '';
+    this.tap = null;
     this.stream.enabled = s.auto7plus;
     let t: Transport;
     switch (p.kind) {
@@ -170,6 +188,8 @@ export class Session {
     t.on('system', (m: string) => this.sys(m));
     t.on('open', () => { this.connected = true; this.emit({ id: this.id, type: 'state', state: 'connected' }); });
     t.on('data', (d: Buffer) => {
+      this.lastRx = Date.now();
+      if (this.tap) { this.tap(d); return; }
       this.stream.push(d);
       if (this.idle) clearTimeout(this.idle);
       this.idle = setTimeout(() => this.stream.flush(), 400);
@@ -206,6 +226,7 @@ export class Session {
 
   send(text: string) {
     if (!this.transport) { this.sys('Not connected — press Reconnect.', 'warn'); return; }
+    if (this.tap) { this.sys('The mail list is working on this connection — wait a moment, or press Stop in Mail.', 'warn'); return; }
     const eol = EOL[this.profile.eol];
     const lines = text.split(/\r\n|\r|\n/);
     this.writeRaw(lines.join(eol) + eol);

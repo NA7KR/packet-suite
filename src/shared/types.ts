@@ -33,7 +33,34 @@ export interface Profile {
   eol: 'CR' | 'CRLF' | 'LF';
   charset: 'latin1' | 'utf8';
   lineDelayMs?: number;
+  /** mini BBS: refresh the message list and download wanted mail each time this connection is made */
+  mailAuto?: boolean;
 }
+
+// ------------------------------------------------------------------ mini BBS (mail list)
+
+export interface MailRow { num: number; ts: string; size: number; to: string; at: string; from: string; date: string; subject: string; seen: number }
+export interface MailRules { to: string[]; subjects: string[] }
+export interface MailGot { file: string; ts: number; read: boolean; compressed: boolean }
+export interface MailState {
+  profileId: string;
+  title: string;
+  /** highest message number seen in a listing */
+  lastNum: number;
+  rows: MailRow[];
+  rules: MailRules;
+  /** single messages the user ticked (removed once downloaded) */
+  picks: number[];
+  got: Record<number, MailGot>;
+  lastRefresh: number;
+  /** the BBS answered RC (FBB-NG): downloads are compressed */
+  compressed: boolean;
+  /** RC was tried and the BBS didn't know it: read with R */
+  rcFailed?: boolean;
+}
+/** what the window gets: the state plus why each row is wanted */
+export interface MailView extends MailState { want: Record<number, 'mine' | 'to' | 'subject' | 'pick'>; busy: boolean }
+export interface MailEvent { profileId: string; status: string; busy: boolean }
 
 export interface Settings {
   mycall: string;
@@ -365,6 +392,17 @@ export interface PacketApi {
   ft8TxState(): Promise<Ft8TxState>;
   /** radio models Hamlib's rigctld knows */
   hamlibModels(): Promise<{ id: number; name: string }[]>;
+  // mini BBS (per connection profile)
+  mailView(profileId: string): Promise<MailView>;
+  /** list and download now, on this open session */
+  mailRun(sessionId: string): Promise<void>;
+  mailStop(sessionId: string): Promise<void>;
+  mailSetRules(profileId: string, rules: MailRules): Promise<MailView>;
+  mailPick(profileId: string, nums: number[], on: boolean): Promise<MailView>;
+  mailRead(profileId: string, num: number): Promise<string | null>;
+  mailForget(profileId: string, nums: number[]): Promise<MailView>;
+  mailSetAuto(profileId: string, on: boolean): Promise<void>;
+  onMail(cb: (e: MailEvent) => void): void;
   /** true in a browser using the web interface */
   isWeb?: boolean;
 }

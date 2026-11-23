@@ -6,6 +6,7 @@ const api = window.packet;
 
 import { h, $, toast, Attrs } from './ui.js';
 import { createFt8View } from './ft8view.js';
+import { openMail, mailEvent } from './mailview.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON' };
 
@@ -149,6 +150,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const view = h('section', { class: 'view' },
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
+      info.kind !== 'monitor' ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
       info.kind !== 'monitor' ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
       h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
       connectBtn),
@@ -943,6 +945,7 @@ async function boot() {
   });
 
   api.onSessionEvent(onSessionEvent);
+  api.onMail(mailEvent);
   api.onTransfer(t => {
     const prev = transfers.get(t.key);
     transfers.delete(t.key);

@@ -23,6 +23,9 @@ import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
 import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
 import { serialModule } from './transports';
+import { MailStore, wantReason } from './maillist';
+import { MiniBbs } from './minibbs';
+import type { MailEvent, MailRules, MailView } from '../shared/types';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -45,6 +48,8 @@ export interface AudioAdapter {
  */
 export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
+  readonly mail = new MailStore(dirs.mail);
+  readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
   private entries = new Map<string, Entry>();
   readonly ft8: Ft8Engine;
   audio: AudioAdapter | null = null;
@@ -53,6 +58,7 @@ export class Core extends EventEmitter {
     super();
     this.setMaxListeners(100);
     this.store.on('update', (t: TransferStatus) => this.emit('transfer', t));
+    this.mini.on('mail', (e: MailEvent) => this.emit('mail', e));
     const f = () => getSettings().ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
     this.ft8 = new Ft8Engine({
       jt9: () => findJt9(f().jt9Path),
@@ -310,6 +316,39 @@ export class Core extends EventEmitter {
     return saved;
   }
 
+  // ------------------------------------------------------------ mini BBS (mail list)
+
+  mailView(profileId: string): MailView {
+    const p = getSettings().profiles.find(x => x.id === profileId);
+    const st = this.mail.get(profileId, p?.name ?? '');
+    const mycall = getSettings().mycall;
+    const want: MailView['want'] = {};
+    for (const r of st.rows) { const w = wantReason(st, r, mycall); if (w) want[r.num] = w; }
+    const busy = [...this.entries.values()].some(e => e.session.profile.id === profileId && this.mini.isBusy(e.session.id));
+    return { ...st, want, busy };
+  }
+
+  async mailRun(sessionId: string) {
+    const s = this.need(sessionId);
+    if (!s.connected) { s.notice('Not connected — connect first.', 'warn'); return; }
+    await this.mini.run(s, 'user');
+  }
+
+  mailStop(sessionId: string) { this.mini.stop(sessionId); }
+  mailSetRules(profileId: string, rules: MailRules) { this.mail.setRules(profileId, rules); return this.mailView(profileId); }
+  mailPick(profileId: string, nums: number[], on: boolean) { this.mail.setPicks(profileId, nums, on); return this.mailView(profileId); }
+  mailRead(profileId: string, num: number) { return this.mail.readText(profileId, num); }
+  mailForget(profileId: string, nums: number[]) { this.mail.forget(profileId, nums); return this.mailView(profileId); }
+
+  mailSetAuto(profileId: string, on: boolean) {
+    const s = getSettings();
+    const p = s.profiles.find(x => x.id === profileId);
+    if (!p) throw new Error('Unknown connection');
+    p.mailAuto = on;
+    this.saveSettings(s);
+    for (const e of this.entries.values()) if (e.session.profile.id === profileId) e.session.profile.mailAuto = on;
+  }
+
   async listSerialPorts() {
     try {
       const ports = await serialModule().list();
@@ -325,6 +364,8 @@ export class Core extends EventEmitter {
     const entry = this.entries.get(e.id);
     if (entry) {
       if (e.type === 'state') entry.state = e.state;
+      // mini BBS: list and download once the BBS prompt is there
+      if (e.type === 'state' && e.state === 'connected' && entry.session.profile.mailAuto) void this.mini.whenReady(entry.session);
       if (e.type !== 'sending') {
         entry.history.push(e);
         entry.chars += 'text' in e ? e.text.length : 0;

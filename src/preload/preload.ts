@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Ft8Event, PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
+import type { Ft8Event, MailEvent, PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
 
 const api: PacketApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -35,6 +35,15 @@ const api: PacketApi = {
   ft8Tx: c => ipcRenderer.invoke('ft8:tx', c),
   ft8TxState: () => ipcRenderer.invoke('ft8:txState'),
   hamlibModels: () => ipcRenderer.invoke('hamlib:models'),
+  mailView: p => ipcRenderer.invoke('mail:view', p),
+  mailRun: id => ipcRenderer.invoke('mail:run', id),
+  mailStop: id => ipcRenderer.invoke('mail:stop', id),
+  mailSetRules: (p, r) => ipcRenderer.invoke('mail:rules', p, r),
+  mailPick: (p, nums, on) => ipcRenderer.invoke('mail:pick', p, nums, on),
+  mailRead: (p, n) => ipcRenderer.invoke('mail:read', p, n),
+  mailForget: (p, nums) => ipcRenderer.invoke('mail:forget', p, nums),
+  mailSetAuto: (p, on) => ipcRenderer.invoke('mail:auto', p, on),
+  onMail: cb => { ipcRenderer.on('mail', (_e, ev: MailEvent) => cb(ev)); },
 };
 
 contextBridge.exposeInMainWorld('packet', api);

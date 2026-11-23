@@ -6,7 +6,7 @@
 import type { PacketApi, PickedFile } from '../shared/types';
 
 type Listener = (d: never) => void;
-const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [] };
+const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [] };
 const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
 const queue: string[] = [];
 let ws: WebSocket | null = null;
@@ -129,6 +129,15 @@ const api: PacketApi = {
   ft8Tx: c => call('ft8Tx', c),
   ft8TxState: () => call('ft8TxState'),
   hamlibModels: () => call('hamlibModels'),
+  mailView: p => call('mailView', p),
+  mailRun: id => call('mailRun', id),
+  mailStop: id => call('mailStop', id),
+  mailSetRules: (p, r) => call('mailSetRules', p, r),
+  mailPick: (p, nums, on) => call('mailPick', p, nums, on),
+  mailRead: (p, n) => call('mailRead', p, n),
+  mailForget: (p, nums) => call('mailForget', p, nums),
+  mailSetAuto: (p, on) => call('mailSetAuto', p, on),
+  onMail: cb => { listeners.mail.push(cb as Listener); },
 };
 
 (window as unknown as { packet: PacketApi }).packet = api;

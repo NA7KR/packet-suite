@@ -43,7 +43,7 @@ export class WebServer {
   error?: string;
 
   constructor(private core: Core, private rendererDir: string) {
-    for (const ev of ['session', 'transfer', 'sessions', 'ft8'] as const) {
+    for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail'] as const) {
       core.on(ev, (d: unknown) => this.broadcast(ev, d));
     }
   }
@@ -314,6 +314,14 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'ft8Tx': return c.ft8Tx(a[0] as Parameters<Core['ft8Tx']>[0]);
       case 'ft8TxState': return c.ft8TxState();
       case 'hamlibModels': return c.hamlibModels();
+      case 'mailView': return c.mailView(str(0));
+      case 'mailRun': return c.mailRun(str(0));
+      case 'mailStop': return c.mailStop(str(0));
+      case 'mailSetRules': return c.mailSetRules(str(0), a[1] as Parameters<Core['mailSetRules']>[1]);
+      case 'mailPick': return c.mailPick(str(0), (a[1] as unknown[]).map(Number), !!a[2]);
+      case 'mailRead': return c.mailRead(str(0), Number(a[1]));
+      case 'mailForget': return c.mailForget(str(0), (a[1] as unknown[]).map(Number));
+      case 'mailSetAuto': return c.mailSetAuto(str(0), !!a[1]);
       case 'appInfo': return{ version: '', platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }

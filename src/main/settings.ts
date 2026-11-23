@@ -126,6 +126,7 @@ export const dirs = {
   incoming: () => path.join(load().dataDir, '7plus', 'incoming'),
   outgoing: () => path.join(load().dataDir, '7plus', 'outgoing'),
   logs: () => path.join(load().dataDir, 'Logs'),
+  mail: () => path.join(load().dataDir, 'Mail'),
   ft8: () => path.join(load().dataDir, 'FT8'),
   ft8Work: () => path.join(app.getPath('temp'), 'digistation-jt9'),
 };

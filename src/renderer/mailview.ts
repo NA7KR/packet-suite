@@ -1,0 +1,162 @@
+/*
+ * Mini BBS window: the BBS's message list kept between sessions, the user's rules
+ * (TO and subject words) and picks, and a reader for downloaded messages.
+ * Personal mail for the user's call is always downloaded.
+ */
+import type { MailRow, MailView, PacketApi, Profile } from '../shared/types';
+import { h, toast } from './ui.js';
+
+type Filter = 'all' | 'wanted' | 'got' | 'unread' | 'bulletins' | 'personal';
+
+let current: { dlg: HTMLDialogElement; profileId: string; refresh: () => Promise<void>; status: HTMLElement; busy: (b: boolean) => void } | null = null;
+
+/** called for every mail event: refresh the open window if it is this connection */
+export function mailEvent(e: { profileId: string; status: string; busy: boolean }) {
+  if (!current || current.profileId !== e.profileId) return;
+  current.status.textContent = e.status;
+  current.busy(e.busy);
+  void current.refresh();
+}
+
+export async function openMail(api: PacketApi, sessionId: string | null, profile: Profile, mycall: string) {
+  current?.dlg.close();
+  let view: MailView = await api.mailView(profile.id);
+  let filter: Filter = 'all';
+  let search = '';
+  let reading: number | null = null;
+
+  const status = h('span', { class: 'mail-status' }, view.lastRefresh ? `List from ${new Date(view.lastRefresh).toLocaleString()}` : 'No list yet: press List & download.');
+  const runBtn = h('button', { class: 'primary', type: 'button', disabled: !sessionId, title: sessionId ? '' : 'Open this connection first',
+    onclick: async () => { if (sessionId) { busy(true); status.textContent = 'Working…'; await api.mailRun(sessionId).catch(e => toast(String(e), 'err')); } } }, '⇣ List & download') as HTMLButtonElement;
+  const stopBtn = h('button', { type: 'button', class: 'hidden', onclick: () => { if (sessionId) void api.mailStop(sessionId); } }, 'Stop') as HTMLButtonElement;
+  const busy = (b: boolean) => { runBtn.disabled = b || !sessionId; stopBtn.classList.toggle('hidden', !b); };
+  const auto = h('input', { type: 'checkbox', checked: !!profile.mailAuto, onchange: async () => { await api.mailSetAuto(profile.id, auto.checked); profile.mailAuto = auto.checked; toast(auto.checked ? 'Lists and downloads each time you connect' : 'Only when you press List & download'); } }) as HTMLInputElement;
+
+  const rulesBox = h('div', { class: 'mail-rules' });
+  const seenBox = h('div', { class: 'mail-seen' });
+  const tableBox = h('div', { class: 'mail-table' });
+  const reader = h('div', { class: 'mail-reader hidden' });
+  const countNote = h('span', { class: 'note' });
+
+  const saveRules = async (to: string[], subjects: string[]) => { view = await api.mailSetRules(profile.id, { to, subjects }); draw(); };
+
+  const chip = (label: string, onRemove: () => void, cls = '') => h('span', { class: `chip ${cls}` }, label, h('button', { type: 'button', title: 'Remove', onclick: onRemove }, '×'));
+  const adder = (placeholder: string, add: (v: string) => void, upper = false) => {
+    const i = h('input', { placeholder, style: upper ? 'text-transform:uppercase' : '' }) as HTMLInputElement;
+    const go = () => { const v = i.value.trim(); if (v) { add(upper ? v.toUpperCase() : v); i.value = ''; } };
+    i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    return h('span', { class: 'adder' }, i, h('button', { type: 'button', onclick: go }, 'Add'));
+  };
+
+  function drawRules() {
+    const r = view.rules;
+    rulesBox.replaceChildren(
+      h('div', { class: 'rule-line' }, h('b', {}, 'Always'), h('span', { class: 'chip mine' }, `personal mail for ${mycall || 'your call'}`)),
+      h('div', { class: 'rule-line' }, h('b', {}, 'TO'),
+        ...r.to.map(t => chip(t, () => saveRules(r.to.filter(x => x !== t), r.subjects))),
+        adder('WW, ALL, KEPS…', v => saveRules([...r.to, v], r.subjects), true)),
+      h('div', { class: 'rule-line' }, h('b', {}, 'Subject'),
+        ...r.subjects.map(s => chip(s, () => saveRules(r.to, r.subjects.filter(x => x !== s)))),
+        adder('AX25, 7P, 7PLUS…', v => saveRules(r.to, [...r.subjects, v]))),
+    );
+  }
+
+  /** TO values in the list with counts: one click makes it a rule (the "build list of TO") */
+  function drawSeen() {
+    const counts = new Map<string, number>();
+    for (const row of view.rows) if (row.ts[0] === 'B') counts.set(row.to, (counts.get(row.to) ?? 0) + 1);
+    const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40);
+    seenBox.replaceChildren(
+      h('span', { class: 'note' }, top.length ? 'Bulletin TO seen in this list — click to download them automatically:' : ''),
+      ...top.map(([t, n]) => {
+        const on = view.rules.to.includes(t);
+        return h('button', { type: 'button', class: `seen ${on ? 'on' : ''}`, title: on ? 'In your TO rules (click to remove)' : 'Add to your TO rules',
+          onclick: () => saveRules(on ? view.rules.to.filter(x => x !== t) : [...view.rules.to, t], view.rules.subjects) }, `${t} `, h('small', {}, String(n)));
+      }));
+  }
+
+  const badge = (r: MailRow) => {
+    if (view.got[r.num]) return h('span', { class: `badge got ${view.got[r.num].read ? '' : 'unread'}`, title: view.got[r.num].compressed ? 'Downloaded compressed' : 'Downloaded' }, view.got[r.num].read ? '✔' : '● new');
+    if (/K/.test(r.ts.slice(1))) return h('span', { class: 'badge gone' }, 'gone');
+    const w = view.want[r.num];
+    return w ? h('span', { class: `badge want ${w}`, title: 'Downloads next time' }, { mine: 'mine', to: 'TO', subject: 'subject', pick: 'picked' }[w]) : null;
+  };
+
+  function rowsShown() {
+    const q = search.toLowerCase();
+    return view.rows.filter(r => {
+      if (q && !`${r.num} ${r.to} ${r.at} ${r.from} ${r.subject}`.toLowerCase().includes(q)) return false;
+      switch (filter) {
+        case 'wanted': return !!view.want[r.num] && !view.got[r.num];
+        case 'got': return !!view.got[r.num];
+        case 'unread': return !!view.got[r.num] && !view.got[r.num].read;
+        case 'bulletins': return r.ts[0] === 'B';
+        case 'personal': return r.ts[0] !== 'B';
+        default: return true;
+      }
+    });
+  }
+
+  function drawTable() {
+    const rows = rowsShown().slice(0, 500);
+    const pick = (r: MailRow) => {
+      if (view.got[r.num] || /K/.test(r.ts.slice(1))) return h('span');
+      const forced = view.want[r.num] && view.want[r.num] !== 'pick';
+      const cb = h('input', { type: 'checkbox', checked: !!view.want[r.num], disabled: !!forced, title: forced ? 'Downloads by your rules' : 'Download this one',
+        onchange: async () => { view = await api.mailPick(profile.id, [r.num], cb.checked); draw(); } }) as HTMLInputElement;
+      return cb;
+    };
+    tableBox.replaceChildren(h('table', {},
+      h('thead', {}, h('tr', {}, ...['', 'Msg#', 'TS', 'Size', 'To', '@', 'From', 'Date', 'Subject', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, ...rows.map(r => {
+        const tr = h('tr', { class: `${view.got[r.num] ? 'got' : ''} ${view.got[r.num] && !view.got[r.num].read ? 'unread' : ''}` },
+          h('td', {}, pick(r)), h('td', { class: 'num' }, String(r.num)), h('td', {}, r.ts), h('td', { class: 'num' }, String(r.size)),
+          h('td', { class: 'call' }, r.to), h('td', { class: 'call' }, r.at), h('td', { class: 'call' }, r.from), h('td', {}, r.date),
+          h('td', { class: 'subj' }, r.subject), h('td', {}, badge(r)));
+        if (view.got[r.num]) { tr.classList.add('click'); tr.addEventListener('click', e => { if ((e.target as HTMLElement).tagName !== 'INPUT') void read(r.num); }); }
+        return tr;
+      }))));
+    const n = Object.keys(view.got).length;
+    const waiting = view.rows.filter(r => view.want[r.num] && !view.got[r.num]).length;
+    countNote.textContent = `${view.rows.length} in the list · ${n} downloaded · ${waiting} to download${view.compressed ? ' · this BBS sends compressed' : ''}`;
+  }
+
+  async function read(num: number) {
+    const text = await api.mailRead(profile.id, num);
+    if (text === null) { toast('That message is not on this computer any more.', 'err'); return; }
+    reading = num;
+    const r = view.rows.find(x => x.num === num);
+    reader.replaceChildren(
+      h('div', { class: 'reader-bar' },
+        h('button', { type: 'button', onclick: () => { reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); void refresh(); } }, '← List'),
+        h('b', {}, `#${num} ${r?.subject ?? ''}`),
+        h('button', { type: 'button', class: 'danger', onclick: async () => { view = await api.mailForget(profile.id, [num]); reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); draw(); } }, 'Delete copy')),
+      h('pre', {}, text));
+    tableBox.classList.add('hidden');
+    reader.classList.remove('hidden');
+  }
+
+  function draw() { drawRules(); drawSeen(); if (reading === null) drawTable(); }
+  async function refresh() { view = await api.mailView(profile.id); busy(view.busy); draw(); }
+
+  const filters: [Filter, string][] = [['all', 'All'], ['wanted', 'To download'], ['got', 'Downloaded'], ['unread', 'Unread'], ['bulletins', 'Bulletins'], ['personal', 'Personal']];
+  const filterBox = h('div', { class: 'seg' }, ...filters.map(([f, label]) => h('button', { type: 'button', class: f === filter ? 'sel' : '',
+    onclick: (e: Event) => { filter = f; for (const b of filterBox.children) b.classList.remove('sel'); (e.target as HTMLElement).classList.add('sel'); drawTable(); } }, label)));
+  const searchBox = h('input', { type: 'search', placeholder: 'Search call, TO, subject…', oninput: () => { search = searchBox.value; drawTable(); } }) as HTMLInputElement;
+
+  const dlg = h('dialog', { class: 'modal mail-dialog' },
+    h('div', { class: 'mail-head' },
+      h('h2', {}, `✉ Mail — ${profile.name}`),
+      h('div', { class: 'mail-actions' }, runBtn, stopBtn, h('label', { class: 'check' }, auto, 'On connect'),
+        h('button', { type: 'button', onclick: () => dlg.close() }, 'Close'))),
+    h('div', { class: 'mail-sub' }, status),
+    rulesBox, seenBox,
+    h('div', { class: 'mail-tools' }, filterBox, searchBox, countNote),
+    tableBox, reader) as HTMLDialogElement;
+  dlg.addEventListener('close', () => { dlg.remove(); if (current?.dlg === dlg) current = null; });
+  document.body.append(dlg);
+  current = { dlg, profileId: profile.id, refresh, status, busy };
+  busy(view.busy);
+  draw();
+  dlg.showModal();
+}
