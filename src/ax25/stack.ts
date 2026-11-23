@@ -4,7 +4,7 @@
  * links for our own callsigns.
  */
 import { EventEmitter } from 'node:events';
-import { Addr, Frame, decode, encode, callStr, parseCall, describe, PID_NONE } from './frame';
+import { Addr, Frame, decode, encode, callStr, parseCall, describe, decodeAddr, PID_NONE } from './frame';
 import { Ax25Link, LinkSink } from './link';
 import type { Port } from '../transports/port';
 import type { Store } from '../store';
@@ -94,6 +94,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
   // ---------------------------------------------------------------- in
 
   private monitor(port: Port, dir: 'rx' | 'tx', f: Frame) {
+    if (TRACE.size && traced(f)) bus.info('trace', `${port.name} ${dir} ${describe(f)}${traceInfo(f)}`);
     if (!bus.listenerCount('monitor')) return;
     let info = '';
     if (f.info && f.info.length && (f.pid === PID_NONE || f.pid === undefined)) info = f.info.toString('latin1').replace(/\r/g, '\n').replace(/[^\n\t\x20-\x7e\xa0-\xff]/g, '.');
@@ -155,4 +156,27 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
       this.sendFrame(port, { dest: f.src, src: f.dest, digis: back.map(d => ({ ...d, h: false })), cmd: false, type: 'DM', pf: f.pf, ns: 0, nr: 0 });
     }
   }
+}
+
+// ---------------------------------------------------------------- tracing (URO_TRACE=CALL,CALL in the environment)
+
+const TRACE = new Set((process.env.URO_TRACE ?? '').toUpperCase().split(/[,\s]+/).filter(Boolean));
+const baseOf = (c: string) => c.replace(/-\d+$/, '');
+function traced(f: Frame): boolean {
+  if (f.type === 'UI' && f.dest.call === 'NODES') return false;
+  return [callStr(f.src), callStr(f.dest)].some(c => TRACE.has(c) || TRACE.has(baseOf(c)));
+}
+const NR_OP = ['?', 'CONREQ', 'CONACK', 'DISREQ', 'DISACK', 'INFO', 'INFOACK'];
+/** NET/ROM L3/L4 of an I frame, or the start of the text */
+function traceInfo(f: Frame): string {
+  const i = f.info;
+  if (!i || !i.length) return '';
+  if (f.pid === 0xcf && i.length >= 20) {
+    const o = callStr(decodeAddr(i, 0).a), d = callStr(decodeAddr(i, 7).a);
+    const [a, b, tx, rx, opf] = i.subarray(15, 20);
+    const flags = [(opf & 0x80) && 'CHOKE', (opf & 0x40) && 'NAK', (opf & 0x20) && 'MORE'].filter(Boolean).join('+');
+    const data = i.subarray(20).toString('latin1');
+    return ` | NR ${o}>${d} ttl ${i[14]} ${NR_OP[opf & 0x0f] ?? 'op' + (opf & 0x0f)}${flags ? '+' + flags : ''} idx ${a}/${b} tx ${tx} rx ${rx} len ${data.length}${data.length ? ' ' + JSON.stringify(data.slice(0, 50)) : ''}`;
+  }
+  return ` len ${i.length} ${JSON.stringify(i.toString('latin1').slice(0, 50))}`;
 }

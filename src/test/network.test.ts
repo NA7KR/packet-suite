@@ -172,3 +172,29 @@ test('an unknown quiet station that later sends NET/ROM becomes a node link', as
   link.disconnect();
   await until(() => !aLink('TEST-8'), 10000, 'link closed');
 });
+
+test('a NET/ROM user from another node uses an alias (BBS) on this node', async () => {
+  const net = await import('node:net');
+  let gotCall = '';
+  const srv = net.createServer(sock => {
+    sock.write('[FBBNG-0.1-B1FHM$]\r\nCallsign : ');
+    sock.on('data', d => { const t = d.toString().trim(); if (!gotCall && t) { gotCall = t; sock.write(`Hello ${t}\r\n(1) TEST BBS >\r\n`); return; } sock.write(`you said ${t}\r\n(1) TEST BBS >\r\n`); });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  A.node.cfg.aliases = A.node.cfg.aliases.filter(a => a.name !== 'BBS');
+  A.node.cfg.aliases.unshift({ name: 'BBS', minLen: 3, command: `telnet 127.0.0.1 ${port}`, sendCall: true, description: '' });
+  const ch = new TestChannel('USER-5');
+  const sess = B.node.runSession(ch, 'web', 'test', 'USER-5');
+  await until(() => ch.out.includes('BBB:TEST-2}'), 5000, 'prompt');
+  ch.type('C AAA');
+  await until(() => ch.out.includes('AAA:TEST-1} Welcome USER-5'), 15000, 'netrom connect');
+  ch.type('BBS');
+  await until(() => gotCall === 'USER-5', 8000, `auto login over NET/ROM; screen: ${JSON.stringify(ch.out.slice(-300))}`);
+  await until(() => ch.out.includes('Hello USER-5'), 8000, 'BBS greeting back over NET/ROM');
+  ch.type('L');
+  await until(() => ch.out.includes('you said L'), 8000, 'command through');
+  ch.type('B'); ch.type('B');
+  srv.close();
+  await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});
