@@ -157,7 +157,7 @@ function renderPages() {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', channels: 'Channels', messages: 'Messages', forward: 'Forwarding', users: 'Users',
-  wp: 'White pages', files: 'Files', sevenplus: '7PLUS', monitor: 'Monitor', log: 'Log', settings: 'Settings',
+  wp: 'White pages', files: 'Files', sevenplus: '7PLUS', satellites: 'Satellites', monitor: 'Monitor', log: 'Log', settings: 'Settings',
   terminal: 'Terminal', account: 'My account' };
 /** what a signed-in user who is not the sysop sees */
 const USER_VIEWS = new Set(['terminal', 'account']);
@@ -797,8 +797,109 @@ VIEWS.settings = async view => {
         field(cfg, 'sevenPlus.maxRequests', 'Error reports per file', 'number'), field(cfg, 'sevenPlus.giveUpDays', 'Give up after (days)', 'number')),
       sec('Mail servers (REQDIR, REQFIL, 7PLSRV)', field(cfg, 'servers.enabled', 'Enabled', 'check'), field(cfg, 'servers.maxFileBytes', 'Largest file sent (bytes)', 'number'),
         field(cfg, 'sevenPlus.linesPerPart', '7PLUS lines per part when sending', 'number'))),
+    connectFilterCard(cfg),
+    messageFilterCard(cfg),
+    sec('Satellites (keps, passes, REQKEP — like FBB’s satellite server and SATUPDAT)',
+      field(cfg, 'satellites.enabled', 'Satellite server on (F then T, or SAT)', 'check'), field(cfg, 'satellites.reqkep', 'REQKEP mail server', 'check'),
+      field(cfg, 'satellites.fromBulletins', 'Take two-line sets from AMSAT / KEPS bulletins', 'check'),
+      field(cfg, 'satellites.celestrakGroup', 'CelesTrak group to fetch (amateur; empty = never use the internet)'),
+      field(cfg, 'satellites.updateHours', 'CelesTrak every (hours)', 'number'), field(cfg, 'satellites.dropAfterDays', 'Drop elements older than (days)', 'number'),
+      field(cfg, 'satellites.minElevation', 'Lowest pass elevation shown (degrees)', 'number')),
   );
 };
+
+// ------------------------------------------------------------------ connection filter (FBB C_FILTER)
+
+function connectFilterCard(cfg) {
+  const cf = cfg.connectFilter;
+  cf.calls ??= [];
+  const box = h('div');
+  const draw = () => box.replaceChildren(
+    cf.calls.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Call'), h('th', {}, 'Flag'), h('th', {}, 'Password (for flag 1)'), h('th', {}))),
+      h('tbody', {}, cf.calls.map((e, i) => h('tr', {},
+        h('td', {}, h('input', { value: e.call, style: { width: '110px' }, oninput: ev => { e.call = ev.target.value.toUpperCase().trim(); } })),
+        h('td', {}, h('select', { onchange: ev => { e.flag = Number(ev.target.value); } },
+          h('option', { value: 0, selected: e.flag === 0 }, cf.mode === 'open' ? '0 — shut out' : '0 — let in, no password'),
+          h('option', { value: 1, selected: e.flag === 1 }, '1 — let in with the password'))),
+        h('td', {}, h('input', { value: e.password || '', type: 'text', autocomplete: 'off', placeholder: '8+ characters', oninput: ev => { e.password = ev.target.value; } })),
+        h('td', {}, h('button', { class: 'btn small danger', onclick: () => { cf.calls.splice(i, 1); draw(); } }, 'Remove'))))))) : h('div', { class: 'muted' }, 'No calls listed.'),
+    h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn small', onclick: () => { cf.calls.push({ call: '', flag: 1, password: '' }); draw(); } }, '＋ Add call')));
+  draw();
+  return card('Connection filter (FBB C_FILTER)', h('div', { class: 'card-body' },
+    h('div', { class: 'form-grid' },
+      h('label', {}, 'Mode', h('select', { onchange: ev => { cf.mode = ev.target.value; draw(); } },
+        [['open', 'Open — anyone; listed flag 0 are shut out'], ['closed', 'Closed — only listed calls'], ['readonly', 'Read-only — unlisted calls may read but not send']]
+          .map(([v, t]) => h('option', { value: v, selected: cf.mode === v }, t)))),
+      field(cfg, 'connectFilter.program', 'External C_FILTER program (optional, FBB exit codes)')),
+    h('p', { class: 'muted' }, 'Flag 1 calls get FBB’s challenge on radio and through the node: “NA7KR-1> 12 3 27 8 15 [1763876543]”. They answer with the password letters at those places (in any line of text) or the MD5 of the number and password, as FBB terminal programs do. Telnet and web users have given their own password already. Forwarding partners always get in. Passwords here are kept as typed (the challenge needs them).'),
+    box));
+}
+
+// ------------------------------------------------------------------ message filter (FBB M_FILTER)
+
+function messageFilterCard(cfg) {
+  const mf = cfg.messageFilter;
+  mf.rules ??= [];
+  const box = h('div');
+  const draw = () => box.replaceChildren(
+    ...mf.rules.map((r, i) => h('div', { class: 'card card-body', style: { marginBottom: '8px' } }, h('div', { class: 'form-grid' },
+      field(r, 'name', 'Name'), field(r, 'enabled', 'Enabled', 'check'),
+      field(r, 'type', 'Type', 'select', [['', 'any'], ['P', 'private'], ['B', 'bulletin'], ['T', 'NTS traffic']]),
+      field(r, 'action', 'Then', 'select', [['hold', 'hold for the sysop'], ['kill', 'kill'], ['archive', 'archive']]),
+      field(r, 'from', 'From (calls, * and ? allowed)'), field(r, 'to', 'To (e.g. SALE, WX, *)'),
+      field(r, 'at', '@ BBS or area (e.g. WW, #WOR, N0*)'), field(r, 'subject', 'Title contains (or /regex/)'),
+      field(r, 'text', 'Text contains (or /regex/)', 'text', null, 'full'),
+      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { mf.rules.splice(i, 1); draw(); } }, 'Remove rule'))))),
+    h('button', { class: 'btn small', onclick: () => { mf.rules.push({ enabled: true, name: '', type: '', from: '', to: '', at: '', subject: '', text: '', action: 'hold' }); draw(); } }, '＋ Add rule'));
+  draw();
+  return card('Message filter (FBB M_FILTER)', h('div', { class: 'card-body' },
+    h('p', { class: 'muted' }, 'Every new message, typed here or forwarded in, is checked. The first rule whose filled-in fields all match decides. Held messages wait in Messages (status H) for you to release (REL) or kill; killed and archived ones are not forwarded but their BIDs still stop copies.'),
+    box,
+    h('div', { class: 'form-grid', style: { marginTop: '10px' } }, field(cfg, 'messageFilter.program', 'External M_FILTER program (optional: FILE TYPE FROM TO 0; exit 1 kill, 2 archive, 3 hold)', 'text', null, 'full'))));
+}
+
+// ------------------------------------------------------------------ satellites
+
+VIEWS.satellites = async view => {
+  const out = h('div', { class: 'card' });
+  const info = h('div', { class: 'card-body muted' });
+  const hm = t => new Date(t).toISOString().slice(11, 16) + 'Z';
+  const load = guard(async () => {
+    const d = await get('/api/satellites');
+    info.textContent = `${d.sats.length} satellites. Next passes are over the BBS locator ${d.locator}; users see their own (NL). Users: F then T, or SAT. By mail: SP REQKEP.`;
+    out.replaceChildren(d.sats.length ? table([
+      { t: 'Satellite', f: r => r.name },
+      { t: 'Cat.', num: true, f: r => r.catnr },
+      { t: 'Elements', f: r => `${Math.round((Date.now() - r.epoch) / 86400000)} days old` },
+      { t: 'From', cls: 'muted', f: r => r.source },
+      { t: 'Next pass (UTC)', f: r => r.next ? `${new Date(r.next.aos).toISOString().slice(5, 10)} ${hm(r.next.aos)}–${hm(r.next.los)}, max ${Math.round(r.next.maxEl)}°` : h('span', { class: 'muted' }, 'none in 24 h') },
+      { t: 'Notes', f: r => r.notes ? '✓' : '' },
+    ], d.sats, r => editSat(r, load)) : h('div', { class: 'card-body muted' }, 'No elements yet. Press “Update from CelesTrak”, paste two-line sets, or wait for an AMSAT / KEPS bulletin.'));
+  });
+  actions(
+    h('button', { class: 'btn', onclick: () => {
+      const ta = h('textarea', { rows: 16, placeholder: 'Paste NASA two-line sets (name line, then lines 1 and 2)' });
+      openDrawer(drawerHead('Paste Keplerian elements'), ta, h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: guard(async () => {
+        const r = await api('POST', '/api/satellites/import', { text: ta.value });
+        toast(`${r.sets} sets: ${r.added} new, ${r.updated} updated, ${r.old} not newer`); closeDrawer(); load();
+      }) }, 'Import')));
+    } }, 'Paste elements'),
+    h('button', { class: 'btn primary', onclick: guard(async () => { const r = await api('POST', '/api/satellites/update', {}); toast(r.result); load(); }) }, 'Update from CelesTrak'));
+  view.replaceChildren(h('div', { class: 'card' }, info), out);
+  await load();
+};
+
+function editSat(r, done) {
+  const e = { notes: r.notes || '' };
+  openDrawer(drawerHead(`${r.name} (${r.catnr})`),
+    h('pre', { class: 'mono', style: { whiteSpace: 'pre', overflowX: 'auto' } }, `${r.name}\n${r.line1}\n${r.line2}`),
+    h('div', { class: 'muted' }, `Elements of ${new Date(r.epoch).toISOString().slice(0, 16).replace('T', ' ')}Z from ${r.source}.`),
+    h('div', { class: 'form-grid', style: { marginTop: '12px' } }, field(e, 'notes', 'Notes users see with C (frequencies, modes, news)', 'textarea', null, 'full')),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Remove ${r.name}? It comes back with the next update that has it.`)) return; await api('DELETE', `/api/satellites/${r.catnr}`); closeDrawer(); done(); }) }, 'Remove'),
+      h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', `/api/satellites/${r.catnr}`, e); toast('Saved'); closeDrawer(); done(); }) }, 'Save')));
+}
 
 function rawConfig(cfg) {
   const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });

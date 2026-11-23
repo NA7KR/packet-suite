@@ -4,6 +4,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ConnectFilterConfig } from './bbs/access';
+import type { MsgFilterConfig } from './msgfilter';
+import type { SatConfig } from './satellites';
 
 export interface ConnectStep { send?: string; expect?: string; timeoutSec?: number }
 
@@ -110,6 +113,12 @@ export interface Config {
     /** lines per part when we encode (REQFIL of a binary file, 7PLSRV) */
     linesPerPart: number;
   };
+  /** who may connect (FBB C_FILTER / CON_FILT) */
+  connectFilter: ConnectFilterConfig;
+  /** rules for new messages (FBB M_FILTER) */
+  messageFilter: MsgFilterConfig;
+  /** keps, passes and REQKEP (FBB satellite server, SATUPDAT) */
+  satellites: SatConfig;
   servers: {
     /** REQDIR, REQFIL and 7PLSRV (7PSERV) mail servers */
     enabled: boolean;
@@ -154,6 +163,9 @@ export function defaultConfig(): Config {
     wp: { enabled: true, sendUpdates: false, updateTo: 'WP' },
     sevenPlus: { enabled: true, dir: 'public/7plus', keepParts: true, requestAfterHours: 24, maxRequests: 2, giveUpDays: 30, linesPerPart: 138 },
     servers: { enabled: true, maxFileBytes: 250000 },
+    connectFilter: { mode: 'open', calls: [], program: '' },
+    messageFilter: { rules: [], program: '' },
+    satellites: { enabled: true, fromBulletins: true, celestrakGroup: 'amateur', updateHours: 24, dropAfterDays: 100, minElevation: 5, reqkep: true },
   };
 }
 

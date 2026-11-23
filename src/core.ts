@@ -7,6 +7,8 @@ import type { ConfigStore, Partner } from './config';
 import { Store, Message, MsgType } from './db';
 import type { AgwEngine } from './transports/agw';
 import type { SevenPlus } from './sevenplus/service';
+import type { Satellites } from './satellites';
+import { filterMessage } from './msgfilter';
 
 export const VERSION = '0.1';
 export const SOFTWARE = 'FBB-NG';
@@ -81,6 +83,7 @@ export class Bbs {
   /** called with every new message (7PLUS collector, mail servers) */
   readonly onPost: ((m: Message) => void)[] = [];
   sevenPlus?: SevenPlus;
+  satellites?: Satellites;
   readonly startedAt = Date.now();
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {}
@@ -169,8 +172,12 @@ export class Bbs {
     const rline = this.makeRLine(num, bid);
     const headers = inp.headers ? `${rline}\n${inp.headers}` : rline;
 
+    // FBB M_FILTER: rules and/or an external program decide K / A / H
+    const mf = filterMessage(this.cfg.messageFilter, { type, from, to, at, subject: inp.subject, body: inp.body, headers }, this.conf.dataDir);
+    const status = mf.status || (inp.hold ? 'H' : type === 'B' ? '$' : 'N');
+    if (mf.status) bus.info('filter', `new message ${type} ${from} > ${to}${at ? ' @ ' + at : ''} "${inp.subject.slice(0, 40)}": ${mf.status === 'K' ? 'killed' : mf.status === 'A' ? 'archived' : 'held'} by ${mf.why}`);
     const msg = this.store.addMessage({
-      type, status: inp.hold ? 'H' : type === 'B' ? '$' : 'N',
+      type, status,
       from_call: from, to_call: to, at_bbs: at, bid, subject: inp.subject.slice(0, 80),
       headers, body: inp.body.replace(/\r\n?/g, '\n').replace(/\s+$/, ''), created: inp.created ?? Date.now(), source: inp.source ?? '',
     });
@@ -195,7 +202,7 @@ export class Bbs {
   }
 
   queueForward(msg: Message, force = false) {
-    if (msg.status === 'K' || msg.status === 'A') return [];
+    if (msg.status === 'K' || msg.status === 'A' || msg.status === 'H') return [];
     const exclude = [...rPath(msg.headers).filter(c => c !== this.call), baseCall(msg.source || '')].filter(Boolean);
     const queued: string[] = [];
     if (msg.type === 'B') {

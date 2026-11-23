@@ -16,6 +16,7 @@ import { runHousekeeping } from '../housekeeping';
 import type { Config } from '../config';
 import { Channel } from '../channel';
 import { runInbound } from '../bbs/session';
+import { locatorToLatLon, passes, parseTle, type Pass } from '../satellites';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
 const MIME: Record<string, string> = {
@@ -453,6 +454,35 @@ export class WebConsole {
       if (seg[2] === 'request' && m === 'POST') return this.json(res, 200, { result: sp.request(seg[1], true) });
       if (seg[2] === 'decode' && m === 'POST') return this.json(res, 200, { done: sp.tryDecode(seg[1]) });
       if (seg[1] && m === 'DELETE') { sp.forget(seg[1]); return this.json(res, 200, { ok: true }); }
+    }
+
+    // ---------------- satellites (keps, next passes over the BBS)
+    if (seg[0] === 'satellites' && this.bbs.satellites) {
+      const sv = this.bbs.satellites;
+      if (!seg[1] && m === 'GET') {
+        const ll = locatorToLatLon(this.bbs.cfg.bbs.locator);
+        const now = Date.now();
+        return this.json(res, 200, {
+          locator: this.bbs.cfg.bbs.locator,
+          sats: sv.list().map(r => {
+            let next: Pass | null = null;
+            try { next = ll ? passes(r, ll.lat, ll.lon, now, 24, this.bbs.cfg.satellites.minElevation, 1)[0] ?? null : null; } catch { /* bad elements */ }
+            return { ...r, next };
+          }),
+        });
+      }
+      if (seg[1] === 'update' && m === 'POST') return this.json(res, 200, { result: await sv.fetchCelestrak(true) });
+      if (seg[1] === 'import' && m === 'POST') {
+        const b = await this.body(req);
+        const sets = parseTle(String(b.text ?? ''));
+        if (!sets.length) return this.json(res, 400, { error: 'No valid two-line sets in that text (check the checksums).' });
+        const r = sv.upsert(sets, `pasted by ${sess.call}`);
+        bus.info('sat', `${sess.call} pasted ${sets.length} two-line sets: ${r.added} new, ${r.updated} updated`);
+        return this.json(res, 200, { sets: sets.length, ...r });
+      }
+      const catnr = Number(seg[1]);
+      if (catnr && m === 'POST') { const b = await this.body(req); sv.setNotes(catnr, String(b.notes ?? '')); return this.json(res, 200, { ok: true }); }
+      if (catnr && m === 'DELETE') { sv.remove(catnr); return this.json(res, 200, { ok: true }); }
     }
 
     if (p === '/api/housekeeping' && m === 'POST') return this.json(res, 200, runHousekeeping(this.bbs));

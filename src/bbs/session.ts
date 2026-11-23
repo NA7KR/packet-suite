@@ -13,6 +13,8 @@ import { LIST_HEADER, listLine, readHeader, fmtAge, fullDate } from './format';
 import { yappReceive, yappSend } from './yapp';
 import { HELP, helpFor } from './help';
 import { answerForward } from '../forward/fbb';
+import { verdict, makeChallenge, checkAnswer, runProgram } from './access';
+import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 
 const CTRL_Z = '\x1a';
 
@@ -34,6 +36,11 @@ class Session {
   isBbs = false;
   cwd = '';
   private connId = 0;
+  /** connection filter results */
+  private readOnly = false;
+  private holdMine = false;
+  /** logged in with their own password (telnet), so a filter password is not asked again */
+  private ownPassword = false;
 
   constructor(private bbs: Bbs, private ch: Channel) {}
 
@@ -60,6 +67,7 @@ class Session {
       if (ch.kind === 'local') this.sysop = !!this.user.is_sysop;
     }
     const isNew = this.user.logins === 0;
+    if (!(await this.connectFilter(isNew))) return;
     if (this.user.excluded) {
       this.w(`Sorry ${this.user.call}, access to this BBS is not allowed.`);
       bus.warn('session', `${this.user.call} excluded, disconnected`);
@@ -174,6 +182,7 @@ class Session {
         ch.call = c;
         this.user = this.store.ensureUser(call).user;
         this.sysop = !!this.user.is_sysop;
+        this.ownPassword = true;
         if (this.user.must_change && !partner) {
           // a temporary password from the sysop: choose your own now
           this.w('You signed in with a temporary password. Please choose your own now.');
@@ -209,6 +218,7 @@ class Session {
       ch.call = c;
       this.user = this.store.ensureUser(call).user;
       this.store.updateUser(call, { password: Store.hashPassword(p1.trim()) });
+      this.ownPassword = true;
       return true;
     }
     return false;
@@ -247,6 +257,16 @@ class Session {
     const args = rest;
     const arg = rest.join(' ');
 
+    // FBB's satellite menu lives in the server (files) menu: T track, P parameters, C characteristics
+    if (this.ch.state.startsWith('files') && (word === 'T' || word === 'P' || word === 'C')) return this.satCmd(word, args);
+    if (word === 'SAT') return this.satCmd(/^[TPC]$/i.test(args[0] ?? '') ? args[0].toUpperCase() : 'T', /^[TPC]$/i.test(args[0] ?? '') ? args.slice(1) : args);
+
+    // a read-only connection (connection filter) may not send, kill or upload
+    if (this.readOnly && (/^S[PBTRC]?$/.test(word) || word === 'K' || word === 'KM' || word === 'KILL' || word === 'U' || word === 'YU')) {
+      this.w('Sorry, you have read-only access to this BBS.');
+      return;
+    }
+
     // file server mode reuses the main loop
     if (this.ch.state.startsWith('files')) {
       const handled = await this.fileCommand(word, args);
@@ -275,7 +295,7 @@ class Session {
     if (word === 'N' || word === 'NH' || word === 'NQ' || word === 'NZ' || word === 'NL' || word === 'NE') return this.setInfo(word, arg);
     if (word === 'T' || word === 'PAGE') return this.talk(arg);
     if (word === 'C' || word === 'CONF') return this.conference();
-    if (word === 'F') { this.ch.setState('files'); this.w('File server. W or DIR to list, CD dir, D file, YD file, U file, YU file, B or F to leave.'); return; }
+    if (word === 'F') { this.ch.setState('files'); this.w('File server. W or DIR to list, CD dir, D file, YD file, U file, YU file, T satellites, B or F to leave.'); return; }
     if (word === 'W' || word === 'DIR') return this.fileCommand(word, args);
     if (word === 'D' || word === 'U' || word === 'YD' || word === 'YU' || word === 'CD') return this.fileCommand(word, args);
     if (word === 'STAT' || word === 'STATS') return this.stats();
@@ -439,6 +459,123 @@ class Session {
       this.store.wpUpdate({ call: u.call, name: nu.name, home_bbs: nu.home_bbs || this.bbs.hierarchy, qth: nu.qth, zip: nu.zip }, 'U');
     }
     this.w('Updated.');
+  }
+
+  // ------------------------------------------------------------------ connection filter (FBB C_FILTER)
+
+  private async connectFilter(isNew: boolean): Promise<boolean> {
+    const cf = this.cfg.connectFilter;
+    // the web Terminal page (signed in already) and forwarding partners are never filtered
+    if (!cf || this.ch.kind === 'local' || this.bbs.partner(this.user.call)) return true;
+    const call = this.user.call;
+
+    if (cf.program) {
+      let level = 0, input = '';
+      for (;;) {
+        const r = runProgram(cf.program, this.bbs.conf.dataDir, [this.ch.call || call, String(level), '0', isNew ? '1' : '0', '0', this.ch.port], input);
+        if (r.out) this.ch.write(r.out.replace(/\r\n?/g, '\n'));
+        if (r.code === -1) { bus.warn('filter', `C_FILTER program ${cf.program} could not be run; skipped`); break; }
+        if (r.code === 0) break;
+        if (r.code === 1 && level < 5) {
+          const l = await this.ch.readLine(120_000);
+          if (l === null) return false;
+          input = l + '\n'; level++;
+          continue;
+        }
+        if (r.code === 3) { this.readOnly = true; break; }
+        if (r.code === 4) { this.holdMine = true; break; }
+        bus.warn('filter', `${call} refused by the C_FILTER program (code ${r.code})`);
+        return false;
+      }
+    }
+
+    const { v, entry } = verdict(cf, call, this.ownPassword);
+    if (v === 'deny') {
+      this.w(`Sorry ${call}, this BBS is not open to you. Please contact the sysop.`);
+      bus.warn('filter', `${call} refused by the connection filter (${cf.mode})`);
+      return false;
+    }
+    if (v === 'readonly') {
+      this.readOnly = true;
+      this.w('You have read-only access: you can list and read, but not send messages.');
+      bus.info('filter', `${call} connected read-only`);
+    }
+    if (v === 'challenge') {
+      const pw = entry?.password ?? '';
+      if (!pw) { this.w('Sorry, no password is set for you here. Please contact the sysop.'); bus.warn('filter', `${call}: listed with a password but none set`); return false; }
+      for (let tries = 0; tries < 2; tries++) {
+        const c = makeChallenge(this.bbs.call, pw);
+        this.w(c.line);
+        const a = await this.ch.readLine(120_000);
+        if (a === null) return false;
+        if (checkAnswer(a, pw, c)) { bus.info('filter', `${call} answered the connection password`); return true; }
+        await new Promise(r => setTimeout(r, 1500));
+        this.w('Wrong answer.');
+      }
+      bus.warn('filter', `${call} failed the connection password`);
+      return false;
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------------ satellites (FBB F → T menu)
+
+  private async satCmd(what: string, args: string[]) {
+    const sats = this.bbs.satellites;
+    if (!sats || !this.cfg.satellites.enabled) { this.w('The satellite server is not available.'); return; }
+    const list = sats.list();
+    const q = args.filter(a => !/^FULL$/i.test(a)).join(' ');
+    const full = args.some(a => /^FULL$/i.test(a));
+    // in the file server menu the letters are FBB's (T, P, C); at the main prompt it is SAT, SAT P, SAT C
+    const cmd = this.ch.state.startsWith('files') ? { t: 'T', p: 'P', c: 'C' } : { t: 'SAT', p: 'SAT P', c: 'SAT C' };
+    if (!q) {
+      if (!list.length) { this.w('No satellite elements yet. They come from AMSAT/KEPS bulletins and (if set) from the internet daily.'); return; }
+      const day = 86400_000;
+      await this.out([
+        `Satellites (${list.length}). ${cmd.t} <n|name> next passes, ${cmd.t} <n> FULL minute by minute, ${cmd.p} <n> elements, ${cmd.c} <n> notes:`,
+        ...list.map((r, i) => `${String(i + 1).padStart(3)} ${r.name.slice(0, 24).padEnd(24)} ${String(r.catnr).padStart(5)}  elements ${Math.max(0, Math.round((Date.now() - r.epoch) / day))}d old${r.notes ? '  *' : ''}`),
+      ]);
+      return;
+    }
+    const r = sats.find(q);
+    if (!r) { this.w(`No satellite "${q}". ${cmd.t} alone lists them.`); return; }
+    if (what === 'P') {
+      this.w(`${r.name}  (catalogue ${r.catnr}, elements of ${new Date(r.epoch).toISOString().slice(0, 16).replace('T', ' ')}Z, from ${r.source})`);
+      this.w(r.line1); this.w(r.line2);
+      return;
+    }
+    if (what === 'C') {
+      const mm = Number(r.line2.slice(52, 63)), inc = Number(r.line2.slice(8, 16)), ecc = Number('0.' + r.line2.slice(26, 33).trim());
+      this.w(`${r.name}  catalogue ${r.catnr}  inclination ${inc.toFixed(1)}°  period ${(1440 / mm).toFixed(1)} min  eccentricity ${ecc.toFixed(4)}`);
+      for (const l of (r.notes || 'No notes for this satellite.').split('\n')) this.w(l);
+      return;
+    }
+    // T: passes over the user's locator (NL), else the BBS's
+    const loc = this.user.locator || this.cfg.bbs.locator;
+    const ll = locatorToLatLon(loc);
+    if (!ll) { this.w(`Set your locator first (NL CN84KW), then try again.`); return; }
+    const now = Date.now();
+    const ps = passes(r as SatRow, ll.lat, ll.lon, now, full ? 36 : 24, this.cfg.satellites.minElevation, full ? 1 : 10);
+    const hm = (t: number) => new Date(t).toISOString().slice(11, 19);
+    const dm = (t: number) => new Date(t).toISOString().slice(5, 10).split('-').reverse().join('/');
+    const az = (a: number) => String(Math.round((a + 360) % 360)).padStart(3);
+    if (!ps.length) { this.w(`${r.name}: no pass above ${this.cfg.satellites.minElevation}° over ${loc.toUpperCase()} in the next ${full ? 36 : 24} hours.`); return; }
+    if (full) {
+      const p = ps[0];
+      const rows = track(r as SatRow, ll.lat, ll.lon, Math.floor(p.aos / 60_000) * 60_000, p.los + 60_000, 60);
+      await this.out([
+        `${r.name} over ${loc.toUpperCase()}, pass of ${dm(p.aos)} (UTC):`,
+        ' Time      Az  El  Range km   Lat   Lon  Alt km',
+        ...rows.filter(x => x.el >= -1).map(x => ` ${hm(x.t).slice(0, 5)}    ${az(x.az)} ${String(Math.round(x.el)).padStart(3)}  ${String(Math.round(x.range)).padStart(8)}  ${x.lat.toFixed(0).padStart(4)}  ${x.lon.toFixed(0).padStart(4)}  ${String(Math.round(x.alt)).padStart(6)}`),
+      ]);
+      return;
+    }
+    await this.out([
+      `${r.name} over ${loc.toUpperCase()}, next passes above ${this.cfg.satellites.minElevation}° (UTC):`,
+      ' Date    AOS       Az   Max el at  Az   LOS       Az   Min',
+      ...ps.map(p => ` ${dm(p.aos)}  ${hm(p.aos)}  ${az(p.aosAz)}   ${String(Math.round(p.maxEl)).padStart(3)}° ${hm(p.maxAt).slice(0, 5)}  ${az(p.maxAz)}   ${hm(p.los)}  ${az(p.losAz)}  ${String(Math.round((p.los - p.aos) / 60_000)).padStart(3)}`),
+      `Elements ${Math.round((now - r.epoch) / 86400_000)} days old. ${cmd.t} ${list.indexOf(list.find(x => x.catnr === r.catnr)!) + 1} FULL for minute by minute.`,
+    ]);
   }
 
   /** FBB-style SYS: answer five characters picked from the sysop password string. */
@@ -666,7 +803,7 @@ class Session {
       const [c, a] = tokens[1].toUpperCase().split('@');
       const msg = this.bbs.post({
         type: 'P', from: this.user.call, to: c, at: a ?? (tokens[2] === '@' ? tokens[3] : ''),
-        subject: m.subject, body: `Copy of msg #${m.num} from ${m.from_call} to ${m.to_call}:\n\n${m.body}`,
+        subject: m.subject, body: `Copy of msg #${m.num} from ${m.from_call} to ${m.to_call}:\n\n${m.body}`, hold: this.holdMine,
       });
       this.w(`Msg #${msg.num} (copy) for ${c}.`);
       return;
@@ -736,7 +873,7 @@ class Session {
       const { headers, body } = this.isBbs ? splitIncoming(text) : { headers: '', body: text };
       const msg = this.bbs.post({
         type, from, to, at, subject: subject || '(no subject)', body, bid: bid || undefined, headers,
-        source: this.isBbs ? this.user.call : '',
+        source: this.isBbs ? this.user.call : '', hold: this.holdMine,
       });
       if (!this.isBbs) this.w(`Msg #${msg.num} saved, ${msg.size} bytes, for ${to}${msg.at_bbs ? ' @ ' + msg.at_bbs : ''}.`);
     } finally {
@@ -844,7 +981,8 @@ class Session {
         if (this.ch.state.startsWith('files')) {
           await this.out(['File server commands:', '  W [dir] / DIR   list files', '  CD dir           change directory (CD / for top)',
             '  D file           download a text file', '  YD file          download with YAPP (binary)', '  U file           upload a text file',
-            '  YU [file]        upload with YAPP', '  B                back to the BBS']);
+            '  YU [file]        upload with YAPP', '  T [sat]          satellites: list, next passes (T sat FULL: minute by minute)',
+            '  P sat            Keplerian elements      C sat   notes', '  B                back to the BBS']);
           return true;
         }
         return false;

@@ -21,6 +21,7 @@
     "dist:linux": "npm run build && electron-builder --linux AppImage deb"
   },
   "dependencies": {
+    "satellite.js": "^5.0.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

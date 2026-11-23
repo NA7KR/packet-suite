@@ -19,6 +19,7 @@ import { Forwarder } from './forward/forwarder';
 import { WebConsole } from './web/server';
 import { scheduleHousekeeping } from './housekeeping';
 import { SevenPlus } from './sevenplus/service';
+import { Satellites } from './satellites';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -54,6 +55,15 @@ export function boot(dataDir: string) {
   const spFirst = setTimeout(() => sevenPlus.tick(), 60_000);
   const spTimer = setInterval(() => sevenPlus.tick(), 30 * 60_000);
   closers.push(() => { clearTimeout(spFirst); clearInterval(spTimer); });
+
+  // satellites: keps from bulletins and CelesTrak, passes, REQKEP
+  const satellites = new Satellites(bbs);
+  bbs.satellites = satellites;
+  bbs.onPost.push(m => satellites.onMessage(m));
+  const satFirst = setTimeout(() => satellites.tick(), 120_000);
+  const satTimer = setInterval(() => satellites.tick(), 3600_000);
+  satFirst.unref(); satTimer.unref();
+  closers.push(() => { clearTimeout(satFirst); clearInterval(satTimer); });
 
   if (conf.cfg.telnet.enabled) {
     const srv = startTelnetServer(conf.cfg.telnet.bind, conf.cfg.telnet.port, ch => void runInbound(bbs, ch));
