@@ -64,7 +64,7 @@ const TOPICS: Record<string, string[]> = {
   SAT: [
     'Satellites (also F then T, as on FBB):',
     '  SAT            list the satellites with elements here',
-    '  SAT <n|name>   next passes over your locator (set it with NL CN84KW)',
+    '  SAT <n|name>   next passes over your locator (set it with NL CN84LV)',
     '  SAT <n> FULL   the next pass minute by minute (azimuth, elevation, range)',
     '  SAT P <n>      Keplerian elements (NASA two-line)    SAT C <n>  notes',
     'By mail: SP REQKEP @ <this bbs>, title = satellite names or ALL; the elements come back by mail.',

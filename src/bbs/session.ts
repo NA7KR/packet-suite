@@ -553,7 +553,7 @@ class Session {
     // T: passes over the user's locator (NL), else the BBS's
     const loc = this.user.locator || this.cfg.bbs.locator;
     const ll = locatorToLatLon(loc);
-    if (!ll) { this.w(`Set your locator first (NL CN84KW), then try again.`); return; }
+    if (!ll) { this.w(`Set your locator first (NL CN84LV), then try again.`); return; }
     const now = Date.now();
     const ps = passes(r as SatRow, ll.lat, ll.lon, now, full ? 36 : 24, this.cfg.satellites.minElevation, full ? 1 : 10);
     const hm = (t: number) => new Date(t).toISOString().slice(11, 19);
