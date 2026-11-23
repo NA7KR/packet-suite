@@ -64,7 +64,8 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
       if (!link.password) { bus.warn('link', `${call} tried to link from ${ip}, which is not a trusted host`); ch.disconnect(); return; }
       ch.write('Password : ');
       const pw = await ch.readLine(60_000);
-      if (pw === null || pw.trim() !== link.password) { bus.warn('link', `wrong link password from ${call} at ${ip}`); ch.disconnect(); return; }
+      // not case-sensitive: BPQ Chat upper-cases its whole connect script, password included
+      if (pw === null || pw.trim().toUpperCase() !== link.password.trim().toUpperCase()) { bus.warn('link', `wrong link password from ${call} at ${ip}`); ch.disconnect(); return; }
     }
     bus.info('link', `incoming chat link from ${call} (${ip})`);
     ch.setState('link');
