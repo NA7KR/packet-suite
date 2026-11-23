@@ -1,10 +1,10 @@
 /*
- * Shared accounts: one password per callsign for FBB-NG, DXCluster-NG and
- * URONode-NG on the same computer, and which of them each may sign in to.
- * The same file is in all three repos; keep them identical.
+ * Shared accounts: one password per callsign for FBB-NG, DXCluster-NG,
+ * URONode-NG and Chat-NG on the same computer, and which of them each may
+ * sign in to. The same file is in all four repos; keep them identical.
  *
  * It is a small SQLite file (e.g. /var/lib/packet-accounts/accounts.db) that
- * the three apps open together. A password change in any app is a change in
+ * the apps open together. A password change in any app is a change in
  * all of them. Without a file set in the app's settings, each app keeps its
  * own passwords as before.
  *
@@ -18,9 +18,9 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export type AppName = 'bbs' | 'cluster' | 'node';
-export const APP_NAMES: AppName[] = ['bbs', 'cluster', 'node'];
-export const APP_LABELS: Record<AppName, string> = { bbs: 'BBS', cluster: 'DX cluster', node: 'Node' };
+export type AppName = 'bbs' | 'cluster' | 'node' | 'chat';
+export const APP_NAMES: AppName[] = ['bbs', 'cluster', 'node', 'chat'];
+export const APP_LABELS: Record<AppName, string> = { bbs: 'BBS', cluster: 'DX cluster', node: 'Node', chat: 'Chat' };
 
 export interface Account {
   call: string;
@@ -45,14 +45,14 @@ export class SharedAccounts {
     this.db.exec(`CREATE TABLE IF NOT EXISTS accounts (
       call TEXT PRIMARY KEY, password TEXT NOT NULL DEFAULT '', must_change INTEGER NOT NULL DEFAULT 0,
       apps TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '')`);
-    // the three web pages' addresses, for the switcher (set once, used by all)
+    // the web pages' addresses, for the switcher (set once, used by all)
     this.db.exec(`CREATE TABLE IF NOT EXISTS links (app TEXT PRIMARY KEY, url TEXT NOT NULL DEFAULT '')`);
     // one-time passes from one app's page to another's (only a hash is kept)
     this.db.exec(`CREATE TABLE IF NOT EXISTS handoff (token TEXT PRIMARY KEY, call TEXT NOT NULL, app TEXT NOT NULL, expires INTEGER NOT NULL)`);
   }
 
   links(): Record<AppName, string> {
-    const out = { bbs: '', cluster: '', node: '' } as Record<AppName, string>;
+    const out = { bbs: '', cluster: '', node: '', chat: '' } as Record<AppName, string>;
     for (const r of this.db.prepare('SELECT app, url FROM links').all() as { app: AppName; url: string }[]) if (r.app in out) out[r.app] = r.url;
     return out;
   }
@@ -179,7 +179,7 @@ export class SharedAccounts {
    *   GET    /api/accounts               → { enabled, app, labels, accounts }
    *   POST   /api/accounts               { call, apps?, password?, clearPassword? }
    *   DELETE /api/accounts/<call>
-   * hash: the app's own password hashing (scrypt, the same in all three).
+   * hash: the app's own password hashing (scrypt, the same in all of them).
    */
   static api(shared: SharedAccounts | null, app: AppName, method: string, seg: string[], body: any, by: string, hash: (pw: string) => string): { code: number; body: unknown } {
     if (!shared) return { code: 200, body: { enabled: false, app, labels: APP_LABELS, accounts: [] } };
