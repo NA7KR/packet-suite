@@ -63,7 +63,7 @@ test('the app menu: one-time passes follow each account’s access', () => {
 
   // the menu lists all three, with which ones this account may use
   const menu = SharedAccounts.userApi(bbs, 'bbs', 'GET', ['apps'], {}, 'W1AW').body as any;
-  assert.deepEqual(menu.apps.map((a: any) => [a.app, a.allowed]), [['bbs', true], ['cluster', false], ['node', true]]);
+  assert.deepEqual(menu.apps.map((a: any) => [a.app, a.allowed]), [['bbs', true], ['cluster', false], ['node', true], ['chat', false]]);
 
   // going to the node: a pass in the page address, good once, only on the node
   const go = SharedAccounts.userApi(bbs, 'bbs', 'POST', ['apps', 'go'], { to: 'node' }, 'W1AW');

@@ -154,6 +154,7 @@ export function defaultConfig(): Config {
     aliases: [
       { name: 'BBS', minLen: 3, command: 'telnet 127.0.0.1 6300', sendCall: true, description: 'Mailbox (FBB-NG)' },
       { name: 'DXCluster', minLen: 2, command: 'telnet 127.0.0.1 7300', sendCall: true, description: 'DX cluster' },
+      { name: 'CHAT', minLen: 4, command: 'telnet 127.0.0.1 3600', sendCall: true, description: 'Chat (Chat-NG, links with BPQ chat)' },
     ],
     limits: { idleTimeoutMin: 15, connTimeoutMin: 10, maxUsers: 50 },
     gatewayCall: 'invert',
