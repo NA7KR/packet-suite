@@ -331,7 +331,7 @@ export class WebConsole {
         if (b.qth !== undefined) f.qth = String(b.qth).slice(0, 40);
         if (b.qra !== undefined) {
           const q = String(b.qra).trim();
-          if (q && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(q)) return this.json(res, 400, { error: 'That is not a Maidenhead locator (e.g. CN84kw).' });
+          if (q && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(q)) return this.json(res, 400, { error: 'That is not a Maidenhead locator (e.g. CN84lv).' });
           f.qra = q;
         }
         if (b.email !== undefined) f.email = String(b.email).slice(0, 80);

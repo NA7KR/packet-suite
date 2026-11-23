@@ -1087,7 +1087,7 @@ VIEWS.account = async view => {
   const edit = { name: a.name, qth: a.qth, qra: a.qra, email: a.email };
   view.replaceChildren(
     card(`${a.call}${a.priv >= 5 ? ' · sysop' : ''}`, h('div', { class: 'card-body form-grid' },
-      field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'qra', 'Locator (e.g. CN84kw)'), field(edit, 'email', 'Email'),
+      field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'qra', 'Locator (e.g. CN84lv)'), field(edit, 'email', 'Email'),
       h('div', {}, h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/account', edit); toast('Saved'); }) }, 'Save')),
       h('div', { class: 'muted full' }, `Signed in ${a.logins} time${a.logins === 1 ? '' : 's'}${a.last_in ? ', last ' + utcDate(a.last_in) : ''}. The same details are used on telnet (SET/NAME, SET/QTH, SET/QRA).`))),
     card('Change password', passwordForm()),
