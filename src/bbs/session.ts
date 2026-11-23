@@ -150,9 +150,10 @@ class Session {
       const call = baseCall(c);
       const existing = this.store.getUser(call);
       const partner = this.bbs.partner(call);
-      // a packet node we trust (its users came in on RF / NET/ROM): callsign only, like an RF login, never sysop
+      // a packet node we trust (its users came in on RF / NET/ROM): callsign only, like an RF login, never sysop.
+      // Partner BBSs too (a BBS forwarding to us through the node), unless their partner entry has a password.
       const from = String((ch as any).remote ?? '').replace(/:\d+$/, '').replace(/^::ffff:/, '');
-      if (!partner && (this.cfg.telnet.trustedHosts ?? []).includes(from)) {
+      if (!partner?.password && (this.cfg.telnet.trustedHosts ?? []).includes(from)) {
         ch.call = c;
         this.user = this.store.ensureUser(call).user;
         this.sysop = false;

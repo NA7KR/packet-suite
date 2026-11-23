@@ -102,3 +102,14 @@ test('RC sends each message as one compressed block, marks personal mail read, s
   assert.ok(sent < plain, `compressed (${sent} bytes on the wire for ${plain}+ bytes of text)`);
   t.sock.destroy();
 });
+
+test('a partner BBS coming through the trusted node logs in by callsign and gets the SID, no password prompt', async () => {
+  bbs.cfg.forwarding.partners.push({ call: 'PI9TST', enabled: true, connect: { via: 'telnet', host: '', port: 0 }, intervalMin: 0, poll: false, protocol: 'auto', routes: [], bulletins: ['WW'] });
+  const t = new Raw();
+  await t.waitText(/allsign/i); t.send('PI9TST');
+  await t.waitText(/\[FBBNG-[^\]]*\]/);
+  await new Promise(r => setTimeout(r, 300));
+  const text = t.buf.toString('latin1');
+  assert.ok(!/password/i.test(text), text);
+  t.sock.destroy();
+});
