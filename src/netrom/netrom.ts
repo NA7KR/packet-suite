@@ -391,7 +391,11 @@ export class NetRom extends EventEmitter {
   sendL3(dest: string, l4: Buffer, ttl = this.cfg.netrom.ttl, from = this.myCall) {
     const o = parseCall(from), d = parseCall(dest);
     if (!o || !d) return;
-    const pkt = Buffer.concat([encodeAddr(o, false, false), encodeAddr(d, false, true), Buffer.from([ttl]), l4]);
+    // BPQ ignores NET/ROM packets of only 20 bytes (L3 + a bare L4 header): pad INFOACK, DISREQ,
+    // DISACK … with one zero byte, as BPQ itself does. Without it BPQ never saw our acks and only
+    // carried on after its own timeout (the "stalls"), and kept repeating disconnects.
+    const body = l4.length === 5 ? Buffer.concat([l4, Buffer.from([0])]) : l4;
+    const pkt = Buffer.concat([encodeAddr(o, false, false), encodeAddr(d, false, true), Buffer.from([ttl]), body]);
     this.l3Out++;
     this.route(dest, pkt);
   }
