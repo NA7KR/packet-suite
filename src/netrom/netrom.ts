@@ -65,6 +65,8 @@ export class NrCircuit extends EventEmitter {
     readonly user: string,
     readonly userNode: string,
     readonly outgoing: boolean,
+    /** our side of the circuit: the node's call, or an application call the far end connected to */
+    readonly localCall: string = nr.myCall,
   ) {
     super();
     this.window = nr.cfg.netrom.window;
@@ -74,7 +76,7 @@ export class NrCircuit extends EventEmitter {
 
   private hdr(op: number, a: number, b: number, c: number, d: number): Buffer { return Buffer.from([a, b, c, d, op]); }
 
-  private l3(l4: Buffer, data?: Buffer) { this.nr.sendL3(this.remoteNode, data ? Buffer.concat([l4, data]) : l4); }
+  private l3(l4: Buffer, data?: Buffer) { this.nr.sendL3(this.remoteNode, data ? Buffer.concat([l4, data]) : l4, undefined, this.localCall); }
 
   startConnect() {
     const data = Buffer.concat([Buffer.from([this.window]), encodeAddr(parseCall(this.user)!, false, false), encodeAddr(parseCall(this.userNode)!, false, false)]);
@@ -173,7 +175,7 @@ export class NrCircuit extends EventEmitter {
         this.pump();
         return;
       case OP_DISREQ:
-        this.nr.sendL3(this.remoteNode, this.hdr(OP_DISACK, this.yourIdx, this.yourId, 0, 0));
+        this.nr.sendL3(this.remoteNode, this.hdr(OP_DISACK, this.yourIdx, this.yourId, 0, 0), undefined, this.localCall);
         this.close(`${this.remoteNode} disconnected`);
         return;
       case OP_DISACK:
@@ -298,7 +300,7 @@ export class NetRom extends EventEmitter {
       const dAlias = info.subarray(off + 7, off + 13).toString('latin1').replace(/[\0 ]+$/, '').trim();
       const best = callStr(decodeAddr(info, off + 13).a);
       const eq = info[off + 20];
-      if (dest === this.myCall || best === this.myCall) continue; // split horizon
+      if (dest === this.myCall || best === this.myCall || this.appFor(dest)) continue; // split horizon; our own application calls are ours
       const quality = Math.floor((eq * q + 128) / 256);
       if (quality < this.cfg.netrom.minQuality) continue;
       this.setRoute(dest, dAlias, nb.key, quality, ttlObs);
@@ -329,9 +331,24 @@ export class NetRom extends EventEmitter {
     bus.emit('nodes:changed');
   }
 
+  /** an application call of ours (NODES destination with its own call) */
+  appFor(call: string) { return (this.cfg.applications ?? []).find(a => a.call && a.call.toUpperCase() === call.toUpperCase()); }
+
   broadcast() {
     if (!this.cfg.netrom.enabled) return;
     const entries: Buffer[] = [];
+    // our application calls first: "reach SALCHT:NA7KR-4 through me"
+    const me = parseCall(this.myCall);
+    for (const a of this.cfg.applications ?? []) {
+      const ac = parseCall(a.call);
+      if (!ac || !me) continue;
+      const e = Buffer.alloc(21, 0x20);
+      encodeAddr(ac, false, false).copy(e, 0);
+      e.write(a.alias.toUpperCase().padEnd(6, ' ').slice(0, 6), 7, 'latin1');
+      encodeAddr(me, false, false).copy(e, 13);
+      e[20] = Math.max(1, Math.min(255, a.quality || 255));
+      entries.push(e);
+    }
     for (const d of this.dests.values()) {
       const r = d.routes[0];
       if (!r || r.quality < this.cfg.netrom.minQuality || (!r.locked && r.obs < this.cfg.netrom.obsMinBroadcast)) continue;
@@ -371,8 +388,8 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- layer 3 out
 
-  sendL3(dest: string, l4: Buffer, ttl = this.cfg.netrom.ttl) {
-    const o = parseCall(this.myCall), d = parseCall(dest);
+  sendL3(dest: string, l4: Buffer, ttl = this.cfg.netrom.ttl, from = this.myCall) {
+    const o = parseCall(from), d = parseCall(dest);
     if (!o || !d) return;
     const pkt = Buffer.concat([encodeAddr(o, false, false), encodeAddr(d, false, true), Buffer.from([ttl]), l4]);
     this.l3Out++;
@@ -469,7 +486,7 @@ export class NetRom extends EventEmitter {
     if (!this.dests.has(origin) || !this.dests.get(origin)!.routes.length) {
       this.setRoute(origin, '', nb.key, Math.max(this.cfg.netrom.minQuality, Math.floor(nb.quality / 2)), this.cfg.netrom.obsInit);
     }
-    if (dest !== this.myCall) {
+    if (dest !== this.myCall && !this.appFor(dest)) {
       if (ttl <= 1) return;
       const fwd = Buffer.from(pkt);
       fwd[14] = ttl - 1;
@@ -480,7 +497,7 @@ export class NetRom extends EventEmitter {
     const l4 = pkt.subarray(15);
     const [a, b, tx, rx, opf] = l4;
     const op = opf & 0x0f, flags = opf & 0xf0, data = Buffer.from(l4.subarray(5));
-    if (op === OP_CONREQ) { this.onConnectRequest(origin, a, b, data); return; }
+    if (op === OP_CONREQ) { this.onConnectRequest(origin, a, b, data, dest); return; }
     // everything else is addressed to one of our circuits by our index / id
     const c = this.circuits.get(a);
     if (!c || c.myId !== b) {
@@ -498,7 +515,7 @@ export class NetRom extends EventEmitter {
     return null;
   }
 
-  private onConnectRequest(origin: string, yourIdx: number, yourId: number, data: Buffer) {
+  private onConnectRequest(origin: string, yourIdx: number, yourId: number, data: Buffer, to: string = this.myCall) {
     // a repeat of a request we already answered
     for (const c of this.circuits.values()) {
       if (!c.outgoing && c.remoteNode === origin && c.yourIdx === yourIdx && c.yourId === yourId) { c.acceptFrom(yourIdx, yourId, c.window); return; }
@@ -512,10 +529,10 @@ export class NetRom extends EventEmitter {
       this.sendL3(origin, Buffer.from([yourIdx, yourId, 0, 0, OP_CONACK | CHOKE]), this.cfg.netrom.ttl);
       return;
     }
-    const c = new NrCircuit(this, idx, crypto.randomInt(0, 256), origin, user, userNode, false);
+    const c = new NrCircuit(this, idx, crypto.randomInt(0, 256), origin, user, userNode, false, to.toUpperCase());
     this.circuits.set(idx, c);
     c.acceptFrom(yourIdx, yourId, window);
-    bus.info('netrom', `circuit from ${user} at ${userNode} via ${origin}`);
+    bus.info('netrom', `circuit from ${user} at ${userNode} via ${origin}${to.toUpperCase() !== this.myCall ? ` to ${to.toUpperCase()}` : ''}`);
     bus.emit('circuits:changed');
     this.emit('incoming', c);
   }

@@ -14,6 +14,8 @@ import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
 import { bus } from './bus';
 import type { Session } from './shell/session';
 import type { Ax25Link } from './ax25/link';
+import type { AppCall } from './config';
+import { telnetOut, bridge } from './shell/gateway';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -144,7 +146,24 @@ export class Node extends EventEmitter {
 
   private onCircuit(c: NrCircuit) {
     const ch = new NetromChannel(c, c.user);
+    const app = c.localCall !== this.call ? this.netrom.appFor(c.localCall) : undefined;
+    if (app) { void this.runApp(ch, app); return; }
     void this.runSession(ch, 'netrom', `${c.userNode} via ${c.remoteNode}`, c.user);
+  }
+
+  /** A NET/ROM connect to one of our application calls: straight to the program, no node prompt. */
+  private async runApp(ch: NetromChannel, app: AppCall) {
+    const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
+    if (!m) { bus.warn('app', `${app.alias}:${app.call}: only "telnet <host> <port>" commands work for application calls`); ch.disconnect(); return; }
+    bus.info('app', `${ch.call} connected to ${app.alias}:${app.call}`);
+    let remote;
+    try { remote = await telnetOut(m[1], Number(m[2]), ch.call); }
+    catch (e) { ch.writeLine(`*** ${app.alias} is not available: ${(e as Error).message}`); setTimeout(() => ch.disconnect(), 2000); return; }
+    // no escape for programs: a line can't be only NUL
+    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, autoCall: app.sendCall ? ch.call : undefined });
+    bus.info('app', `${ch.call} left ${app.alias}:${app.call} (${why})`);
+    if (why !== 'user') ch.disconnect();
+    if (why !== 'remote') remote.disconnect();
   }
 
   /** sessions of a callsign (any SSID if no SSID given) */

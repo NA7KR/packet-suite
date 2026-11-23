@@ -198,3 +198,32 @@ test('a NET/ROM user from another node uses an alias (BBS) on this node', async 
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
 });
+
+test('an application call (BPQ APPLICATION style): advertised in NODES, connects straight to the program', async () => {
+  const net = await import('node:net');
+  let gotCall = '';
+  const srv = net.createServer(sock => {
+    sock.write('Callsign : ');
+    sock.on('data', d => { const t = d.toString().trim(); if (!gotCall && t) { gotCall = t; sock.write('[BPQChatServer-6.0.25.1]\r\n'); return; } sock.write(`chat got ${t}\r\n`); });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  A.node.cfg.applications = [{ call: 'TEST-4', alias: 'TSTCHT', command: `telnet 127.0.0.1 ${port}`, sendCall: true, quality: 255 }];
+  A.node.netrom.broadcast();
+  await until(() => B.node.netrom.findDest('TSTCHT')?.call === 'TEST-4', 5000, 'TSTCHT in B\'s routes');
+  B.node.netrom.broadcast();   // B may echo it back: A must not take a route to its own application
+  await new Promise(r => setTimeout(r, 300));
+  assert.ok(!A.node.netrom.findDest('TEST-4'), 'A has no route to its own application call');
+  const ch = new TestChannel('USER-6');
+  const sess = B.node.runSession(ch, 'web', 'test', 'USER-6');
+  await until(() => ch.out.includes('BBB:TEST-2}'), 5000, 'prompt');
+  ch.type('C TSTCHT');
+  await until(() => gotCall === 'USER-6', 8000, `program got the caller; screen: ${JSON.stringify(ch.out.slice(-200))}`);
+  await until(() => ch.out.includes('[BPQChatServer-6.0.25.1]'), 8000, 'program output back over NET/ROM');
+  assert.ok(!ch.out.includes('AAA:TEST-1} Welcome'), 'no node prompt in between');
+  ch.type('*RTL');
+  await until(() => ch.out.includes('chat got *RTL'), 8000, 'line to the program');
+  ch.type('\x14'); ch.type('B');
+  srv.close();
+  await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});

@@ -57,6 +57,22 @@ export interface PortConfig {
 /** A fixed AX.25 destination users can reach by name ("Connect W7XYZ" or an alias). */
 export interface FixedLink { name: string; port: string; call: string; digis: string[] }
 
+/**
+ * An application call (BPQ's APPLICATION with its own call): advertised in NODES as a destination of
+ * its own, and a NET/ROM connect to that call goes straight to the command (e.g. BPQ chat servers
+ * linking to SALCHT:NA7KR-4, or a BBS forwarding to NA7KR-1).
+ */
+export interface AppCall {
+  call: string;
+  alias: string;
+  /** node command run for the caller, usually "telnet 127.0.0.1 <port>" */
+  command: string;
+  /** answer the program's call / login prompt with the caller's callsign */
+  sendCall: boolean;
+  /** quality advertised in NODES (0-255) */
+  quality: number;
+}
+
 /** A command alias: typed name → node command. %u = user call, %U = user call without SSID, %1.. = arguments. */
 export interface Alias {
   name: string;
@@ -111,6 +127,8 @@ export interface Config {
   };
   links: FixedLink[];
   aliases: Alias[];
+  /** application calls advertised as NET/ROM destinations */
+  applications: AppCall[];
   limits: { idleTimeoutMin: number; connTimeoutMin: number; maxUsers: number };
   /** outgoing AX.25 connects from the node: 'invert' = the user's call with SSID 15-n (as the Linux node does), 'node' = the node's call */
   gatewayCall: 'invert' | 'node';
@@ -156,6 +174,7 @@ export function defaultConfig(): Config {
       { name: 'DXCluster', minLen: 2, command: 'telnet 127.0.0.1 7300', sendCall: true, description: 'DX cluster' },
       { name: 'CHAT', minLen: 4, command: 'telnet 127.0.0.1 3600', sendCall: true, description: 'Chat (Chat-NG, links with BPQ chat)' },
     ],
+    applications: [],
     limits: { idleTimeoutMin: 15, connTimeoutMin: 10, maxUsers: 50 },
     gatewayCall: 'invert',
     perms: { rf: true, netrom: true, telnetLocal: true, telnetInternet: false },
