@@ -19,6 +19,7 @@ const TOPICS: Record<string, string[]> = {
     '  R n [n ...]  read messages (R 100-105 for a range)',
     '  RM           read all your messages   RN  read your new messages',
     '  V n          read with all R: forwarding headers (OH makes this the default)',
+    '  RC n [n ...] read compressed (LZHUF), for terminal programs like DigiStation',
   ],
   S: [
     'Send commands:',

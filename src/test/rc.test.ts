@@ -1,0 +1,104 @@
+/*
+ * RC (read compressed) for terminal programs: over real telnet, each message comes as a
+ * "#RC# num ..." line and one FBB B1 block that decodes to its R: lines and text.
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { boot } from '../main';
+import { defaultConfig } from '../config';
+import { lzhufDecode } from '../lzhuf';
+
+process.env.FBB_QUIET = '1';
+const PORT = 16312;
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbng-rc-'));
+const c: any = defaultConfig();
+c.bbs.call = 'AA1AAA'; c.bbs.hierarchy = 'AA1AAA.#TST.XX.USA.NOAM'; c.bbs.sysopCall = 'AA1AAA';
+c.telnet.port = PORT; c.telnet.bind = '127.0.0.1'; c.telnet.trustedHosts = ['127.0.0.1'];
+c.web.enabled = false; c.agw = []; c.forwarding.partners = []; c.satellites.celestrakGroup = '';
+fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(c, null, 2));
+const { bbs, forwarder } = boot(dir);
+after(() => { forwarder.stop(); setTimeout(() => process.exit(0), 200).unref(); });
+
+/** raw telnet bytes with IAC sequences undone */
+class Raw {
+  buf = Buffer.alloc(0);
+  private st = 0;
+  sock = net.connect({ host: '127.0.0.1', port: PORT });
+  constructor() {
+    this.sock.on('data', (d: Buffer) => {
+      const out: number[] = [];
+      for (const b of d) {
+        if (this.st === 0) { if (b === 255) this.st = 1; else out.push(b); }
+        else if (this.st === 1) { if (b === 255) { out.push(255); this.st = 0; } else if (b >= 251 && b <= 254) this.st = 2; else this.st = 0; }
+        else this.st = 0;
+      }
+      this.buf = Buffer.concat([this.buf, Buffer.from(out)]);
+    });
+  }
+  async waitText(re: RegExp, ms = 5000) {
+    const t0 = Date.now();
+    while (!re.test(this.buf.toString('latin1'))) {
+      if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${re}: ${JSON.stringify(this.buf.toString('latin1').slice(-200))}`);
+      await new Promise(r => setTimeout(r, 20));
+    }
+  }
+  send(l: string) { this.sock.write(l + '\r'); }
+}
+
+/** parse "#RC# ..." lines and B1 blocks out of the byte stream */
+function parseRc(b: Buffer) {
+  const out: { line: string; text?: string; title?: string }[] = [];
+  let i = b.indexOf('#RC# ');
+  while (i >= 0 && i < b.length) {
+    const eol = b.indexOf(13, i);
+    const line = b.subarray(i, eol).toString('latin1');
+    i = eol + 1;
+    if (b[i] === 10) i++;
+    const parts = line.split(' ');
+    if (parts[1] === 'END') { out.push({ line }); break; }
+    if (parts[2] === 'NONE') { out.push({ line }); i = b.indexOf('#RC# ', i); continue; }
+    assert.equal(b[i], 1, 'SOH'); const hl = b[i + 1]; const hdr = b.subarray(i + 2, i + 2 + hl); i += 2 + hl;
+    const title = hdr.subarray(0, hdr.indexOf(0)).toString('latin1');
+    const chunks: Buffer[] = []; let sum = 0;
+    for (;;) {
+      const t = b[i];
+      if (t === 2) { const n = b[i + 1] || 256; const d = b.subarray(i + 2, i + 2 + n); for (const x of d) sum = (sum + x) & 0xff; chunks.push(d); i += 2 + n; }
+      else { assert.equal(t, 4, 'EOT'); assert.equal((sum + b[i + 1]) & 0xff, 0, 'checksum'); i += 2; break; }
+    }
+    out.push({ line, title, text: lzhufDecode(Buffer.concat(chunks), 1).toString('latin1') });
+    i = b.indexOf('#RC# ', i);
+  }
+  return out;
+}
+
+test('RC sends each message as one compressed block, marks personal mail read, skips what you may not see', async () => {
+  const body = 'Line one\nCaf\xe9 and a \xff byte\n' + 'Repeated text compresses well. '.repeat(40);
+  const p = bbs.post({ type: 'P', from: 'K7OTH', to: 'K7USR', subject: 'For you', body });
+  const w = bbs.post({ type: 'B', from: 'K7OTH', to: 'WW', at: 'WW', subject: 'AX25 news', body: 'bulletin text' });
+  const hidden = bbs.post({ type: 'P', from: 'K7OTH', to: 'K7ELSE', subject: 'not yours', body: 'secret' });
+  const t = new Raw();
+  await t.waitText(/allsign|login/i); t.send('K7USR');
+  await t.waitText(/>\s*$/);
+  t.buf = Buffer.alloc(0);
+  t.send(`RC ${p.num} ${w.num} ${hidden.num} 99999`);
+  await t.waitText(/#RC# END/);
+  const r = parseRc(t.buf);
+  assert.equal(r.length, 5);
+  assert.match(r[0].line, new RegExp(`^#RC# ${p.num} PN K7OTH K7USR \\S+ ${p.bid} \\d+ \\d+$`));
+  assert.equal(r[0].title, 'For you');
+  assert.match(r[0].text!, /^R:\d{6}\/\d{4}Z @:AA1AAA/);
+  assert.ok(r[0].text!.replace(/\r\n/g, '\n').includes(body.replace(/\s+$/, '')), 'text survives, 0xFF included');
+  assert.equal(r[1].title, 'AX25 news');
+  assert.equal(r[2].line, `#RC# ${hidden.num} NONE`);
+  assert.equal(r[3].line, '#RC# 99999 NONE');
+  assert.equal(r[4].line, '#RC# END');
+  assert.equal(bbs.store.getMessage(p.num)!.status, 'Y', 'personal mail marked read');
+  const plain = Buffer.byteLength(body, 'latin1');
+  const sent = t.buf.length;
+  assert.ok(sent < plain, `compressed (${sent} bytes on the wire for ${plain}+ bytes of text)`);
+  t.sock.destroy();
+});

@@ -12,7 +12,7 @@ import { bus } from '../bus';
 import { LIST_HEADER, listLine, readHeader, fmtAge, fullDate } from './format';
 import { yappReceive, yappSend } from './yapp';
 import { HELP, helpFor } from './help';
-import { answerForward } from '../forward/fbb';
+import { answerForward, buildCompressed } from '../forward/fbb';
 import { verdict, makeChallenge, checkAnswer, runProgram } from './access';
 import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 
@@ -302,6 +302,7 @@ class Session {
     if (word === 'WHO' || word === 'P') return this.who();
 
     if (word.startsWith('L')) return this.list(word, args);
+    if (word === 'RC') return this.readCompressed(args);
     if (word === 'R' || word === 'RM' || word === 'RN' || word === 'V' || word === 'READ') return this.read(word, args);
     if (word === 'K' || word === 'KM' || word === 'KILL') return this.kill(word, args);
     if (word.startsWith('S') && /^S[PBTRC]?$/.test(word)) return this.send(word, line);
@@ -725,6 +726,34 @@ class Session {
       if (m.type !== 'B' && m.to_call === this.user.call && m.status === 'N') this.store.setStatus(n, 'Y');
       if (!ok) { this.w('Aborted.'); break; }
     }
+  }
+
+  /**
+   * RC n [n …] — read compressed, for terminal programs (DigiStation's mail list).
+   * Per message: a line  #RC# num TS from to at|- bid created size , then the message
+   * (R: lines + text) as one FBB B1 block (SOH title, STX blocks of LZHUF data, EOT checksum).
+   * Unknown or hidden: #RC# num NONE.  After the last: #RC# END.  Marks read like R.
+   */
+  private async readCompressed(args: string[]) {
+    const nums = args.flatMap(a => {
+      const r = /^(\d+)-(\d+)$/.exec(a);
+      if (r) { const out = []; for (let i = +r[1]; i <= +r[2] && out.length < 100; i++) out.push(i); return out; }
+      return /^\d+$/.test(a) ? [Number(a)] : [];
+    }).slice(0, 100);
+    if (!nums.length) { this.w('Usage: RC <msg#> [msg# ...]  (compressed, for terminal programs)'); return; }
+    for (const n of nums) {
+      const m = this.store.getMessage(n);
+      if (!m || !this.canSee(m)) { this.ch.writeLine(`#RC# ${n} NONE`); continue; }
+      this.ch.setState(`reading ${n} (compressed)`);
+      this.ch.writeLine(`#RC# ${n} ${m.type}${m.status} ${m.from_call} ${m.to_call} ${m.at_bbs || '-'} ${m.bid} ${m.created} ${m.size}`);
+      this.ch.writeBin(buildCompressed(m, 'b1'));
+      await this.ch.drain(8192);
+      if (!this.store.hasRead(n, this.user.call)) this.store.markRead(n, this.user.call);
+      if (m.type !== 'B' && m.to_call === this.user.call && m.status === 'N') this.store.setStatus(n, 'Y');
+      if (this.ch.closed) return;
+    }
+    this.ch.setState('BBS');
+    this.ch.writeLine('#RC# END');
   }
 
   // ------------------------------------------------------------------ kill
