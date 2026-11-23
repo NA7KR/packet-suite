@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat-NG</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form class="login-card" id="login-form">
+      <div class="brand big"><span class="logo">✦</span> Chat<span class="ng">-NG</span></div>
+      <p class="muted">Sign in with your callsign and password</p>
+      <label>Callsign<input name="call" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <div class="error" id="login-error"></div>
+      <button class="btn primary wide" type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="side">
+      <div class="brand"><span class="logo">✦</span> Chat<span class="ng">-NG</span></div>
+      <div class="bbs-id" id="node-id"></div>
+      <nav id="nav">
+        <a data-view="chat"><span class="ico">✎</span>Chat <b class="badge" id="nav-users">0</b> <b class="badge hot hidden" id="nav-unread">0</b></a>
+        <a data-view="links"><span class="ico">⇄</span>Links &amp; nodes</a>
+        <a data-view="users"><span class="ico">☺</span>Users</a>
+        <a data-view="log"><span class="ico">≡</span>Log</a>
+        <a data-view="settings"><span class="ico">⚙</span>Settings</a>
+        <a data-view="account"><span class="ico">☺</span>My account</a>
+      </nav>
+      <div class="side-foot">
+        <button class="btn ghost small" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+        <button class="btn ghost small" id="logout-btn">Sign out</button>
+        <div class="conn" id="conn-state"><span class="dot"></span><span>live</span></div>
+      </div>
+    </aside>
+    <main>
+      <header class="top">
+        <button class="btn ghost icon-only menu" id="menu-btn" aria-label="Menu">☰</button>
+        <h1 id="view-title">Chat</h1>
+        <div class="top-actions" id="top-actions"></div>
+      </header>
+      <section id="view" class="view"></section>
+    </main>
+  </div>
+
+  <div id="drawer" class="drawer hidden"><div class="drawer-panel" id="drawer-panel"></div></div>
+  <div id="toasts" class="toasts"></div>
+  <script src="app.js"></script>
+  <script src="accounts.js"></script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+/*
+ * A telnet connection: a user (callsign, password unless it comes through a
+ * trusted packet node, name the first time) or another chat server's link.
+ */
+import { Channel } from './channel';
+import { ChatServer, ChatEvent, Member, ChatUser, fromWire, toWire } from './chat';
+import { Store, User } from './store';
+import { acceptLink } from './link';
+import { runCommand, usersText } from './commands';
+import { bus } from './bus';
+
+const CALL_RE = /^[A-Z0-9]{1,6}(-\d{1,2})?$/;
+const hhmm = (t: number) => { const d = new Date(t); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} `; };
+
+/** How BPQ Chat shows chat to a terminal. */
+export function formatEvent(e: ChatEvent, flags: User['flags']): string | null {
+  const time = flags.showtime ? hhmm(e.ts) : '';
+  const c6 = (c: string) => c.slice(0, 6).padEnd(6);
+  switch (e.type) {
+    case 'text': return flags.shownames
+      ? `${time}${c6(e.call)} ${e.name} ${e.to ? '>' : ':'} ${e.text}`
+      : `${time}${c6(e.call)} ${e.to ? '>' : ':'} ${e.text}`;
+    case 'join': return `${time}${c6(e.call)} : ${e.name} *** Joined Chat, Topic ${e.topic}${flags.bells ? '\x07' : ''}`;
+    case 'leave': return `${time}${c6(e.call)} : *** Left`;
+    case 'info': return e.text;
+    default: return null;
+  }
+}
+
+class TelnetMember implements Member {
+  readonly kind = 'telnet' as const;
+  user: ChatUser | null = null;
+  lastSent = Date.now();
+  constructor(readonly server: ChatServer, readonly ch: Channel, readonly call: string, readonly from: string) {}
+  get account() { return this.server.store.ensureUser(this.call); }
+  deliver(e: ChatEvent) {
+    const t = formatEvent(e, this.account.flags);
+    if (t === null || this.ch.closed) return;
+    this.lastSent = Date.now();
+    this.ch.write(toWire(t).replace(/\r/g, '') + '\n');
+  }
+  close(reason: string) {
+    if (reason) this.deliver({ type: 'info', ts: Date.now(), text: reason });
+    this.server.leave(this);
+    setTimeout(() => this.ch.disconnect(), 500);
+  }
+}
+
+export async function runTelnet(server: ChatServer, ch: Channel, from: string): Promise<void> {
+  const ip = from.replace(/:\d+$/, '').replace(/^::ffff:/, '');
+  const trusted = (server.cfg.telnet.trustedHosts ?? []).includes(ip);
+  ch.setState('login');
+  ch.write('Callsign : ');
+  const first = await ch.readLine(180_000);
+  if (first === null) { ch.disconnect(); return; }
+  const call = first.trim().toUpperCase();
+  if (!CALL_RE.test(call) || !/\d/.test(call)) { ch.writeLine('Invalid callsign'); ch.disconnect(); return; }
+  ch.call = call;
+
+  // another chat server
+  const link = server.linkFor(call);
+  if (link) {
+    if (!trusted) {
+      if (!link.password) { bus.warn('link', `${call} tried to link from ${ip}, which is not a trusted host`); ch.disconnect(); return; }
+      ch.write('Password : ');
+      const pw = await ch.readLine(60_000);
+      if (pw === null || pw.trim() !== link.password) { bus.warn('link', `wrong link password from ${call} at ${ip}`); ch.disconnect(); return; }
+    }
+    bus.info('link', `incoming chat link from ${call} (${ip})`);
+    ch.setState('link');
+    await acceptLink(server, link, ch);
+    return;
+  }
+
+  // a user
+  const base = Store.base(call);
+  let u = server.store.getUser(base);
+  if (u?.lockout) { ch.writeLine(`Sorry, ${base} is not allowed on this chat server.`); bus.warn('login', `${base} is locked out (${ip})`); ch.disconnect(); return; }
+  if (!trusted) {
+    if (!u?.password) {
+      ch.writeLine(`*** Password required. If you don't have one please ask the sysop (${server.sysop}), or come in through the node.`);
+      bus.warn('login', `${base} has no password (telnet ${ip})`);
+      ch.disconnect(); return;
+    }
+    ch.write('Password : ');
+    ch.echo(false);
+    const pw = await ch.readLine(120_000);
+    ch.echo(true);
+    ch.write('\n');
+    if (pw === null || !Store.checkPassword(u.password, pw)) {
+      await new Promise(r => setTimeout(r, 1500));
+      ch.writeLine('Invalid password');
+      bus.warn('login', `wrong password for ${base} from ${ip}`);
+      ch.disconnect(); return;
+    }
+    if (u.mustChange) ch.writeLine('*** The sysop set a temporary password: choose your own on the web page (My account).');
+  }
+  u = server.store.ensureUser(base);
+  if (!u.name) {
+    ch.write('Please enter your Name\n>\n');
+    const name = await ch.readLine(180_000);
+    if (name === null) { ch.disconnect(); return; }
+    server.store.updateUser(base, { name: fromWire(name).trim().split(/\s+/)[0]?.slice(0, 17) || base });
+  }
+
+  const m = new TelnetMember(server, ch, base, `${trusted ? 'node' : 'telnet'} ${ip}`);
+  ch.setState('chat');
+  for (const l of server.welcome(base).split('\n')) m.deliver({ type: 'info', ts: Date.now(), text: l });
+  const ok = server.join(m);
+  if (ok !== true) { m.deliver({ type: 'info', ts: Date.now(), text: ok }); setTimeout(() => ch.disconnect(), 1000); return; }
+  for (const l of usersText(server)) m.deliver({ type: 'info', ts: Date.now(), text: l });
+
+  try {
+    for (;;) {
+      const raw = await ch.readLine();
+      if (raw === null) break;
+      if (m.user === null) break; // closed by the server (idle, signed in elsewhere)
+      const line = fromWire(raw);
+      if (!line.trim()) continue;
+      if (line.startsWith('*RTL') && line.length < 6) { bus.warn('chat', `${call} tried to start the node protocol but is not a link`); break; }
+      if (line.startsWith('/')) {
+        const r = runCommand(server, m, line);
+        if (r !== 'ok') { await ch.drain(0); break; }
+      } else server.say(m, line);
+    }
+  } catch (e) {
+    bus.error('chat', `${base}: ${(e as Error).stack || e}`);
+  } finally {
+    server.leave(m);
+    if (!ch.closed) setTimeout(() => ch.disconnect(), 300);
+  }
+}

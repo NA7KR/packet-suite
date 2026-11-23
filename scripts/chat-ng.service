@@ -1,0 +1,25 @@
+# systemd unit: URONode-NG runs all the time and comes back after a crash,
+# a SHUTDOWN, or "Restart" in the web console.
+#   sudo useradd -r -m -d /var/lib/chat-ng chat
+#   sudo cp -r chat-ng /opt/chat-ng && cd /opt/chat-ng && sudo npm ci && sudo npm run build
+#   sudo cp scripts/chat-ng.service /etc/systemd/system/ && sudo systemctl enable --now chat-ng
+[Unit]
+Description=Chat-NG packet chat server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chat
+WorkingDirectory=/opt/chat-ng
+ExecStart=/usr/bin/node /opt/chat-ng/dist/main.js --data /var/lib/chat-ng
+Restart=always
+RestartSec=10
+Environment=NODE_ENV=production
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/chat-ng
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

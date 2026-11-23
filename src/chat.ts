@@ -1,0 +1,581 @@
+/*
+ * The chat server: users, topics, other chat nodes, and the BPQ Chat
+ * node-to-node protocol, so Chat-NG links with LinBPQ / BPQ32 chat servers.
+ *
+ * Link protocol (version 1). Every frame is one line: Ctrl-A, a type letter,
+ * then fields separated by spaces ("node", "user", "to" are callsigns):
+ *   ^AD<node> <user> <text>        text for a topic
+ *   ^AI<node> <user> <name> <qth>  user changed name / QTH
+ *   ^AJ<node> <user> <name> <qth>  user joined
+ *   ^AL<node> <user> <name> <qth>  user left
+ *   ^AN<node> <node2> <alias> [v]  node2 is reachable through node
+ *   ^AQ<node> <node2>              node2 is gone
+ *   ^AS<node> <from> <to> <text>   text for one user
+ *   ^AT<node> <user> <topic>       user changed topic
+ *   ^AK<node> <peer> <version>     keepalive (answered with R)
+ *   ^AP<node> <peer> / ^AR...      poll / poll response
+ * Link set-up: the caller reaches the other chat server, which sends its
+ * "[BPQChatServer-x]" line; the caller sends *RTL and gets OK.
+ */
+import { EventEmitter } from 'node:events';
+import { bus } from './bus';
+import { Store, User, UserFlags } from './store';
+import { ConfigStore, ChatLink, expand } from './config';
+import type { LinkCircuit } from './link';
+
+export const SOFTWARE = 'Chat-NG';
+export const VERSION = '0.1.0';
+/** our version as other chat nodes see it (no spaces) */
+export const LINK_VERSION = `ChatNG-${VERSION}`;
+export const FMT = '\x01';
+export const DEFAULT_TOPIC = 'General';
+
+export type ChatEvent =
+  | { type: 'text'; ts: number; call: string; node: string; name: string; topic: string; text: string; to?: string }
+  | { type: 'join'; ts: number; call: string; node: string; name: string; qth: string; topic: string }
+  | { type: 'leave'; ts: number; call: string; node: string; name: string; topic: string }
+  | { type: 'topic'; ts: number; call: string; node: string; name: string; topic: string; left: string }
+  | { type: 'info'; ts: number; text: string };
+
+/** Someone on this chat server: a telnet session or a web page. */
+export interface Member {
+  readonly call: string;
+  readonly kind: 'telnet' | 'web';
+  readonly from: string;
+  user: ChatUser | null;
+  /** the stored user (flags, name, QTH) */
+  readonly account: User;
+  deliver(e: ChatEvent): void;
+  close(reason: string): void;
+}
+
+export interface ChatUser {
+  call: string;
+  /** the chat node they are on (ours for local users) */
+  node: string;
+  name: string;
+  qth: string;
+  topic: string;
+  /** local users */
+  member?: Member;
+  /** users on other nodes: the link they are reached through */
+  via?: LinkCircuit;
+  since: number;
+  lastMsg: number;
+}
+
+export interface ChatNode { call: string; alias: string; version: string; via: LinkCircuit; since: number }
+
+export interface LinkState { state: 'idle' | 'setup' | 'up' | 'failed'; delay: number; lastError: string; since: number }
+
+/** Lines from telnet and links arrive as latin1 bytes: make them text (UTF-8 if they are, else Windows-1252-ish latin1). */
+export function fromWire(s: string): string {
+  const b = Buffer.from(s, 'latin1');
+  const t = b.toString('utf8');
+  return t.includes('�') ? s : t;
+}
+/** Text out to telnet and links as UTF-8 bytes (the channel writes latin1 chars as bytes). */
+export function toWire(s: string): string { return Buffer.from(s, 'utf8').toString('latin1'); }
+
+const key = (call: string, node: string) => `${call.toUpperCase()}@${node.toUpperCase()}`;
+const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
+/** fields in link frames are separated by spaces: names travel as one word */
+const oneWord = (s: string, dflt: string) => (String(s ?? '').trim().replace(/\s+/g, '_') || dflt).slice(0, 30);
+
+export class ChatServer extends EventEmitter {
+  readonly users = new Map<string, ChatUser>();
+  readonly nodes = new Map<string, ChatNode>();
+  readonly circuits = new Set<LinkCircuit>();
+  readonly members = new Set<Member>();
+  readonly linkState = new Map<string, LinkState>();
+  readonly startedAt = Date.now();
+  shuttingDown = false;
+  /** set by main: start an outgoing link */
+  dial: (link: ChatLink) => void = () => {};
+  private dups = new Map<string, number>();
+  private timer: NodeJS.Timeout | null = null;
+  private ticks = 0;
+  private closeLinksAt = 0;
+
+  constructor(readonly conf: ConfigStore, readonly store: Store) { super(); this.setMaxListeners(100); }
+
+  get cfg() { return this.conf.cfg; }
+  get call() { return this.cfg.chat.call.toUpperCase(); }
+  get alias() { return this.cfg.chat.alias.toUpperCase(); }
+  get sysop() { return this.cfg.chat.sysopCall.toUpperCase() || Store.base(this.call); }
+
+  start() {
+    this.timer = setInterval(() => this.tick(), 10_000);
+    this.timer.unref();
+  }
+
+  stop() {
+    this.shuttingDown = true;
+    if (this.timer) clearInterval(this.timer);
+    for (const m of [...this.members]) m.close('The chat server is shutting down. 73!');
+    for (const c of [...this.circuits]) c.close('shutting down');
+  }
+
+  changed() { bus.emit('chat:changed'); }
+
+  // ---------------------------------------------------------------- lookups
+
+  findUser(call: string, node?: string): ChatUser | undefined {
+    if (node) return this.users.get(key(call, node));
+    for (const u of this.users.values()) if (same(u.call, call)) return u;
+    return undefined;
+  }
+
+  nodeAlias(call: string) { return same(call, this.call) ? this.alias : this.nodes.get(call.toUpperCase())?.alias ?? call; }
+
+  /** Is anyone reached through this link in `topic`? (Only then does topic text go down it, as in BPQ.) */
+  private topicOn(c: LinkCircuit, topic: string) {
+    for (const u of this.users.values()) if (u.via === c && same(u.topic, topic)) return true;
+    return false;
+  }
+
+  /** Every topic in use, with its users. */
+  topics(): Map<string, ChatUser[]> {
+    const m = new Map<string, ChatUser[]>();
+    for (const u of this.users.values()) {
+      const k = [...m.keys()].find(t => same(t, u.topic)) ?? u.topic;
+      m.set(k, [...(m.get(k) ?? []), u]);
+    }
+    return m;
+  }
+
+  /** Users sorted: local first, then by call. */
+  userList(): ChatUser[] {
+    return [...this.users.values()].sort((a, b) => (a.via ? 1 : 0) - (b.via ? 1 : 0) || a.call.localeCompare(b.call));
+  }
+
+  // ---------------------------------------------------------------- local delivery
+
+  private now() { return Date.now(); }
+
+  /** To local members: everyone ('all'), the user's topic ('topic'), or one call. The sender sees it only with Echo on. */
+  private tell(from: ChatUser, e: ChatEvent, who: 'all' | 'topic' | string, topic = from.topic) {
+    for (const m of this.members) {
+      const u = m.user;
+      if (!u) continue;
+      // telnet users see their own text only with Echo on; the web page always shows it
+      if (u === from && m.kind === 'telnet' && !m.account.flags.echo && e.type !== 'join') continue;
+      if (u === from && e.type === 'join') continue;
+      if (who === 'topic' && !same(u.topic, topic)) continue;
+      if (who !== 'all' && who !== 'topic' && !same(u.call, who)) continue;
+      try { m.deliver(e); } catch (err) { bus.error('chat', `deliver to ${m.call}: ${(err as Error).message}`); }
+    }
+    this.emit('event', e);
+  }
+
+  info(m: Member, text: string) { m.deliver({ type: 'info', ts: this.now(), text }); }
+
+  private history(u: ChatUser, text: string) {
+    this.store.addHistory({ ts: this.now(), call: u.call, node: u.node, topic: u.topic, text }, this.cfg.chat.historyHours);
+  }
+
+  // ---------------------------------------------------------------- link output
+
+  private sendAll(line: string, except?: LinkCircuit) {
+    for (const c of this.circuits) if (c.state === 'up' && c !== except) c.send(line);
+  }
+
+  /** Relay a frame to every other link that does not lead back to its node. */
+  private echo(from: LinkCircuit, node: string, line: string) {
+    for (const c of this.circuits) if (c !== from && c.state === 'up' && !c.nodes.has(node.toUpperCase())) c.send(line);
+  }
+
+  private userFrame(kind: 'J' | 'L' | 'I', u: ChatUser) { return `${FMT}${kind}${u.node} ${u.call} ${oneWord(u.name, '?_name')} ${u.qth.trim() || '?'}`; }
+
+  // ---------------------------------------------------------------- local users
+
+  /** A member joins: true, or a reason they cannot. */
+  join(m: Member): true | string {
+    const call = Store.base(m.call);
+    const other = this.findUser(call);
+    if (other) {
+      if (other.via) return '*** Already connected at another node.';
+      // signed in again here (another tab, a new telnet): the old session goes
+      if (other.member && other.member !== m) { other.member.user = null; other.member.close('*** You connected again elsewhere - this session is closed.'); this.members.delete(other.member); }
+      this.users.delete(key(other.call, other.node));
+    }
+    const acct = m.account;
+    const u: ChatUser = {
+      call, node: this.call, name: acct.name || call, qth: acct.qth || '', topic: acct.topic || DEFAULT_TOPIC,
+      member: m, since: this.now(), lastMsg: this.now(),
+    };
+    this.users.set(key(call, this.call), u);
+    m.user = u;
+    this.members.add(m);
+    this.store.loggedIn(call);
+    this.closeLinksAt = 0;
+    this.tell(u, { type: 'join', ts: this.now(), call, node: this.call, name: u.name, qth: u.qth, topic: u.topic }, 'all');
+    this.sendAll(this.userFrame('J', u));
+    if (!same(u.topic, DEFAULT_TOPIC)) this.sendAll(`${FMT}T${this.call} ${u.call} ${u.topic}`);
+    bus.info('chat', `${call} joined (${m.kind} ${m.from}), topic ${u.topic}`);
+    this.changed();
+    return true;
+  }
+
+  leave(m: Member) {
+    this.members.delete(m);
+    const u = m.user;
+    m.user = null;
+    if (!u || this.users.get(key(u.call, u.node)) !== u) return;
+    this.users.delete(key(u.call, u.node));
+    this.store.updateUser(u.call, { topic: same(u.topic, DEFAULT_TOPIC) ? '' : u.topic });
+    this.tell(u, { type: 'leave', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic }, 'all');
+    this.sendAll(this.userFrame('L', u));
+    bus.info('chat', `${u.call} left`);
+    if (!this.users.size) this.closeLinksAt = this.now() + 20_000;
+    this.changed();
+  }
+
+  /** Text from a local user to their topic. */
+  say(m: Member, raw: string) {
+    const u = m.user;
+    const text = raw.replace(/[\x00-\x08\x0a-\x1f]/g, '').slice(0, 2000);
+    if (!u || !text.trim()) return;
+    u.lastMsg = this.now();
+    this.tell(u, { type: 'text', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic, text }, 'topic');
+    this.history(u, text);
+    for (const c of this.circuits) if (c.state === 'up' && this.topicOn(c, u.topic)) c.send(`${FMT}D${this.call} ${u.call} ${text}`);
+  }
+
+  /** /S CALL text */
+  sendTo(m: Member, to: string, raw: string): string | null {
+    const u = m.user;
+    if (!u) return null;
+    const text = raw.replace(/[\x00-\x08\x0a-\x1f]/g, '').slice(0, 2000);
+    const su = this.findUser(to);
+    if (!su) return '*** That user is not logged in.';
+    u.lastMsg = this.now();
+    const e: ChatEvent = { type: 'text', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic, text, to: su.call };
+    if (su.member) { su.member.deliver(e); this.emit('event', e); }
+    else su.via?.send(`${FMT}S${this.call} ${u.call} ${su.call} ${text}`);
+    if (m.kind === 'web' || m.account.flags.echo) m.deliver(e);
+    return null;
+  }
+
+  setTopic(m: Member, topic: string): boolean {
+    const u = m.user;
+    const t = topic.trim().split(/\s+/)[0]?.slice(0, 30);
+    if (!u || !t || same(u.topic, t)) return false;
+    this.changeTopic(u, t);
+    this.sendAll(`${FMT}T${this.call} ${u.call} ${u.topic}`);
+    return true;
+  }
+
+  private changeTopic(u: ChatUser, t: string) {
+    const old = u.topic;
+    this.tell(u, { type: 'text', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: old, text: `*** Left Topic: ${old}` }, 'topic', old);
+    // join an existing topic with its spelling
+    u.topic = [...this.topics().keys()].find(x => same(x, t)) ?? t;
+    this.tell(u, { type: 'text', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic, text: `*** Joined Topic: ${u.topic}` }, 'topic');
+    this.emit('event', { type: 'topic', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic, left: old });
+    this.changed();
+  }
+
+  setName(m: Member, name: string) {
+    const u = m.user;
+    if (!u) return;
+    u.name = name.trim().slice(0, 30);
+    this.store.updateUser(u.call, { name: u.name });
+    this.sendAll(this.userFrame('I', u));
+    this.changed();
+  }
+
+  setQth(m: Member, qth: string) {
+    const u = m.user;
+    if (!u) return;
+    u.qth = qth.trim().slice(0, 60);
+    this.store.updateUser(u.call, { qth: u.qth });
+    this.sendAll(this.userFrame('I', u));
+    this.changed();
+  }
+
+  setFlag(m: Member, f: keyof UserFlags): boolean {
+    const flags = { ...m.account.flags, [f]: !m.account.flags[f] };
+    this.store.updateUser(m.account.call, { flags });
+    return flags[f];
+  }
+
+  /** /F: bring up the links now. */
+  forceLinks() { for (const s of this.linkState.values()) { s.delay = 0; if (s.state === 'failed') s.state = 'idle'; } this.makeLinks(); }
+
+  // ---------------------------------------------------------------- links
+
+  linkFor(call: string): ChatLink | undefined {
+    return this.cfg.links.find(l => l.enabled && same(l.call, call));
+  }
+
+  state(link: ChatLink): LinkState {
+    const k = link.call.toUpperCase();
+    let s = this.linkState.get(k);
+    if (!s) { s = { state: 'idle', delay: 0, lastError: '', since: 0 }; this.linkState.set(k, s); }
+    return s;
+  }
+
+  setLinkState(link: ChatLink, state: LinkState['state'], err = '') {
+    const s = this.state(link);
+    s.state = state;
+    s.since = this.now();
+    if (err) s.lastError = err;
+    this.changed();
+  }
+
+  /**
+   * A link that reached "OK" (outgoing) or sent *RTL (incoming). Refused when
+   * its node is already known through another link (that would make a loop).
+   */
+  linkUp(c: LinkCircuit, version: string): boolean {
+    const call = c.link.call.toUpperCase();
+    if (this.nodes.has(call)) {
+      bus.warn('chat', `refusing link with ${call}: already reached through ${this.nodes.get(call)!.via.link.call} (it would make a loop)`);
+      return false;
+    }
+    // a second connect from a node that is already linked: keep the new one
+    for (const o of this.circuits) if (o !== c && same(o.link.call, call)) o.close('connected again');
+    this.circuits.add(c);
+    c.state = 'up';
+    c.since = this.now();
+    this.setLinkState(c.link, 'up');
+    this.state(c.link).delay = 0;
+    const node: ChatNode = { call, alias: c.link.alias || call, version: version || '', via: c, since: this.now() };
+    this.nodes.set(call, node);
+    c.nodes.add(call);
+    // tell the other links about the new node
+    this.sendAll(`${FMT}N${this.call} ${node.call} ${node.alias}${node.version ? ' ' + node.version : ''}`, c);
+    // tell the new node what we know: nodes on other links, then every user and their topic
+    for (const n of this.nodes.values()) if (n.via !== c) c.send(`${FMT}N${this.call} ${n.call} ${n.alias}${n.version ? ' ' + n.version : ''}`);
+    for (const u of this.users.values()) {
+      if (u.via === c) continue;
+      c.send(this.userFrame('J', u));
+      c.send(`${FMT}T${this.call} ${u.call} ${u.topic}`);
+    }
+    bus.info('link', `chat link with ${c.link.alias}:${call} is up (${c.outgoing ? 'we called' : 'it called us'})`);
+    this.changed();
+    return true;
+  }
+
+  /** A link went: its users and the nodes behind it are gone; tell everyone. */
+  linkDown(c: LinkCircuit, reason: string) {
+    const wasUp = c.state === 'up';
+    this.circuits.delete(c);
+    c.state = 'closed';
+    const st = this.state(c.link);
+    if (wasUp) this.setLinkState(c.link, 'idle', reason);
+    else if (st.state === 'setup' || st.state === 'up') this.setLinkState(c.link, 'failed', reason);
+    for (const u of [...this.users.values()]) {
+      if (u.via !== c) continue;
+      this.users.delete(key(u.call, u.node));
+      this.tell(u, { type: 'leave', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: u.topic }, 'all');
+      this.sendAll(this.userFrame('L', u));
+    }
+    for (const n of [...this.nodes.values()]) {
+      if (n.via !== c) continue;
+      this.nodes.delete(n.call);
+      this.sendAll(`${FMT}Q${this.call} ${n.call}`);
+    }
+    if (wasUp) bus.info('link', `chat link with ${c.link.alias}:${c.link.call} closed (${reason})`);
+    if (!this.users.size && !this.closeLinksAt) this.closeLinksAt = this.now() + 20_000;
+    this.changed();
+  }
+
+  private isDup(call: string, text: string) {
+    const now = this.now();
+    for (const [k, t] of this.dups) if (now - t > 30_000) this.dups.delete(k);
+    const k = `${call.toUpperCase()}|${text.slice(0, 99)}`;
+    const seen = this.dups.has(k);
+    this.dups.set(k, now);
+    return seen;
+  }
+
+  /** One line from a linked chat node. */
+  linkRx(c: LinkCircuit, rawLine: string) {
+    if (rawLine[0] !== FMT || rawLine.length < 3) return;
+    let line = fromWire(rawLine).replace(/\t/g, ' ');
+    if (/[\x00-\x06\x08-\x1f]/.test(line.slice(1))) { bus.warn('link', `corrupt frame from ${c.link.call} dropped`); return; }
+    line = line.replace(/\r$/, '');
+    const kind = line[1];
+    const body = line.slice(2);
+    const sp1 = body.indexOf(' ');
+    if (sp1 < 0) return;
+    const ncall = body.slice(0, sp1).toUpperCase();
+    const rest = body.slice(sp1 + 1);
+    const sp2 = rest.indexOf(' ');
+    const ucall = (sp2 < 0 ? rest : rest.slice(0, sp2)).toUpperCase();
+    const f1 = sp2 < 0 ? '' : rest.slice(sp2 + 1);
+    // frames from nodes we do not know, or from ourselves (a loop), are dropped
+    const node = this.nodes.get(ncall);
+    if (!node || ncall === this.call) {
+      if (kind === 'K' || kind === 'P') { /* still answer below */ } else return;
+    }
+    c.lastRx = this.now();
+    const now = this.now();
+
+    switch (kind) {
+      case 'D': {
+        if (this.isDup(ucall, f1)) return;
+        const u = this.findUser(ucall, ncall);
+        if (!u) return;
+        u.lastMsg = now;
+        this.tell(u, { type: 'text', ts: now, call: u.call, node: u.node, name: u.name, topic: u.topic, text: f1 }, 'topic');
+        this.history(u, f1);
+        for (const o of this.circuits) if (o !== c && o.state === 'up' && !o.nodes.has(ncall) && this.topicOn(o, u.topic)) o.send(line);
+        return;
+      }
+      case 'I': {
+        const u = this.findUser(ucall, ncall);
+        if (!u) return;
+        const [name, ...q] = f1.split(' ');
+        const qth = q.join(' ');
+        if (u.name === name && u.qth === qth) return;
+        this.echo(c, ncall, line);
+        u.name = name; u.qth = qth;
+        this.changed();
+        return;
+      }
+      case 'J': {
+        if (this.findUser(ucall, ncall)) return;
+        if (!this.nodes.has(ncall)) return;
+        this.echo(c, ncall, line);
+        const [name, ...q] = f1.split(' ');
+        const u: ChatUser = { call: ucall, node: ncall, name: name || ucall, qth: q.join(' '), topic: DEFAULT_TOPIC, via: c, since: now, lastMsg: now };
+        this.users.set(key(ucall, ncall), u);
+        this.closeLinksAt = 0;
+        this.tell(u, { type: 'join', ts: now, call: u.call, node: u.node, name: u.name, qth: u.qth, topic: u.topic }, 'all');
+        this.changed();
+        return;
+      }
+      case 'L': {
+        const u = this.findUser(ucall, ncall);
+        if (!u) return;
+        this.echo(c, ncall, line);
+        this.users.delete(key(u.call, u.node));
+        this.tell(u, { type: 'leave', ts: now, call: u.call, node: u.node, name: u.name, topic: u.topic }, 'all');
+        if (!this.users.size) this.closeLinksAt = now + 20_000;
+        this.changed();
+        return;
+      }
+      case 'N': {
+        if (this.nodes.has(ucall) || ucall === this.call) { const n = this.nodes.get(ucall); if (n) n.since = Math.max(n.since, now - 4000); return; }
+        const [alias, version] = f1.split(' ');
+        this.nodes.set(ucall, { call: ucall, alias: alias || ucall, version: version || '', via: c, since: now });
+        c.nodes.add(ucall);
+        this.echo(c, ncall, line);
+        this.changed();
+        return;
+      }
+      case 'Q': {
+        const n = this.nodes.get(ucall);
+        if (!n || n.via !== c) return;
+        this.nodes.delete(ucall);
+        c.nodes.delete(ucall);
+        for (const u of [...this.users.values()]) {
+          if (!same(u.node, ucall)) continue;
+          this.users.delete(key(u.call, u.node));
+          this.tell(u, { type: 'leave', ts: now, call: u.call, node: u.node, name: u.name, topic: u.topic }, 'all');
+        }
+        this.echo(c, ncall, line);
+        this.changed();
+        return;
+      }
+      case 'S': {
+        const u = this.findUser(ucall, ncall);
+        if (!u) return;
+        const sp = f1.indexOf(' ');
+        if (sp < 0) return;
+        const to = f1.slice(0, sp).toUpperCase(), text = f1.slice(sp + 1);
+        const su = this.findUser(to);
+        if (!su) return;
+        if (su.member) {
+          const e: ChatEvent = { type: 'text', ts: now, call: u.call, node: u.node, name: u.name, topic: u.topic, text, to: su.call };
+          su.member.deliver(e);
+          this.emit('event', e);
+        } else this.echo(c, ncall, line);
+        return;
+      }
+      case 'T': {
+        // BPQ sends its own node call here even for users on other nodes: find the user by call
+        const u = this.findUser(ucall, ncall) ?? [...this.users.values()].find(x => x.via === c && same(x.call, ucall));
+        const t = f1.trim().split(' ')[0];
+        if (!u || !t || same(u.topic, t)) return;
+        this.echo(c, ncall, line);
+        this.changeTopic(u, t);
+        return;
+      }
+      case 'K': {
+        const n = this.nodes.get(ncall);
+        if (n && !n.version && f1) { n.version = f1.trim(); this.changed(); }
+        c.send(`${FMT}R${this.call} ${c.link.call}`);
+        return;
+      }
+      case 'P':
+        c.supportsPolls = now;
+        c.send(`${FMT}R${this.call} ${c.link.call}`);
+        return;
+      case 'R':
+        c.supportsPolls = now;
+        if (c.pollSent) { c.rtt = Math.round((now - c.pollSent) / 1000); c.pollSent = 0; }
+        return;
+      default:
+        return;
+    }
+  }
+
+  // ---------------------------------------------------------------- timers
+
+  /** Bring up one link at a time while anyone is on the chat (as BPQ does), with 2 minutes between tries. */
+  makeLinks() {
+    if (!this.users.size || this.shuttingDown) return;
+    for (const l of this.cfg.links) {
+      const st = this.state(l);
+      if (st.state === 'setup') return;
+    }
+    for (const l of this.cfg.links) {
+      if (!l.enabled || !l.outbound || !l.connect.host) continue;
+      const st = this.state(l);
+      if (st.state === 'up' || st.state === 'setup') continue;
+      if (this.nodes.has(l.call.toUpperCase())) continue; // already reached through another node
+      if (st.delay > 0) { st.delay--; continue; }
+      st.delay = 12;
+      this.setLinkState(l, 'setup');
+      this.dial(l);
+      return;
+    }
+  }
+
+  private tick() {
+    const now = this.now();
+    this.ticks++;
+    // users: idle limit and keepalives
+    for (const m of [...this.members]) {
+      const u = m.user;
+      if (!u) continue;
+      if (this.cfg.chat.idleMin > 0 && now - u.lastMsg > this.cfg.chat.idleMin * 60_000) { m.close('*** Disconnected - Idle time exceeded'); continue; }
+      if (m.kind === 'telnet' && m.account.flags.keepalive && now - (m as any).lastSent > 600_000) { this.info(m, 'Chat Keepalive'); (m as any).lastSent = now; }
+    }
+    // links: a poll after a minute of quiet; no answer in 30 s drops the link
+    for (const c of [...this.circuits]) {
+      if (c.state !== 'up') continue;
+      if (now - c.lastRx > 60_000) {
+        if (c.supportsPolls && c.pollSent && now - c.pollSent > 30_000) { c.close(`no poll response for ${Math.round((now - c.pollSent) / 1000)} s`); continue; }
+        c.pollSent = now;
+        c.send(`${FMT}P${this.call} ${c.link.call}`);
+      }
+    }
+    if (this.ticks % 60 === 0) {
+      // every 10 minutes: keepalives, which are also polls
+      for (const c of this.circuits) if (c.state === 'up') { c.send(`${FMT}K${this.call} ${c.link.call} ${LINK_VERSION}`); c.pollSent = now; }
+    }
+    // nobody on the chat anywhere: close the links (they come back when someone joins)
+    if (!this.users.size && this.closeLinksAt && now >= this.closeLinksAt) {
+      this.closeLinksAt = 0;
+      for (const c of [...this.circuits]) c.close('no users');
+    }
+    this.makeLinks();
+  }
+
+  welcome(user: string) { return expand(this.cfg.chat.welcome, this.cfg, user); }
+}
