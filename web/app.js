@@ -557,6 +557,83 @@ function editPartner(cfg, idx) {
       }) }, 'Remove') : null));
 }
 
+// ------------------------------------------------------------------ email gateway
+
+function emailSettingsCard(cfg, sec) {
+  const testTo = { to: '' };
+  const out = h('div', { class: 'muted full' });
+  return sec('Email (personal mail to approved users’ email; their replies and new personal mail come back)',
+    field(cfg, 'email.enabled', 'Email gateway on', 'check'), field(cfg, 'email.allowNew', 'Allow new messages by email (not only replies; needs a DKIM pass)', 'check'),
+    field(cfg, 'email.address', 'BBS mailbox (From and Reply-To), e.g. bbs@na7kr.us'), field(cfg, 'email.fromName', 'Sender name ($C = BBS call)'),
+    field(cfg, 'email.smtp.host', 'Send through (mail relay host)'), field(cfg, 'email.smtp.port', 'Relay port', 'number'),
+    field(cfg, 'email.imap.host', 'Mailbox server (IMAP)'), field(cfg, 'email.imap.port', 'IMAP port', 'number'),
+    field(cfg, 'email.imap.user', 'Mailbox login (empty = the BBS mailbox address)'), field(cfg, 'email.imap.pass', 'Mailbox password', 'password'),
+    field(cfg, 'email.imap.tls', 'TLS (port 993)', 'check'), field(cfg, 'email.pollSec', 'Check the mailbox every (seconds)', 'number'),
+    field(cfg, 'email.authServId', 'Your mail server’s name in Authentication-Results (e.g. mail.na7kr.us)'), field(cfg, 'email.keepDays', 'Delete handled mail from the mailbox after (days)', 'number'),
+    field(cfg, 'email.repliesPerEmail', 'Replies allowed to one email', 'number'), field(cfg, 'email.perUserPerDay', 'Messages by email per user per day', 'number'),
+    field(cfg, 'email.webUrl', 'Web page address for links (https://bbs.example.org)'), field(cfg, 'email.telnetHint', 'Telnet address shown in emails (host port)'),
+    field(testTo, 'to', 'Send a test email to'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: guard(async () => { out.textContent = 'Testing… (save settings first)'; const r = await api('POST', '/api/email/test', testTo); out.textContent = `Test email: ${r.sent}. Mailbox: ${r.mailbox}.`; }) }, 'Test'),
+      h('button', { class: 'btn', onclick: guard(async () => { const r = await api('POST', '/api/email/poll', {}); out.textContent = `Mailbox check: ${r.result}.`; }) }, 'Check mailbox now')),
+    out,
+    h('div', { class: 'muted full' }, 'Users ask on their web page (My account), confirm by a link, and you approve them under Users. Only personal mail goes out, and only personal mail comes back: never bulletins.'));
+}
+
+async function emailRequestsCard() {
+  const d = await get('/api/email/admin');
+  if (!d.users.length && !d.on) return null;
+  const act = (call, action) => guard(async () => {
+    if (action === 'remove' && !confirm(`Turn email off for ${call}?`)) return;
+    await api('POST', `/api/email/admin/${encodeURIComponent(call)}`, { action }); toast('Done'); render();
+  });
+  const label = { unconfirmed: 'waiting for the user to confirm', requested: 'confirmed, waiting for you', approved: 'on', refused: 'refused' };
+  const users = table([
+    { t: 'Call', cls: 'call', f: u => u.call },
+    { t: 'Email', f: u => u.address },
+    { t: 'State', f: u => h('span', { class: `pill ${u.status === 'approved' ? 'ok' : u.status === 'requested' ? 'warn' : u.status === 'refused' ? 'err' : ''}` }, label[u.status] || u.status) },
+    { t: 'Asked', f: u => ago(u.requested) },
+    { t: '', f: u => h('div', { class: 'chips' },
+      u.status === 'requested' || u.status === 'refused' ? h('button', { class: 'btn small primary', onclick: act(u.call, 'approve') }, 'Approve') : null,
+      u.status === 'requested' ? h('button', { class: 'btn small', onclick: act(u.call, 'refuse') }, 'Refuse') : null,
+      h('button', { class: 'btn small danger', onclick: act(u.call, 'remove') }, u.status === 'approved' ? 'Turn off' : 'Remove')) },
+  ], d.users);
+  const log = d.log.length ? table([
+    { t: 'When', f: l => ago(l.ts) }, { t: 'From', f: l => l.call || l.from_addr }, { t: 'Subject', f: l => l.subject }, { t: 'Result', f: l => l.result },
+  ], d.log.slice(0, 15)) : h('div', { class: 'muted' }, 'Nothing arrived by email yet.');
+  return card(`Email forwarding${d.on ? '' : ' (off: turn it on in Settings)'}`, h('div', { class: 'card-body' },
+    d.users.length ? users : h('div', { class: 'muted' }, 'No requests yet. Users ask on their web page under My account.'),
+    h('div', { class: 'section-title' }, `From the mailbox${d.lastPoll ? ` · checked ${ago(d.lastPoll)}${d.lastPollOk ? '' : ' (failed: see Logs)'}` : ''}`), log));
+}
+
+async function emailAccountCard() {
+  let e;
+  try { e = await get('/api/email'); } catch { return null; }
+  if (!e.available) return null;
+  const f = { address: e.address };
+  const body = h('div', { class: 'card-body form-grid' });
+  const states = {
+    none: 'Get your personal mail by email too, and answer it by email.',
+    unconfirmed: `We sent a link to ${e.address}. Open it to confirm the address.`,
+    requested: `${e.address} is confirmed. Waiting for the sysop to approve it.`,
+    approved: `On: personal mail for you also goes to ${e.address}.`,
+    refused: 'The sysop did not approve email for you. You can ask again.',
+  };
+  body.append(h('div', { class: 'full' }, states[e.status] || ''));
+  if (e.status === 'approved') {
+    body.append(h('div', { class: 'full muted' },
+      `Reply to those emails to answer by packet (write above the quoted text). `,
+      e.allowNew ? `For new personal mail, send to ${e.bbsAddress} with the subject [${e.call}][CALL][Your subject], or [${e.call}][CALL@BBS.#AREA.ST.USA.NOAM][Your subject]. ` : '',
+      'Bulletins cannot be sent by email.'));
+  }
+  if (e.status === 'none' || e.status === 'refused' || e.status === 'unconfirmed') {
+    body.append(field(f, 'address', 'Your email address'),
+      h('div', {}, h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/email', f); toast('Check your email for the link'); render(); }) }, e.status === 'unconfirmed' ? 'Send the link again' : 'Ask for email')));
+  }
+  if (e.status !== 'none') body.append(h('div', {}, h('button', { class: 'btn danger', onclick: guard(async () => { await api('DELETE', '/api/email'); toast('Email is off'); render(); }) }, e.status === 'approved' ? 'Turn email off' : 'Cancel')));
+  return card('Email', body);
+}
+
 // ------------------------------------------------------------------ users
 
 VIEWS.users = async view => {
@@ -581,7 +658,8 @@ VIEWS.users = async view => {
   q.addEventListener('input', draw);
   draw();
   const acc = await sharedAccountsCard(() => render()).catch(() => null);
-  view.replaceChildren(...(acc ? [acc] : []), h('div', { class: 'toolbar' }, q, h('span', { class: 'muted' }, `${users.length} users`)), h('div', { class: 'card' }, out));
+  const em = await emailRequestsCard().catch(() => null);
+  view.replaceChildren(...(em ? [em] : []), ...(acc ? [acc] : []), h('div', { class: 'toolbar' }, q, h('span', { class: 'muted' }, `${users.length} users`)), h('div', { class: 'card' }, out));
 };
 
 async function editUser(call, isNew = false) {
@@ -805,6 +883,7 @@ VIEWS.settings = async view => {
       field(cfg, 'satellites.celestrakGroup', 'CelesTrak group to fetch (amateur; empty = never use the internet)'),
       field(cfg, 'satellites.updateHours', 'CelesTrak every (hours)', 'number'), field(cfg, 'satellites.dropAfterDays', 'Drop elements older than (days)', 'number'),
       field(cfg, 'satellites.minElevation', 'Lowest pass elevation shown (degrees)', 'number')),
+    emailSettingsCard(cfg, sec),
   );
 };
 
@@ -963,11 +1042,13 @@ function passwordForm(onDone, forced) {
 VIEWS.account = async view => {
   const a = await get('/api/account');
   const edit = { name: a.name, qth: a.qth, zip: a.zip, home_bbs: a.home_bbs };
+  const em = await emailAccountCard();
   view.replaceChildren(
     card(`${a.call}${a.sysop ? ' · sysop' : ''}`, h('div', { class: 'card-body form-grid' },
       field(edit, 'name', 'Name'), field(edit, 'qth', 'QTH'), field(edit, 'zip', 'Zip'), field(edit, 'home_bbs', 'Home BBS (e.g. NA7KR.#WOR.OR.USA.NOAM)'),
       h('div', {}, h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/account', edit); toast('Saved'); }) }, 'Save')),
       h('div', { class: 'muted' }, `Signed in ${a.logins} time${a.logins === 1 ? '' : 's'}. The same details are used on telnet (N, NQ, NZ, NH).`))),
+    ...(em ? [em] : []),
     card('Change password', passwordForm()),
     card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
 };

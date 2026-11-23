@@ -20,6 +20,7 @@ import { WebConsole } from './web/server';
 import { scheduleHousekeeping } from './housekeeping';
 import { SevenPlus } from './sevenplus/service';
 import { Satellites } from './satellites';
+import { EmailGateway } from './email/gateway';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -64,6 +65,13 @@ export function boot(dataDir: string) {
   const satTimer = setInterval(() => satellites.tick(), 3600_000);
   satFirst.unref(); satTimer.unref();
   closers.push(() => { clearTimeout(satFirst); clearInterval(satTimer); });
+
+  // email gateway: personal mail to approved users' email, replies and new personal mail back
+  const email = new EmailGateway(bbs);
+  bbs.email = email;
+  bbs.onPost.push(m => email.onMessage(m));
+  email.start();
+  closers.push(() => email.stop());
 
   if (conf.cfg.telnet.enabled) {
     const srv = startTelnetServer(conf.cfg.telnet.bind, conf.cfg.telnet.port, ch => void runInbound(bbs, ch));

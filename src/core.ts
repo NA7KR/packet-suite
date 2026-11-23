@@ -8,6 +8,7 @@ import { Store, Message, MsgType } from './db';
 import type { AgwEngine } from './transports/agw';
 import type { SevenPlus } from './sevenplus/service';
 import type { Satellites } from './satellites';
+import type { EmailGateway } from './email/gateway';
 import { filterMessage } from './msgfilter';
 
 export const VERSION = '0.1';
@@ -84,6 +85,7 @@ export class Bbs {
   readonly onPost: ((m: Message) => void)[] = [];
   sevenPlus?: SevenPlus;
   satellites?: Satellites;
+  email?: EmailGateway;
   readonly startedAt = Date.now();
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {}

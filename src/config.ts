@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { ConnectFilterConfig } from './bbs/access';
 import type { MsgFilterConfig } from './msgfilter';
 import type { SatConfig } from './satellites';
+import type { EmailConfig } from './email/gateway';
 
 export interface ConnectStep { send?: string; expect?: string; timeoutSec?: number }
 
@@ -119,6 +120,8 @@ export interface Config {
   messageFilter: MsgFilterConfig;
   /** keps, passes and REQKEP (FBB satellite server, SATUPDAT) */
   satellites: SatConfig;
+  /** personal mail to approved users' email, and their replies / new personal mail back by email */
+  email: EmailConfig;
   servers: {
     /** REQDIR, REQFIL and 7PLSRV (7PSERV) mail servers */
     enabled: boolean;
@@ -166,6 +169,13 @@ export function defaultConfig(): Config {
     connectFilter: { mode: 'open', calls: [], program: '' },
     messageFilter: { rules: [], program: '' },
     satellites: { enabled: true, fromBulletins: true, celestrakGroup: 'amateur', updateHours: 24, dropAfterDays: 100, minElevation: 5, reqkep: true },
+    email: {
+      enabled: false, address: '', fromName: '$C BBS',
+      smtp: { host: '127.0.0.1', port: 25 },
+      imap: { host: '', port: 993, tls: true, user: '', pass: '' },
+      pollSec: 60, allowNew: true, authServId: '', repliesPerEmail: 5, perUserPerDay: 30, keepDays: 30,
+      webUrl: '', telnetHint: '',
+    },
   };
 }
 

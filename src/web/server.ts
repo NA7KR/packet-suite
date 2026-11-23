@@ -19,6 +19,10 @@ import { runInbound } from '../bbs/session';
 import { locatorToLatLon, passes, parseTle, type Pass } from '../satellites';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
+/** shown instead of a stored secret in Settings; sending it back keeps the stored one */
+const KEEP_SECRET = '(unchanged)';
+/** first path element after /api/ */
+const seg0 = (p: string) => p.split('/').filter(Boolean)[1] ?? '';
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
@@ -214,6 +218,18 @@ export class WebConsole {
 
     if (!p.startsWith('/api/')) return this.serveStatic(p, res);
 
+    // the link in the email-confirmation mail (no sign-in: the long token is the proof)
+    if (p === '/api/email/confirm' && m === 'GET') {
+      const u = this.bbs.email?.confirm(url.searchParams.get('t') ?? '') ?? null;
+      const msg = u
+        ? `Thank you, ${u.call}. Your address ${u.address} is confirmed. The sysop will turn email on; you will get an email when that is done.`
+        : 'This link is not valid any more. Ask for email again on the BBS web page (My account).';
+      const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+      res.writeHead(u ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(this.bbs.call)} email</title><body style="font:16px system-ui,sans-serif;max-width:560px;margin:40px auto;padding:0 16px"><h2>${esc(this.bbs.call)} BBS</h2><p>${esc(msg)}</p><p><a href="/">Open the BBS web page</a></p></body>`);
+      return;
+    }
+
     if (p === '/api/login' && m === 'POST') {
       const ip = this.clientIp(req);
       const f = this.fails.get(ip);
@@ -281,8 +297,47 @@ export class WebConsole {
       const u = st0.getUser(sess.call)!;
       return this.json(res, 200, { call: u.call, name: u.name, qth: u.qth, zip: u.zip, home_bbs: u.home_bbs, sysop: !!u.is_sysop, logins: u.logins, last_login: u.last_login });
     }
+    // ---------------- my email (ask for it, see its state, turn it off)
+    if (p === '/api/email' && this.bbs.email) {
+      const g = this.bbs.email;
+      if (m === 'POST') {
+        const b = await this.body(req);
+        try { await g.request(sess.call, String(b.address ?? '')); } catch (e) { return this.json(res, 400, { error: (e as Error).message }); }
+      }
+      if (m === 'DELETE') g.remove(sess.call);
+      const u = g.get(sess.call);
+      return this.json(res, 200, {
+        available: g.on, bbsAddress: g.cfg.address, allowNew: g.cfg.allowNew, call: this.bbs.call,
+        address: u?.address ?? '', status: u?.status ?? 'none',
+      });
+    }
+
     // everything else is the sysop console
     if (!sess.sysop) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+
+    // ---------------- email gateway (sysop): requests, approvals, log, test
+    if (seg0(p) === 'email' && this.bbs.email) {
+      const g = this.bbs.email;
+      const parts = p.split('/').filter(Boolean).slice(2); // after api/email
+      if (parts[0] === 'admin' && !parts[1] && m === 'GET') {
+        return this.json(res, 200, { on: g.on, users: g.list().map(({ token, ...u }) => u), log: g.recentLog(100), lastPoll: g.lastPoll, lastPollOk: g.lastPollOk });
+      }
+      if (parts[0] === 'admin' && parts[1] && m === 'POST') {
+        const call = decodeURIComponent(parts[1]).toUpperCase();
+        const { action } = await this.body(req);
+        try {
+          if (action === 'approve' || action === 'refuse') await g.decide(call, action === 'approve', sess.call);
+          else if (action === 'remove') g.remove(call);
+          else return this.json(res, 400, { error: 'unknown action' });
+        } catch (e) { return this.json(res, 400, { error: (e as Error).message }); }
+        return this.json(res, 200, { ok: true });
+      }
+      if (parts[0] === 'test' && m === 'POST') {
+        const { to } = await this.body(req);
+        return this.json(res, 200, await g.test(String(to ?? '').trim()));
+      }
+      if (parts[0] === 'poll' && m === 'POST') return this.json(res, 200, { result: await g.poll() });
+    }
 
     // ---------------- shared accounts with DXCluster-NG and URONode-NG (one password, which apps each call may use)
     if (p.startsWith('/api/accounts')) {
@@ -489,11 +544,18 @@ export class WebConsole {
 
     // ---------------- config
     if (p === '/api/config') {
-      if (m === 'GET') return this.json(res, 200, this.bbs.cfg);
+      // the mailbox password never goes to the browser: it shows as a placeholder and is kept unless retyped
+      if (m === 'GET') {
+        const c = JSON.parse(JSON.stringify(this.bbs.cfg)) as Config;
+        if (c.email?.imap) c.email.imap.pass = c.email.imap.pass ? KEEP_SECRET : '';
+        return this.json(res, 200, c);
+      }
       if (m === 'PUT') {
         const next = await this.body(req) as Config;
+        if (next.email?.imap && (next.email.imap.pass === KEEP_SECRET || next.email.imap.pass === undefined)) next.email.imap.pass = this.bbs.cfg.email.imap.pass;
         const before = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
         this.bbs.conf.replace(next);
+        this.bbs.email?.start();
         const after = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
         bus.info('config', `settings saved by ${sess.call}`);
         bus.emit('config:changed', { restart: before !== after });
