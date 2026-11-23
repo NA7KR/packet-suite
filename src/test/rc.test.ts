@@ -113,3 +113,28 @@ test('a partner BBS coming through the trusted node logs in by callsign and gets
   assert.ok(!/password/i.test(text), text);
   t.sock.destroy();
 });
+
+test('MBL forwarding without $BID: the BID comes from the R: lines, and a second copy is dropped', async () => {
+  const { bidFromRLines } = await import('../bbs/session');
+  assert.equal(bidFromRLines('R:261117/2127Z @:PI8ZTM.#ZH1.NLD.EURO #:63147 [Den Haag] $:1439_IW2OHX\nR:261117/2125Z 1439@IW2OHX.ILOM.ITA.EU BPQ6.0.25'), '1439_IW2OHX');
+  assert.equal(bidFromRLines('R:261118/0128Z 3088@PI8ZTM.#ZH1.NLD.EURO BPQ6\nR:261118/0127Z 20178@IR0AAB.ITA.EU LinBPQ6.0.26'), '20178_IR0AAB');
+  assert.equal(bidFromRLines(''), '');
+  const send = async () => {
+    const t = new Raw();
+    await t.waitText(/allsign/i); t.send('PI9TST');
+    await t.waitText(/>\s*$/);
+    t.send('SB AMSAT @ WW < I0OJJ');
+    await t.waitText(/OK\s*$/);
+    for (const l of ['2Line Orbital Elements', 'R:261118/0128Z 3088@PI8ZTM.#ZH1.NLD.EURO BPQ6', 'R:261118/0127Z 20178@IR0AAB.ITA.EU LinBPQ6.0.26', '', 'ISS 1 25544U ...', '\x1a']) t.send(l);
+    await new Promise(r => setTimeout(r, 400));
+    t.sock.destroy();
+  };
+  await send();
+  const m = bbs.store.getByBid('20178_IR0AAB');
+  assert.ok(m, 'stored under the BID from its R: lines');
+  assert.equal(m!.body.trim(), 'ISS 1 25544U ...');
+  assert.match(m!.headers, /20178@IR0AAB/);
+  const before = bbs.store.listMessages({}).length;
+  await send();
+  assert.equal(bbs.store.listMessages({}).length, before, 'the second copy is dropped');
+});

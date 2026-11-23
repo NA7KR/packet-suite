@@ -901,8 +901,18 @@ class Session {
       }
       const text = lines.join('\n');
       const { headers, body } = this.isBbs ? splitIncoming(text) : { headers: '', body: text };
+      // a BBS forwarding in plain MBL without "$BID" (FBB/BPQ without an SID exchange): the BID is still in
+      // the R: lines, so duplicates are caught and the original BID travels on
+      let useBid = bid;
+      if (!useBid && this.isBbs) {
+        useBid = bidFromRLines(headers);
+        if (useBid && (this.store.bidExists(useBid) || this.bbs.receiving.has(useBid))) {
+          bus.info('forward', `${this.user.call}: ${type} ${to} "${subject.slice(0, 40)}" is a duplicate (BID ${useBid} from its R: lines), dropped`);
+          return;
+        }
+      }
       const msg = this.bbs.post({
-        type, from, to, at, subject: subject || '(no subject)', body, bid: bid || undefined, headers,
+        type, from, to, at, subject: subject || '(no subject)', body, bid: useBid || undefined, headers,
         source: this.isBbs ? this.user.call : '', hold: this.holdMine,
       });
       if (!this.isBbs) this.w(`Msg #${msg.num} saved, ${msg.size} bytes, for ${to}${msg.at_bbs ? ' @ ' + msg.at_bbs : ''}.`);
@@ -1019,6 +1029,18 @@ class Session {
     }
     return false;
   }
+}
+
+/**
+ * The BID of a forwarded message from its R: lines (newest first): FBB writes "$:BID" on the
+ * originating BBS's line; BPQ writes "nnnn@CALL…", whose BID is nnnn_CALL. '' if neither.
+ */
+export function bidFromRLines(headers: string): string {
+  const rs = headers.split('\n').filter(l => /^R:\d{6}\/\d{4}/i.test(l));
+  for (const l of rs) { const m = /\$:([!-~]+)/.exec(l); if (m) return m[1].toUpperCase().slice(0, 12); }
+  const oldest = rs[rs.length - 1];
+  const m = oldest ? /^R:\S+\s+(\d+)@:?([A-Z0-9]+)/i.exec(oldest) : null;
+  return m ? `${m[1]}_${m[2]}`.toUpperCase().slice(0, 12) : '';
 }
 
 /** Text from an MBL forward: R: lines on top, body after. */
