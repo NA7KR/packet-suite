@@ -122,3 +122,53 @@ test('an alias telnets out, answers the login prompt, and Ctrl-T comes back', as
   await sess;
   srv.close();
 });
+
+// ---- BPQ-style neighbours: they open the AX.25 link and stay quiet until they have NET/ROM traffic
+
+function aLink(remote: string) { return [...A.node.stack.links.values()].find(l => l.remoteCall === remote); }
+
+async function nodesFrom(call: string, alias: string) {
+  const { PID_NETROM } = await import('../ax25/frame');
+  const info = Buffer.concat([Buffer.from([0xff]), Buffer.from(alias.padEnd(6, ' '), 'latin1')]);
+  B.node.stack.sendUI(B.node.stack.ports.get('udp')!, call, 'NODES', PID_NETROM, info);
+  await until(() => A.node.netrom.isNeighbour('udp', call), 5000, `NODES from ${call}`);
+}
+
+test('a silent known neighbour gets a node link, not a user session', async () => {
+  await nodesFrom('TEST-9', 'BPQ');
+  const link = await B.node.stack.connect('udp', 'TEST-9', 'TEST-1');
+  await until(() => aLink('TEST-9')?.owner === 'netrom', 3000, 'adopted as node link');
+  await new Promise(r => setTimeout(r, 2000)); // longer than the 1.5 s user guess
+  assert.equal(aLink('TEST-9')!.owner, 'netrom');
+  assert.ok(![...A.node.sessions].some(s => s.call === 'TEST-9'), 'no user session');
+  link.disconnect();
+  await until(() => !aLink('TEST-9'), 10000, 'link closed');
+});
+
+test('a person typing from a neighbour call still gets a session', async () => {
+  const link = await B.node.stack.connect('udp', 'TEST-9', 'TEST-1');
+  const ch = new Ax25Channel(link);
+  let out = '';
+  const reader = (async () => { for (;;) { const b = await ch.readSome(); if (!b) break; out += b.toString('latin1'); } })();
+  await until(() => aLink('TEST-9')?.owner === 'netrom', 3000, 'adopted');
+  ch.writeLine('V');
+  await until(() => out.includes('URONode-NG v'), 8000, 'session answers');
+  assert.equal(aLink('TEST-9')!.owner, 'user');
+  ch.writeLine('B');
+  await until(() => ch.closed, 10000, 'bye');
+  await reader;
+});
+
+test('an unknown quiet station that later sends NET/ROM becomes a node link', async () => {
+  const { PID_NETROM, parseCall, encodeAddr } = await import('../ax25/frame');
+  const link = await B.node.stack.connect('udp', 'TEST-8', 'TEST-1');
+  await until(() => [...A.node.sessions].some(s => s.call === 'TEST-8'), 5000, 'guessed as a user');
+  // a NET/ROM L3 packet (disconnect ack for no circuit: harmless)
+  const l3 = Buffer.concat([encodeAddr(parseCall('TEST-8')!, false, false), encodeAddr(parseCall('TEST-1')!, false, true), Buffer.from([7, 0, 0, 0, 0, 4])]);
+  link.send(l3, PID_NETROM);
+  await until(() => aLink('TEST-8')?.owner === 'netrom', 5000, 'handed to NET/ROM');
+  await until(() => ![...A.node.sessions].some(s => s.call === 'TEST-8'), 5000, 'user session ended');
+  assert.notEqual(aLink('TEST-8')!.state, 'closed', 'link stays up');
+  link.disconnect();
+  await until(() => !aLink('TEST-8'), 10000, 'link closed');
+});

@@ -13,6 +13,7 @@ import { Ax25Channel, NetromChannel } from './channels';
 import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
 import { bus } from './bus';
 import type { Session } from './shell/session';
+import type { Ax25Link } from './ax25/link';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -89,25 +90,56 @@ export class Node extends EventEmitter {
       link.disconnect();
       return;
     }
-    // A NET/ROM neighbour sends PID 0xCF frames; a user types text, usually after a pause.
+    const nr = this.cfg.netrom.enabled;
+    // A known neighbour (BPQ, Xrouter, ...) opens the link and may stay quiet until it has
+    // NET/ROM traffic, so don't wait for its first frame: it is a node link. If text comes
+    // first instead, a person is at that call and gets a session.
+    if (nr && this.netrom.isNeighbour(link.port.name, link.remoteCall)) {
+      this.netrom.adoptLink(link);
+      const onFirst = (pid: number, d: Buffer) => {
+        link.off('data', onFirst);
+        if (pid !== PID_NONE) return;
+        this.netrom.releaseLink(link);
+        this.userSession(link, d);
+      };
+      link.on('data', onFirst);
+      return;
+    }
+    // Otherwise: a NET/ROM neighbour sends PID 0xCF frames; a user types text, usually after a pause.
     let decided = false;
     const done = (pid: number | null, d?: Buffer) => {
       if (decided) return;
       decided = true;
       clearTimeout(t);
       link.off('data', onData);
-      if (pid === PID_NETROM && this.cfg.netrom.enabled) { this.netrom.adoptLink(link, d!); return; }
+      if (pid === PID_NETROM && nr) { this.netrom.adoptLink(link, d!); return; }
       if (pid === PID_NETROM) { link.disconnect(); return; }
-      if (!link.port.cfg.users) { link.send(Buffer.from(`${this.nodeId}} This port is for node links only.\r`, 'latin1')); link.disconnect(); return; }
-      link.owner = 'user';
-      const ch = new Ax25Channel(link);
-      void this.runSession(ch, 'ax25', `${link.port.name}${link.digis.length ? ' via ' + link.digis.map(x => normCall(`${x.call}-${x.ssid}`)).join(',') : ''}`, link.remoteCall);
-      if (d && pid === PID_NONE) ch.prime(d);
+      this.userSession(link, pid === PID_NONE ? d : undefined);
     };
     const onData = (pid: number, d: Buffer) => done(pid, d);
     link.on('data', onData);
     const t = setTimeout(() => done(null), link.port.cfg.quality > 0 ? 1500 : 0);
     link.once('closed', () => { decided = true; clearTimeout(t); });
+  }
+
+  private userSession(link: Ax25Link, first?: Buffer) {
+    if (!link.port.cfg.users) { link.send(Buffer.from(`${this.nodeId}} This port is for node links only.\r`, 'latin1')); link.disconnect(); return; }
+    link.owner = 'user';
+    const ch = new Ax25Channel(link);
+    // A quiet neighbour we didn't know yet may still turn out to be a node: if NET/ROM
+    // arrives before anything was typed, the link goes to NET/ROM and the session ends.
+    const onLate = (pid: number, d: Buffer) => {
+      if (pid !== PID_NETROM) { if (pid === PID_NONE) link.off('data', onLate); return; }
+      link.off('data', onLate);
+      if (!this.cfg.netrom.enabled || ch.bytesIn > 0 || ch.closed) return;
+      bus.info('netrom', `${link.remoteCall} on ${link.port.name} sent NET/ROM: node link, not a user`);
+      ch.detach('NET/ROM neighbour');
+      this.netrom.adoptLink(link, d);
+    };
+    link.on('data', onLate);
+    link.once('closed', () => link.off('data', onLate));
+    void this.runSession(ch, 'ax25', `${link.port.name}${link.digis.length ? ' via ' + link.digis.map(x => normCall(`${x.call}-${x.ssid}`)).join(',') : ''}`, link.remoteCall);
+    if (first) ch.prime(first);
   }
 
   private onCircuit(c: NrCircuit) {

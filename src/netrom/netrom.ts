@@ -404,23 +404,47 @@ export class NetRom extends EventEmitter {
     });
   }
 
+  private linkHandlers = new Map<Ax25Link, (pid: number, d: Buffer) => void>();
+
   private attach(nb: Neighbour, link: Ax25Link) {
     if (nb.link && nb.link !== link && nb.link.state !== 'closed') nb.link.disconnect();
     nb.link = link;
     link.owner = 'netrom';
-    link.on('data', (pid: number, d: Buffer) => { if (pid === PID_NETROM) this.l3Received(nb, d); });
-    link.once('closed', () => { if (nb.link === link) nb.link = null; });
+    const onData = (pid: number, d: Buffer) => { if (pid === PID_NETROM) this.l3Received(nb, d); };
+    this.linkHandlers.set(link, onData);
+    link.on('data', onData);
+    link.once('closed', () => { this.linkHandlers.delete(link); if (nb.link === link) nb.link = null; });
     const q = nb.queue; nb.queue = [];
     for (const p of q) link.send(p, PID_NETROM);
     bus.info('netrom', `link to neighbour ${nb.call} on ${nb.port} is up`);
   }
 
-  /** An incoming AX.25 link turned out to carry NET/ROM (first I frame had PID 0xCF). */
-  adoptLink(link: Ax25Link, first: Buffer) {
+  /**
+   * An incoming AX.25 link that carries NET/ROM: its first I frame had PID 0xCF, or it comes
+   * from a known neighbour (BPQ opens the link and stays quiet until it has traffic).
+   */
+  adoptLink(link: Ax25Link, first?: Buffer) {
     const nb = this.neighbour(link.port.name, link.remoteCall, link.digis.map(callStr));
     nb.lastHeard = Date.now();
     this.attach(nb, link);
-    this.l3Received(nb, first);
+    if (first) this.l3Received(nb, first);
+  }
+
+  /** Give an adopted link back (a person at that call typed text instead). */
+  releaseLink(link: Ax25Link) {
+    const h = this.linkHandlers.get(link);
+    if (h) link.off('data', h);
+    this.linkHandlers.delete(link);
+    for (const nb of this.neighbours.values()) if (nb.link === link) nb.link = null;
+    link.owner = 'none';
+  }
+
+  /** A node we have heard NODES from, or a configured, enabled peer on that port. */
+  isNeighbour(port: string, call: string): boolean {
+    const nb = this.neighbours.get(`${port}|${call}`);
+    if (nb && (nb.locked || nb.lastHeard > 0)) return true;
+    const pc = this.cfg.ports.find(p => p.name === port);
+    return !!pc?.peers?.some(p => p.enabled && p.call === call);
   }
 
   private idleLinks() {

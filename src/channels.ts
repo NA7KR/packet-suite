@@ -8,14 +8,24 @@ import type { NrCircuit } from './netrom/netrom';
 import { PID_NONE } from './ax25/frame';
 
 export class Ax25Channel extends Channel {
+  private onData = (pid: number, d: Buffer) => { if (pid === PID_NONE) this.feed(d); };
+  private onClosed = (why: string) => this.ended(why);
+
   constructor(readonly link: Ax25Link) {
     super(link.remoteCall, link.port.name, 'ax25', '\r', link.outgoing);
-    link.on('data', (pid: number, d: Buffer) => { if (pid === PID_NONE) this.feed(d); });
-    link.once('closed', (why: string) => this.ended(why));
+    link.on('data', this.onData);
+    link.once('closed', this.onClosed);
   }
 
   /** data that arrived before this channel was made (the first I frame) */
   prime(d: Buffer) { this.feed(d); }
+
+  /** End the session but leave the link up (it is being handed to NET/ROM). */
+  detach(reason: string) {
+    this.link.off('data', this.onData);
+    this.link.off('closed', this.onClosed);
+    this.ended(reason);
+  }
 
   protected sendRaw(b: Buffer) { this.link.send(b, PID_NONE); }
   queued() { return this.link.queued + this.link.outstanding * 64; }
