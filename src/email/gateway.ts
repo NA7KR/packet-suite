@@ -3,11 +3,13 @@
  * answer it, or write new personal mail, by email to the BBS's own mailbox.
  *
  *  - A user asks for it (web page → My account), confirms the address by a link, the sysop approves.
- *  - Outgoing subject: [NA7KR-1 #1234][K7EK][Packet]  (key, sender with @BBS when remote, subject)
- *  - A reply is accepted only from the user's approved address and only if it refers (In-Reply-To /
- *    References) to the email we sent; it goes to the original sender, as personal mail.
- *  - A new message: subject [NA7KR-1][K7EK][Subject] or [NA7KR-1][K7EK@W7JD.#WOR.WA.USA.NOAM][Subject],
- *    accepted only when our mail server's Authentication-Results says DKIM passed for the sender's domain.
+ *  - Outgoing subject: [NA7KR-1 #1234:7K3Q9P][K7EK][Packet]  (key with a code made for this one email,
+ *    sender with @BBS when remote, subject). The key is the password:
+ *  - A reply is accepted only from the user's approved address and only with that email's code;
+ *    it goes to the original sender, as personal mail.
+ *  - A new message: subject [NA7KR-1:KEY][K7EK][Subject] or [NA7KR-1:KEY][K7EK@W7JD.#WOR.WA.USA.NOAM][Subject],
+ *    where KEY is the user's personal key (My account), from the user's approved address.
+ *  - Wrong codes/keys are counted: after 10 in a day that user can't post by email until the next day.
  *  - Never bulletins: the recipient must be a callsign. Out-of-office and other automatic mail is ignored.
  */
 import crypto from 'node:crypto';
@@ -16,7 +18,7 @@ import { Bbs, baseCall, isCallsign, originBbs } from '../core';
 import type { Message } from '../db';
 import { sendMail, type OutMail, type MailServer } from './smtp';
 import { ImapClient, imapDate } from './imap';
-import { parseMail, header, headersAll, addressOf, replyText, toPacketText, type ParsedMail } from './mime';
+import { parseMail, header, addressOf, replyText, toPacketText, type ParsedMail } from './mime';
 
 export interface EmailConfig {
   /** the gateway is on (needs address, smtp and imap) */
@@ -29,10 +31,8 @@ export interface EmailConfig {
   imap: { host: string; port: number; tls: boolean; user: string; pass: string };
   /** check the mailbox every … seconds */
   pollSec: number;
-  /** allow new messages by email (not only replies) */
+  /** allow new messages by email (not only replies), with the user's personal key */
   allowNew: boolean;
-  /** our own mail server's name in Authentication-Results (empty = trust the top one) */
-  authServId: string;
   /** at most this many replies to one email (stops mail loops) */
   repliesPerEmail: number;
   /** at most this many messages by email per user per day */
@@ -46,7 +46,19 @@ export interface EmailConfig {
 }
 
 export type EmailStatus = 'unconfirmed' | 'requested' | 'approved' | 'refused';
-export interface EmailUser { call: string; address: string; status: EmailStatus; token: string; requested: number; confirmed: number; decided: number; decided_by: string }
+export interface EmailUser { call: string; address: string; status: EmailStatus; token: string; requested: number; confirmed: number; decided: number; decided_by: string; mailkey: string }
+
+/** letters and digits that can't be mixed up (no 0/O, 1/I/L, 5/S, 8/B) */
+const KEY_CHARS = '234679ACDEFGHJKMNPQRTUVWXYZ';
+export function makeKey(n = 6): string {
+  let s = '';
+  for (const b of crypto.randomBytes(n)) s += KEY_CHARS[b % KEY_CHARS.length];
+  return s;
+}
+function sameKey(a: string, b: string): boolean {
+  const x = Buffer.from(a.toUpperCase()), y = Buffer.from(b.toUpperCase());
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+}
 export interface EmailLog { id: number; ts: number; from_addr: string; call: string; subject: string; result: string; num: number }
 
 const ADDR = /^[^\s<>@,;"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
@@ -74,6 +86,11 @@ export class EmailGateway {
         subject TEXT NOT NULL DEFAULT '', result TEXT NOT NULL, num INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 0
       );
     `);
+    // columns added after the first version
+    const has = (t: string, c: string) => (bbs.store.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some(r => r.name === c);
+    if (!has('email_users', 'mailkey')) bbs.store.db.exec(`ALTER TABLE email_users ADD COLUMN mailkey TEXT NOT NULL DEFAULT ''`);
+    if (!has('email_out', 'code')) bbs.store.db.exec(`ALTER TABLE email_out ADD COLUMN code TEXT NOT NULL DEFAULT ''`);
+    if (!has('email_in', 'badkey')) bbs.store.db.exec(`ALTER TABLE email_in ADD COLUMN badkey INTEGER NOT NULL DEFAULT 0`);
   }
 
   get cfg(): EmailConfig { return this.bbs.cfg.email; }
@@ -146,7 +163,7 @@ export class EmailGateway {
     if (!u) throw new Error('No email request for that call.');
     if (approve && u.status === 'unconfirmed') throw new Error('The user has not confirmed the address yet.');
     const status: EmailStatus = approve ? 'approved' : 'refused';
-    this.db.prepare(`UPDATE email_users SET status = ?, decided = ?, decided_by = ? WHERE call = ?`).run(status, Date.now(), by, u.call);
+    this.db.prepare(`UPDATE email_users SET status = ?, decided = ?, decided_by = ?, mailkey = ? WHERE call = ?`).run(status, Date.now(), by, approve ? (u.mailkey || makeKey()) : '', u.call);
     bus.info('email', `${by} ${approve ? 'approved' : 'refused'} email for ${u.call} (${u.address})`);
     if (this.on) {
       await this.mail({
@@ -162,11 +179,23 @@ export class EmailGateway {
     bus.info('email', `email for ${baseCall(call)} turned off`);
   }
 
+  /** A new personal key (the old one stops working). */
+  async newKey(call: string): Promise<string> {
+    const u = this.get(call);
+    if (!u || u.status !== 'approved') throw new Error('Email is not on for you.');
+    const key = makeKey();
+    this.db.prepare('UPDATE email_users SET mailkey = ? WHERE call = ?').run(key, u.call);
+    bus.info('email', `${u.call} made a new email key`);
+    return key;
+  }
+
   private welcomeText(call: string) {
+    const key = this.get(call)?.mailkey ?? '';
     return `Email is on for ${call} on the ${this.bbs.call} packet BBS.\n\n` +
       `Personal mail for ${call} will now also come to this address. Reply to it to answer by packet:\n` +
-      `write above the quoted text; only your new text is sent, as personal mail to the sender.\n` +
-      (this.cfg.allowNew ? `\nTo write new personal mail, send an email to ${this.cfg.address} with the subject\n  [${this.bbs.call}][CALL][Your subject]\nor [${this.bbs.call}][CALL@BBS.#AREA.ST.USA.NOAM][Your subject] for someone at another BBS.\nBulletins cannot be sent by email.\n` : '') +
+      `keep the subject as it is (its [${this.bbs.call} #number:code] part is the password for that reply)\n` +
+      `and write above the quoted text; only your new text is sent, as personal mail to the sender.\n` +
+      (this.cfg.allowNew ? `\nTo write new personal mail, send an email to ${this.cfg.address} with the subject\n  [${this.bbs.call}:${key}][CALL][Your subject]\nor [${this.bbs.call}:${key}][CALL@BBS.#AREA.ST.USA.NOAM][Your subject] for someone at another BBS.\n${key} is your personal key: keep it to yourself. You can make a new one on the web page (My account).\nBulletins cannot be sent by email.\n` : '') +
       this.footerLinks();
   }
 
@@ -194,17 +223,18 @@ export class EmailGateway {
   async mailMessage(m: Message, u: EmailUser) {
     const domain = this.cfg.address.split('@')[1];
     const msgid = `<${this.bbs.call}.${m.num}.${crypto.randomBytes(12).toString('hex')}@${domain}>`;
+    const code = makeKey();
     const sender = this.senderAddress(m);
     const when = new Date(m.created).toISOString().replace('T', ' ').slice(0, 16) + 'Z';
     const body = [
       `From: ${sender}`, `To: ${m.to_call}`, `Date: ${when}`, `Message: #${m.num} on ${this.bbs.call}`, '',
       m.body.replace(/\s+$/, ''), '',
       '-- ',
-      `Reply to this email to answer ${m.from_call} by packet mail (write above the quoted text).`,
+      `Reply to this email to answer ${m.from_call} by packet mail: keep the subject, write above the quoted text.`,
       this.footerLinks().trim(),
     ].join('\n');
-    await this.mail({ to: u.address, subject: `[${this.bbs.call} #${m.num}][${sender}][${m.subject}]`, body, messageId: msgid, replyTo: this.cfg.address });
-    this.db.prepare(`INSERT INTO email_out (msgid, num, call, address, sent) VALUES (?,?,?,?,?)`).run(msgid, m.num, u.call, u.address, Date.now());
+    await this.mail({ to: u.address, subject: `[${this.bbs.call} #${m.num}:${code}][${sender}][${m.subject}]`, body, messageId: msgid, replyTo: this.cfg.address });
+    this.db.prepare(`INSERT INTO email_out (msgid, num, call, address, sent, code) VALUES (?,?,?,?,?,?)`).run(msgid, m.num, u.call, u.address, Date.now(), code);
     bus.info('email', `#${m.num} for ${u.call} sent to their email`);
   }
 
@@ -276,25 +306,9 @@ export class EmailGateway {
     return /^(auto(matic)?[ -]?reply|out of (the )?office|autoreply|undeliver|delivery status|returned mail|abwesen|afwezig)/i.test(header(p, 'subject'));
   }
 
-  /** DKIM passed (by our own mail server's check) for the From address's domain. */
-  dkimOk(p: ParsedMail, from: string): boolean {
-    const domain = from.split('@')[1]?.toLowerCase();
-    if (!domain) return false;
-    const ar = headersAll(p, 'authentication-results');
-    const want = this.cfg.authServId.trim().toLowerCase();
-    // our server adds its line on top; anything below could have been written by the sender
-    const ours = want ? ar.find(v => v.split(';')[0].trim().toLowerCase() === want) : ar[0];
-    if (!ours || (want && ar[0] !== ours)) return false;
-    for (const m of ours.matchAll(/\bdkim=pass\b[^;]*?header\.(?:d=([A-Za-z0-9.-]+)|i=[^@\s;]*@([A-Za-z0-9.-]+))/gi)) {
-      const d = (m[1] ?? m[2] ?? '').toLowerCase();
-      if (d && (domain === d || domain.endsWith('.' + d))) return true;
-    }
-    return /\bdmarc=pass\b/i.test(ours) && new RegExp(`header\\.from=${domain.replace(/\./g, '\\.')}\\b`, 'i').test(ours);
-  }
-
-  /** [NA7KR-1 #1234][K7EK][Packet] or [NA7KR-1][K7EK@BBS][Subject], with Re:/AW:/Fwd: in front allowed */
-  parseSubject(subject: string): { num: number; to: string; subject: string } | null {
-    const re = /\[\s*([A-Z0-9]+(?:-\d{1,2})?)\s*(?:#\s*(\d+))?\s*\]/gi;
+  /** [NA7KR-1 #1234:CODE][K7EK][Packet] or [NA7KR-1:KEY][K7EK@BBS][Subject], with Re:/AW:/Fwd: in front allowed */
+  parseSubject(subject: string): { num: number; code: string; to: string; subject: string } | null {
+    const re = /\[\s*([A-Z0-9]+(?:-\d{1,2})?)\s*(?:#\s*(\d+))?\s*(?::\s*([A-Z0-9]+))?\s*\]/gi;
     for (const m of subject.matchAll(re)) {
       const key = m[1].toUpperCase();
       if (key !== this.bbs.call && key !== this.bbs.mailCall) continue;
@@ -302,9 +316,13 @@ export class EmailGateway {
       const r = /^\s*\[\s*([^\]]+?)\s*\]\s*(.*)$/.exec(rest);
       if (!r) return null;
       const subj = r[2].trim().replace(/^\[\s*([\s\S]*?)\s*\]$/, '$1').trim();
-      return { num: Number(m[2] ?? 0), to: r[1].toUpperCase().replace(/\s+/g, ''), subject: subj };
+      return { num: Number(m[2] ?? 0), code: (m[3] ?? '').toUpperCase(), to: r[1].toUpperCase().replace(/\s+/g, ''), subject: subj };
     }
     return null;
+  }
+
+  private badKeysToday(call: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_in WHERE call = ? AND badkey = 1 AND ts > ?`).get(call, Date.now() - DAY) as { n: number }).n;
   }
 
   private postedToday(call: string): number {
@@ -333,14 +351,16 @@ export class EmailGateway {
     const bbsUser = this.bbs.store.getUser(u.call);
     if (!bbsUser || bbsUser.excluded) return this.log(from, u.call, subject, 'ignored: user excluded');
     const msgId = header(p, 'message-id');
-    const refuse = async (why: string) => {
+    const refuse = async (why: string, badKey = false) => {
       this.log(from, u.call, subject, `refused: ${why}`);
-      await this.notice(u, subject, `Your email to ${this.bbs.call} was not posted: ${why}\n\nNothing was sent by packet.\n${this.footerLinks()}`, msgId);
+      if (badKey) this.db.prepare('UPDATE email_in SET badkey = 1 WHERE id = (SELECT MAX(id) FROM email_in WHERE call = ?)').run(u.call);
+      await this.notice(u, subject, `Your email to ${this.bbs.call} was not posted: ${why}\n\nNothing was sent by packet.${badKey ? ' If you did not send it, someone may be trying to post in your name: tell the sysop, and make a new key on the web page (My account).' : ''}\n${this.footerLinks()}`, msgId);
       return `refused: ${why}`;
     };
 
     const key = this.parseSubject(subject);
-    if (!key) return refuse(`the subject has no [${this.bbs.call} #number] (reply) or [${this.bbs.call}][CALL][Subject] (new message).`);
+    if (!key) return refuse(`the subject has no [${this.bbs.call} #number:code] (reply) or [${this.bbs.call}:KEY][CALL][Subject] (new message).`);
+    if (this.badKeysToday(u.call) >= 10) return refuse('too many wrong keys today; email posting is paused until tomorrow.');
     if (this.postedToday(u.call) >= this.cfg.perUserPerDay) return refuse(`more than ${this.cfg.perUserPerDay} messages by email today.`);
 
     const text = toPacketText(replyText(p.text)).trim();
@@ -350,10 +370,11 @@ export class EmailGateway {
 
     let to: string, at: string, subj: string;
     if (key.num) {
-      // a reply: must refer to the email we sent this user about that message
-      const refs = `${header(p, 'in-reply-to')} ${header(p, 'references')}`.match(/<[^<>\s]+>/g) ?? [];
-      const out = refs.length ? this.db.prepare(`SELECT * FROM email_out WHERE msgid IN (${refs.map(() => '?').join(',')}) AND call = ? AND num = ?`).get(...refs, u.call, key.num) as { msgid: string; replies: number } | undefined : undefined;
-      if (!out) return refuse(`it is not a reply to the email about #${key.num} (reply to that email, keeping its subject).`);
+      // a reply: the code in the key must be the one made for the email we sent this user about that message
+      const outs = this.db.prepare(`SELECT * FROM email_out WHERE call = ? AND num = ?`).all(u.call, key.num) as unknown as { msgid: string; replies: number; code: string }[];
+      if (!outs.length) return refuse(`#${key.num} was never emailed to you.`);
+      const out = outs.find(o => sameKey(o.code, key.code));
+      if (!out) return refuse(`the code in [${this.bbs.call} #${key.num}:…] is missing or wrong (reply to that email, keeping its subject).`, true);
       if (out.replies >= this.cfg.repliesPerEmail) return refuse(`#${key.num} was already answered ${out.replies} times by email.`);
       const orig = this.bbs.store.getMessage(key.num);
       if (!orig || orig.type !== 'P' || baseCall(orig.to_call) !== u.call) return refuse(`#${key.num} is not personal mail for ${u.call}.`);
@@ -363,7 +384,7 @@ export class EmailGateway {
       this.db.prepare('UPDATE email_out SET replies = replies + 1 WHERE msgid = ?').run(out.msgid);
     } else {
       if (!this.cfg.allowNew) return refuse('new messages by email are not allowed here; reply to a message instead.');
-      if (!this.dkimOk(p, from)) return refuse(`your mail provider's signature (DKIM) for ${from.split('@')[1]} could not be checked, so a new message cannot be accepted. Replies still work.`);
+      if (!sameKey(u.mailkey, key.code)) return refuse(`the key in [${this.bbs.call}:KEY] is missing or wrong. Your key is on the web page (My account).`, true);
       const [call, ...rest] = key.to.split('@');
       to = baseCall(call); at = rest.join('@');
       if (!isCallsign(to)) return refuse(`"${call}" is not a callsign. Only personal mail can be sent by email, no bulletins.`);

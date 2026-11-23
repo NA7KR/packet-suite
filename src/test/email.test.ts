@@ -84,7 +84,7 @@ c.satellites.celestrakGroup = '';
 c.email = {
   enabled: true, address: 'box@test.example', fromName: '$C BBS', smtp: { host: '127.0.0.1', port: SMTP_PORT },
   imap: { host: '127.0.0.1', port: IMAP_PORT, tls: false, user: '', pass: 'pw"x' }, pollSec: 3600, allowNew: true,
-  authServId: 'mx.test.example', repliesPerEmail: 2, perUserPerDay: 30, keepDays: 30, webUrl: 'https://bbs.test.example', telnetHint: 'bbs.test.example 6300',
+  repliesPerEmail: 2, perUserPerDay: 30, keepDays: 30, webUrl: 'https://bbs.test.example', telnetHint: 'bbs.test.example 6300',
 };
 fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(c, null, 2));
 const { bbs, forwarder } = boot(dir);
@@ -143,8 +143,8 @@ test('ask, confirm by link, sysop approves', async () => {
   await assert.rejects(g.request('NOBODY', 'n@x.org'), /registered/);
 });
 
-let msgId = '', num = 0;
-test('personal mail for an approved user goes to their email; bulletins and others do not', async () => {
+let code = '', num = 0;
+test('personal mail for an approved user goes to their email with a one-email code; bulletins and others do not', async () => {
   const before = sent.length;
   bbs.post({ type: 'B', from: 'K7BBB', to: 'ALL', at: 'WW', subject: 'bulletin', body: 'b' });
   bbs.post({ type: 'P', from: 'K7AAA', to: 'K7BBB', subject: 'no email for K7BBB', body: 'x' });
@@ -154,15 +154,18 @@ test('personal mail for an approved user goes to their email; bulletins and othe
   await new Promise(r => setTimeout(r, 200));
   assert.equal(sent.length, before + 1, 'only the personal mail for K7AAA');
   const e = parseMail(Buffer.from(lastTo('a@x.org').raw, 'utf8'));
-  assert.equal(header(e, 'subject'), `[AA1AAA #${num}][K7BBB][Packet]`);
+  const s = /^\[AA1AAA #(\d+):([A-Z0-9]{6})\]\[K7BBB\]\[Packet\]$/.exec(header(e, 'subject'));
+  assert.ok(s, header(e, 'subject'));
+  assert.equal(Number(s![1]), num);
+  code = s![2];
   assert.equal(header(e, 'reply-to'), '<box@test.example>');
   assert.match(e.text, /Hello Pat,\n\.dot line\n73/);
-  msgId = header(e, 'message-id');
-  assert.match(msgId, /^<AA1AAA\.\d+\.[0-9a-f]+@test\.example>$/);
+  assert.ok(g.get('K7AAA')!.mailkey.length === 6, 'approved user has a personal key');
 });
 
-test('a reply from the approved address, to that email, becomes personal mail to the sender', async () => {
-  const r = await g.handleIncoming(mail({ from: 'a@x.org', subject: `Re: [AA1AAA #${num}][K7BBB][Packet]`, inReplyTo: msgId,
+test('a reply from the approved address with the code becomes personal mail to the sender', async () => {
+  // no In-Reply-To needed: the code is the password
+  const r = await g.handleIncoming(mail({ from: 'a@x.org', subject: `Re: [AA1AAA #${num}:${code.toLowerCase()}][K7BBB][Packet]`,
     body: 'Got it, thanks!\n\nOn Mon, Nov 23, 2026 AA1AAA BBS wrote:\n> Hello Pat,' }));
   assert.match(r, /^posted #\d+/);
   const m = bbs.store.getMessage(Number(/#(\d+)/.exec(r)![1]))!;
@@ -171,34 +174,38 @@ test('a reply from the approved address, to that email, becomes personal mail to
 });
 
 test('replies that must be refused or ignored', async () => {
-  const base = { subject: `Re: [AA1AAA #${num}][K7BBB][Packet]`, body: 'spoof' };
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'eve@evil.example', inReplyTo: msgId })), /ignored: not an approved address/);
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org' })), /refused: it is not a reply/);
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org', inReplyTo: '<made-up@test.example>' })), /refused: it is not a reply/);
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org', inReplyTo: msgId, extra: ['Auto-Submitted: auto-replied'] })), /ignored: automatic/);
-  assert.match(await g.handleIncoming(mail({ ...base, subject: `Automatic reply: ${base.subject}`, from: 'a@x.org', inReplyTo: msgId })), /ignored: automatic/);
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org', inReplyTo: msgId, body: '> only quoted' })), /refused: there was no text/);
+  const good = `Re: [AA1AAA #${num}:${code}][K7BBB][Packet]`;
+  assert.match(await g.handleIncoming(mail({ subject: good, body: 'spoof', from: 'eve@evil.example' })), /ignored: not an approved address/);
+  assert.match(await g.handleIncoming(mail({ subject: `Re: [AA1AAA #${num}][K7BBB][Packet]`, body: 'x', from: 'a@x.org' })), /refused: the code .* missing or wrong/);
+  assert.match(await g.handleIncoming(mail({ subject: `Re: [AA1AAA #${num}:ZZZZZZ][K7BBB][Packet]`, body: 'x', from: 'a@x.org' })), /refused: the code .* missing or wrong/);
+  assert.match(lastTo('a@x.org').raw, /someone may be trying to post in your name/);
+  assert.match(await g.handleIncoming(mail({ subject: `Re: [AA1AAA #1:${code}][K7BBB][Packet]`, body: 'x', from: 'a@x.org' })), /never emailed to you/);
+  assert.match(await g.handleIncoming(mail({ subject: good, body: 'x', from: 'a@x.org', extra: ['Auto-Submitted: auto-replied'] })), /ignored: automatic/);
+  assert.match(await g.handleIncoming(mail({ subject: `Automatic reply: ${good}`, body: 'x', from: 'a@x.org' })), /ignored: automatic/);
+  assert.match(await g.handleIncoming(mail({ subject: good, from: 'a@x.org', body: '> only quoted' })), /refused: there was no text/);
   // repliesPerEmail = 2: one used above, one more allowed, then refused
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org', inReplyTo: msgId, body: 'second' })), /^posted/);
-  assert.match(await g.handleIncoming(mail({ ...base, from: 'a@x.org', inReplyTo: msgId, body: 'third' })), /already answered 2 times/);
+  assert.match(await g.handleIncoming(mail({ subject: good, from: 'a@x.org', body: 'second' })), /^posted/);
+  assert.match(await g.handleIncoming(mail({ subject: good, from: 'a@x.org', body: 'third' })), /already answered 2 times/);
 });
 
-test('new personal mail by email needs our DKIM pass, a callsign, and no forged results', async () => {
-  const ok = 'Authentication-Results: mx.test.example; dkim=pass (2048-bit key) header.d=x.org header.i=@x.org header.b=abc';
-  const r1 = await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][New one]', body: 'Fresh text', extra: [ok] }));
+test('new personal mail by email needs the personal key and a callsign', async () => {
+  const key = g.get('K7AAA')!.mailkey;
+  const r1 = await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][K7BBB][New one]`, body: 'Fresh text' }));
   assert.match(r1, /^posted #\d+/);
   const m = bbs.store.getMessage(Number(/#(\d+)/.exec(r1)![1]))!;
   assert.deepEqual([m.from_call, m.to_call, m.subject, m.at_bbs], ['K7AAA', 'K7BBB', 'New one', '']);
-  const r2 = await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][W7XYZ@W7XYZ.#WOR.WA.USA.NOAM][Far away]', body: 'Hi', extra: [ok] }));
+  const r2 = await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][W7XYZ@W7XYZ.#WOR.WA.USA.NOAM][Far away]`, body: 'Hi' }));
   assert.equal(bbs.store.getMessage(Number(/#(\d+)/.exec(r2)![1]))!.at_bbs, 'W7XYZ.#WOR.WA.USA.NOAM');
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][No DKIM]', body: 'x' })), /refused: .*DKIM/);
-  const forged = ['Authentication-Results: mx.test.example; dkim=fail header.d=x.org', 'Authentication-Results: mx.test.example; dkim=pass header.d=x.org'];
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][Forged]', body: 'x', extra: forged })), /refused: .*DKIM/);
-  const other = 'Authentication-Results: mx.test.example; dkim=pass header.d=gmail.com';
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][Wrong domain]', body: 'x', extra: [other] })), /refused: .*DKIM/);
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][ALL][Bulletin?]', body: 'x', extra: [ok] })), /not a callsign/);
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: 'Hello BBS', body: 'x', extra: [ok] })), /refused: the subject/);
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[ZZ9ZZZ][K7BBB][Other BBS]', body: 'x', extra: [ok] })), /refused: the subject/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][No key]', body: 'x' })), /refused: the key .* missing or wrong/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA:AAAAAA][K7BBB][Wrong key]', body: 'x' })), /refused: the key .* missing or wrong/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][ALL][Bulletin?]`, body: 'x' })), /not a callsign/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: 'Hello BBS', body: 'x' })), /refused: the subject/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[ZZ9ZZZ:${key}][K7BBB][Other BBS]`, body: 'x' })), /refused: the subject/);
+  // a new key: the old one stops working
+  const k2 = await g.newKey('K7AAA');
+  assert.notEqual(k2, key);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][K7BBB][Old key]`, body: 'x' })), /missing or wrong/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${k2}][K7BBB][New key]`, body: 'x' })), /^posted/);
 });
 
 test('mail from another BBS shows the sender with its BBS, and the reply goes back there', async () => {
@@ -206,22 +213,28 @@ test('mail from another BBS shows the sender with its BBS, and the reply goes ba
     headers: 'R:261123/1200Z @:W7XYZ.#WOR.WA.USA.NOAM #:77 FBB-NG0.1 $:77_W7XYZ', source: 'W7XYZ', bid: '77_W7XYZ' });
   await until(() => /From afar/.test(lastTo('a@x.org').raw), 3000, 'email');
   const e = parseMail(Buffer.from(lastTo('a@x.org').raw, 'utf8'));
-  assert.equal(header(e, 'subject'), `[AA1AAA #${m.num}][W7XYZ@W7XYZ.#WOR.WA.USA.NOAM][From afar]`);
-  const r = await g.handleIncoming(mail({ from: 'a@x.org', subject: `Re: ${header(e, 'subject')}`, inReplyTo: header(e, 'message-id'), body: 'back at you' }));
+  assert.match(header(e, 'subject'), new RegExp(`^\\[AA1AAA #${m.num}:[A-Z0-9]{6}\\]\\[W7XYZ@W7XYZ\\.#WOR\\.WA\\.USA\\.NOAM\\]\\[From afar\\]$`));
+  const r = await g.handleIncoming(mail({ from: 'a@x.org', subject: `RE: ${header(e, 'subject')}`, body: 'back at you' }));
   const back = bbs.store.getMessage(Number(/#(\d+)/.exec(r)![1]))!;
   assert.deepEqual([back.to_call, back.at_bbs, back.subject], ['W7XYZ', 'W7XYZ.#WOR.WA.USA.NOAM', 'Re: From afar']);
 });
 
 test('the mailbox is read over IMAP and handled mail is marked read', async () => {
-  box.set(41, { raw: mail({ from: 'a@x.org', subject: `Re: [AA1AAA #${num}][K7BBB][Packet]`, inReplyTo: '<nope@test.example>', body: 'x' }), seen: false });
-  box.set(42, { raw: mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][By IMAP]', body: 'via the mailbox',
-    extra: ['Authentication-Results: mx.test.example; dkim=pass header.d=x.org'] }), seen: false });
+  const key = g.get('K7AAA')!.mailkey;
+  box.set(41, { raw: mail({ from: 'a@x.org', subject: `Re: [AA1AAA #${num}:WRONG7][K7BBB][Packet]`, body: 'x' }), seen: false });
+  box.set(42, { raw: mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][K7BBB][By IMAP]`, body: 'via the mailbox' }), seen: false });
   assert.equal(await g.poll(), '2 new');
   assert.ok(box.get(41)!.seen && box.get(42)!.seen);
   assert.ok(bbs.store.listMessages({ type: 'P', to: 'K7BBB' }).some(m => m.subject === 'By IMAP'));
   assert.equal(await g.poll(), '0 new');
   assert.ok(imapLog.includes('LOGIN ***'));
-  assert.ok(g.recentLog().some(l => /refused: it is not a reply/.test(l.result)));
+  assert.ok(g.recentLog().some(l => /refused: the code/.test(l.result)));
+});
+
+test('10 wrong keys in a day pause email posting for that user', async () => {
+  const key = g.get('K7AAA')!.mailkey;
+  for (let i = 0; i < 10; i++) await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:BAD${i}XX][K7BBB][guess]`, body: 'x' }));
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][K7BBB][Right key]`, body: 'x' })), /too many wrong keys/);
 });
 
 test('turning email off stops it', async () => {
@@ -230,5 +243,5 @@ test('turning email off stops it', async () => {
   bbs.post({ type: 'P', from: 'K7BBB', to: 'K7AAA', subject: 'after off', body: 'x' });
   await new Promise(r => setTimeout(r, 300));
   assert.equal(sent.length, before);
-  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][x]', body: 'x' })), /not an approved address/);
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA:X][K7BBB][x]', body: 'x' })), /not an approved address/);
 });

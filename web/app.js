@@ -563,13 +563,13 @@ function emailSettingsCard(cfg, sec) {
   const testTo = { to: '' };
   const out = h('div', { class: 'muted full' });
   return sec('Email (personal mail to approved users’ email; their replies and new personal mail come back)',
-    field(cfg, 'email.enabled', 'Email gateway on', 'check'), field(cfg, 'email.allowNew', 'Allow new messages by email (not only replies; needs a DKIM pass)', 'check'),
+    field(cfg, 'email.enabled', 'Email gateway on', 'check'), field(cfg, 'email.allowNew', 'Allow new messages by email (not only replies), with the user’s personal key', 'check'),
     field(cfg, 'email.address', 'BBS mailbox (From and Reply-To), e.g. bbs@na7kr.us'), field(cfg, 'email.fromName', 'Sender name ($C = BBS call)'),
     field(cfg, 'email.smtp.host', 'Send through (mail relay host)'), field(cfg, 'email.smtp.port', 'Relay port', 'number'),
     field(cfg, 'email.imap.host', 'Mailbox server (IMAP)'), field(cfg, 'email.imap.port', 'IMAP port', 'number'),
     field(cfg, 'email.imap.user', 'Mailbox login (empty = the BBS mailbox address)'), field(cfg, 'email.imap.pass', 'Mailbox password', 'password'),
     field(cfg, 'email.imap.tls', 'TLS (port 993)', 'check'), field(cfg, 'email.pollSec', 'Check the mailbox every (seconds)', 'number'),
-    field(cfg, 'email.authServId', 'Your mail server’s name in Authentication-Results (e.g. mail.na7kr.us)'), field(cfg, 'email.keepDays', 'Delete handled mail from the mailbox after (days)', 'number'),
+    field(cfg, 'email.keepDays', 'Delete handled mail from the mailbox after (days)', 'number'), h('div'),
     field(cfg, 'email.repliesPerEmail', 'Replies allowed to one email', 'number'), field(cfg, 'email.perUserPerDay', 'Messages by email per user per day', 'number'),
     field(cfg, 'email.webUrl', 'Web page address for links (https://bbs.example.org)'), field(cfg, 'email.telnetHint', 'Telnet address shown in emails (host port)'),
     field(testTo, 'to', 'Send a test email to'),
@@ -622,9 +622,15 @@ async function emailAccountCard() {
   body.append(h('div', { class: 'full' }, states[e.status] || ''));
   if (e.status === 'approved') {
     body.append(h('div', { class: 'full muted' },
-      `Reply to those emails to answer by packet (write above the quoted text). `,
-      e.allowNew ? `For new personal mail, send to ${e.bbsAddress} with the subject [${e.call}][CALL][Your subject], or [${e.call}][CALL@BBS.#AREA.ST.USA.NOAM][Your subject]. ` : '',
+      `Reply to those emails to answer by packet: keep the subject (its [${e.call} #number:code] part is the password for that reply) and write above the quoted text. `,
       'Bulletins cannot be sent by email.'));
+    if (e.allowNew) {
+      body.append(
+        h('div', { class: 'full' }, 'Your personal key: ', h('b', { class: 'mono', style: { fontSize: '18px', letterSpacing: '2px' } }, e.key), ' — keep it to yourself.'),
+        h('div', { class: 'full muted' }, `For new personal mail, email ${e.bbsAddress} with the subject `, h('span', { class: 'mono' }, `[${e.call}:${e.key}][CALL][Your subject]`),
+          ', or ', h('span', { class: 'mono' }, `[${e.call}:${e.key}][CALL@BBS.#AREA.ST.USA.NOAM][Your subject]`), ' for someone at another BBS.'),
+        h('div', {}, h('button', { class: 'btn', onclick: guard(async () => { if (!confirm('Make a new key? The old one stops working.')) return; await api('POST', '/api/email/key', {}); toast('New key made'); render(); }) }, 'Make a new key')));
+    }
   }
   if (e.status === 'none' || e.status === 'refused' || e.status === 'unconfirmed') {
     body.append(field(f, 'address', 'Your email address'),

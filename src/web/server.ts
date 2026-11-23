@@ -298,6 +298,9 @@ export class WebConsole {
       return this.json(res, 200, { call: u.call, name: u.name, qth: u.qth, zip: u.zip, home_bbs: u.home_bbs, sysop: !!u.is_sysop, logins: u.logins, last_login: u.last_login });
     }
     // ---------------- my email (ask for it, see its state, turn it off)
+    if (p === '/api/email/key' && m === 'POST' && this.bbs.email) {
+      try { return this.json(res, 200, { key: await this.bbs.email.newKey(sess.call) }); } catch (e) { return this.json(res, 400, { error: (e as Error).message }); }
+    }
     if (p === '/api/email' && this.bbs.email) {
       const g = this.bbs.email;
       if (m === 'POST') {
@@ -308,7 +311,7 @@ export class WebConsole {
       const u = g.get(sess.call);
       return this.json(res, 200, {
         available: g.on, bbsAddress: g.cfg.address, allowNew: g.cfg.allowNew, call: this.bbs.call,
-        address: u?.address ?? '', status: u?.status ?? 'none',
+        address: u?.address ?? '', status: u?.status ?? 'none', key: u?.status === 'approved' ? u.mailkey : '',
       });
     }
 
@@ -320,7 +323,7 @@ export class WebConsole {
       const g = this.bbs.email;
       const parts = p.split('/').filter(Boolean).slice(2); // after api/email
       if (parts[0] === 'admin' && !parts[1] && m === 'GET') {
-        return this.json(res, 200, { on: g.on, users: g.list().map(({ token, ...u }) => u), log: g.recentLog(100), lastPoll: g.lastPoll, lastPollOk: g.lastPollOk });
+        return this.json(res, 200, { on: g.on, users: g.list().map(({ token, mailkey, ...u }) => u), log: g.recentLog(100), lastPoll: g.lastPoll, lastPollOk: g.lastPollOk });
       }
       if (parts[0] === 'admin' && parts[1] && m === 'POST') {
         const call = decodeURIComponent(parts[1]).toUpperCase();

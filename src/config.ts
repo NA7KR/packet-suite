@@ -173,7 +173,7 @@ export function defaultConfig(): Config {
       enabled: false, address: '', fromName: '$C BBS',
       smtp: { host: '127.0.0.1', port: 25 },
       imap: { host: '', port: 993, tls: true, user: '', pass: '' },
-      pollSec: 60, allowNew: true, authServId: '', repliesPerEmail: 5, perUserPerDay: 30, keepDays: 30,
+      pollSec: 60, allowNew: true, repliesPerEmail: 5, perUserPerDay: 30, keepDays: 30,
       webUrl: '', telnetHint: '',
     },
   };
