@@ -59,6 +59,8 @@ export interface BridgeOpts {
   idleMin: number;
   /** answer a "call" / "login" prompt from the far end with this, once */
   autoCall?: string;
+  /** pass bytes through unchanged both ways (programs: B1F compressed forwarding); no escape, no end-of-line changes */
+  raw?: boolean;
 }
 
 
@@ -77,6 +79,8 @@ export async function bridge(user: Channel, remote: Channel, o: BridgeOpts): Pro
   const finish = (r: 'remote' | 'user' | 'escape' | 'idle') => { if (!result) result = r; wake(); };
   const esc = o.escape;
   const escText = esc.length === 1 && esc.charCodeAt(0) < 32 ? '^' + String.fromCharCode(esc.charCodeAt(0) + 64) : esc;
+
+  if (o.raw) return rawBridge(user, remote, o.idleMin, o.autoCall);
 
   const idle = o.idleMin > 0 ? setInterval(() => {
     if (Date.now() - last > o.idleMin * 60_000 && !result) { finish('idle'); remote.disconnect(); }
@@ -128,6 +132,45 @@ export async function bridge(user: Channel, remote: Channel, o: BridgeOpts): Pro
   if (idle) clearInterval(idle);
   // hand the user back to the node: the bridge's pending read ends here
   if (!user.closed) user.cancelRead();
+  bus.emit('sessions:changed');
+  return result ?? 'remote';
+}
+
+const CALL_PROMPT = /(call(sign)?|login|user(name)?)\s*[:>?]?\s*$/i;
+
+/** Byte-for-byte bridge for programs: ends when either side goes (or idle). autoCall answers the far end's first call prompt. */
+async function rawBridge(user: Channel, remote: Channel, idleMin: number, autoCall?: string): Promise<'remote' | 'user' | 'idle'> {
+  let last = Date.now();
+  let result: 'remote' | 'user' | 'idle' | null = null;
+  let wake: () => void = () => {};
+  const stopped = new Promise<void>(r => { wake = r; });
+  const finish = (r: 'remote' | 'user' | 'idle') => { if (!result) result = r; wake(); };
+  const idle = idleMin > 0 ? setInterval(() => {
+    if (Date.now() - last > idleMin * 60_000 && !result) { finish('idle'); remote.disconnect(); }
+  }, 15_000) : null;
+  let seen = '';
+  const pipe = async (from: Channel, to: Channel, side: 'remote' | 'user') => {
+    for (;;) {
+      const b = await from.readSome();
+      if (result) break;
+      if (b === null) {
+        if (from.closed) { finish(side); (side === 'user' ? remote : user).disconnect(); }
+        break;
+      }
+      last = Date.now();
+      to.writeBin(b);
+      if (autoCall && side === 'remote') {
+        seen = (seen + b.toString('latin1')).slice(-200);
+        if (CALL_PROMPT.test(seen.trimEnd())) { remote.writeBin(Buffer.from(autoCall + '\r', 'latin1')); autoCall = undefined; }
+      } else if (side === 'user') autoCall = undefined;
+    }
+  };
+  void pipe(remote, user, 'remote');
+  void pipe(user, remote, 'user');
+  await stopped;
+  if (idle) clearInterval(idle);
+  if (!user.closed) user.cancelRead();
+  if (!remote.closed) remote.cancelRead();
   bus.emit('sessions:changed');
   return result ?? 'remote';
 }

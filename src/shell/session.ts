@@ -22,6 +22,8 @@ export class Session {
   log: LastLog | null = null;
   /** what they are connected out to, if anything */
   remote = '';
+  /** a program on a trusted host (the BBS forwarding through the node): its connects pass bytes unchanged */
+  program = false;
 
   constructor(readonly node: Node, readonly ch: Channel, readonly via: Via, readonly from: string, public sysop = false) {}
 
@@ -66,6 +68,7 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
   const ip = s.via === 'telnet' ? s.from.replace(/:\d+$/, '').replace(/^::ffff:/, '') : '';
   if (s.via === 'telnet' && (cfg.telnet.trustedHosts ?? []).includes(ip)) {
     bus.info('login', `${s.call} logged in from trusted host ${ip} (no password, no sysop rights)`);
+    s.program = true;
     return true;
   }
   if (s.via === 'telnet') {

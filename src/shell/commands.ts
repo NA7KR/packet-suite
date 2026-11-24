@@ -57,7 +57,7 @@ async function runBridge(s: Session, remote: Channel, what: string, stay: boolea
   s.remote = what;
   s.setState(`connected to ${what}`);
   s.say(`${s.prefix}*** Connected to ${what}`);
-  const why = await bridge(s.ch, remote, { escape: escapeChar(node.cfg.escapeChar), idleMin: node.cfg.limits.connTimeoutMin, autoCall });
+  const why = await bridge(s.ch, remote, { escape: escapeChar(node.cfg.escapeChar), idleMin: node.cfg.limits.connTimeoutMin, autoCall, raw: s.program });
   s.remote = '';
   if (why === 'user') return 'bye';
   if (why === 'idle') s.say(`\n${s.prefix}*** ${what}: no traffic for ${node.cfg.limits.connTimeoutMin} minutes, disconnected`);

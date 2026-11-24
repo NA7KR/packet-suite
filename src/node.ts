@@ -181,8 +181,8 @@ export class Node extends EventEmitter {
     let remote;
     try { remote = await telnetOut(m[1], Number(m[2]), ch.call); }
     catch (e) { ch.writeLine(`*** ${app.alias} is not available: ${(e as Error).message}`); setTimeout(() => ch.disconnect(), 2000); return; }
-    // no escape for programs: a line can't be only NUL
-    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, autoCall: app.sendCall ? ch.call : undefined });
+    // straight through, byte for byte: partner BBSs forward B1F compressed to the program
+    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, autoCall: app.sendCall ? ch.call : undefined, raw: true });
     bus.info('app', `${ch.call} left ${app.alias}:${app.call} (${why})`);
     if (why !== 'user') ch.disconnect();
     if (why !== 'remote') remote.disconnect();
