@@ -177,7 +177,8 @@ async function doTelnet(s: Session, args: string[], autoCall = false): Promise<R
     if (autoCall) {
       const r = await loginFor(ch, s.call);
       if (!r.ok && r.text.length) s.ch.writeBin(r.text);
-      return runBridge(s, ch, `${host}:${port}`, stay, undefined, true);
+      // RF / NET/ROM callers (a partner BBS typing BBS at the node) get the program byte for byte (B1F); telnet and web users keep line mode
+      return runBridge(s, ch, `${host}:${port}`, stay, undefined, true, s.program || (s.via !== 'telnet' && s.via !== 'web'));
     }
     return runBridge(s, ch, `${host}:${port}`, stay);
   } catch (e) {
