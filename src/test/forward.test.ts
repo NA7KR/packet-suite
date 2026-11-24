@@ -231,3 +231,28 @@ test('partner SID is found even after a prompt without a line end (LinFBB)', () 
   assert.equal(sidFlags('W0CALL BBS, QTH CN84KW.'), null);
   assert.equal(sidFlags('(1) W0CALL BBS (H for help) >'), null);
 });
+
+test('an MBL partner (JNOS) that sends F> gets our mail by reverse forwarding, then *** DONE', async () => {
+  const m = B.bbs.post({ type: 'P', from: 'KB1REV', to: 'KA1REV', at: 'AA1AAA.#TST1.XX.USA.NOAM', subject: 'Reverse test', body: 'Sent back on F>.', headers: '', bid: 'REV1_BB1BBB', source: '' });
+  assert.ok(m);
+  const t = new Term(PORT_B);
+  await t.waitFor('Callsign :');
+  t.send('AA1AAA');
+  await t.waitFor('Password :');
+  t.send('pwAonB');
+  await t.waitFor(/\]/);
+  t.send('[JNOS-2.0r-IHM$]');
+  await t.waitFor('>');
+  t.buf = '';
+  t.send('F>');
+  const s = await t.waitFor(/S[PB] KA1REV @ \S+ < KB1REV \$REV1_BB1BBB/);
+  assert.match(s, /SP KA1REV/);
+  t.send('OK');
+  await t.waitFor('\x1a');
+  t.send('>');
+  await t.waitFor('*** DONE', 8000);
+  t.close();
+  await sleep(200);
+  const st = B.bbs.store.db.prepare("SELECT state FROM fwd WHERE num = ? AND partner = 'AA1AAA'").get(m!.num) as any;
+  assert.equal(st?.state, 'sent');
+});

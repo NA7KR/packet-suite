@@ -12,7 +12,7 @@ import { bus } from '../bus';
 import { LIST_HEADER, listLine, readHeader, fmtAge, fullDate } from './format';
 import { yappReceive, yappSend } from './yapp';
 import { HELP, helpFor } from './help';
-import { answerForward, buildCompressed } from '../forward/fbb';
+import { answerForward, buildCompressed, mblSend } from '../forward/fbb';
 import { verdict, makeChallenge, checkAnswer, runProgram } from './access';
 import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 
@@ -112,6 +112,13 @@ class Session {
         }
         // MBL/RLI style: they will send S commands; terse mode from here on
         continue;
+      }
+
+      // an MBL/RLI BBS (JNOS) has sent us its mail and asks for ours: reverse forwarding
+      if (this.isBbs && partner && /^F>\s*$/i.test(cmd)) {
+        ch.setState(`forward ${this.user.call} reverse`);
+        await mblSend(this.bbs, ch, partner, true);
+        return;
       }
 
       try {

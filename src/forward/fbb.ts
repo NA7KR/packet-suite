@@ -322,7 +322,11 @@ async function recvCompressed(ch: Channel, mode: FwdMode): Promise<{ title: stri
 
 // ---------------------------------------------------------------- MBL/RLI (sending side)
 
-export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner): Promise<FwdStats> {
+/**
+ * MBL/RLI sending: S commands, OK/NO, text, ^Z, wait for the prompt. reverse: they called us and asked with F>,
+ * so we end with "*** DONE" instead of B.
+ */
+export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse = false): Promise<FwdStats> {
   const pc = partnerKey(partner.call);
   const stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
   ch.eol = '\r';
@@ -352,11 +356,12 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner): Promise<
       if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
       stats.sent++;
     }
-    ch.writeLine('B');
+    ch.writeLine(reverse ? '*** DONE' : 'B');
   } catch (e) {
     stats.error = (e as Error).message;
     bus.warn('forward', `${pc} (MBL): ${stats.error}`);
   } finally {
+    if (reverse) bus.info('forward', `${pc} reverse forward (MBL, F>): ${stats.sent} sent${stats.error ? ` (${stats.error})` : ''}`);
     setTimeout(() => { if (!ch.closed) ch.disconnect(); }, 3000);
   }
   return stats;
