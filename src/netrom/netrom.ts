@@ -5,6 +5,7 @@
  * BPQ32/LinBPQ, Xrouter, JNOS and the Linux kernel's netrom.
  */
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { Addr, callStr, encodeAddr, decodeAddr, parseCall, PID_NETROM, Frame } from '../ax25/frame';
 import type { Ax25Stack } from '../ax25/stack';
@@ -232,7 +233,43 @@ export class NetRom extends EventEmitter {
   l3Out = 0;
   l3Fwd = 0;
 
+  /** where the routing table is kept across restarts (set by the node); '' = not kept */
+  stateFile = '';
+
   constructor(public cfg: Config, private stack: Ax25Stack) { super(); }
+
+  /** Save neighbours and routes, so a restart doesn't wait for every neighbour's next NODES broadcast. */
+  saveState() {
+    if (!this.stateFile) return;
+    const nbs = [...this.neighbours.values()].map(n => ({ key: n.key, port: n.port, call: n.call, digis: n.digis, quality: n.quality, locked: n.locked, lastHeard: n.lastHeard }));
+    const dests = [...this.dests.values()];
+    try { fs.writeFileSync(this.stateFile + '.tmp', JSON.stringify({ saved: Date.now(), neighbours: nbs, dests })); fs.renameSync(this.stateFile + '.tmp', this.stateFile); }
+    catch (e) { bus.warn('netrom', `saving routes: ${(e as Error).message}`); }
+  }
+
+  /** Routes saved within the last obsInit intervals come back, ageing as usual from here. */
+  loadState() {
+    if (!this.stateFile || !fs.existsSync(this.stateFile)) return;
+    try {
+      const st = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      const maxAge = Math.max(1, this.cfg.netrom.nodesIntervalMin) * 60_000 * Math.max(1, this.cfg.netrom.obsInit);
+      if (!st.saved || Date.now() - st.saved > maxAge) return;
+      const ports = new Set(this.cfg.ports.filter(p => p.enabled && p.quality > 0).map(p => p.name));
+      for (const n of st.neighbours ?? []) {
+        if (!ports.has(n.port) || this.neighbours.has(n.key)) continue;
+        this.neighbours.set(n.key, { ...n, link: null, connecting: false, queue: [], lastUsed: 0 });
+      }
+      let k = 0;
+      for (const d of st.dests ?? []) {
+        if (d.call === this.myCall || this.appFor(d.call)) continue;
+        const routes = (d.routes ?? []).filter((r: Route) => this.neighbours.has(r.nb));
+        if (!routes.length || this.dests.has(d.call)) continue;
+        this.dests.set(d.call, { ...d, routes });
+        k++;
+      }
+      bus.info('netrom', `${k} node(s) back from the saved routing table`);
+    } catch (e) { bus.warn('netrom', `loading routes: ${(e as Error).message}`); }
+  }
 
   get myCall() { return this.cfg.node.call; }
 
@@ -240,15 +277,17 @@ export class NetRom extends EventEmitter {
     if (!this.cfg.netrom.enabled) return;
     this.stack.on('ui', (port: Port, f: Frame) => { if (f.pid === PID_NETROM && callStr(f.dest) === 'NODES') this.onNodes(port, f); });
     this.loadLocked();
+    this.loadState();
     // first broadcast soon after start, then every interval
     this.timers.push(setTimeout(() => this.broadcast(), 15_000));
-    this.timers.push(setInterval(() => { this.age(); this.broadcast(); }, Math.max(1, this.cfg.netrom.nodesIntervalMin) * 60_000));
+    this.timers.push(setInterval(() => { this.age(); this.broadcast(); this.saveState(); }, Math.max(1, this.cfg.netrom.nodesIntervalMin) * 60_000));
     this.timers.push(setInterval(() => this.idleLinks(), 60_000));
   }
 
   stop() {
     for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
     this.timers = [];
+    this.saveState();
     for (const c of [...this.circuits.values()]) c.close('node shutting down');
     for (const n of this.neighbours.values()) n.link?.disconnect();
   }

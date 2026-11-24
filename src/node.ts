@@ -2,6 +2,7 @@
  * The node: ports, the AX.25 stack, NET/ROM, and the user sessions on top.
  */
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { ConfigStore, Config, expand } from './config';
 import { Store } from './store';
 import { Ax25Stack, IncomingCall } from './ax25/stack';
@@ -35,6 +36,7 @@ export class Node extends EventEmitter {
     this.setMaxListeners(100);
     this.stack = new Ax25Stack(store);
     this.netrom = new NetRom(conf.cfg, this.stack);
+    this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
   }
 
   get cfg(): Config { return this.conf.cfg; }
