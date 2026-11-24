@@ -73,7 +73,8 @@ class Session {
       bus.warn('session', `${this.user.call} excluded, disconnected`);
       return;
     }
-    const partner = this.bbs.partner(this.user.call);
+    // the full call first (K7EK-6 JNOS and K7EK BPQ are different partners), then the base call
+    const partner = this.bbs.partner(ch.call || this.user.call);
     this.isBbs = !!this.user.is_bbs || !!partner;
     this.connId = this.store.logConnect(this.user.call, ch.port, this.isBbs ? 'bbs' : 'user');
     ch.once('closed', () => this.store.endConnect(this.connId));
@@ -156,7 +157,7 @@ class Session {
       if (!isCallsign(c)) { this.w('That is not a valid callsign.'); continue; }
       const call = baseCall(c);
       const existing = this.store.getUser(call);
-      const partner = this.bbs.partner(call);
+      const partner = this.bbs.partner(c);
       // a packet node we trust (its users came in on RF / NET/ROM): callsign only, like an RF login, never sysop.
       // Partner BBSs too (a BBS forwarding to us through the node), unless their partner entry has a password.
       const from = String((ch as any).remote ?? '').replace(/:\d+$/, '').replace(/^::ffff:/, '');
