@@ -288,3 +288,25 @@ test('a long transfer over NET/ROM arrives whole (full 236-byte packets are not 
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
 });
+
+test('C <our own application call> from the node prompt goes straight to the program (a partner BBS typing C NA7KR-1)', async () => {
+  const net = await import('node:net');
+  let gotCall = '';
+  const srv = net.createServer(sock => {
+    sock.write('FBB-NG 0.1 - TEST BBS\r\nCallsign : ');
+    sock.on('data', d => { const t = d.toString().trim(); if (!gotCall && t) { gotCall = t; sock.write('[FBBNG-0.1-B1FHM$]\r>\r'); } });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  A.node.cfg.applications = [{ call: 'TEST-4', alias: 'TSTBBS', command: `telnet 127.0.0.1 ${port}`, sendCall: true, quality: 255 }];
+  const ch = new TestChannel('PART-1');
+  const sess = A.node.runSession(ch, 'web', 'test', 'PART-1');
+  await until(() => ch.out.includes('AAA:TEST-1}'), 5000, 'prompt');
+  ch.type('C TEST-4');
+  await until(() => ch.out.includes('[FBBNG-0.1-B1FHM$]'), 8000, 'program SID');
+  assert.equal(gotCall, 'PART-1');
+  assert.ok(!ch.out.includes('Callsign :') && !ch.out.includes('not found'), 'no login prompt, no "not found"');
+  ch.type('\x14'); ch.type('B');
+  srv.close();
+  await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});

@@ -52,12 +52,12 @@ function stayFlag(s: Session, args: string[]): boolean {
   return s.via !== 'netrom';
 }
 
-async function runBridge(s: Session, remote: Channel, what: string, stay: boolean, autoCall?: string, quiet = false): Promise<Result> {
+async function runBridge(s: Session, remote: Channel, what: string, stay: boolean, autoCall?: string, quiet = false, raw = s.program): Promise<Result> {
   const { node } = s;
   s.remote = what;
   s.setState(`connected to ${what}`);
   if (!quiet) s.say(`${s.prefix}*** Connected to ${what}`);
-  const why = await bridge(s.ch, remote, { escape: escapeChar(node.cfg.escapeChar), idleMin: node.cfg.limits.connTimeoutMin, autoCall, raw: s.program });
+  const why = await bridge(s.ch, remote, { escape: escapeChar(node.cfg.escapeChar), idleMin: node.cfg.limits.connTimeoutMin, autoCall, raw });
   s.remote = '';
   if (why === 'user') return 'bye';
   if (why === 'idle') s.say(`\n${s.prefix}*** ${what}: no traffic for ${node.cfg.limits.connTimeoutMin} minutes, disconnected`);
@@ -87,6 +87,25 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
   }
 
   const name = args[0].toUpperCase();
+  // one of this node's own application calls (C NA7KR-1 / C SALBBS from a partner BBS that came in to the node):
+  // straight to the program, logged in for them, bytes passed through unchanged (B1F)
+  const app = node.appAt(name);
+  if (app) {
+    const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
+    if (!m) { s.say(`${s.prefix}${name} is not available`); return 'ok'; }
+    s.setState(`connecting to ${app.alias}`);
+    try {
+      const ch = await telnetOut(m[1], Number(m[2]), s.call);
+      if (app.sendCall) {
+        const r = await loginFor(ch, s.call);
+        if (!r.ok && r.text.length) s.ch.writeBin(r.text);
+      }
+      return runBridge(s, ch, `${app.alias}:${app.call}`, stay, undefined, true, true);
+    } catch (e) {
+      s.say(`${s.prefix}*** ${app.alias} is not available: ${(e as Error).message}`);
+      return 'ok';
+    }
+  }
   // a NET/ROM node
   const dest = node.netrom.findDest(name);
   if (dest) {
