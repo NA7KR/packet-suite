@@ -13,6 +13,8 @@ import type { Node } from '../node';
 
 /** The call an AX.25 gateway connect goes out as: the user's call with SSID 15-n (Linux node style), or the node's. */
 export function gatewayCall(node: Node, user: string): string {
+  // one of our own application calls (the BBS NA7KR-1 forwarding through the node) goes out as itself
+  if ((node.cfg.applications ?? []).some(a => a.call && a.call.toUpperCase() === user.toUpperCase())) return user.toUpperCase();
   if (node.cfg.gatewayCall === 'node') return node.call;
   const a = parseCall(user);
   if (!a) return node.call;
@@ -136,7 +138,28 @@ export async function bridge(user: Channel, remote: Channel, o: BridgeOpts): Pro
   return result ?? 'remote';
 }
 
-const CALL_PROMPT = /(call(sign)?|login|user(name)?)\s*[:>?]?\s*$/i;
+export const CALL_PROMPT = /(call(sign)?|login|user(name)?)\s*[:>?]?\s*$/i;
+
+/**
+ * Log a caller in to a local program (BBS, cluster, chat) behind the scenes: wait for its
+ * callsign prompt and answer it, so the caller never sees the program's login. Returns what
+ * the program sent if no prompt came (the caller should see that), or '' when logged in.
+ */
+export async function loginFor(remote: Channel, call: string, timeoutMs = 15_000): Promise<{ ok: boolean; text: Buffer }> {
+  let seen = Buffer.alloc(0);
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const left = end - Date.now();
+    if (left <= 0) return { ok: false, text: seen };
+    const b = await remote.readSome(left);
+    if (b === null) return { ok: false, text: seen };
+    seen = Buffer.concat([seen, b]);
+    if (CALL_PROMPT.test(seen.toString('latin1').trimEnd())) {
+      remote.writeBin(Buffer.from(call + '\r', 'latin1'));
+      return { ok: true, text: Buffer.alloc(0) };
+    }
+  }
+}
 
 /** Byte-for-byte bridge for programs: ends when either side goes (or idle). autoCall answers the far end's first call prompt. */
 async function rawBridge(user: Channel, remote: Channel, idleMin: number, autoCall?: string): Promise<'remote' | 'user' | 'idle'> {

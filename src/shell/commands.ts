@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { expand } from '../config';
 import { parseCall, normCall } from '../ax25/frame';
 import { helpFor } from './help';
-import { ax25Out, netromOut, telnetOut, bridge, isLocalAddress, resolveHost, escapeChar } from './gateway';
+import { ax25Out, netromOut, telnetOut, bridge, isLocalAddress, resolveHost, escapeChar, loginFor } from './gateway';
 import { SOFTWARE, VERSION } from '../node';
 import { bus } from '../bus';
 import type { Session } from './session';
@@ -52,11 +52,11 @@ function stayFlag(s: Session, args: string[]): boolean {
   return s.via !== 'netrom';
 }
 
-async function runBridge(s: Session, remote: Channel, what: string, stay: boolean, autoCall?: string): Promise<Result> {
+async function runBridge(s: Session, remote: Channel, what: string, stay: boolean, autoCall?: string, quiet = false): Promise<Result> {
   const { node } = s;
   s.remote = what;
   s.setState(`connected to ${what}`);
-  s.say(`${s.prefix}*** Connected to ${what}`);
+  if (!quiet) s.say(`${s.prefix}*** Connected to ${what}`);
   const why = await bridge(s.ch, remote, { escape: escapeChar(node.cfg.escapeChar), idleMin: node.cfg.limits.connTimeoutMin, autoCall, raw: s.program });
   s.remote = '';
   if (why === 'user') return 'bye';
@@ -150,11 +150,17 @@ async function doTelnet(s: Session, args: string[], autoCall = false): Promise<R
     s.say(`${s.prefix}Sorry, you may not telnet to ${local ? 'local' : 'internet'} hosts from this node.`);
     return 'ok';
   }
-  s.say(`${s.prefix}Trying ${host}:${port}...`);
+  // a sysop alias to a local program (BBS, DX, CHAT): no telnet chatter, and the program's login is answered for them
+  if (!autoCall) s.say(`${s.prefix}Trying ${host}:${port}...`);
   s.setState(`connecting to ${host}:${port}`);
   try {
     const ch = await telnetOut(ip, port, s.call);
-    return runBridge(s, ch, `${host}:${port}`, stay, autoCall ? s.call : undefined);
+    if (autoCall) {
+      const r = await loginFor(ch, s.call);
+      if (!r.ok && r.text.length) s.ch.writeBin(r.text);
+      return runBridge(s, ch, `${host}:${port}`, stay, undefined, true);
+    }
+    return runBridge(s, ch, `${host}:${port}`, stay);
   } catch (e) {
     s.say(`${s.prefix}*** Failure with ${host}: ${(e as Error).message}`);
     return 'ok';

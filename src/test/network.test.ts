@@ -192,6 +192,8 @@ test('a NET/ROM user from another node uses an alias (BBS) on this node', async 
   ch.type('BBS');
   await until(() => gotCall === 'USER-5', 8000, `auto login over NET/ROM; screen: ${JSON.stringify(ch.out.slice(-300))}`);
   await until(() => ch.out.includes('Hello USER-5'), 8000, 'BBS greeting back over NET/ROM');
+  assert.ok(!ch.out.includes('Callsign :'), 'the program login prompt is answered out of sight');
+  assert.ok(!/Trying 127.0.0.1/.test(ch.out), 'no telnet chatter for an alias');
   ch.type('L');
   await until(() => ch.out.includes('you said L'), 8000, 'command through');
   ch.type('B'); ch.type('B');
@@ -221,6 +223,7 @@ test('an application call (BPQ APPLICATION style): advertised in NODES, connects
   await until(() => gotCall === 'USER-6', 8000, `program got the caller; screen: ${JSON.stringify(ch.out.slice(-200))}`);
   await until(() => ch.out.includes('[BPQChatServer-6.0.25.1]'), 8000, 'program output back over NET/ROM');
   assert.ok(!ch.out.includes('AAA:TEST-1} Welcome'), 'no node prompt in between');
+  assert.ok(!ch.out.includes('Callsign :'), 'the program login prompt is answered out of sight');
   ch.type('*RTL');
   await until(() => ch.out.includes('chat got *RTL'), 8000, 'line to the program');
   ch.type('\x14'); ch.type('B');
@@ -246,9 +249,17 @@ test('an application call answers a plain AX.25 connect on a port (C udp TEST-4)
   await until(() => ch.out.includes('[FBB-7.0.11-AB1FHMRX$]'), 8000, `program output over AX.25; screen: ${JSON.stringify(ch.out.slice(-200))}`);
   assert.ok(gotCall.startsWith('USER-'), `program got the caller (${gotCall})`);
   assert.ok(!ch.out.includes('AAA:TEST-1}'), 'no node prompt in between');
+  assert.ok(!ch.out.includes('Callsign :'), 'the program login prompt is answered out of sight');
   ch.type('L');
   await until(() => ch.out.includes('bbs got L'), 8000, 'line to the program');
   ch.type(''); ch.type('B');
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});
+
+test('our own application call (the BBS forwarding through the node) goes out as itself, users get the inverted SSID', async () => {
+  const { gatewayCall } = await import('../shell/gateway');
+  A.node.cfg.applications = [{ call: 'TEST-4', alias: 'TSTBBS', command: 'telnet 127.0.0.1 1', sendCall: true, quality: 255 }];
+  assert.equal(gatewayCall(A.node, 'TEST-4'), 'TEST-4');
+  assert.equal(gatewayCall(A.node, 'USER-1'), 'USER-14');
 });

@@ -16,7 +16,7 @@ import { bus } from './bus';
 import type { Session } from './shell/session';
 import type { Ax25Link } from './ax25/link';
 import type { AppCall } from './config';
-import { telnetOut, bridge } from './shell/gateway';
+import { telnetOut, bridge, loginFor } from './shell/gateway';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -184,7 +184,12 @@ export class Node extends EventEmitter {
     try { remote = await telnetOut(m[1], Number(m[2]), ch.call); }
     catch (e) { ch.writeLine(`*** ${app.alias} is not available: ${(e as Error).message}`); setTimeout(() => ch.disconnect(), 2000); return; }
     // straight through, byte for byte: partner BBSs forward B1F compressed to the program
-    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, autoCall: app.sendCall ? ch.call : undefined, raw: true });
+    // answer the program's login for them: a calling BBS must see the program's SID first, not "Callsign :"
+    if (app.sendCall) {
+      const r = await loginFor(remote, ch.call);
+      if (!r.ok && r.text.length) ch.writeBin(r.text);
+    }
+    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, raw: true });
     bus.info('app', `${ch.call} left ${app.alias}:${app.call} (${why})`);
     if (why !== 'user') ch.disconnect();
     if (why !== 'remote') remote.disconnect();
