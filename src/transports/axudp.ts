@@ -37,6 +37,7 @@ export class AxudpPort extends Port {
       this.up = true;
       bus.info('axudp', `${this.name}: listening on udp ${this.cfg.udpBind || '0.0.0.0'}:${this.cfg.udpPort ?? 10093}, ${this.peers().length} peer(s)`);
       bus.emit('ports:changed');
+      this.emit('up');
     });
     void this.resolveAll();
     this.resolveTimer = setInterval(() => void this.resolveAll(), 10 * 60_000);

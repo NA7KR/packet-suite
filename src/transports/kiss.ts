@@ -61,6 +61,7 @@ export class KissTcpPort extends Port {
       this.dec = new KissDecoder();
       bus.info('kiss', `${this.name}: connected to ${host}:${port}`);
       bus.emit('ports:changed');
+      this.emit('up');
     });
     s.on('data', d => this.dec.push(d, (ch, cmd, data) => {
       if (cmd !== 0 || ch !== (this.cfg.channel ?? 0)) return;

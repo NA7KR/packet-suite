@@ -334,7 +334,16 @@ export class NetRom extends EventEmitter {
   /** an application call of ours (NODES destination with its own call) */
   appFor(call: string) { return (this.cfg.applications ?? []).find(a => a.call && a.call.toUpperCase() === call.toUpperCase()); }
 
-  broadcast() {
+  private lastPortBroadcast = new Map<string, number>();
+
+  /** NODES on one port only (when it comes up), at most once a minute per port */
+  broadcastPort(port: Port) {
+    const last = this.lastPortBroadcast.get(port.name) ?? 0;
+    if (Date.now() - last < 60_000) return;
+    this.broadcast(port);
+  }
+
+  broadcast(only?: Port) {
     if (!this.cfg.netrom.enabled) return;
     const entries: Buffer[] = [];
     // our application calls first: "reach SALCHT:NA7KR-4 through me"
@@ -364,7 +373,9 @@ export class NetRom extends EventEmitter {
     }
     const head = Buffer.concat([Buffer.from([0xff]), Buffer.from(this.cfg.node.alias.padEnd(6, ' ').slice(0, 6), 'latin1')]);
     for (const port of this.stack.ports.values()) {
+      if (only && port !== only) continue;
       if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
+      this.lastPortBroadcast.set(port.name, Date.now());
       // split horizon per port: don't tell neighbours on this port about routes through them
       const mine = entries.filter((_, i) => i >= 0);
       const chunks: Buffer[][] = [];
@@ -372,7 +383,7 @@ export class NetRom extends EventEmitter {
       if (!chunks.length) chunks.push([]);
       for (const c of chunks) this.stack.sendUI(port, this.myCall, 'NODES', PID_NETROM, Buffer.concat([head, ...c]));
     }
-    bus.info('netrom', `NODES broadcast: ${entries.length} destination(s)`);
+    bus.info('netrom', `NODES broadcast${only ? ` on ${only.name} (port up)` : ''}: ${entries.length} destination(s)`);
   }
 
   // ---------------------------------------------------------------- lookups

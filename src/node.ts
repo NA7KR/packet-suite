@@ -73,6 +73,8 @@ export class Node extends EventEmitter {
       if (!pc.enabled) continue;
       const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : new KissTcpPort(pc);
       this.stack.addPort(p);
+      // a port that comes up (or back) after the start-up broadcast tells its neighbours about us at once
+      p.on('up', () => this.netrom.broadcastPort(p));
       p.start();
       if (pc.beacon && pc.beaconMin > 0) {
         const send = () => { if (p.up) this.stack.sendUI(p, this.call, 'ID', PID_NONE, Buffer.from(expand(pc.beacon, this.cfg), 'latin1')); };
