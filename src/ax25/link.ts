@@ -99,6 +99,15 @@ export class Ax25Link extends EventEmitter {
   /** Queue data (already cut to paclen by the caller, or cut here). */
   send(data: Buffer, pid = PID_NONE) {
     if (this.state === 'closed' || this.state === 'disconnecting') return;
+    // A NET/ROM packet (up to 20 bytes of L3/L4 header + 236 of data = 256) is one frame: cutting it
+    // at paclen loses the end of the packet at the far node.
+    if (pid !== PID_NONE) {
+      const c = Buffer.from(data);
+      this.txq.push({ pid, data: c });
+      this.bytesQueued += c.length;
+      this.pump();
+      return;
+    }
     const paclen = Math.max(32, this.port.cfg.paclen);
     for (let i = 0; i < data.length; i += paclen) {
       const c = Buffer.from(data.subarray(i, i + paclen));

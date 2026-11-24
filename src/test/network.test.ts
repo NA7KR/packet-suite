@@ -263,3 +263,28 @@ test('our own application call (the BBS forwarding through the node) goes out as
   assert.equal(gatewayCall(A.node, 'TEST-4'), 'TEST-4');
   assert.equal(gatewayCall(A.node, 'USER-1'), 'USER-14');
 });
+
+test('a long transfer over NET/ROM arrives whole (full 236-byte packets are not cut at the AX.25 paclen)', async () => {
+  const net = await import('node:net');
+  const big = Array.from({ length: 3000 }, (_, i) => String.fromCharCode(65 + (i % 26))).join('');
+  const srv = net.createServer(sock => {
+    sock.write('Callsign : ');
+    sock.once('data', () => sock.write(`START${big}END\r\n`));
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  A.node.cfg.applications = [{ call: 'TEST-4', alias: 'TSTBIG', command: `telnet 127.0.0.1 ${port}`, sendCall: true, quality: 255 }];
+  A.node.netrom.broadcast();
+  await until(() => B.node.netrom.findDest('TSTBIG')?.call === 'TEST-4', 5000, 'TSTBIG in B\'s routes');
+  const ch = new TestChannel('USER-9');
+  const sess = B.node.runSession(ch, 'web', 'test', 'USER-9');
+  await until(() => ch.out.includes('BBB:TEST-2}'), 5000, 'prompt');
+  ch.type('C TSTBIG');
+  await until(() => ch.out.includes('END'), 20000, 'the whole transfer');
+  const got = ch.out.slice(ch.out.indexOf('START') + 5, ch.out.indexOf('END'));
+  assert.equal(got.length, big.length, 'no bytes lost');
+  assert.equal(got, big);
+  ch.type('\x14'); ch.type('B');
+  srv.close();
+  await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});
