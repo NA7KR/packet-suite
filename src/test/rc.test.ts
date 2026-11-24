@@ -138,3 +138,19 @@ test('MBL forwarding without $BID: the BID comes from the R: lines, and a second
   await send();
   assert.equal(bbs.store.listMessages({}).length, before, 'the second copy is dropped');
 });
+
+test('two partners with the same base call (K7EK BPQ32 for personal mail, K7EK-6 JNOS for bulletins) stay apart', () => {
+  const conn = { via: 'telnet' as const, host: '', port: 0 };
+  bbs.cfg.forwarding.partners.push(
+    { call: 'K7EK', enabled: true, connect: conn, intervalMin: 0, poll: false, protocol: 'auto', routes: ['*.USA.NOAM', 'USA', 'NOAM'], bulletins: [] },
+    { call: 'K7EK-6', enabled: true, connect: conn, intervalMin: 0, poll: false, protocol: 'auto', routes: [], bulletins: ['WW', 'USA'] },
+  );
+  const p = bbs.post({ type: 'P', from: 'K7USR', to: 'K7EK', at: 'K7EK.#NOKY.KY.USA.NOAM', subject: 'personal', body: 'x' });
+  const b = bbs.post({ type: 'B', from: 'K7USR', to: 'ALL', at: 'WW', subject: 'bulletin', body: 'x' });
+  assert.deepEqual(bbs.store.fwdFor(p.num).map(f => f.partner), ['K7EK']);
+  assert.ok(bbs.store.fwdFor(b.num).some(f => f.partner === 'K7EK-6'));
+  assert.ok(!bbs.store.fwdFor(b.num).some(f => f.partner === 'K7EK'), 'no bulletins to the BPQ32 hub');
+  assert.equal(bbs.partner('K7EK-6')!.call, 'K7EK-6');
+  assert.equal(bbs.partner('K7EK')!.call, 'K7EK');
+  assert.equal(bbs.store.pendingFor('K7EK-6').length >= 1 && bbs.store.pendingFor('K7EK').length, 1);
+});

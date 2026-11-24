@@ -529,7 +529,7 @@ function editPartner(cfg, idx) {
       h('label', { class: 'full' }, 'Connect via', h('select', { onchange: e => { p.connect.via = e.target.value; drawVia(); } },
         h('option', { value: 'telnet', selected: p.connect.via === 'telnet' }, 'Telnet / TCP'), h('option', { value: 'agw', selected: p.connect.via === 'agw' }, 'AX.25 radio (AGW engine)'))),
       viaBox,
-      h('label', { class: 'full' }, 'Connect script — one step per line: “expect text” or “send text” (node hops, logins)',
+      h('label', { class: 'full' }, 'Connect script — one step per line: “expect text” or “send text” (node hops, logins); “send {password}” sends the password above',
         h('textarea', { rows: 4, value: scriptText.v, oninput: e => { scriptText.v = e.target.value; } })),
       field(p, 'routes', 'Private routes (space separated, wildcards ok)', 'list', null, 'full'),
       field(p, 'bulletins', 'Bulletin areas', 'list', null, 'full'),

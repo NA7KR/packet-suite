@@ -15,6 +15,8 @@ export const VERSION = '0.1';
 export const SOFTWARE = 'FBB-NG';
 
 export const baseCall = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
+/** A forwarding partner's key: its full call (K7EK and K7EK-6 are different BBSs); -0 is the same as none. */
+export const partnerKey = (c: string) => c.toUpperCase().trim().replace(/-0$/, '');
 export const isCallsign = (c: string) => /^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(-\d{1,2})?$/i.test(c) && /[A-Z]/i.test(c);
 
 /** Shell-style wildcard (* ?) on upper-case strings. */
@@ -113,7 +115,8 @@ export class Bbs {
   }
 
   partner(call: string): Partner | undefined {
-    return this.cfg.forwarding.partners.find(p => baseCall(p.call) === baseCall(call));
+    const ps = this.cfg.forwarding.partners;
+    return ps.find(p => partnerKey(p.call) === partnerKey(call)) ?? ps.find(p => baseCall(p.call) === baseCall(call));
   }
 
   /** Is this @BBS address us (or empty)? */
@@ -136,7 +139,7 @@ export class Bbs {
     const addr = at.toUpperCase();
     const parts = addr.split('.');
     const enabled = this.cfg.forwarding.partners.filter(p => p.enabled && !exclude.includes(baseCall(p.call)));
-    const direct = enabled.find(p => baseCall(p.call) === parts[0]);
+    const direct = enabled.find(p => partnerKey(p.call) === parts[0]) ?? enabled.find(p => baseCall(p.call) === parts[0]);
     if (direct) return direct;
     // most specific first: try the full address, then each hierarchy element left to right
     for (const target of [addr, ...parts]) {
@@ -210,12 +213,12 @@ export class Bbs {
     if (msg.type === 'B') {
       if (!msg.at_bbs) return queued;
       for (const p of this.routeBulletin(msg.at_bbs, force ? [] : exclude)) {
-        this.store.queueFwd(msg.num, baseCall(p.call));
-        queued.push(baseCall(p.call));
+        this.store.queueFwd(msg.num, partnerKey(p.call));
+        queued.push(partnerKey(p.call));
       }
     } else if (msg.at_bbs && !this.isLocal(msg.at_bbs)) {
       const p = this.routePrivate(msg.at_bbs, force ? [] : [baseCall(msg.source || '')].filter(Boolean));
-      if (p) { this.store.queueFwd(msg.num, baseCall(p.call)); queued.push(baseCall(p.call)); }
+      if (p) { this.store.queueFwd(msg.num, partnerKey(p.call)); queued.push(partnerKey(p.call)); }
       else bus.warn('route', `#${msg.num}: no route for @ ${msg.at_bbs}`);
     }
     return queued;

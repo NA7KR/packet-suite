@@ -3,7 +3,7 @@
  * (telnet, or AX.25 through an AGW engine with digipeaters / node script).
  */
 import type { Partner } from '../config';
-import { Bbs, baseCall } from '../core';
+import { Bbs, baseCall, partnerKey } from '../core';
 import { bus } from '../bus';
 import type { Channel } from '../channel';
 import { telnetConnect } from '../transports/telnet';
@@ -43,7 +43,7 @@ export class Forwarder {
     const counts = this.bbs.store.fwdCounts();
     return this.bbs.cfg.forwarding.partners.map(p => ({
       ...this.st(p.call), enabled: p.enabled, intervalMin: p.intervalMin, protocol: p.protocol,
-      via: p.connect.via, pending: counts[baseCall(p.call)]?.pending ?? 0, sent: counts[baseCall(p.call)]?.sent ?? 0,
+      via: p.connect.via, pending: counts[partnerKey(p.call)]?.pending ?? 0, sent: counts[partnerKey(p.call)]?.sent ?? 0,
     }));
   }
 
@@ -55,7 +55,7 @@ export class Forwarder {
       const s = this.st(p.call);
       if (s.running) continue;
       const due = Date.now() - s.lastAttempt >= p.intervalMin * 60_000;
-      const pending = counts[baseCall(p.call)]?.pending ?? 0;
+      const pending = counts[partnerKey(p.call)]?.pending ?? 0;
       if (due && (pending > 0 || p.poll !== false)) void this.run(p);
     }
   }
@@ -64,8 +64,8 @@ export class Forwarder {
     const counts = this.bbs.store.fwdCounts();
     for (const p of this.bbs.cfg.forwarding.partners) {
       if (!p.enabled) continue;
-      if (call && baseCall(p.call) !== baseCall(call)) continue;
-      if (!call && !(counts[baseCall(p.call)]?.pending)) continue;
+      if (call && partnerKey(p.call) !== partnerKey(call) && baseCall(p.call) !== partnerKey(call)) continue;
+      if (!call && !(counts[partnerKey(p.call)]?.pending)) continue;
       void this.run(p);
     }
   }
@@ -89,7 +89,7 @@ export class Forwarder {
     s.running = true;
     s.lastAttempt = Date.now();
     bus.emit('forward:changed');
-    const pc = baseCall(p.call);
+    const pc = partnerKey(p.call);
     let stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
     let ch: Channel | null = null;
     try {
@@ -110,7 +110,8 @@ export class Forwarder {
         if (step.expect && !(await ch.expect(step.expect, (step.timeoutSec ?? 60) * 1000))) {
           throw new Error(`script: did not get "${step.expect}"`);
         }
-        if (step.send !== undefined) ch.writeLine(step.send);
+        // {password} in a step: the partner's password field, so it isn't written in the script itself
+        if (step.send !== undefined) ch.writeLine(step.send.replace(/\{password\}/g, p.connect.password ?? ''));
       }
 
       // their SID then the prompt

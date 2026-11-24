@@ -4,7 +4,7 @@
  */
 import type { Channel } from '../channel';
 import type { Partner } from '../config';
-import { Bbs, baseCall, splitHeaders, wireText } from '../core';
+import { Bbs, baseCall, partnerKey, splitHeaders, wireText } from '../core';
 import type { Message } from '../db';
 import { bus } from '../bus';
 import { lzhufDecode, lzhufEncode } from '../lzhuf';
@@ -37,7 +37,7 @@ export async function answerForward(bbs: Bbs, ch: Channel, partner: Partner, rem
   const mode = negotiate(partner.protocol === 'mbl' ? 'mbl' : 'auto', remoteFlags);
   bus.info('forward', `${partner.call} called us, protocol ${mode.toUpperCase()}`);
   const st = await fbbExchange(bbs, ch, partner, mode, false);
-  bus.emit('forward:session', { partner: baseCall(partner.call), direction: 'in', ...st, ts: Date.now() });
+  bus.emit('forward:session', { partner: partnerKey(partner.call), direction: 'in', ...st, ts: Date.now() });
 }
 
 const checksumOf = (lines: string[]) => {
@@ -53,7 +53,7 @@ function atOf(bbs: Bbs, m: Message) { return m.at_bbs || bbs.mailCall; }
  * caller: we connected, so we propose first.
  */
 export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode: FwdMode, caller: boolean): Promise<FwdStats> {
-  const pc = baseCall(partner.call);
+  const pc = partnerKey(partner.call);
   const stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
   const compressed = mode === 'b1' || mode === 'b';
   const blockSize = partner.blockSize || bbs.cfg.forwarding.blockSize || 10000;
@@ -323,7 +323,7 @@ async function recvCompressed(ch: Channel, mode: FwdMode): Promise<{ title: stri
 // ---------------------------------------------------------------- MBL/RLI (sending side)
 
 export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner): Promise<FwdStats> {
-  const pc = baseCall(partner.call);
+  const pc = partnerKey(partner.call);
   const stats: FwdStats = { sent: 0, received: 0, rejected: 0 };
   ch.eol = '\r';
   ch.setState(`forward ${pc} MBL`);
