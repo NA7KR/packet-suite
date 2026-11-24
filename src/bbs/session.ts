@@ -155,6 +155,8 @@ class Session {
       const from = String((ch as any).remote ?? '').replace(/:\d+$/, '').replace(/^::ffff:/, '');
       if (!partner?.password && (this.cfg.telnet.trustedHosts ?? []).includes(from)) {
         ch.call = c;
+        // they are on AX.25 / NET/ROM behind the node, which passes bytes straight through: CR ends lines
+        ch.eol = '\r';
         this.user = this.store.ensureUser(call).user;
         this.sysop = false;
         bus.info('telnet', `${call} logged in through the node at ${from} (no password, no sysop rights)`);
