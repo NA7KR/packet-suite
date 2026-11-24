@@ -227,3 +227,28 @@ test('an application call (BPQ APPLICATION style): advertised in NODES, connects
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
 });
+
+test('an application call answers a plain AX.25 connect on a port (C udp TEST-4), no node prompt', async () => {
+  const net = await import('node:net');
+  let gotCall = '';
+  const srv = net.createServer(sock => {
+    sock.write('Callsign : ');
+    sock.on('data', d => { const t = d.toString().trim(); if (!gotCall && t) { gotCall = t; sock.write('[FBB-7.0.11-AB1FHMRX$]\r\n'); return; } sock.write(`bbs got ${t}\r\n`); });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as import('node:net').AddressInfo).port;
+  A.node.cfg.applications = [{ call: 'TEST-4', alias: 'TSTBBS', command: `telnet 127.0.0.1 ${port}`, sendCall: true, quality: 255 }];
+  A.node.listenApps();
+  const ch = new TestChannel('USER-7');
+  const sess = B.node.runSession(ch, 'web', 'test', 'USER-7');
+  await until(() => ch.out.includes('BBB:TEST-2}'), 5000, 'prompt');
+  ch.type('C udp TEST-4');
+  await until(() => ch.out.includes('[FBB-7.0.11-AB1FHMRX$]'), 8000, `program output over AX.25; screen: ${JSON.stringify(ch.out.slice(-200))}`);
+  assert.ok(gotCall.startsWith('USER-'), `program got the caller (${gotCall})`);
+  assert.ok(!ch.out.includes('AAA:TEST-1}'), 'no node prompt in between');
+  ch.type('L');
+  await until(() => ch.out.includes('bbs got L'), 8000, 'line to the program');
+  ch.type(''); ch.type('B');
+  srv.close();
+  await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});

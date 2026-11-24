@@ -46,8 +46,10 @@ export class Node extends EventEmitter {
   start() {
     this.stack.listen(this.call);
     if (this.alias) this.stack.listen(this.alias);
+    this.listenApps();
     this.stack.acceptCall = (port, _from, to) => {
       if (this.shuttingDown) return false;
+      if (this.appAt(to)) return port.cfg.users;
       // gateway calls are only for links we opened
       if (to !== this.call && to !== this.alias) return false;
       return port.cfg.users || port.cfg.quality > 0;
@@ -56,6 +58,14 @@ export class Node extends EventEmitter {
     this.netrom.on('incoming', (c: NrCircuit) => this.onCircuit(c));
     this.startPorts();
     this.netrom.start();
+  }
+
+  /** application calls and aliases answer AX.25 connects too (C NA7KR-1 / C SALBBS on a port) */
+  listenApps() {
+    for (const a of this.cfg.applications ?? []) {
+      if (a.call) this.stack.listen(a.call);
+      if (a.alias) this.stack.listen(a.alias);
+    }
   }
 
   startPorts() {
@@ -83,10 +93,20 @@ export class Node extends EventEmitter {
     this.stopPorts();
     this.netrom.cfg = this.cfg;
     this.netrom.loadLocked();
+    this.listenApps();
     this.startPorts();
   }
 
-  private onIncoming({ link }: IncomingCall) {
+  /** the application with this call or alias, if any */
+  appAt(call: string): AppCall | undefined {
+    const c = call.toUpperCase();
+    if (c === this.call.toUpperCase() || c === this.alias.toUpperCase()) return undefined;
+    return (this.cfg.applications ?? []).find(a => a.call?.toUpperCase() === c || a.alias?.toUpperCase() === c);
+  }
+
+  private onIncoming({ link, to }: IncomingCall) {
+    const app = this.appAt(to);
+    if (app) { link.owner = 'user'; void this.runApp(new Ax25Channel(link), app); return; }
     if (this.sessions.size >= this.cfg.limits.maxUsers) {
       link.send(Buffer.from(`${this.nodeId}} Sorry, the node is full. Try later.\r`, 'latin1'));
       link.disconnect();
@@ -151,8 +171,8 @@ export class Node extends EventEmitter {
     void this.runSession(ch, 'netrom', `${c.userNode} via ${c.remoteNode}`, c.user);
   }
 
-  /** A NET/ROM connect to one of our application calls: straight to the program, no node prompt. */
-  private async runApp(ch: NetromChannel, app: AppCall) {
+  /** A NET/ROM or AX.25 connect to one of our application calls: straight to the program, no node prompt. */
+  private async runApp(ch: NetromChannel | Ax25Channel, app: AppCall) {
     const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
     if (!m) { bus.warn('app', `${app.alias}:${app.call}: only "telnet <host> <port>" commands work for application calls`); ch.disconnect(); return; }
     bus.info('app', `${ch.call} connected to ${app.alias}:${app.call}`);
