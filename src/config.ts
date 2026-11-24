@@ -104,7 +104,8 @@ export interface Config {
     /** prompt; $C node call, $A alias, $U user */
     prompt: string;
   };
-  telnet: { enabled: boolean; bind: string; port: number; requirePassword: boolean; allowNewUsers: boolean };
+  /** trustedHosts: programs on these addresses (e.g. 127.0.0.1: the BBS calling out through the node) log in by callsign, never as sysop */
+  telnet: { enabled: boolean; bind: string; port: number; requirePassword: boolean; allowNewUsers: boolean; trustedHosts?: string[] };
   web: { enabled: boolean; bind: string; port: number; trustProxy: string[] };
   ports: PortConfig[];
   netrom: {
@@ -155,7 +156,7 @@ export function defaultConfig(): Config {
       announce: 'No announcements.',
       prompt: '$A:$C} ',
     },
-    telnet: { enabled: true, bind: '0.0.0.0', port: 3694, requirePassword: true, allowNewUsers: false },
+    telnet: { enabled: true, bind: '0.0.0.0', port: 3694, requirePassword: true, allowNewUsers: false, trustedHosts: [] },
     web: { enabled: true, bind: '127.0.0.1', port: 8076, trustProxy: [] },
     ports: [
       {

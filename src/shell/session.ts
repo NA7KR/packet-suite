@@ -62,6 +62,12 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
   const u = node.store.getUser(s.call);
   let authed = false;
   if (u?.lockout) { s.say(`${s.prefix}Sorry, ${s.call} is not allowed on this node.`); bus.warn('login', `${s.call} is locked out (${s.via} ${s.from})`); return false; }
+  // a program on a trusted host (the BBS on this machine calling a partner through the node): callsign only, never sysop
+  const ip = s.via === 'telnet' ? s.from.replace(/:\d+$/, '').replace(/^::ffff:/, '') : '';
+  if (s.via === 'telnet' && (cfg.telnet.trustedHosts ?? []).includes(ip)) {
+    bus.info('login', `${s.call} logged in from trusted host ${ip} (no password, no sysop rights)`);
+    return true;
+  }
   if (s.via === 'telnet') {
     const need = cfg.telnet.requirePassword || !!u?.password;
     if (need) {

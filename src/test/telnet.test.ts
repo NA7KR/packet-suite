@@ -53,3 +53,17 @@ test('unknown call without password is refused', async () => {
   const out = await session(['N0BODY'], /Password required/);
   assert.match(out, /Password required/);
 });
+
+test('a program on a trusted host logs in by callsign, never as sysop; others still need a password', async () => {
+  N.node.cfg.telnet.trustedHosts = ['127.0.0.1'];
+  try {
+    const out = await session(['TEST-7', 'V'], /URONode-NG v.*\n.*TTT:TEST-5\} $/s);
+    assert.doesNotMatch(out, /Password/);
+    assert.match(out, /Welcome TEST-7/);
+    assert.ok(![...N.node.sessions].some(s => s.call === 'TEST-7' && s.sysop), 'TEST-7 is the sysop call, but not sysop this way');
+  } finally {
+    N.node.cfg.telnet.trustedHosts = [];
+  }
+  const out2 = await session(['N0BODY'], /Password required/);
+  assert.match(out2, /Password required/);
+});
