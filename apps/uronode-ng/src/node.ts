@@ -1,0 +1,210 @@
+/*
+ * The node: ports, the AX.25 stack, NET/ROM, and the user sessions on top.
+ */
+import { EventEmitter } from 'node:events';
+import path from 'node:path';
+import { ConfigStore, Config, expand } from './config';
+import { Store } from './store';
+import { Ax25Stack, IncomingCall } from './ax25/stack';
+import { NetRom, NrCircuit } from './netrom/netrom';
+import { Port } from './transports/port';
+import { AxudpPort } from './transports/axudp';
+import { KissTcpPort } from './transports/kiss';
+import { Ax25Channel, NetromChannel } from './channels';
+import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
+import { bus } from './bus';
+import type { Session } from './shell/session';
+import type { Ax25Link } from './ax25/link';
+import type { AppCall } from './config';
+import { telnetOut, bridge, loginFor } from './shell/gateway';
+
+export const SOFTWARE = 'URONode-NG';
+export const VERSION = '0.1.0';
+
+export class Node extends EventEmitter {
+  readonly startedAt = Date.now();
+  readonly stack: Ax25Stack;
+  readonly netrom: NetRom;
+  sessions = new Set<Session>();
+  shuttingDown = false;
+  private beaconTimers: NodeJS.Timeout[] = [];
+  /** set by main: starts a user session on a channel */
+  runSession: (ch: import('./channel').Channel, via: 'ax25' | 'netrom' | 'telnet' | 'web', from: string, call?: string, sysop?: boolean) => Promise<void> = async () => {};
+
+  constructor(readonly conf: ConfigStore, readonly store: Store) {
+    super();
+    this.setMaxListeners(100);
+    this.stack = new Ax25Stack(store);
+    this.netrom = new NetRom(conf.cfg, this.stack);
+    this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
+  }
+
+  get cfg(): Config { return this.conf.cfg; }
+  get call() { return this.cfg.node.call; }
+  get alias() { return this.cfg.node.alias; }
+  get sysop() { return this.cfg.node.sysopCall; }
+  get nodeId() { return `${this.alias}:${this.call}`; }
+
+  start() {
+    this.stack.listen(this.call);
+    if (this.alias) this.stack.listen(this.alias);
+    this.listenApps();
+    this.stack.acceptCall = (port, _from, to) => {
+      if (this.shuttingDown) return false;
+      if (this.appAt(to)) return port.cfg.users;
+      // gateway calls are only for links we opened
+      if (to !== this.call && to !== this.alias) return false;
+      return port.cfg.users || port.cfg.quality > 0;
+    };
+    this.stack.on('incoming', (c: IncomingCall) => this.onIncoming(c));
+    this.netrom.on('incoming', (c: NrCircuit) => this.onCircuit(c));
+    this.startPorts();
+    this.netrom.start();
+  }
+
+  /** application calls and aliases answer AX.25 connects too (C NA7KR-1 / C SALBBS on a port) */
+  listenApps() {
+    for (const a of this.cfg.applications ?? []) {
+      if (a.call) this.stack.listen(a.call);
+      if (a.alias) this.stack.listen(a.alias);
+    }
+  }
+
+  startPorts() {
+    for (const pc of this.cfg.ports) {
+      if (!pc.enabled) continue;
+      const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : new KissTcpPort(pc);
+      this.stack.addPort(p);
+      // a port that comes up (or back) after the start-up broadcast tells its neighbours about us at once
+      p.on('up', () => this.netrom.broadcastPort(p));
+      p.start();
+      if (pc.beacon && pc.beaconMin > 0) {
+        const send = () => { if (p.up) this.stack.sendUI(p, this.call, 'ID', PID_NONE, Buffer.from(expand(pc.beacon, this.cfg), 'latin1')); };
+        this.beaconTimers.push(setTimeout(send, 20_000), setInterval(send, pc.beaconMin * 60_000));
+      }
+    }
+    bus.emit('ports:changed');
+  }
+
+  stopPorts() {
+    for (const t of this.beaconTimers) { clearTimeout(t); clearInterval(t); }
+    this.beaconTimers = [];
+    for (const name of [...this.stack.ports.keys()]) this.stack.removePort(name);
+  }
+
+  /** after Ports / Settings change in the web console */
+  restartPorts() {
+    this.stopPorts();
+    this.netrom.cfg = this.cfg;
+    this.netrom.loadLocked();
+    this.listenApps();
+    this.startPorts();
+  }
+
+  /** the application with this call or alias, if any */
+  appAt(call: string): AppCall | undefined {
+    const c = call.toUpperCase();
+    if (c === this.call.toUpperCase() || c === this.alias.toUpperCase()) return undefined;
+    return (this.cfg.applications ?? []).find(a => a.call?.toUpperCase() === c || a.alias?.toUpperCase() === c);
+  }
+
+  private onIncoming({ link, to }: IncomingCall) {
+    const app = this.appAt(to);
+    if (app) { link.owner = 'user'; void this.runApp(new Ax25Channel(link), app); return; }
+    if (this.sessions.size >= this.cfg.limits.maxUsers) {
+      link.send(Buffer.from(`${this.nodeId}} Sorry, the node is full. Try later.\r`, 'latin1'));
+      link.disconnect();
+      return;
+    }
+    const nr = this.cfg.netrom.enabled;
+    // A known neighbour (BPQ, Xrouter, ...) opens the link and may stay quiet until it has
+    // NET/ROM traffic, so don't wait for its first frame: it is a node link. If text comes
+    // first instead, a person is at that call and gets a session.
+    if (nr && this.netrom.isNeighbour(link.port.name, link.remoteCall)) {
+      this.netrom.adoptLink(link);
+      const onFirst = (pid: number, d: Buffer) => {
+        link.off('data', onFirst);
+        if (pid !== PID_NONE) return;
+        this.netrom.releaseLink(link);
+        this.userSession(link, d);
+      };
+      link.on('data', onFirst);
+      return;
+    }
+    // Otherwise: a NET/ROM neighbour sends PID 0xCF frames; a user types text, usually after a pause.
+    let decided = false;
+    const done = (pid: number | null, d?: Buffer) => {
+      if (decided) return;
+      decided = true;
+      clearTimeout(t);
+      link.off('data', onData);
+      if (pid === PID_NETROM && nr) { this.netrom.adoptLink(link, d!); return; }
+      if (pid === PID_NETROM) { link.disconnect(); return; }
+      this.userSession(link, pid === PID_NONE ? d : undefined);
+    };
+    const onData = (pid: number, d: Buffer) => done(pid, d);
+    link.on('data', onData);
+    const t = setTimeout(() => done(null), link.port.cfg.quality > 0 ? 1500 : 0);
+    link.once('closed', () => { decided = true; clearTimeout(t); });
+  }
+
+  private userSession(link: Ax25Link, first?: Buffer) {
+    if (!link.port.cfg.users) { link.send(Buffer.from(`${this.nodeId}} This port is for node links only.\r`, 'latin1')); link.disconnect(); return; }
+    link.owner = 'user';
+    const ch = new Ax25Channel(link);
+    // A quiet neighbour we didn't know yet may still turn out to be a node: if NET/ROM
+    // arrives before anything was typed, the link goes to NET/ROM and the session ends.
+    const onLate = (pid: number, d: Buffer) => {
+      if (pid !== PID_NETROM) { if (pid === PID_NONE) link.off('data', onLate); return; }
+      link.off('data', onLate);
+      if (!this.cfg.netrom.enabled || ch.bytesIn > 0 || ch.closed) return;
+      bus.info('netrom', `${link.remoteCall} on ${link.port.name} sent NET/ROM: node link, not a user`);
+      ch.detach('NET/ROM neighbour');
+      this.netrom.adoptLink(link, d);
+    };
+    link.on('data', onLate);
+    link.once('closed', () => link.off('data', onLate));
+    void this.runSession(ch, 'ax25', `${link.port.name}${link.digis.length ? ' via ' + link.digis.map(x => normCall(`${x.call}-${x.ssid}`)).join(',') : ''}`, link.remoteCall);
+    if (first) ch.prime(first);
+  }
+
+  private onCircuit(c: NrCircuit) {
+    const ch = new NetromChannel(c, c.user);
+    const app = c.localCall !== this.call ? this.netrom.appFor(c.localCall) : undefined;
+    if (app) { void this.runApp(ch, app); return; }
+    void this.runSession(ch, 'netrom', `${c.userNode} via ${c.remoteNode}`, c.user);
+  }
+
+  /** A NET/ROM or AX.25 connect to one of our application calls: straight to the program, no node prompt. */
+  private async runApp(ch: NetromChannel | Ax25Channel, app: AppCall) {
+    const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
+    if (!m) { bus.warn('app', `${app.alias}:${app.call}: only "telnet <host> <port>" commands work for application calls`); ch.disconnect(); return; }
+    bus.info('app', `${ch.call} connected to ${app.alias}:${app.call}`);
+    let remote;
+    try { remote = await telnetOut(m[1], Number(m[2]), ch.call); }
+    catch (e) { ch.writeLine(`*** ${app.alias} is not available: ${(e as Error).message}`); setTimeout(() => ch.disconnect(), 2000); return; }
+    // straight through, byte for byte: partner BBSs forward B1F compressed to the program
+    // answer the program's login for them: a calling BBS must see the program's SID first, not "Callsign :"
+    if (app.sendCall) {
+      const r = await loginFor(remote, ch.call);
+      if (!r.ok && r.text.length) ch.writeBin(r.text);
+    }
+    const why = await bridge(ch, remote, { escape: String.fromCharCode(0), idleMin: 0, raw: true });
+    bus.info('app', `${ch.call} left ${app.alias}:${app.call} (${why})`);
+    if (why !== 'user') ch.disconnect();
+    if (why !== 'remote') remote.disconnect();
+  }
+
+  /** sessions of a callsign (any SSID if no SSID given) */
+  findSessions(call: string): Session[] {
+    const c = call.toUpperCase();
+    return [...this.sessions].filter(s => s.call === c || (!c.includes('-') && s.call.replace(/-\d+$/, '') === c));
+  }
+
+  stop() {
+    this.shuttingDown = true;
+    for (const s of this.sessions) { s.ch.writeLine(`\n*** ${this.nodeId} is shutting down. 73!`); s.ch.disconnect(); }
+    this.netrom.stop();
+    setTimeout(() => this.stopPorts(), 1000).unref();
+  }
+}

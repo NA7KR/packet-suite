@@ -1,0 +1,95 @@
+/*
+ * KISS over TCP: Direwolf (port 8001), SoundModem / QtSoundModem, LinBPQ's
+ * KISS server, or a serial TNC behind a TCP bridge. Reconnects by itself.
+ */
+import net from 'node:net';
+import { Port } from './port';
+import { bus } from '../bus';
+import type { PortConfig } from '../config';
+
+const FEND = 0xc0, FESC = 0xdb, TFEND = 0xdc, TFESC = 0xdd;
+
+export function kissEncode(frame: Buffer, channel = 0): Buffer {
+  const out: number[] = [FEND, (channel & 0x0f) << 4];
+  for (const b of frame) {
+    if (b === FEND) out.push(FESC, TFEND);
+    else if (b === FESC) out.push(FESC, TFESC);
+    else out.push(b);
+  }
+  out.push(FEND);
+  return Buffer.from(out);
+}
+
+/** Splits a KISS byte stream into frames. */
+export class KissDecoder {
+  private cur: number[] = [];
+  private esc = false;
+  private inFrame = false;
+
+  push(d: Buffer, onFrame: (channel: number, cmd: number, data: Buffer) => void) {
+    for (const b of d) {
+      if (b === FEND) {
+        if (this.inFrame && this.cur.length > 1) onFrame(this.cur[0] >> 4, this.cur[0] & 0x0f, Buffer.from(this.cur.slice(1)));
+        this.cur = []; this.esc = false; this.inFrame = true;
+        continue;
+      }
+      if (!this.inFrame) continue;
+      if (this.esc) { this.cur.push(b === TFEND ? FEND : b === TFESC ? FESC : b); this.esc = false; }
+      else if (b === FESC) this.esc = true;
+      else this.cur.push(b);
+      if (this.cur.length > 4096) { this.cur = []; this.inFrame = false; }
+    }
+  }
+}
+
+export class KissTcpPort extends Port {
+  private sock: net.Socket | null = null;
+  private dec = new KissDecoder();
+  private retry: NodeJS.Timeout | null = null;
+  private stopped = true;
+
+  constructor(cfg: PortConfig) { super(cfg); }
+
+  start() {
+    this.stopped = false;
+    const host = this.cfg.host || '127.0.0.1', port = this.cfg.tcpPort ?? 8001;
+    const s = net.connect({ host, port });
+    this.sock = s;
+    s.setNoDelay(true);
+    s.on('connect', () => {
+      this.up = true;
+      this.dec = new KissDecoder();
+      bus.info('kiss', `${this.name}: connected to ${host}:${port}`);
+      bus.emit('ports:changed');
+      this.emit('up');
+    });
+    s.on('data', d => this.dec.push(d, (ch, cmd, data) => {
+      if (cmd !== 0 || ch !== (this.cfg.channel ?? 0)) return;
+      this.received(data);
+    }));
+    s.on('error', e => { if (!this.stopped) bus.warn('kiss', `${this.name}: ${host}:${port}: ${e.message}`); });
+    s.on('close', () => {
+      const was = this.up;
+      this.up = false;
+      this.sock = null;
+      if (was) { bus.warn('kiss', `${this.name}: connection to ${host}:${port} closed`); bus.emit('ports:changed'); }
+      if (!this.stopped) this.retry = setTimeout(() => this.start(), 15_000);
+    });
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.sock?.destroy();
+    this.sock = null;
+    this.up = false;
+  }
+
+  send(frame: Buffer) {
+    if (!this.sock || !this.up) return;
+    this.sock.write(kissEncode(frame, this.cfg.channel ?? 0));
+    this.txFrames++;
+  }
+
+  detail() { return `KISS ${this.cfg.host || '127.0.0.1'}:${this.cfg.tcpPort ?? 8001} channel ${this.cfg.channel ?? 0}`; }
+}
