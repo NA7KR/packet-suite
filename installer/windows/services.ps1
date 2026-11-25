@@ -1,3 +1,19 @@
+# File Name services.ps1
+# NA7KR Packet Suite - Installer
+# Copyright (c) 2026 NA7KR
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # Packet suite on Windows: each chosen app (and the landing page) runs as a SYSTEM task started at boot and
 # restarted if it stops; firewall rules open the telnet ports (and the web ports when setup said "LAN").
 #   services.ps1 install     register / update the tasks and rules from the setup answers, then start them

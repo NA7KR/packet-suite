@@ -11,5 +11,7 @@
     "@types/node": "^24.0.0",
     "electron": "^45.3.3",
     "typescript": "~5.9.3"
-  }
+  },
+  "license": "GPL-3.0-or-later",
+  "author": "NA7KR"
 }

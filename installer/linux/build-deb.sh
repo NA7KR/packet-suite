@@ -1,4 +1,20 @@
 #!/bin/bash
+# File Name build-deb.sh
+# NA7KR Packet Suite - Installer
+# Copyright (c) 2026 NA7KR
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # Build packet-suite_<version>_all.deb on Linux (Debian/Ubuntu/Raspberry Pi OS build host with Node 22.13+ and dpkg-deb).
 #   installer/linux/build-deb.sh              from the suite's top folder
 # Output: release/packet-suite_<version>_all.deb   (MAINTAINER="Name <email>" sets the package maintainer)
@@ -34,6 +50,10 @@ rm -rf "$opt"/apps/*/dist/test "$opt"/packages/*/dist/test "$opt"/apps/*/dist/de
 # runtime modules only (no Electron, no TypeScript)
 (cd "$opt" && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --omit=dev --no-audit --no-fund --ignore-scripts)
 rm -f "$opt/package-lock.json"
+# the license travels with the files (Debian keeps it in /usr/share/doc/<package>/copyright)
+cp LICENSE "$opt/LICENSE"
+mkdir -p "$root/usr/share/doc/packet-suite"
+{ echo "Packet Suite (FBB-NG, URONode-NG, DXCluster-NG, Chat-NG) - Copyright (c) 2026 NA7KR"; echo "License: GPL-3.0-or-later"; echo; cat LICENSE; } > "$root/usr/share/doc/packet-suite/copyright"
 
 echo "== systemd units, setup command"
 mkdir -p "$root/lib/systemd/system" "$root/usr/bin"

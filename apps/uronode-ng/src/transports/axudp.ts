@@ -1,3 +1,22 @@
+/**
+ * File Name axudp.ts
+ * NA7KR Packet Suite - URONode-NG
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
 /*
  * AXUDP: each UDP datagram is one AX.25 frame followed by its 2-byte FCS
  * (the same as BPQ32/LinBPQ, JNOS, Xrouter and ax25ipd in UDP mode).

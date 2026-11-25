@@ -1,3 +1,19 @@
+; File Name packet-suite.nsi
+; NA7KR Packet Suite - Installer
+; Copyright (c) 2026 NA7KR
+;
+; This program is free software: you can redistribute it and/or modify
+; it under the terms of the GNU General Public License as published by
+; the Free Software Foundation, either version 3 of the License, or
+; (at your option) any later version.
+;
+; This program is distributed in the hope that it will be useful,
+; but WITHOUT ANY WARRANTY; without even the implied warranty of
+; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+; GNU General Public License for more details.
+;
+; You should have received a copy of the GNU General Public License
+; along with this program.  If not, see <https://www.gnu.org/licenses/>.
 ; Packet suite for Windows: FBB-NG, URONode-NG, DXCluster-NG, Chat-NG and the landing page, with their own Node.js.
 ; Built by installer/windows/build-win.js (makensis /DVERSION=x.y.z /DSTAGE=<folder> /DOUT=<exe>).
 Unicode true

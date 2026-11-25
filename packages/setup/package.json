@@ -16,5 +16,7 @@
   },
   "dependencies": {
     "@na7kr/packet-common": "*"
-  }
+  },
+  "license": "GPL-3.0-or-later",
+  "author": "NA7KR"
 }

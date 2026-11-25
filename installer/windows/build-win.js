@@ -1,4 +1,23 @@
 #!/usr/bin/env node
+/**
+ * File Name build-win.js
+ * NA7KR Packet Suite - Installer
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
 /*
  * Build release/PacketSuite-Setup-<version>.exe on Windows:
  *   node installer/windows/build-win.js
@@ -77,7 +96,11 @@ function makensis() {
   run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts', '--install-links'], { cwd: path.join(stage, 'app'), env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: '1' } });
   fs.rmSync(path.join(stage, 'app', 'package-lock.json'));
   fs.mkdirSync(path.join(stage, 'node'));
-  fs.copyFileSync(await nodeExe(), path.join(stage, 'node', 'node.exe'));
+  const nodeBin = await nodeExe();
+  fs.copyFileSync(nodeBin, path.join(stage, 'node', 'node.exe'));
+  // licenses travel with the files: the suite's GPL, and Node.js's own (MIT) for the bundled node.exe
+  fs.copyFileSync(path.join(path.dirname(nodeBin), 'LICENSE'), path.join(stage, 'node', 'LICENSE'));
+  fs.copyFileSync(path.join(top, 'LICENSE'), path.join(stage, 'LICENSE.txt'));
   for (const f of ['services.ps1', 'packet-suite-setup.cmd']) {
     // Windows scripts want CR LF
     fs.writeFileSync(path.join(stage, f), fs.readFileSync(path.join(win, f), 'utf8').replace(/\r?\n/g, '\r\n'));

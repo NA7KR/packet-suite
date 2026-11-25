@@ -14,5 +14,7 @@
   "scripts": {
     "build": "npm run build -w @na7kr/packet-common && npm run build -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
     "test": "npm run build -w @na7kr/packet-common && npm test -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng"
-  }
+  },
+  "license": "GPL-3.0-or-later",
+  "author": "NA7KR"
 }
