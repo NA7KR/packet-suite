@@ -20,6 +20,12 @@
 /*
  * LZHUF (Yoshizaki/Okumura) as used by FBB compressed forwarding.
  *
+ * Adapted from FBB's lzhuf.c:
+ *   Copyright (C) 1986-2000 F6FBB - Jean-Paul Roubelat, under the GNU General Public License,
+ *   version 3 or (at your option) any later version.
+ *   lzhuf.c was written by Haruyasu Yoshizaki 11/20/1988, comments translated by
+ *   Haruhiko Okumura 4/7/1989, adapted for FBB by Jean-Paul Roubelat F6FBB 10/31/90.
+ *
  * Faithful port of LZHUF_1.C so the output is byte-identical to FBB:
  *   version 1 ("e1"): CRC16 (2 bytes LE) + length (4 bytes LE) + data
  *   version 0 ("e"):  length (4 bytes LE) + data

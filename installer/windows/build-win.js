@@ -101,6 +101,7 @@ function makensis() {
   // licenses travel with the files: the suite's GPL, and Node.js's own (MIT) for the bundled node.exe
   fs.copyFileSync(path.join(path.dirname(nodeBin), 'LICENSE'), path.join(stage, 'node', 'LICENSE'));
   fs.copyFileSync(path.join(top, 'LICENSE'), path.join(stage, 'LICENSE.txt'));
+  fs.copyFileSync(path.join(top, 'CREDITS.md'), path.join(stage, 'CREDITS.md'));
   for (const f of ['services.ps1', 'packet-suite-setup.cmd']) {
     // Windows scripts want CR LF
     fs.writeFileSync(path.join(stage, f), fs.readFileSync(path.join(win, f), 'utf8').replace(/\r?\n/g, '\r\n'));

@@ -51,8 +51,9 @@ rm -rf "$opt"/apps/*/dist/test "$opt"/packages/*/dist/test "$opt"/apps/*/dist/de
 (cd "$opt" && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --omit=dev --no-audit --no-fund --ignore-scripts)
 rm -f "$opt/package-lock.json"
 # the license travels with the files (Debian keeps it in /usr/share/doc/<package>/copyright)
-cp LICENSE "$opt/LICENSE"
+cp LICENSE CREDITS.md "$opt/"
 mkdir -p "$root/usr/share/doc/packet-suite"
+cp CREDITS.md "$root/usr/share/doc/packet-suite/"
 { echo "Packet Suite (FBB-NG, URONode-NG, DXCluster-NG, Chat-NG) - Copyright (c) 2026 NA7KR"; echo "License: GPL-3.0-or-later"; echo; cat LICENSE; } > "$root/usr/share/doc/packet-suite/copyright"
 
 echo "== systemd units, setup command"

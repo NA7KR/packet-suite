@@ -2,6 +2,11 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Changed
+- **Credits:** the LZHUF compression code now carries the copyright of FBB's `lzhuf.c` (F6FBB - Jean-Paul Roubelat, GNU GPL v3 or later) it was adapted from, alongside its original authors Haruyasu Yoshizaki and Haruhiko Okumura. New `CREDITS.md` lists the code, formats and programs the suite builds on.
+
 ## 0.1.2 — pre-release beta — 2026-11-25
 
 ### Changed
