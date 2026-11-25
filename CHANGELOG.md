@@ -1,0 +1,35 @@
+# Release notes
+
+The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
+
+## 0.1.1 — pre-release beta — 2026-11-25
+
+The first downloadable release of the packet suite: FBB-NG (BBS), URONode-NG (node), DXCluster-NG (DX cluster) and Chat-NG (chat), with one installer for Linux and one for Windows. It has run NA7KR's live station since 2026-11-21, linked with BPQ32, LinBPQ, JNOS, FBB and DXSpider partners in the USA and Europe.
+
+### New
+- **One installer** per system: `packet-suite_0.1.1_all.deb` for Debian, Ubuntu and Raspberry Pi OS, and `PacketSuite-Setup-0.1.1.exe` for Windows 10 and 11. The Windows installer brings its own Node.js.
+- **One setup** (`packet-suite-setup`): asks your call, locator, which apps, SSIDs and node alias once, and writes all four apps' settings, including the node's BBS, DX and CHAT commands and NET/ROM aliases (for example SALBBS, SALDX, SALCHT).
+- **One password per user** for all four apps. Setup gives the sysop one starting password, which you change at the first sign-in.
+- **Landing page** on port 8070: each app's call and alias, whether it's running, how to connect, and a link to its web console.
+- Each app runs as its own service (systemd on Linux, a startup task on Windows), restarted if it stops. Removing the suite never deletes your mail, spots or passwords.
+- Telnet ports answer on IPv6 as well as IPv4.
+
+### Fixed (found on the air in the last days)
+- Node: NET/ROM packets with a full 236 bytes of data were cut, losing 20 bytes each. This broke compressed (B1F) forwarding and long messages through the node.
+- Node: compressed forwarding passes through the node unchanged, both when the BBS calls out and when a partner BBS calls in (`C NA7KR-1`, `C SALBBS` or `BBS`).
+- Node: callers no longer see the BBS's login prompt; the BBS's own connects leave as its own call, not as an inverted SSID.
+- Node: keeps its NET/ROM routes over a restart, and a port that comes up late still sends NODES at once.
+- Node: NET/ROM settings follow the N2NOV recommendations (quality 203 on Internet links, NODES every 17 minutes).
+- BBS: answers MBL reverse forwarding (`F>`) from JNOS.
+- BBS: partner BBSs are told apart by full callsign (K7EK and K7EK-6 are different partners).
+
+### Tested with
+- Two fresh installs, Debian 13 and Windows 11, linked node to node: 1,376 messages forwarded in one compressed session, every one checked and identical.
+- Live partners: LinBPQ (PI1ZTM, EA4RKC), BPQ32 (K7EK), JNOS 2.0 (N2MH, K7EK-6), FBB 7 (PI8ZTM), DXSpider (PI1ZTM-7), AR-Cluster (W7JD-2).
+
+### Known issues
+- **Beta**: expect rough edges, and keep a backup of your data folder.
+- Linux needs Node.js 22.13 or newer. Debian's own package is older, so add NodeSource first (see the install steps).
+- Windows: the installer is not code-signed, so Windows SmartScreen warns before it runs ("More info" → "Run anyway").
+- Windows: the apps' log output is not saved to a file yet.
+- Not yet tested: Xrouter, BPQ over KISS radio ports, Raspberry Pi hardware.
