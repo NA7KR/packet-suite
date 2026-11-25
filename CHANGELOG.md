@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.3 — pre-release beta — 2026-11-25
 
 ### New
 - **Landing page tells you when a new version is out:** it checks `packet.na7kr.radio/downloads/latest.json` at most every 6 hours and shows a notice with a link to the release notes and download; the footer shows the installed version. Set `"updateCheck": false` in the setup answers to switch the check off.
