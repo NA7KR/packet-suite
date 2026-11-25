@@ -106,7 +106,7 @@ cat > "$root/DEBIAN/control" <<EOF
 Package: packet-suite
 Version: $version
 Architecture: all
-Maintainer: ${MAINTAINER:-NA7KR}
+Maintainer: ${MAINTAINER:-NA7KR <packet@na7kr.radio>}
 Depends: nodejs (>= 22.13)
 Installed-Size: $size
 Section: hamradio
