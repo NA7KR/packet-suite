@@ -1,0 +1,87 @@
+/*
+ * packet-portal: the suite's landing page. One small web page for the station: each installed app with its
+ * call and alias, whether it is running (its telnet port answers), how to connect, and a link to its web
+ * console. It reads the setup answers (<data-root>/packet-suite/setup.json) on every request, so a new
+ * setup run shows up without a restart. No sign-in here: it shows nothing that isn't public.
+ *
+ *   node portal.js [--data-root /var/lib] [--port 8070] [--bind 0.0.0.0]
+ */
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { APPS, AppKey, Answers } from './configs';
+
+const arg = (name: string, def: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; };
+const dataRoot = arg('--data-root', process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib');
+const port = Number(arg('--port', '8070'));
+const bind = arg('--bind', '0.0.0.0');
+
+const esc = (s: string) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+function answers(): Answers | null {
+  try { return JSON.parse(fs.readFileSync(path.join(dataRoot, 'packet-suite', 'setup.json'), 'utf8')); } catch { return null; }
+}
+
+function up(p: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const s = net.connect({ host: '127.0.0.1', port: p });
+    const done = (ok: boolean) => { s.destroy(); resolve(ok); };
+    s.setTimeout(800, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+}
+
+const PORTS: Record<AppKey, (a: Answers) => { telnet: number; web: number }> = {
+  bbs: a => ({ telnet: a.ports.bbs, web: a.ports.bbsWeb }),
+  node: a => ({ telnet: a.ports.node, web: a.ports.nodeWeb }),
+  cluster: a => ({ telnet: a.ports.cluster, web: a.ports.clusterWeb }),
+  chat: a => ({ telnet: a.ports.chat, web: a.ports.chatWeb }),
+};
+const COLORS: Record<AppKey, string> = { bbs: '#2563eb', cluster: '#059669', node: '#d97706', chat: '#9333ea' };
+
+export async function page(a: Answers | null, host: string): Promise<string> {
+  if (!a) return shell('Packet station', '<p>Not set up yet. Run <code>sudo packet-suite-setup</code> on this computer.</p>');
+  const hostOnly = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '') || 'localhost';
+  const cards = await Promise.all(APPS.filter(x => a.apps.includes(x.key)).map(async x => {
+    const p = PORTS[x.key](a);
+    const call = a.ssid[x.key] ? `${a.call}-${a.ssid[x.key]}` : a.call;
+    const alias = { bbs: a.bbsAlias, node: a.nodeAlias, cluster: a.clusterAlias, chat: a.chatAlias }[x.key];
+    const running = await up(p.telnet);
+    const web = a.webOnLan || /^(localhost|127\.|::1)/.test(hostOnly) ? `http://${hostOnly.includes(':') ? `[${hostOnly}]` : hostOnly}:${p.web}/` : '';
+    const extra = x.key === 'node' ? `<dt>AXUDP</dt><dd><code>${esc(a.hostName)}</code> UDP ${a.ports.axudp}</dd>` : '';
+    return `<div class="card"><h2><span class="dot" style="background:${COLORS[x.key]}"></span>${esc(alias)}:${esc(call)}</h2>
+      <p class="sub">${esc(x.label)} · <span class="${running ? 'ok' : 'down'}">${running ? 'running' : 'not running'}</span></p>
+      <dl><dt>Telnet</dt><dd><code>${esc(a.hostName)} ${p.telnet}</code></dd>${extra}</dl>
+      ${web ? `<a class="btn" style="background:${COLORS[x.key]}" href="${esc(web)}">Open the web console</a>` : '<p class="note">Web console: on the station computer only.</p>'}</div>`;
+  }));
+  const title = `${a.call} packet station`;
+  return shell(title, `<p class="lead">${esc([a.name, a.qth, a.locator].filter(Boolean).join(' · '))}</p><div class="grid">${cards.join('')}</div>
+    <p class="note">One password per user works in every app. New here? Connect by telnet with your callsign, or ask ${esc(a.call)} for an account.</p>`);
+}
+
+function shell(title: string, body: string) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><style>
+:root{--bg:#f8fafc;--fg:#0f172a;--card:#fff;--line:#e2e8f0;--muted:#64748b}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--fg:#e2e8f0;--card:#111a2e;--line:#1e293b;--muted:#94a3b8}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:24px 16px}h1{margin:0 0 4px;font-size:26px}.lead{color:var(--muted);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:18px;margin:0 0 2px;display:flex;align-items:center;gap:8px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.sub{color:var(--muted);font-size:14px;margin:0 0 10px}.ok{color:#16a34a}.down{color:#dc2626}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0 0 12px;font-size:14px}dt{color:var(--muted)}dd{margin:0}
+code{font-size:13px}.btn{display:inline-block;color:#fff;text-decoration:none;padding:7px 12px;border-radius:8px;font-size:14px}
+.note{color:var(--muted);font-size:14px}</style></head><body><div class="wrap"><h1>${esc(title)}</h1>${body}</div></body></html>`;
+}
+
+if (require.main === module) {
+  http.createServer(async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+    if ((req.url ?? '/').split('?')[0] !== '/') { res.writeHead(404, { 'content-type': 'text/plain' }).end('not found'); return; }
+    const html = await page(answers(), req.headers.host ?? 'localhost');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : html);
+  }).listen(port, bind, () => console.log(`packet-portal: http://${bind}:${port}/ (setup answers from ${path.join(dataRoot, 'packet-suite', 'setup.json')})`));
+}

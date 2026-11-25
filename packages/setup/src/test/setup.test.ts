@@ -70,11 +70,62 @@ test('CLI with --answers writes every file, backs up an existing one, and rememb
   fs.writeFileSync(ans, JSON.stringify({ call: 'na7kr', name: 'Kevin', locator: 'CN84lv', nodeAlias: 'SALEM', bbsAlias: 'SALBBS', clusterAlias: 'SALDX', chatAlias: 'SALCHT', hierarchy: 'NA7KR.#WOR.OR.USA.NOAM' }));
   const out = execFileSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), '--data-root', root, '--answers', ans], { encoding: 'utf8' });
   assert.match(out, /Written:/);
-  if (process.platform !== 'win32') assert.match(out, /systemctl enable --now fbb-ng uronode-ng dxcluster-ng chat-ng/);
+  if (process.platform !== "win32") assert.match(out, /systemctl enable --now fbb-ng uronode-ng dxcluster-ng chat-ng packet-portal/);
   const bbs = JSON.parse(fs.readFileSync(path.join(root, 'fbb-ng', 'fbb.json'), 'utf8'));
   assert.equal(bbs.bbs.call, 'NA7KR-1');
   assert.equal(bbs.forwarding.partners[0].call, 'K7EK');
   assert.ok(fs.readdirSync(path.join(root, 'fbb-ng')).some(f => f.startsWith('fbb.json.bak-')), 'backup made');
   for (const f of ['uronode-ng/uronode.json', 'dxcluster-ng/dxcluster.json', 'chat-ng/chat.json', 'packet-suite/setup.json']) assert.ok(fs.existsSync(path.join(root, f)), f);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('with shared accounts, setup creates the sysop once: one starting password for every app, changed at first sign-in', async () => {
+  const { SharedAccounts } = await import('@na7kr/packet-common/dist/accounts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-setup-'));
+  const ans = path.join(root, 'answers.json');
+  const db = path.join(root, 'packet-accounts', 'accounts.db');
+  fs.writeFileSync(ans, JSON.stringify({ call: 'T1BOX', nodeAlias: 'TSTND', accountsFile: db, apps: ['bbs', 'node'] }));
+  const cli = path.join(__dirname, '..', 'cli.js');
+  const out = execFileSync(process.execPath, [cli, '--data-root', root, '--answers', ans], { encoding: 'utf8' });
+  assert.match(out, /the same in every app/);
+  const pwf = path.join(root, 'packet-suite', 'INITIAL-SYSOP-PASSWORD.txt');
+  assert.match(fs.readFileSync(pwf, 'utf8'), /callsign: T1BOX\n  password: \S{12}/);
+  const sa = new SharedAccounts(db, 'bbs');
+  const acct = sa.get('T1BOX')!;
+  assert.ok(acct.password.startsWith('scrypt$'));
+  assert.equal(acct.mustChange, true);
+  assert.deepEqual(acct.apps, ['bbs', 'node']);
+  sa.close();
+  // a second run keeps the password and only adds apps
+  fs.writeFileSync(ans, JSON.stringify({ call: 'T1BOX', nodeAlias: 'TSTND', accountsFile: db, apps: ['bbs', 'node', 'chat'] }));
+  fs.rmSync(pwf);
+  const out2 = execFileSync(process.execPath, [cli, '--data-root', root, '--answers', ans], { encoding: 'utf8' });
+  assert.match(out2, /existing password/);
+  const sa2 = new SharedAccounts(db, 'bbs');
+  assert.equal(sa2.get('T1BOX')!.password, acct.password);
+  assert.deepEqual(sa2.get('T1BOX')!.apps, ['bbs', 'node', 'chat']);
+  sa2.close();
+  assert.ok(!fs.existsSync(pwf));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('landing page: each installed app with its call, alias, telnet address and console link; running or not', async () => {
+  const { page } = await import('../portal');
+  const net = await import('node:net');
+  const srv = net.createServer(s => s.end());
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', () => r()));
+  const p = (srv.address() as import('node:net').AddressInfo).port;
+  const a = { ...salem(), apps: ['bbs', 'node'] as any, ports: { ...salem().ports, bbs: p } };
+  const html = await page(a, 'localhost:8070');
+  assert.match(html, /SALBBS:NA7KR-1/);
+  assert.match(html, /SALEM:NA7KR-3/);
+  assert.doesNotMatch(html, /SALDX/, 'cluster not installed, not shown');
+  assert.match(html, /node\.example\.org 3694/);
+  assert.match(html, /http:\/\/localhost:8088\//);
+  assert.match(html, /BBS \(FBB-NG\) · <span class="ok">running/);
+  assert.match(html, /Node \(URONode-NG\) · <span class="down">not running/);
+  const far = await page(a, 'station.example.org:8070');
+  assert.doesNotMatch(far, /Open the web console/, 'consoles on this computer only: no links for visitors');
+  assert.match(await page(null, 'x'), /packet-suite-setup/);
+  srv.close();
 });

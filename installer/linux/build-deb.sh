@@ -70,6 +70,27 @@ unit fbb-ng fbb "FBB-NG packet radio BBS" "telnet 6300, web 8088"
 unit uronode-ng uro "URONode-NG packet node" "telnet 3694, AXUDP udp 10093, web 8076"
 unit dxcluster-ng dxc "DXCluster-NG DX cluster node" "telnet 7300, web 8074"
 unit chat-ng chat "Chat-NG packet chat server" "telnet 3600, web 8078"
+cat > "$root/lib/systemd/system/packet-portal.service" <<'EOF2'
+# The suite's landing page (port 8070): each app, whether it runs, how to connect. Installed by the packet-suite package.
+[Unit]
+Description=Packet suite landing page
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/node /opt/packet-suite/packages/setup/dist/portal.js --data-root /var/lib --port 8070
+Restart=always
+RestartSec=10
+SyslogIdentifier=packet-portal
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF2
 cat > "$root/usr/bin/packet-suite-setup" <<'EOF'
 #!/bin/sh
 # One-step setup for the packet suite (call, locator, apps, SSIDs): writes /var/lib/<app>/<settings>.json

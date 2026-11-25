@@ -12,6 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import crypto from 'node:crypto';
+import { SharedAccounts } from '@na7kr/packet-common/dist/accounts';
 import { APPS, AppKey, Answers, buildConfigs, check, defaultAnswers, mergeInto, aliasStem } from './configs';
 
 const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSIDs, aliases), write all the apps' settings.
@@ -117,6 +119,42 @@ function writeAll(o: Opts, a: Answers) {
   return written;
 }
 
+/**
+ * Shared accounts: create the sysop's account before any app starts, so all the apps share one
+ * starting password (otherwise each app would invent its own on first start) and they don't race
+ * to create the database. Returns the file the starting password was written to, or '' if the
+ * sysop already had a password.
+ */
+function sysopAccount(o: Opts, a: Answers): string {
+  if (!a.accountsFile || o.dryRun) return '';
+  const sa = new SharedAccounts(a.accountsFile, 'node');
+  let pwFile = '';
+  try {
+    const acct = sa.get(a.call);
+    if (!acct?.password) {
+      const pw = crypto.randomBytes(9).toString('base64url');
+      const salt = crypto.randomBytes(16);
+      const hash = `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
+      sa.setPassword(a.call, hash, true, 'setup', false);
+      pwFile = path.join(o.dataRoot, 'packet-suite', 'INITIAL-SYSOP-PASSWORD.txt');
+      fs.writeFileSync(pwFile, `Sysop sign-in for every app's web console and telnet:\n  callsign: ${a.call}\n  password: ${pw}\nYou'll be asked to choose your own at the first sign-in. Then delete this file.\n`, { mode: 0o600 });
+    }
+    sa.setApps(a.call, [...new Set([...(acct?.apps ?? []), ...a.apps])] as AppKey[], 'setup');
+  } finally {
+    sa.close();
+  }
+  // the apps run as their own users in group packet: the database must be theirs to write
+  if (process.platform !== 'win32' && process.getuid?.() === 0) {
+    const dir = path.dirname(a.accountsFile);
+    const gid = fs.statSync(dir).gid;
+    for (const f of fs.readdirSync(dir).filter(x => x.startsWith(path.basename(a.accountsFile)))) {
+      fs.chownSync(path.join(dir, f), 0, gid);
+      fs.chmodSync(path.join(dir, f), 0o660);
+    }
+  }
+  return pwFile;
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const keep = path.join(o.dataRoot, 'packet-suite', 'setup.json');
@@ -142,10 +180,12 @@ async function main() {
   }
   const written = writeAll(o, a);
   if (o.dryRun) return;
+  const pwFile = sysopAccount(o, a);
   console.log('\nWritten:\n' + written.map(w => `  ${w}`).join('\n'));
   const names = APPS.filter(x => a.apps.includes(x.key)).map(x => x.name);
   if (process.platform !== 'win32') {
-    console.log(`\nStart them (and at every boot):\n  sudo systemctl enable --now ${names.join(' ')}`);
+    console.log(`\nStart them, with the landing page (and at every boot):\n  sudo systemctl enable --now ${names.join(' ')} packet-portal`);
+    console.log(`Landing page: http://${a.hostName === 'localhost' ? '<this-computer>' : a.hostName}:8070/`);
     console.log(`After changing settings later:\n  sudo systemctl restart ${names.join(' ')}`);
   }
   const urls = APPS.filter(x => a.apps.includes(x.key)).map(x => {
@@ -153,9 +193,15 @@ async function main() {
     return `  ${x.label.padEnd(26)} http://${a.webOnLan ? '<this-computer>' : 'localhost'}:${p}/`;
   });
   console.log('\nWeb consoles:\n' + urls.join('\n'));
-  const pwFiles = APPS.filter(x => a.apps.includes(x.key)).map(x => `  ${path.join(o.dataRoot, x.name, 'INITIAL-SYSOP-PASSWORD.txt')}`);
-  console.log(`\nOn first start each app writes the sysop password for ${a.call} to (read with sudo, then delete):\n${pwFiles.join('\n')}`);
-  console.log('Sign in to the console with it, choose your own password, then add your partners (links, forwarding) there.\n');
+  if (pwFile) {
+    console.log(`\nYour starting password (${a.call}, the same in every app) is in ${pwFile}. Read it with sudo, sign in, choose your own, then delete the file.`);
+  } else if (a.accountsFile) {
+    console.log(`\nSign in as ${a.call} with your existing password (shared by the apps).`);
+  } else {
+    const pwFiles = APPS.filter(x => a.apps.includes(x.key)).map(x => `  ${path.join(o.dataRoot, x.name, 'INITIAL-SYSOP-PASSWORD.txt')}`);
+    console.log(`\nOn first start each app writes the sysop password for ${a.call} to (read with sudo, then delete):\n${pwFiles.join('\n')}`);
+  }
+  console.log('Then add your partners (links, forwarding) in the consoles.\n');
 }
 
 main().catch(e => { console.error(`setup: ${(e as Error).message}`); process.exit(1); });

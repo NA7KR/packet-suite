@@ -27,12 +27,13 @@ if [ -z "$2" ]; then
   Packet suite installed. Next:
     sudo packet-suite-setup        your call, locator, which apps, SSIDs
   then start the apps it lists, for example:
-    sudo systemctl enable --now fbb-ng uronode-ng dxcluster-ng chat-ng
+    sudo systemctl enable --now fbb-ng uronode-ng dxcluster-ng chat-ng packet-portal
+  and open the landing page: http://<this-computer>:8070/
 
 EOF
 else
   # upgrade: restart what was running so the new code is used
-  for app in fbb-ng uronode-ng dxcluster-ng chat-ng; do
+  for app in fbb-ng uronode-ng dxcluster-ng chat-ng packet-portal; do
     systemctl is-active --quiet "$app" && systemctl restart "$app" || true
   done
 fi
