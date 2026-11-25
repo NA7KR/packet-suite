@@ -1,0 +1,9 @@
+#!/bin/sh
+# packet-suite: stop the apps before their code is removed (an upgrade restarts them in postinst).
+set -e
+if [ "$1" = remove ]; then
+  for app in fbb-ng uronode-ng dxcluster-ng chat-ng; do
+    systemctl disable --now "$app" >/dev/null 2>&1 || true
+  done
+fi
+exit 0

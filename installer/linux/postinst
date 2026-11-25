@@ -1,0 +1,39 @@
+#!/bin/sh
+# packet-suite: users, data folders, units. Nothing is started here: the station's call comes first (packet-suite-setup).
+set -e
+[ "$1" = configure ] || exit 0
+
+getent group packet >/dev/null || addgroup --system packet >/dev/null
+for pair in fbb-ng:fbb uronode-ng:uro dxcluster-ng:dxc chat-ng:chat; do
+  app=${pair%%:*}; user=${pair##*:}
+  if ! getent passwd "$user" >/dev/null; then
+    adduser --system --group --home "/var/lib/$app" --no-create-home --shell /usr/sbin/nologin "$user" >/dev/null
+  fi
+  adduser "$user" packet >/dev/null 2>&1 || true
+  mkdir -p "/var/lib/$app"
+  chown "$user:$user" "/var/lib/$app"
+  chmod 0750 "/var/lib/$app"
+done
+# one password per user across the apps
+mkdir -p /var/lib/packet-accounts
+chown root:packet /var/lib/packet-accounts
+chmod 2770 /var/lib/packet-accounts
+
+systemctl daemon-reload >/dev/null 2>&1 || true
+
+if [ -z "$2" ]; then
+  cat <<'EOF'
+
+  Packet suite installed. Next:
+    sudo packet-suite-setup        your call, locator, which apps, SSIDs
+  then start the apps it lists, for example:
+    sudo systemctl enable --now fbb-ng uronode-ng dxcluster-ng chat-ng
+
+EOF
+else
+  # upgrade: restart what was running so the new code is used
+  for app in fbb-ng uronode-ng dxcluster-ng chat-ng; do
+    systemctl is-active --quiet "$app" && systemctl restart "$app" || true
+  done
+fi
+exit 0

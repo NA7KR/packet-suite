@@ -1,0 +1,9 @@
+#!/bin/sh
+# packet-suite: the station's data (/var/lib/<app>, /var/lib/packet-accounts) and the app users are kept,
+# even on purge: mail, spots and passwords are not something a package should throw away.
+set -e
+systemctl daemon-reload >/dev/null 2>&1 || true
+if [ "$1" = purge ]; then
+  echo "packet-suite: your data is still in /var/lib/{fbb-ng,uronode-ng,dxcluster-ng,chat-ng,packet-accounts}; delete it by hand if you really want it gone."
+fi
+exit 0
