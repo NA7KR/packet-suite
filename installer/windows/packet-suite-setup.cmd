@@ -5,4 +5,4 @@ net session >nul 2>&1 || (echo Please run this as administrator. & pause & exit 
 if errorlevel 1 (pause & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0services.ps1" install
 echo.
-pause
+if not "%PACKET_SUITE_NOPAUSE%"=="1" pause

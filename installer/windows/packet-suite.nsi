@@ -53,6 +53,8 @@ Section "Install"
   ; first install: the setup questions in a console window; an update keeps the answers and restarts the apps
   ReadEnvStr $1 "ProgramData"
   IfFileExists "$1\PacketSuite\packet-suite\setup.json" update
+    ; silent first install (/S, scripted): files only; then run packet-suite-setup.cmd --answers FILE
+    IfSilent done
     ExecWait '"$SYSDIR\cmd.exe" /c ""$INSTDIR\packet-suite-setup.cmd""'
     Goto done
   update:
