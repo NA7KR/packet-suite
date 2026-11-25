@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline/promises';
+import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { SharedAccounts } from '@na7kr/packet-common/dist/accounts';
 import { APPS, AppKey, Answers, buildConfigs, check, defaultAnswers, mergeInto, aliasStem } from './configs';
@@ -41,10 +41,20 @@ function parseArgs(argv: string[]): Opts {
 }
 
 async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  // Lines are queued as they arrive: answers piped in (scripts, tests) can come before the question is asked,
+  // which rl.question() would drop. At the end of the input every remaining question takes its default.
+  const rl = readline.createInterface({ input: process.stdin, terminal: !!process.stdin.isTTY });
+  const lines: string[] = [];
+  let waiting: ((l: string | null) => void) | null = null;
+  let ended = false;
+  rl.on('line', l => { if (waiting) { const w = waiting; waiting = null; w(l); } else lines.push(l); });
+  rl.on('close', () => { ended = true; if (waiting) { const w = waiting; waiting = null; w(null); } });
+  const nextLine = () => new Promise<string | null>(r => { if (lines.length) r(lines.shift()!); else if (ended) r(null); else waiting = r; });
   const q = async (text: string, def: string) => {
-    const r = (await rl.question(`${text}${def ? ` [${def}]` : ''}: `)).trim();
-    return r || def;
+    process.stdout.write(`${text}${def ? ` [${def}]` : ''}: `);
+    const l = await nextLine();
+    if (!process.stdin.isTTY) process.stdout.write(`${l ?? ''}\n`);
+    return (l ?? '').trim() || def;
   };
   const yes = async (text: string, def: boolean) => /^y/i.test(await q(`${text} (y/n)`, def ? 'y' : 'n'));
   console.log('\nPacket suite setup. Press Enter to keep the value in [brackets].\n');

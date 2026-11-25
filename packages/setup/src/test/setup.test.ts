@@ -129,3 +129,18 @@ test('landing page: each installed app with its call, alias, telnet address and 
   assert.match(await page(null, 'x'), /packet-suite-setup/);
   srv.close();
 });
+
+test('interactive setup works with answers piped in (as a script would)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-setup-'));
+  const input = ['GW1NGL', 'Kevin', 'Test station', '', 'y', 'y', 'y', 'y', '', '', '', '', 'GWTEST', 'packet-test.example.org', '', '', '', 'GW1NGL.#WLS.GBR.EURO', '', 'y', 'n', 'n'].join('\n') + '\n';
+  const out = execFileSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), '--data-root', root], { input, encoding: 'utf8' });
+  assert.match(out, /Written:/);
+  const node = JSON.parse(fs.readFileSync(path.join(root, 'uronode-ng', 'uronode.json'), 'utf8'));
+  assert.equal(node.node.call, 'GW1NGL-3');
+  assert.equal(node.node.alias, 'GWTEST');
+  assert.deepEqual(node.applications.map((x: any) => x.alias), ['GWTCHT', 'GWTBBS', 'GWTDX']);
+  const bbs = JSON.parse(fs.readFileSync(path.join(root, 'fbb-ng', 'fbb.json'), 'utf8'));
+  assert.equal(bbs.bbs.hierarchy, 'GW1NGL.#WLS.GBR.EURO');
+  assert.equal(bbs.web.bind, '0.0.0.0', 'web on the LAN as answered');
+  fs.rmSync(root, { recursive: true, force: true });
+});
