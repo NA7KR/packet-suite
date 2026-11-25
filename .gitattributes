@@ -1,2 +1,5 @@
 installer/linux/* text eol=lf
 *.sh text eol=lf
+installer/windows/*.ps1 text eol=crlf
+installer/windows/*.cmd text eol=crlf
+installer/windows/*.nsi text eol=crlf

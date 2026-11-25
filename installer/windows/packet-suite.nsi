@@ -1,0 +1,71 @@
+; Packet suite for Windows: FBB-NG, URONode-NG, DXCluster-NG, Chat-NG and the landing page, with their own Node.js.
+; Built by installer/windows/build-win.js (makensis /DVERSION=x.y.z /DSTAGE=<folder> /DOUT=<exe>).
+Unicode true
+!include "MUI2.nsh"
+
+Name "Packet Suite ${VERSION}"
+OutFile "${OUT}"
+InstallDir "$PROGRAMFILES64\PacketSuite"
+RequestExecutionLevel admin
+SetCompressor /SOLID lzma
+BrandingText "Packet Suite ${VERSION} - packet.na7kr.radio"
+
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_TEXT "The suite is installed and the apps you chose are running.$\r$\n$\r$\nStart menu > Packet Suite has the landing page, the setup (to change your call, apps or ports) and a restart."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open the landing page"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenPortal
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Function OpenPortal
+  ExecShell "open" "http://localhost:8070/"
+FunctionEnd
+
+Section "Install"
+  SetShellVarContext all
+  ; an update: stop what runs from here before replacing the files
+  IfFileExists "$INSTDIR\services.ps1" 0 +2
+    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" stop'
+  SetOutPath "$INSTDIR"
+  File /r "${STAGE}\*"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  CreateDirectory "$SMPROGRAMS\Packet Suite"
+  WriteINIStr "$SMPROGRAMS\Packet Suite\Packet Suite landing page.url" "InternetShortcut" "URL" "http://localhost:8070/"
+  CreateShortcut "$SMPROGRAMS\Packet Suite\Packet Suite setup.lnk" "$INSTDIR\packet-suite-setup.cmd" "" "$SYSDIR\shell32.dll" 21
+  CreateShortcut "$SMPROGRAMS\Packet Suite\Restart the packet apps.lnk" "powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" restart' "$SYSDIR\shell32.dll" 238
+  CreateShortcut "$SMPROGRAMS\Packet Suite\Uninstall Packet Suite.lnk" "$INSTDIR\Uninstall.exe"
+
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "DisplayName" "Packet Suite"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "Publisher" "NA7KR"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "URLInfoAbout" "https://packet.na7kr.radio/"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "NoModify" 1
+  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite" "NoRepair" 1
+
+  ; first install: the setup questions in a console window; an update keeps the answers and restarts the apps
+  ReadEnvStr $1 "ProgramData"
+  IfFileExists "$1\PacketSuite\packet-suite\setup.json" update
+    ExecWait '"$SYSDIR\cmd.exe" /c ""$INSTDIR\packet-suite-setup.cmd""'
+    Goto done
+  update:
+    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" install'
+  done:
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext all
+  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" uninstall'
+  RMDir /r "$INSTDIR"
+  RMDir /r "$SMPROGRAMS\Packet Suite"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PacketSuite"
+  ReadEnvStr $1 "ProgramData"
+  MessageBox MB_OK "Packet Suite removed. Your mail, spots and passwords are still in $1\PacketSuite (delete that folder yourself if you really want them gone)." /SD IDOK
+SectionEnd

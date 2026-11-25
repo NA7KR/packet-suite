@@ -1,2 +1,4 @@
 node_modules/
 release/
+installer/windows/.stage/
+installer/windows/.cache/
