@@ -476,7 +476,10 @@ function field(obj, path, label, kind = 'text', options = null, cls = '') {
     input = h('input', { value: Object.entries(v || {}).map(([k, x]) => `${k}=${x}`).join(' '),
       oninput: e => setPath(obj, path, Object.fromEntries(e.target.value.split(/[\s,]+/).filter(s => s.includes('=')).map(s => { const [k, x] = s.split('='); return [k.toUpperCase(), Number(x) || 0]; }))) });
   } else {
-    input = h('input', { type: kind, value: v ?? '', oninput: e => setPath(obj, path, kind === 'number' ? Number(e.target.value) : e.target.value) });
+    // password boxes here hold partners' and users' passwords, never the signed-in sysop's own:
+    // stop the browser filling in a saved login
+    input = h('input', { type: kind, value: v ?? '', ...(kind === 'password' ? { autocomplete: 'new-password' } : {}),
+      oninput: e => setPath(obj, path, kind === 'number' ? Number(e.target.value) : e.target.value) });
   }
   return h('label', { class: cls }, label, input);
 }

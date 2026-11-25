@@ -4,6 +4,9 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 ## Unreleased
 
+### Fixed
+- BBS web console: password boxes (a forwarding partner's passwords, a user's new password, the SYS password) no longer get filled in by the browser's saved login. A saved sysop password could land in a partner's "Password they use to log in here", which then blocked that partner's NET/ROM forwarding.
+
 ### Changed
 - **Credits:** the LZHUF compression code now carries the copyright of FBB's `lzhuf.c` (F6FBB - Jean-Paul Roubelat, GNU GPL v3 or later) it was adapted from, alongside its original authors Haruyasu Yoshizaki and Haruhiko Okumura. New `CREDITS.md` lists the code, formats and programs the suite builds on.
 
