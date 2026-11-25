@@ -1,0 +1,15 @@
+{
+  "name": "@na7kr/packet-common",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Code shared by FBB-NG, URONode-NG, DXCluster-NG and Chat-NG: shared accounts, the accounts web page, the desktop shell",
+  "main": "dist/accounts.js",
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "^45.3.3",
+    "typescript": "~5.9.3"
+  }
+}

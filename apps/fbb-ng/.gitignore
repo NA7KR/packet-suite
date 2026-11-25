@@ -6,3 +6,6 @@ demo/
 .claude/
 demo-k7bbs/
 release/
+
+# copied from packages/common at build time
+web/accounts.js

@@ -1,0 +1,11 @@
+{
+  "name": "packet-suite",
+  "private": true,
+  "version": "0.1.0",
+  "description": "NA7KR packet suite: FBB-NG (BBS), URONode-NG (node), DXCluster-NG (DX cluster) and Chat-NG (chat)",
+  "workspaces": ["packages/common", "apps/fbb-ng", "apps/uronode-ng", "apps/dxcluster-ng", "apps/chat-ng"],
+  "scripts": {
+    "build": "npm run build -w @na7kr/packet-common && npm run build -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
+    "test": "npm run build -w @na7kr/packet-common && npm test -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng"
+  }
+}
