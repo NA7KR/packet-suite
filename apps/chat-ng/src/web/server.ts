@@ -1,0 +1,416 @@
+/*
+ * Web page: REST API + WebSocket + static UI. Everyone with a password can
+ * chat here; the sysop also gets links, users, settings and the log.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import { ChatServer, ChatEvent, Member, ChatUser, SOFTWARE, VERSION } from '../chat';
+import { Store, User } from '../store';
+import { SharedAccounts } from '../accounts';
+import { runCommand, helpText } from '../commands';
+import { normLink, type Config } from '../config';
+import { bus } from '../bus';
+
+const STATIC = path.join(__dirname, '..', '..', 'web');
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
+};
+const COOKIE = 'chatsess';
+const HEADER = 'x-chat';
+const MASK = '••••••••';
+const BUILD = String(Date.now());
+
+interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean }
+
+/** A web page in the chat. */
+class WebMember implements Member {
+  readonly kind = 'web' as const;
+  user: ChatUser | null = null;
+  constructor(readonly server: ChatServer, readonly ws: WebSocket, readonly call: string, readonly from: string) {}
+  get account() { return this.server.store.ensureUser(this.call); }
+  deliver(e: ChatEvent) { if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'chat', data: e })); }
+  close(reason: string) {
+    if (reason) this.deliver({ type: 'info', ts: Date.now(), text: reason });
+    this.server.leave(this);
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'chat-closed' }));
+  }
+}
+
+export class WebConsole {
+  private sessions = new Map<string, Sess>();
+  private wss: WebSocketServer;
+  private server: http.Server;
+  private fails = new Map<string, { n: number; until: number }>();
+  private wsSess = new WeakMap<WebSocket, Sess>();
+
+  constructor(private chat: ChatServer, private dataDir: string, private onRestart: () => void = () => {}) {
+    this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
+      bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
+      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+    }));
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+    this.server.on('upgrade', (req, sock, head) => {
+      const s = this.auth(req);
+      if (!req.url?.startsWith('/ws') || !s || !this.sameOrigin(req)) { sock.destroy(); return; }
+      this.wss.handleUpgrade(req, sock, head, ws => this.onWs(ws, s, this.clientIp(req)));
+    });
+    let t: NodeJS.Timeout | null = null;
+    bus.on('chat:changed', () => { if (t) return; t = setTimeout(() => { t = null; this.broadcast('status', null); }, 300); });
+    bus.on('log', e => this.broadcast('log', e, true));
+    this.desktopSession();
+  }
+
+  private desktopSession() {
+    const tok = crypto.randomBytes(24).toString('base64url');
+    this.sessions.set(tok, { call: Store.base(this.chat.sysop), sysop: true, expires: Number.MAX_SAFE_INTEGER });
+    try { fs.writeFileSync(path.join(this.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only */ }
+  }
+
+  listen(bind: string, port: number) {
+    this.server.on('error', e => bus.error('web', `server: ${e.message}`));
+    this.server.listen(port, bind, () => bus.info('web', `web page on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
+  }
+
+  close() { for (const c of this.wss.clients) c.terminate(); this.server.close(); this.wss.close(); }
+
+  // ------------------------------------------------------------ live
+
+  private broadcast(type: string, data: unknown, sysopOnly = false) {
+    for (const c of this.wss.clients) {
+      if (c.readyState !== WebSocket.OPEN) continue;
+      const s = this.wsSess.get(c);
+      if (!s || s.mustChange || (sysopOnly && !s.sysop)) continue;
+      c.send(JSON.stringify({ type, data: type === 'status' ? this.chatView(s) : data }));
+    }
+  }
+
+  private onWs(ws: WebSocket, sess: Sess, ip: string) {
+    this.wsSess.set(ws, sess);
+    ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, sysop: sess.sysop, build: BUILD, status: sess.mustChange ? null : this.chatView(sess) } }));
+    let member: WebMember | null = null;
+    ws.on('message', raw => {
+      let m: { type: string; text?: string };
+      try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (sess.mustChange) return;
+      if (m.type === 'chat-join' && !member) {
+        member = new WebMember(this.chat, ws, sess.call, `web ${ip}`);
+        const ok = this.chat.join(member);
+        if (ok !== true) { member.deliver({ type: 'info', ts: Date.now(), text: ok }); ws.send(JSON.stringify({ type: 'chat-closed' })); member = null; }
+        else ws.send(JSON.stringify({ type: 'chat-joined', data: { topic: member.user?.topic } }));
+      } else if (m.type === 'chat-say' && member?.user) {
+        const text = String(m.text ?? '').replace(/\r?\n/g, ' ').slice(0, 2000);
+        if (!text.trim()) return;
+        if (text.startsWith('/')) {
+          const r = runCommand(this.chat, member, text);
+          if (r !== 'ok') { member.close(''); member = null; }
+          ws.send(JSON.stringify({ type: 'chat-joined', data: { topic: member?.user?.topic ?? null } }));
+        } else this.chat.say(member, text);
+      } else if (m.type === 'chat-leave' && member) { this.chat.leave(member); member = null; ws.send(JSON.stringify({ type: 'chat-closed' })); }
+    });
+    ws.on('close', () => { if (member) this.chat.leave(member); member = null; });
+  }
+
+  // ------------------------------------------------------------ views
+
+  /** What every signed-in user sees: who is on, topics, nodes, our own settings. */
+  private chatView(sess: Sess) {
+    const c = this.chat;
+    const now = Date.now();
+    const me = c.store.getUser(sess.call);
+    return {
+      software: `${SOFTWARE} ${VERSION}`, call: c.call, alias: c.alias, qth: c.cfg.chat.qth, started: c.startedAt,
+      users: c.userList().map(u => ({ call: u.call, name: u.name, qth: u.qth, topic: u.topic, node: u.node, nodeAlias: c.nodeAlias(u.node), local: !u.via, web: u.member?.kind === 'web', idle: Math.floor((now - u.lastMsg) / 1000) })),
+      topics: [...c.topics()].map(([t, us]) => ({ topic: t, users: us.map(u => u.call) })),
+      nodes: [...c.nodes.values()].map(n => ({ call: n.call, alias: n.alias, version: n.version, via: n.via.link.call })),
+      links: c.cfg.links.filter(l => l.enabled).map(l => ({ call: l.call, alias: l.alias, state: c.state(l).state })),
+      me: me ? { name: me.name, qth: me.qth, flags: me.flags } : null,
+    };
+  }
+
+  private status() {
+    const c = this.chat;
+    return {
+      ...this.chatView({ call: c.sysop, sysop: true, expires: 0 }),
+      sysop: c.sysop, hostName: c.cfg.chat.hostName, node: process.version, platform: `${process.platform} ${process.arch}`,
+      telnet: { enabled: c.cfg.telnet.enabled, port: c.cfg.telnet.port },
+      members: [...c.members].map(m => ({ call: m.call, kind: m.kind, from: m.from, topic: m.user?.topic ?? '' })),
+      circuits: [...c.circuits].map(x => x.info()),
+      linkStates: c.cfg.links.map(l => ({ ...l, password: l.password ? MASK : '', ...c.state(l), circuit: [...c.circuits].find(x => x.link.call.toUpperCase() === l.call.toUpperCase())?.info() ?? null })),
+      history: c.store.history.length,
+    };
+  }
+
+  private publicUser(u: User) {
+    const { password, ...rest } = u;
+    return { ...rest, hasPassword: !!password, online: !!this.chat.findUser(u.call, this.chat.call) };
+  }
+
+  private maskedConfig(): Config {
+    const c: Config = JSON.parse(JSON.stringify(this.chat.cfg));
+    for (const l of c.links) if (l.password) l.password = MASK;
+    return c;
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private cookie(req: http.IncomingMessage, name: string) {
+    const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  private auth(req: http.IncomingMessage): Sess | null {
+    const tok = this.cookie(req, COOKIE);
+    const s = tok ? this.sessions.get(tok) : undefined;
+    if (!s) return null;
+    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
+    return s;
+  }
+
+  private viaProxy(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    return (this.chat.cfg.web.trustProxy ?? []).includes(peer);
+  }
+
+  private clientIp(req: http.IncomingMessage) {
+    const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
+    if (!this.viaProxy(req)) return peer;
+    const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map(x => x.trim()).filter(Boolean);
+    return xff.length ? xff[xff.length - 1] : peer;
+  }
+
+  private sameOrigin(req: http.IncomingMessage) {
+    const o = req.headers.origin;
+    if (!o) return true;
+    try { return new URL(o).host === req.headers.host; } catch { return false; }
+  }
+
+  private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+    res.end(JSON.stringify(body));
+  }
+
+  private async body(req: http.IncomingMessage, max = 1_000_000): Promise<any> {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of req) { n += (c as Buffer).length; if (n > max) throw new Error('request too large'); chunks.push(c as Buffer); }
+    const s = Buffer.concat(chunks).toString('utf8');
+    return s ? JSON.parse(s) : {};
+  }
+
+  private serveStatic(p: string, res: http.ServerResponse) {
+    const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
+    const file = path.normalize(path.join(STATIC, rel));
+    if (!file.startsWith(STATIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return;
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  // ------------------------------------------------------------ routing
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const p = url.pathname;
+    const m = req.method ?? 'GET';
+    if (!p.startsWith('/api/')) return this.serveStatic(p, res);
+    const c = this.chat, st = c.store;
+
+    if (p === '/api/login' && m === 'POST') {
+      const ip = this.clientIp(req);
+      const f = this.fails.get(ip);
+      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+      const lb = await this.body(req);
+      // a one-time pass from another packet app's page (the switcher)
+      const handed = lb.handoff ? st.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
+      const call = handed ?? lb.call;
+      const u = st.getUser(String(call ?? '').trim());
+      await new Promise(r => setTimeout(r, 300));
+      if (!u || !u.password || u.lockout || !(handed !== null || Store.checkPassword(u.password, String(lb.password ?? '')))) {
+        const n = (f?.n ?? 0) + 1;
+        this.fails.set(ip, { n, until: n >= 5 ? Date.now() + 600_000 : 0 });
+        bus.warn('web', `failed web sign-in for ${String(call).slice(0, 12)} from ${ip}`);
+        return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
+      }
+      this.fails.delete(ip);
+      const tok = crypto.randomBytes(24).toString('base64url');
+      const sysop = u.sysop || u.call === Store.base(c.sysop);
+      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange });
+      bus.info('web', `${u.call} signed in to the web page from ${ip}${sysop ? ' (sysop)' : ''}`);
+      return this.json(res, 200, { call: u.call, sysop, mustChange: !!u.mustChange },
+        { 'set-cookie': `${COOKIE}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
+    }
+
+    const sess = this.auth(req);
+    if (!sess) return this.json(res, 401, { error: 'not signed in' });
+    if (m !== 'GET' && (req.headers[HEADER] !== '1' || !this.sameOrigin(req))) return this.json(res, 403, { error: 'missing header' });
+    const seg = p.split('/').filter(Boolean).slice(1);
+
+    if (p === '/api/logout') {
+      this.sessions.delete(this.cookie(req, COOKIE));
+      return this.json(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; Path=/; Max-Age=0` });
+    }
+    if (p === '/api/me') return this.json(res, 200, { call: sess.call, sysop: sess.sysop, mustChange: !!sess.mustChange });
+
+    if (p === '/api/password' && m === 'POST') {
+      const b = await this.body(req);
+      const u = st.getUser(sess.call);
+      if (!u?.password || !Store.checkPassword(u.password, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
+      const pw = String(b.new ?? '');
+      if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
+      if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
+      st.updateUser(sess.call, { password: Store.hashPassword(pw), mustChange: false });
+      st.flush();
+      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      bus.info('web', `${sess.call} changed their password`);
+      return this.json(res, 200, { ok: true });
+    }
+    if (sess.mustChange) return this.json(res, 403, { error: 'Choose a new password first.', mustChange: true });
+
+    if (p === '/api/apps' || p === '/api/apps/go') {
+      const r = SharedAccounts.userApi(st.shared, 'chat', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call);
+      return this.json(res, r.code, r.body);
+    }
+
+    // ---------------- anyone signed in
+    if (p === '/api/chat') return this.json(res, 200, this.chatView(sess));
+    if (p === '/api/history') {
+      const topic = String(url.searchParams.get('topic') ?? '').toUpperCase();
+      return this.json(res, 200, st.history.filter(e => !topic || e.topic.toUpperCase() === topic).slice(-300));
+    }
+    if (p === '/api/help') return this.json(res, 200, helpText({ account: st.ensureUser(sess.call) } as Member));
+    if (p === '/api/profile' && m === 'POST') {
+      const b = await this.body(req);
+      const f: Partial<User> = {};
+      if (b.name !== undefined) f.name = String(b.name).trim().split(/\s+/)[0]?.slice(0, 17) ?? '';
+      if (b.qth !== undefined) f.qth = String(b.qth).trim().slice(0, 60);
+      if (b.flags && typeof b.flags === 'object') {
+        const cur = st.ensureUser(sess.call).flags;
+        f.flags = { ...cur };
+        for (const k of Object.keys(cur) as (keyof typeof cur)[]) if (typeof b.flags[k] === 'boolean') f.flags[k] = b.flags[k];
+      }
+      st.updateUser(sess.call, f);
+      // the user on the chat now: tell the other nodes
+      const on = c.findUser(sess.call, c.call);
+      if (on?.member && (f.name !== undefined || f.qth !== undefined)) { if (f.name) c.setName(on.member, f.name); if (f.qth !== undefined) c.setQth(on.member, f.qth); }
+      return this.json(res, 200, { ok: true });
+    }
+
+    if (!sess.sysop) return this.json(res, 403, { error: 'sysop only' });
+
+    // ---------------- sysop
+    if (p === '/api/status') return this.json(res, 200, this.status());
+    if (p === '/api/logs') return this.json(res, 200, bus.recentLogs());
+
+    if (p === '/api/config') {
+      if (m === 'POST') {
+        const next = (await this.body(req)) as Config;
+        const before = c.cfg;
+        // masked link passwords stay as they were
+        next.links = (next.links ?? []).map(l => {
+          const n = normLink(l);
+          if (n.password === MASK) n.password = before.links.find(o => o.call.toUpperCase() === n.call)?.password ?? '';
+          return n;
+        });
+        const needRestart = before.chat.call !== next.chat?.call || JSON.stringify(before.telnet) !== JSON.stringify(next.telnet) || JSON.stringify(before.web) !== JSON.stringify(next.web);
+        c.conf.replace(next);
+        // links that were removed or switched off go down
+        for (const x of [...c.circuits]) if (!c.linkFor(x.link.call)) x.close('link removed in the settings');
+        c.changed();
+        bus.info('web', `${sess.call} saved the settings${needRestart ? ' (restart for call / telnet / web changes)' : ''}`);
+        return this.json(res, 200, { ok: true, needRestart, config: this.maskedConfig() });
+      }
+      return this.json(res, 200, this.maskedConfig());
+    }
+
+    if (seg[0] === 'accounts') {
+      const r = SharedAccounts.api(st.shared, 'chat', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
+      return this.json(res, r.code, r.body);
+    }
+
+    if (seg[0] === 'links' && seg[1] && m === 'POST') {
+      const link = c.cfg.links.find(l => l.call.toUpperCase() === decodeURIComponent(seg[1]).toUpperCase());
+      if (!link) return this.json(res, 404, { error: 'no such link' });
+      if (seg[2] === 'connect') {
+        if (!link.connect.host) return this.json(res, 400, { error: 'This link has no address to call (it only calls us).' });
+        const s = c.state(link);
+        if (s.state === 'up' || s.state === 'setup') return this.json(res, 400, { error: `The link is already ${s.state === 'up' ? 'up' : 'connecting'}.` });
+        s.delay = 0;
+        c.setLinkState(link, 'setup');
+        c.dial(link);
+        bus.info('web', `${sess.call} started the link to ${link.call}`);
+        return this.json(res, 200, { ok: true });
+      }
+      if (seg[2] === 'disconnect') {
+        const x = [...c.circuits].find(y => y.link.call.toUpperCase() === link.call.toUpperCase());
+        if (!x) return this.json(res, 400, { error: 'The link is not up.' });
+        x.close(`closed by ${sess.call}`);
+        return this.json(res, 200, { ok: true });
+      }
+    }
+
+    if (seg[0] === 'members' && seg[1] === 'kick' && m === 'POST') {
+      const b = await this.body(req);
+      const mem = [...c.members].find(x => x.call === String(b.call ?? '').toUpperCase());
+      if (!mem) return this.json(res, 404, { error: 'not on the chat here' });
+      mem.close(`*** Disconnected by the sysop.`);
+      return this.json(res, 200, { ok: true });
+    }
+
+    if (p === '/api/restart' && m === 'POST') {
+      bus.info('web', `${sess.call} restarted the chat server`);
+      this.json(res, 200, { ok: true });
+      setTimeout(() => this.onRestart(), 300);
+      return;
+    }
+
+    if (p === '/api/users') {
+      if (m === 'POST') {
+        const b = await this.body(req);
+        const call = Store.base(String(b.call ?? ''));
+        if (!/^[A-Z0-9]{3,7}$/.test(call) || !/\d/.test(call)) return this.json(res, 400, { error: 'That is not a callsign.' });
+        st.ensureUser(call); st.flush();
+        return this.json(res, 200, this.publicUser(st.getUser(call)!));
+      }
+      return this.json(res, 200, st.listUsers().sort((a, b) => b.lastIn - a.lastIn).map(u => this.publicUser(u)));
+    }
+    if (seg[0] === 'users' && seg[1]) {
+      const call = decodeURIComponent(seg[1]);
+      const u = st.getUser(call);
+      if (!u) return this.json(res, 404, { error: 'no such user' });
+      const isSysop = u.call === Store.base(c.sysop);
+      if (m === 'DELETE') {
+        if (isSysop) return this.json(res, 400, { error: 'The chat sysop cannot be deleted.' });
+        st.deleteUser(call); st.flush();
+        return this.json(res, 200, { ok: true });
+      }
+      if (m === 'POST') {
+        const b = await this.body(req);
+        const f: Partial<User> = {};
+        if (b.name !== undefined) f.name = String(b.name).trim().split(/\s+/)[0]?.slice(0, 17) ?? '';
+        if (b.qth !== undefined) f.qth = String(b.qth).slice(0, 60);
+        if (b.sysop !== undefined && !isSysop) f.sysop = !!b.sysop;
+        if (b.lockout !== undefined && !isSysop) f.lockout = !!b.lockout;
+        if (b.password !== undefined && b.password !== MASK) {
+          const pw = String(b.password);
+          if (!pw) { f.password = ''; f.mustChange = false; }
+          else if (pw.length < 6) return this.json(res, 400, { error: 'Passwords are at least 6 characters.' });
+          else { f.password = Store.hashPassword(pw); f.mustChange = u.call !== sess.call; }
+        }
+        st.updateUser(call, f); st.flush();
+        if (f.lockout) for (const mem of [...c.members]) if (mem.call === u.call) mem.close('*** Disconnected by the sysop.');
+        bus.info('web', `${sess.call} changed user ${u.call}`);
+        return this.json(res, 200, this.publicUser(st.getUser(call)!));
+      }
+      return this.json(res, 200, this.publicUser(u));
+    }
+
+    return this.json(res, 404, { error: 'not found' });
+  }
+}
