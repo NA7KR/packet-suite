@@ -1,0 +1,24 @@
+# systemd unit for FBB-NG on Linux.
+#   sudo useradd -r -m -d /var/lib/fbb-ng fbb
+#   sudo cp -r fbb-bbs /opt/fbb-ng && cd /opt/fbb-ng && sudo npm ci && sudo npm run build
+#   sudo cp scripts/fbb-ng.service /etc/systemd/system/ && sudo systemctl enable --now fbb-ng
+[Unit]
+Description=FBB-NG packet radio BBS
+After=network-online.target direwolf.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fbb
+WorkingDirectory=/opt/fbb-ng
+ExecStart=/usr/bin/node /opt/fbb-ng/dist/main.js --data /var/lib/fbb-ng
+Restart=on-failure
+RestartSec=10
+Environment=NODE_ENV=production
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fbb-ng
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

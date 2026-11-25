@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+demo/
+*.log
+.claude/
+demo-k7bbs/
+release/

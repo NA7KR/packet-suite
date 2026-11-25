@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+/*
+ * FBB-NG entry point.
+ *
+ *   node dist/main.js [--data DIR]                start the BBS
+ *   node dist/main.js --data DIR --passwd CALL PW  set a password (and sysop flag with --sysop)
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { ConfigStore } from './config';
+import { SharedAccounts } from './accounts';
+import { Store } from './db';
+import { Bbs, baseCall, SOFTWARE, VERSION } from './core';
+import { bus } from './bus';
+import { startTelnetServer } from './transports/telnet';
+import { AgwEngine, HeardEvent } from './transports/agw';
+import { runInbound } from './bbs/session';
+import { Forwarder } from './forward/forwarder';
+import { WebConsole } from './web/server';
+import { scheduleHousekeeping } from './housekeeping';
+import { SevenPlus } from './sevenplus/service';
+import { Satellites } from './satellites';
+import { EmailGateway } from './email/gateway';
+
+// node:sqlite still prints an ExperimentalWarning on some Node versions
+const emitWarning = process.emitWarning;
+process.emitWarning = ((w: any, ...rest: any[]) => {
+  if (String(w).includes('SQLite')) return;
+  return (emitWarning as any).call(process, w, ...rest);
+}) as typeof process.emitWarning;
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+export function boot(dataDir: string) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  bus.setLogDir(path.join(dataDir, 'logs'));
+  const conf = new ConfigStore(dataDir);
+  const store = new Store(path.join(dataDir, 'fbb.db'), conf.cfg.bbs.firstMessageNumber);
+  if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'bbs');
+  const bbs = new Bbs(conf, store);
+  fs.mkdirSync(conf.filesRoot, { recursive: true });
+
+  bus.info('main', `${SOFTWARE} ${VERSION} starting for ${bbs.call} (${bbs.hierarchy}), data in ${path.resolve(dataDir)}`);
+  if (bbs.call === 'N0CALL') bus.warn('main', `edit ${conf.file} (or Settings in the web console) to set your callsign`);
+
+  const forwarder = new Forwarder(bbs);
+  const closers: (() => void)[] = [];
+
+  // 7PLUS collector and REQDIR/REQFIL/7PLSRV servers
+  const sevenPlus = new SevenPlus(bbs);
+  bbs.sevenPlus = sevenPlus;
+  bbs.onPost.push(m => sevenPlus.onMessage(m));
+  const spFirst = setTimeout(() => sevenPlus.tick(), 60_000);
+  const spTimer = setInterval(() => sevenPlus.tick(), 30 * 60_000);
+  closers.push(() => { clearTimeout(spFirst); clearInterval(spTimer); });
+
+  // satellites: keps from bulletins and CelesTrak, passes, REQKEP
+  const satellites = new Satellites(bbs);
+  bbs.satellites = satellites;
+  bbs.onPost.push(m => satellites.onMessage(m));
+  const satFirst = setTimeout(() => satellites.tick(), 120_000);
+  const satTimer = setInterval(() => satellites.tick(), 3600_000);
+  satFirst.unref(); satTimer.unref();
+  closers.push(() => { clearTimeout(satFirst); clearInterval(satTimer); });
+
+  // email gateway: personal mail to approved users' email, replies and new personal mail back
+  const email = new EmailGateway(bbs);
+  bbs.email = email;
+  bbs.onPost.push(m => email.onMessage(m));
+  email.start();
+  closers.push(() => email.stop());
+
+  if (conf.cfg.telnet.enabled) {
+    const srv = startTelnetServer(conf.cfg.telnet.bind, conf.cfg.telnet.port, ch => void runInbound(bbs, ch));
+    closers.push(() => srv.close());
+  }
+
+  for (const a of conf.cfg.agw.filter(a => a.enabled)) {
+    const eng = new AgwEngine(a, ch => void runInbound(bbs, ch));
+    eng.on('heard', (h: HeardEvent) => {
+      const port = `${h.engine}:${h.port}`;
+      store.heard(baseCall(h.from), port);
+      bus.emit('heard', h);
+    });
+    eng.start();
+    bbs.engines.push(eng);
+    closers.push(() => eng.stop());
+  }
+
+  let web: WebConsole | null = null;
+  if (conf.cfg.web.enabled) {
+    web = new WebConsole(bbs, forwarder);
+    web.listen(conf.cfg.web.bind, conf.cfg.web.port);
+    closers.push(() => web!.close());
+  }
+
+  if (conf.cfg.forwarding.enabled) forwarder.start();
+  closers.push(() => forwarder.stop());
+  scheduleHousekeeping(bbs);
+
+  /** Stop everything and close the database, without ending the process (the desktop app reuses it). */
+  let stopping: Promise<void> | null = null;
+  const stop = () => stopping ??= new Promise<void>(resolve => {
+    bus.info('main', 'shutting down');
+    for (const ch of bbs.channels) { ch.writeLine(`\n*** ${bbs.call} BBS is shutting down. 73!`); ch.disconnect(); }
+    for (const c of closers) { try { c(); } catch { /* ignore */ } }
+    setTimeout(() => { store.close(); resolve(); }, 1500);
+  });
+  const shutdown = () => { void stop().then(() => process.exit(0)); };
+  return { bbs, forwarder, web, shutdown, stop };
+}
+
+if (require.main === module) {
+  const dataDir = arg('--data') ?? process.env.FBB_DATA ?? path.join(process.cwd(), 'data');
+
+  if (process.argv.includes('--passwd')) {
+    const call = arg('--passwd'), pw = process.argv[process.argv.indexOf('--passwd') + 2];
+    if (!call || !pw) { console.error('usage: --passwd CALL PASSWORD [--sysop]'); process.exit(1); }
+    const conf = new ConfigStore(dataDir);
+    const store = new Store(path.join(dataDir, 'fbb.db'), conf.cfg.bbs.firstMessageNumber);
+    if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'bbs');
+    store.ensureUser(call);
+    store.updateUser(call, { password: Store.hashPassword(pw), ...(process.argv.includes('--sysop') ? { is_sysop: 1 } : {}) });
+    console.log(`password set for ${call.toUpperCase()}${process.argv.includes('--sysop') ? ' (sysop)' : ''}`);
+    store.close();
+    process.exit(0);
+  }
+
+  const { shutdown } = boot(dataDir);
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  process.on('uncaughtException', e => bus.error('main', `uncaught: ${e.stack || e}`));
+  process.on('unhandledRejection', e => bus.error('main', `unhandled: ${(e as Error)?.stack || e}`));
+}

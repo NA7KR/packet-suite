@@ -1,0 +1,106 @@
+/*
+ * YAPP binary file transfer (WA7MBL), as in FBB's file server: YD / YU.
+ * Supports YAPP-C checksums when the other side asks for them.
+ */
+import type { Channel } from '../channel';
+
+const SOH = 0x01, STX = 0x02, ETX = 0x03, EOT = 0x04, ENQ = 0x05, ACK = 0x06, NAK = 0x15, CAN = 0x18;
+const T = 120_000;
+
+async function cancel(ch: Channel, reason: string) {
+  const r = Buffer.from(reason.slice(0, 200), 'latin1');
+  ch.writeBin(Buffer.concat([Buffer.from([CAN, r.length]), r]));
+}
+
+async function readReason(ch: Channel) {
+  const l = await ch.readBytes(1, T);
+  if (!l || !l[0]) return '';
+  return (await ch.readBytes(l[0], T))?.toString('latin1') ?? '';
+}
+
+/** Send `data` as `name` to the user's YAPP receiver. Returns an error text or '' on success. */
+export async function yappSend(ch: Channel, name: string, data: Buffer, mtime: Date): Promise<string> {
+  ch.flushInput();
+  ch.writeBin(Buffer.from([ENQ, 0x01]));
+  let r = await ch.readBytes(2, T);
+  if (!r) return 'timeout waiting for receiver';
+  if (r[0] === NAK || r[0] === CAN) return `refused: ${(await readReason(ch)) || 'by receiver'}`;
+  if (r[0] !== ACK || r[1] !== 0x01) return 'unexpected reply to send-init';
+
+  // header: SOH len name NUL size NUL [yappc date NUL]
+  const dosDate = ((mtime.getFullYear() - 1980) << 9) | ((mtime.getMonth() + 1) << 5) | mtime.getDate();
+  const dosTime = (mtime.getHours() << 11) | (mtime.getMinutes() << 5) | Math.floor(mtime.getSeconds() / 2);
+  const hdr = Buffer.from(`${name}\0${data.length}\0${((dosDate << 16) | dosTime).toString(16).padStart(8, '0')}\0`, 'latin1');
+  ch.writeBin(Buffer.concat([Buffer.from([SOH, hdr.length & 0xff]), hdr]));
+  r = await ch.readBytes(2, T);
+  if (!r) return 'timeout waiting for header ack';
+  if (r[0] === NAK || r[0] === CAN) return `refused: ${(await readReason(ch)) || 'by receiver'}`;
+  let checksum = false;
+  if (r[0] === ACK && r[1] === ACK) checksum = true; // RT: YAPP-C
+  else if (r[0] === ACK && r[1] === 0x02) checksum = false; // RF
+  else if (r[0] === ACK && r[1] === 0x05) return 'receiver cancelled';
+  else return 'unexpected reply to header';
+
+  for (let i = 0; i < data.length; i += 250) {
+    const blk = data.subarray(i, i + 250);
+    const parts = [Buffer.from([STX, blk.length & 0xff]), blk];
+    if (checksum) { let s = 0; for (const b of blk) s = (s + b) & 0xff; parts.push(Buffer.from([s])); }
+    ch.writeBin(Buffer.concat(parts));
+    await ch.drain(2048);
+    if (ch.closed) return 'link lost';
+  }
+  ch.writeBin(Buffer.from([ETX, 0x01]));
+  r = await ch.readBytes(2, T);
+  if (!r || r[0] !== ACK || r[1] !== 0x03) return 'no end-of-file ack';
+  ch.writeBin(Buffer.from([EOT, 0x01]));
+  await ch.readBytes(2, 10_000); // AT, not essential
+  return '';
+}
+
+/** Receive one file from the user's YAPP sender. */
+export async function yappReceive(ch: Channel, maxSize: number): Promise<{ name: string; data: Buffer } | { error: string }> {
+  let b = await ch.readBytes(2, T);
+  if (!b) return { error: 'timeout waiting for sender' };
+  if (b[0] !== ENQ) return { error: 'sender did not start YAPP' };
+  ch.writeBin(Buffer.from([ACK, 0x01]));
+
+  b = await ch.readBytes(2, T);
+  if (!b) return { error: 'timeout waiting for header' };
+  if (b[0] === CAN) { ch.writeBin(Buffer.from([ACK, 0x05])); return { error: 'cancelled by sender' }; }
+  if (b[0] !== SOH) return { error: 'bad header' };
+  const hdr = await ch.readBytes(b[1] || 256, T);
+  if (!hdr) return { error: 'timeout reading header' };
+  const [name, sizeStr] = hdr.toString('latin1').split('\0');
+  const size = parseInt(sizeStr, 10) || 0;
+  if (size > maxSize) {
+    await cancel(ch, `file too large (max ${maxSize})`);
+    return { error: `file too large (${size})` };
+  }
+  ch.writeBin(Buffer.from([ACK, 0x02]));
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const t = await ch.readBytes(2, T);
+    if (!t) return { error: 'timeout during transfer' };
+    if (t[0] === STX) {
+      const d = await ch.readBytes(t[1] || 256, T);
+      if (!d) return { error: 'timeout during transfer' };
+      chunks.push(d);
+      total += d.length;
+      if (total > maxSize) { await cancel(ch, 'too large'); return { error: 'file too large' }; }
+    } else if (t[0] === ETX) {
+      ch.writeBin(Buffer.from([ACK, 0x03]));
+    } else if (t[0] === EOT) {
+      ch.writeBin(Buffer.from([ACK, 0x04]));
+      break;
+    } else if (t[0] === CAN) {
+      ch.writeBin(Buffer.from([ACK, 0x05]));
+      return { error: 'cancelled by sender' };
+    } else {
+      await cancel(ch, 'protocol error');
+      return { error: 'protocol error' };
+    }
+  }
+  return { name: (name || 'upload.bin').replace(/^.*[\\/]/, ''), data: Buffer.concat(chunks) };
+}

@@ -1,0 +1,91 @@
+/*
+ * Web sign-in for BBS users: a sysop-set temporary password must be changed first, users only get
+ * their own pages (Terminal, My account), the sysop keeps the console. Telnet: temporary password
+ * forces a new one at login; NP changes it.
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { boot } from '../main';
+import { defaultConfig } from '../config';
+import { Store } from '../db';
+
+process.env.FBB_QUIET = '1';
+const WEB = 18800 + Math.floor(Math.random() * 90);
+const TEL = WEB + 100;
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbweb-'));
+const cfg = defaultConfig();
+cfg.bbs.call = 'AA7WB';
+cfg.bbs.sysopCall = 'AA7WB';
+cfg.telnet = { enabled: true, bind: '127.0.0.1', port: TEL, allowNewUsers: true };
+cfg.web = { enabled: true, bind: '127.0.0.1', port: WEB };
+cfg.forwarding.enabled = false;
+fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg));
+const B = boot(dir);
+after(async () => { await B.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+async function signIn(call: string, password: string) {
+  const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
+  const body = await r.json();
+  const cookie = r.headers.get('set-cookie')?.split(';')[0] ?? '';
+  const call_ = (m: string, p: string, b?: unknown) => fetch(`http://127.0.0.1:${WEB}${p}`, {
+    method: m, headers: { cookie, 'x-fbb': '1', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined,
+  }).then(async x => ({ status: x.status, body: await x.json() }));
+  return { status: r.status, body, call: call_ };
+}
+
+test('BBS users sign in, change a temporary password, and only reach their own pages', async () => {
+  await new Promise(r => setTimeout(r, 300));
+  const pw = fs.readFileSync(path.join(dir, 'INITIAL-SYSOP-PASSWORD.txt'), 'utf8').match(/password: (\S+)/)![1];
+  const sysop = await signIn('AA7WB', pw);
+  assert.equal(sysop.status, 200);
+  assert.equal(sysop.body.sysop, true);
+
+  assert.equal((await sysop.call('PUT', '/api/users/K7NEW', { name: 'Newbie', password: 'temp-1234' })).status, 200);
+  assert.equal(B.bbs.store.getUser('K7NEW')!.must_change, 1);
+
+  assert.equal((await signIn('K7NONE', 'x')).status, 401);
+  assert.equal((await signIn('K7NEW', 'wrong')).status, 401);
+
+  const u = await signIn('K7NEW', 'temp-1234');
+  assert.equal(u.status, 200);
+  assert.equal(u.body.mustChange, true);
+  assert.equal((await u.call('GET', '/api/account')).status, 403);
+  assert.equal((await u.call('POST', '/api/password', { old: 'temp-1234', new: 'new-pass-99' })).status, 200);
+  assert.equal(B.bbs.store.getUser('K7NEW')!.must_change, 0);
+
+  assert.equal((await u.call('GET', '/api/account')).body.name, 'Newbie');
+  assert.equal((await u.call('POST', '/api/account', { qth: 'Salem' })).body.qth, 'Salem');
+  for (const p of ['/api/status', '/api/messages', '/api/users', '/api/config', '/api/logs', '/api/forward', '/api/channels']) {
+    assert.equal((await u.call('GET', p)).status, 403, `${p} is sysop-only`);
+  }
+  assert.equal((await sysop.call('GET', '/api/messages')).status, 200);
+});
+
+test('telnet: a temporary password must be replaced at login; NP changes it', async () => {
+  B.bbs.store.ensureUser('K7TMP');
+  B.bbs.store.updateUser('K7TMP', { password: Store.hashPassword('temp-5678'), must_change: 1 });
+  const s = net.connect(TEL, '127.0.0.1');
+  let buf = '';
+  s.on('data', d => { buf += d.toString('latin1').replace(/\xff[\xfb-\xfe]./g, ''); });
+  const wait = async (re: RegExp) => { const e = Date.now() + 8000; while (Date.now() < e) { if (re.test(buf)) return; await new Promise(r => setTimeout(r, 50)); } throw new Error(`no ${re} in ${JSON.stringify(buf.slice(-200))}`); };
+  const send = (l: string) => s.write(l + '\r\n');
+  await wait(/Callsign : $/); send('K7TMP');
+  await wait(/Password : $/); send('temp-5678');
+  await wait(/choose your own/); await wait(/New password : $/); send('mine-12345');
+  await wait(/Repeat password : $/); send('mine-12345');
+  await wait(/Password changed/);
+  await wait(/BBS >/);
+  assert.equal(B.bbs.store.getUser('K7TMP')!.must_change, 0);
+  buf = '';
+  send('NP');
+  await wait(/Current password : $/); send('mine-12345');
+  await wait(/New password : $/); send('again-12345');
+  await wait(/Repeat password : $/); send('again-12345');
+  await wait(/Password changed/);
+  assert.ok(Store.checkPassword(B.bbs.store.getUser('K7TMP')!.password, 'again-12345'));
+  s.destroy();
+});
