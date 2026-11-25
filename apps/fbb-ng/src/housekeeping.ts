@@ -22,8 +22,14 @@
  */
 import { Bbs } from './core';
 import { bus } from './bus';
+import { originDate } from './msgfilter';
 
 const DAY = 86_400_000;
+
+/** The time a message's age is counted from: when it arrived here, or (expireFrom 'origin') when it was first sent. */
+export function ageFrom(m: { received: number; headers: string }, mode: 'received' | 'origin' | undefined): number {
+  return mode === 'origin' ? originDate(m.headers) ?? m.received : m.received;
+}
 
 export function runHousekeeping(bbs: Bbs) {
   const h = bbs.cfg.housekeeping;
@@ -34,14 +40,14 @@ export function runHousekeeping(bbs: Bbs) {
   // bulletins by age, with per-category (TO field) lifetimes
   for (const m of st.listMessages({ type: 'B', status: ['$', 'F', 'Y', 'N'] })) {
     const days = h.bulletinDaysByTo[m.to_call] ?? h.bulletinDays;
-    if (days > 0 && now - m.received > days * DAY) { st.setStatus(m.num, 'K'); killed++; }
+    if (days > 0 && now - ageFrom(m, h.expireFrom) > days * DAY) { st.setStatus(m.num, 'K'); killed++; }
   }
   // private / NTS: read or forwarded, and unread
   for (const m of st.listMessages({ status: ['Y', 'F'], excludeStatus: [] }).filter(m => m.type !== 'B')) {
     if (h.privateReadDays > 0 && now - m.changed > h.privateReadDays * DAY) { st.setStatus(m.num, 'K'); killed++; }
   }
   for (const m of st.listMessages({ status: ['N'] }).filter(m => m.type !== 'B')) {
-    if (h.privateUnreadDays > 0 && now - m.received > h.privateUnreadDays * DAY) { st.setStatus(m.num, 'K'); killed++; }
+    if (h.privateUnreadDays > 0 && now - ageFrom(m, h.expireFrom) > h.privateUnreadDays * DAY) { st.setStatus(m.num, 'K'); killed++; }
   }
   // killed messages are removed for good after a grace period (BIDs are kept for dupe checks)
   for (const m of st.listMessages({ status: ['K'] })) {

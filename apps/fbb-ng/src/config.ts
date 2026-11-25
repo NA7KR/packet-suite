@@ -113,6 +113,8 @@ export interface Config {
     privateUnreadDays: number;
     killedPurgeDays: number;
     bidKeepDays: number;
+    /** count bulletin / unread-private lifetimes from arrival here (default) or from the original date (oldest R: line) */
+    expireFrom?: 'received' | 'origin';
   };
   limits: { maxMessageSize: number; idleTimeoutMin: number; maxChannels: number };
   files: { enabled: boolean; root: string; uploads: boolean; maxUpload: number };
@@ -179,6 +181,7 @@ export function defaultConfig(): Config {
       privateUnreadDays: 90,
       killedPurgeDays: 7,
       bidKeepDays: 180,
+      expireFrom: 'received',
     },
     limits: { maxMessageSize: 150000, idleTimeoutMin: 20, maxChannels: 40 },
     files: { enabled: true, root: 'files', uploads: true, maxUpload: 500000 },

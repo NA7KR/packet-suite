@@ -4,6 +4,10 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 ## Unreleased
 
+### New
+- **Landing page tells you when a new version is out:** it checks `packet.na7kr.radio/downloads/latest.json` at most every 6 hours and shows a notice with a link to the release notes and download; the footer shows the installed version. Set `"updateCheck": false` in the setup answers to switch the check off.
+- **Message age** (BBS, both off unless you set them): a message-filter condition "older than N days", counted from the message's original date (its oldest R: line), to hold, kill or archive stale mail that arrives late; and a housekeeping option to count bulletin and unread-mail lifetimes from that original date instead of from arrival.
+
 ### Fixed
 - BBS web console: password boxes (a forwarding partner's passwords, a user's new password, the SYS password) no longer get filled in by the browser's saved login. A saved sysop password could land in a partner's "Password they use to log in here", which then blocked that partner's NET/ROM forwarding.
 

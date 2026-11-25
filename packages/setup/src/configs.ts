@@ -68,6 +68,8 @@ export interface Answers {
   /** shared account file for one password across the apps ('' = each app keeps its own users) */
   accountsFile: string;
   ports: { bbs: number; bbsWeb: number; node: number; nodeWeb: number; axudp: number; cluster: number; clusterWeb: number; chat: number; chatWeb: number };
+  /** the landing page checks packet.na7kr.radio for a newer release (default on; false = never) */
+  updateCheck?: boolean;
 }
 
 export const DEFAULT_PORTS: Answers['ports'] = {

@@ -891,6 +891,7 @@ VIEWS.settings = async view => {
       field(cfg, 'housekeeping.bulletinDaysByTo', 'Per category, e.g. WX=3 DX=7 SALE=14', 'map', null, 'full'),
       field(cfg, 'housekeeping.privateReadDays', 'Read/forwarded private kept (days)', 'number'), field(cfg, 'housekeeping.privateUnreadDays', 'Unread private kept (days)', 'number'),
       field(cfg, 'housekeeping.killedPurgeDays', 'Killed messages purged after (days)', 'number'), field(cfg, 'housekeeping.bidKeepDays', 'BIDs remembered (days)', 'number'),
+      field(cfg, 'housekeeping.expireFrom', 'Count lifetimes from', 'select', [['received', 'when it arrived here'], ['origin', 'when it was first sent (oldest R: line)']], 'full'),
       h('div', { class: 'full actions' }, h('button', { class: 'btn', onclick: guard(async () => { const r = await api('POST', '/api/housekeeping', {}); toast(`Housekeeping: ${r.killed} killed, ${r.purged} purged`); }) }, 'Run housekeeping now'))),
     h('div', { class: 'grid g2' },
       sec('File server', field(cfg, 'files.enabled', 'Enabled', 'check'), field(cfg, 'files.uploads', 'Allow uploads', 'check'),
@@ -957,6 +958,7 @@ function messageFilterCard(cfg) {
       field(r, 'from', 'From (calls, * and ? allowed)'), field(r, 'to', 'To (e.g. SALE, WX, *)'),
       field(r, 'at', '@ BBS or area (e.g. WW, #WOR, N0*)'), field(r, 'subject', 'Title contains (or /regex/)'),
       field(r, 'text', 'Text contains (or /regex/)', 'text', null, 'full'),
+      field(r, 'olderThanDays', 'Older than (days, from the oldest R: line; empty or 0 = any age)', 'number'),
       h('div', {}, h('button', { class: 'btn small danger', onclick: () => { mf.rules.splice(i, 1); draw(); } }, 'Remove rule'))))),
     h('button', { class: 'btn small', onclick: () => { mf.rules.push({ enabled: true, name: '', type: '', from: '', to: '', at: '', subject: '', text: '', action: 'hold' }); draw(); } }, '＋ Add rule'));
   draw();

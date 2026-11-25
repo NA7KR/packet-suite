@@ -163,3 +163,24 @@ test('interactive setup works with answers piped in (as a script would)', () => 
   assert.equal(bbs.web.bind, '0.0.0.0', 'web on the LAN as answered');
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('landing page version notice: shown only when the published release is newer', async () => {
+  const { newer, versionHtml, page } = await import('../portal');
+  assert.equal(newer('0.1.3', '0.1.2'), true);
+  assert.equal(newer('0.2.0', '0.1.12'), true);
+  assert.equal(newer('0.1.10', '0.1.9'), true);
+  assert.equal(newer('0.1.2', '0.1.2'), false);
+  assert.equal(newer('0.1.2', '0.1.3'), false);
+  assert.equal(newer('0.1.2', '0.1.2-dev.1'), true, 'the release is newer than its dev build');
+  assert.equal(newer('0.1.2', '0.1.2~dev.1'), true);
+  assert.equal(newer('junk', '0.1.2'), false);
+  const up = versionHtml({ installed: '0.1.2', latest: { version: '0.1.3', date: '2026-12-01' } });
+  assert.match(up.banner, /A new version is available: 0\.1\.3/);
+  assert.match(up.banner, /href="https:\/\/packet\.na7kr\.radio\/downloads\.html"/);
+  const same = versionHtml({ installed: '0.1.3', latest: { version: '0.1.3' } });
+  assert.equal(same.banner, '');
+  assert.match(same.footer, /Packet Suite 0\.1\.3 · up to date/);
+  assert.equal(versionHtml({ installed: '0.1.2', latest: null }).banner, '', 'no check or offline: no notice');
+  const html = await page({ ...salem(), apps: [] as any }, 'localhost:8070', { installed: '0.1.2', latest: { version: '0.1.3' } });
+  assert.match(html, /class="update"/);
+});

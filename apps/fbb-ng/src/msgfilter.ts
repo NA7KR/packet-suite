@@ -27,6 +27,8 @@
  *   kill     stored as killed (K): not forwarded or shown, its BID still stops copies
  *   archive  stored as archived (A)
  *   hold     held (H) for the sysop to release (REL) or kill
+ * A rule can also match on age: "older than N days", counted from the message's original date
+ * (its oldest R: line), to catch stale mail that arrives late. Empty / 0 = any age.
  *
  * An external FBB-style M_FILTER program can be set too. It gets
  *   program FILE TYPE FROM TO 0
@@ -49,12 +51,31 @@ export interface MsgRule {
   at: string;
   subject: string;
   text: string;
+  /** only messages first sent more than this many days ago (oldest R: line); 0 / missing = any age */
+  olderThanDays?: number;
   action: 'kill' | 'archive' | 'hold';
 }
 
 export interface MsgFilterConfig { rules: MsgRule[]; program: string }
 
-export interface MsgFacts { type: string; from: string; to: string; at: string; subject: string; body: string; headers: string }
+export interface MsgFacts { type: string; from: string; to: string; at: string; subject: string; body: string; headers: string; now?: number }
+
+const DAY = 86_400_000;
+
+/**
+ * When a message was first sent: the earliest date among its R: lines (R:yymmdd/hhmm[Z], UTC),
+ * or null when it has none (typed here, or a BBS that adds no R: lines).
+ */
+export function originDate(headers: string): number | null {
+  let best: number | null = null;
+  for (const m of String(headers ?? '').matchAll(/(?:^|\n)\s*R:(\d{2})(\d{2})(\d{2})\/(\d{2})(\d{2})/g)) {
+    const yy = +m[1], mo = +m[2], d = +m[3], hh = +m[4], mi = +m[5];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59) continue;
+    const t = Date.UTC(yy < 70 ? 2000 + yy : 1900 + yy, mo - 1, d, hh, mi);
+    if (best === null || t < best) best = t;
+  }
+  return best;
+}
 
 const wild = (pat: string, v: string) => {
   const re = new RegExp('^(' + pat.split(/[\s,]+/).filter(Boolean)
@@ -69,13 +90,17 @@ const contains = (pat: string, v: string) => {
 
 export function ruleMatches(r: MsgRule, f: MsgFacts): boolean {
   if (!r.enabled) return false;
-  if (!(r.type || r.from || r.to || r.at || r.subject || r.text)) return false;
+  if (!(r.type || r.from || r.to || r.at || r.subject || r.text || (r.olderThanDays ?? 0) > 0)) return false;
   if (r.type && !r.type.toUpperCase().includes(f.type.toUpperCase())) return false;
   if (r.from && !wild(r.from, f.from)) return false;
   if (r.to && !wild(r.to, f.to)) return false;
   if (r.at && !wild(r.at, f.at.split('.')[0]) && !wild(r.at, f.at)) return false;
   if (r.subject && !contains(r.subject, f.subject)) return false;
   if (r.text && !contains(r.text, f.body)) return false;
+  if ((r.olderThanDays ?? 0) > 0) {
+    const o = originDate(f.headers);
+    if (o === null || (f.now ?? Date.now()) - o <= r.olderThanDays! * DAY) return false;
+  }
   return true;
 }
 
