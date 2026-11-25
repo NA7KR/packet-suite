@@ -204,7 +204,7 @@ async function main() {
   });
   console.log('\nWeb consoles:\n' + urls.join('\n'));
   if (pwFile) {
-    console.log(`\nYour starting password (${a.call}, the same in every app) is in ${pwFile}. Read it with sudo, sign in, choose your own, then delete the file.`);
+    console.log(`\nYour starting password (${a.call}, the same in every app) is in ${pwFile}. ${process.platform === 'win32' ? 'Open it as administrator' : 'Read it with sudo'}, sign in, choose your own, then delete the file.`);
   } else if (a.accountsFile) {
     console.log(`\nSign in as ${a.call} with your existing password (shared by the apps).`);
   } else {
