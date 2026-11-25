@@ -36,7 +36,7 @@ async function nodeExe() {
   if (got !== sha) { fs.rmSync(zip); throw new Error(`${name}: checksum mismatch`); }
   const dir = path.join(cache, name.replace(/\.zip$/, ''));
   // Windows' own bsdtar reads zip files (Git's GNU tar on the PATH does not)
-  if (!fs.existsSync(path.join(dir, 'node.exe'))) execFileSync(path.join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', cache], { stdio: 'inherit' });
+  if (!fs.existsSync(path.join(dir, 'node.exe'))) execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', cache], { stdio: 'inherit' });
   console.log(`== ${name} (sha256 ok)`);
   return path.join(dir, 'node.exe');
 }
