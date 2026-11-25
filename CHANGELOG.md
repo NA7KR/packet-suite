@@ -2,6 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.2 — pre-release beta — 2026-11-25
+
+### Changed
+- **Licence:** the suite is now free software under the **GNU GPL v3 or later**. Every source file carries the licence notice, the full text is in `LICENSE`, and both installers include it (the Windows installer also includes Node.js's own licence for its bundled `node.exe`).
+- **7PLUS rewritten:** FBB-NG's 7PLUS encoder/decoder is a new implementation written only from a description of the 7PLUS v2.2 file format (by DG1BBQ). The earlier version was a port of the original 7PLUS source, whose terms don't allow GPL use. Nothing changes for users: the files are identical to the original program's, and checked both ways against it, including error reports and correction files.
+
+### Tested with
+- 915 comparisons of old against new code on random files, with no differences; files exchanged both ways with the original 7plus program; 7PLUS bulletins forwarded between a Linux and a Windows test station and decoded on both.
+
 ## 0.1.1 — pre-release beta — 2026-11-25
 
 The first downloadable release of the packet suite: FBB-NG (BBS), URONode-NG (node), DXCluster-NG (DX cluster) and Chat-NG (chat), with one installer for Linux and one for Windows. It has run NA7KR's live station since 2026-11-21, linked with BPQ32, LinBPQ, JNOS, FBB and DXSpider partners in the USA and Europe.
