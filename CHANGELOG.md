@@ -2,6 +2,16 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.4 — pre-release beta — 2026-11-26
+
+### Fixed
+- **Setup didn't show what you typed:** at the keyboard, the answers to `packet-suite-setup` (Windows and Linux) were taken but not shown on screen, so a typing slip went unnoticed and could leave a wrong callsign. What you type now shows as normal. Ctrl+C during the questions now stops setup without changing anything.
+
+### If setup took a wrong answer
+- Run the setup again (Windows: Start menu → Packet Suite → Packet Suite setup; Linux: `sudo packet-suite-setup`). Your earlier answers are offered in [brackets]; type over the wrong ones.
+- The answers are kept in a plain text file you can open in an editor: `C:\ProgramData\PacketSuite\packet-suite\setup.json` on Windows (open Notepad as administrator), `/var/lib/packet-suite/setup.json` on Linux. Run the setup again afterwards to apply them.
+- Your first sign-in is your **callsign** with the starting password from `INITIAL-SYSOP-PASSWORD.txt` in that same folder.
+
 ## 0.1.3 — pre-release beta — 2026-11-25
 
 ### New

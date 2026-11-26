@@ -62,17 +62,25 @@ function parseArgs(argv: string[]): Opts {
 async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
   // Lines are queued as they arrive: answers piped in (scripts, tests) can come before the question is asked,
   // which rl.question() would drop. At the end of the input every remaining question takes its default.
-  const rl = readline.createInterface({ input: process.stdin, terminal: !!process.stdin.isTTY });
+  // At a keyboard readline must be given the screen (output), or it takes the terminal over and shows nothing typed.
+  const tty = !!process.stdin.isTTY;
+  const rl = tty
+    ? readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true })
+    : readline.createInterface({ input: process.stdin, terminal: false });
   const lines: string[] = [];
   let waiting: ((l: string | null) => void) | null = null;
   let ended = false;
   rl.on('line', l => { if (waiting) { const w = waiting; waiting = null; w(l); } else lines.push(l); });
+  rl.on('SIGINT', () => { process.stdout.write('\nSetup cancelled; nothing was changed.\n'); process.exit(130); });
   rl.on('close', () => { ended = true; if (waiting) { const w = waiting; waiting = null; w(null); } });
   const nextLine = () => new Promise<string | null>(r => { if (lines.length) r(lines.shift()!); else if (ended) r(null); else waiting = r; });
   const q = async (text: string, def: string) => {
-    process.stdout.write(`${text}${def ? ` [${def}]` : ''}: `);
+    const prompt = `${text}${def ? ` [${def}]` : ''}: `;
+    // at a keyboard the question goes through readline, so redrawing the line while typing keeps it
+    if (tty && !ended) { const nl = prompt.lastIndexOf('\n'); if (nl >= 0) process.stdout.write(prompt.slice(0, nl + 1)); rl.setPrompt(prompt.slice(nl + 1)); rl.prompt(); }
+    else process.stdout.write(prompt);
     const l = await nextLine();
-    if (!process.stdin.isTTY) process.stdout.write(`${l ?? ''}\n`);
+    if (!tty) process.stdout.write(`${l ?? ''}\n`);
     return (l ?? '').trim() || def;
   };
   const yes = async (text: string, def: boolean) => /^y/i.test(await q(`${text} (y/n)`, def ? 'y' : 'n'));
