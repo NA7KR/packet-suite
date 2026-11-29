@@ -2,6 +2,19 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.5 — pre-release beta — 2026-11-29
+
+### Fixed
+- **Sysop locked out of the BBS:** ticking "Is a BBS" on the sysop's own callsign (easy to do when your BPQ BBS uses the same call) hid the sysop's password from the BBS, so the BBS web page said "Wrong callsign or password" even for the right one, and telnet gave only a bare `>`. A sysop now always signs in as a person, and the console no longer lets you tick "Is a BBS" on a sysop: a BBS with your callsign is added under Forwarding, Add partner instead. Installing 0.1.5 lets a sysop who was locked out this way sign in again.
+- **BBS forwarding stuck at `>`:** a BBS (BPQ32, LinBPQ, FBB …) that called in with an FBB forwarding SID but wasn't set up as a forwarding partner got a bare `>` and both sides waited forever. It is now told "… is not a forwarding partner …" and disconnected, and the BBS log says which call to add under Forwarding.
+- **A partner BBS with the sysop's own callsign** (your BPQ32 as K7EK, you as K7EK): when you sign in by telnet you get the normal BBS prompt; the session turns into forwarding only when your BBS sends its SID.
+
+### New
+- **Reset sysop password**, for when you can't sign in at all: Start menu → Packet Suite → Reset sysop password (Windows), or `sudo packet-suite-setup --new-password` (Linux). It writes a new starting password to `INITIAL-SYSOP-PASSWORD.txt` in the packet-suite data folder; sign in with it and choose your own. Nothing else changes and the apps keep running.
+
+### Tested with
+- A fresh Windows 11 install: first sign-in with the starting password, forced change, sign-out, sign-in, app restart, Windows reboot; the BBS flag on the sysop's own call before and after the upgrade; the reset from the Start menu.
+
 ## 0.1.4 — pre-release beta — 2026-11-26
 
 ### Fixed

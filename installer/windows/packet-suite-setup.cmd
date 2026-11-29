@@ -28,6 +28,9 @@ if errorlevel 1 (
   if not "%PACKET_SUITE_NOPAUSE%"=="1" pause
   exit /b 1
 )
+rem a new sysop password changes no settings: the apps keep running
+if /i "%~1"=="--new-password" goto done
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0services.ps1" install
+:done
 echo.
 if not "%PACKET_SUITE_NOPAUSE%"=="1" pause

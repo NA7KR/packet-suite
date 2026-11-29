@@ -94,7 +94,10 @@ class Session {
     }
     // the full call first (K7EK-6 JNOS and K7EK BPQ are different partners), then the base call
     const partner = this.bbs.partner(ch.call || this.user.call);
-    this.isBbs = !!this.user.is_bbs || !!partner;
+    // The sysop is a person, even when their BBS (say BPQ32 as K7EK) is a partner with the same callsign or a BBS
+    // flag was ticked on their call: they get the normal greeting and prompt. A partner that is not the sysop's
+    // call is a BBS from the start; the sysop's own call becomes one when its SID arrives (below).
+    this.isBbs = this.user.is_sysop ? false : (!!this.user.is_bbs || !!partner);
     this.connId = this.store.logConnect(this.user.call, ch.port, this.isBbs ? 'bbs' : 'user');
     ch.once('closed', () => this.store.endConnect(this.connId));
     this.store.updateUser(this.user.call, { last_login: Date.now(), logins: this.user.logins + 1 });
@@ -122,8 +125,18 @@ class Session {
 
       // a BBS announcing itself
       if (/^\[[^\]]+-[^\]]*\$\]$/.test(cmd) || /^\[[A-Z0-9]+-[^\]]+\]$/i.test(cmd)) {
-        if (!this.isBbs) { this.w('Your SID is ignored: you are not registered as a BBS here.'); continue; }
         const flags = cmd.slice(1, -1).split('-').pop()!.toUpperCase();
+        // a BBS that wants FBB forwarding but isn't a partner here: say so plainly (both logs) and hang up,
+        // instead of a bare ">" that both sides then wait on
+        if (flags.includes('F') && !partner) {
+          // plain ASCII on the link (no arrows), and no ">" a BBS could take for a prompt
+          this.w(`*** ${ch.call || this.user.call} is not a forwarding partner of ${this.bbs.call}. The sysop adds it under Forwarding, Add partner.`);
+          bus.warn('forward', `${ch.call || this.user.call} sent a BBS SID ${cmd} but is not a forwarding partner here: add it under Forwarding → Add partner (disconnected)`);
+          return;
+        }
+        // the sysop's own callsign used by their BBS (it greeted as a person until now)
+        if (!this.isBbs && partner) this.isBbs = true;
+        if (!this.isBbs) { this.w('Your SID is ignored: you are not registered as a BBS here.'); bus.warn('forward', `${this.user.call} sent a BBS SID ${cmd} but is not a partner or a BBS user`); continue; }
         bus.info('forward', `${this.user.call} identified as BBS ${cmd}`);
         if (flags.includes('F') && partner && partner.protocol !== 'mbl') {
           ch.setState(`forward ${this.user.call}`);

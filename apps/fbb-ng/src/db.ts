@@ -85,9 +85,12 @@ export class Store {
   /** shared accounts (Settings → accounts.file): users' passwords live there, not in this database */
   shared: SharedAccounts | null = null;
 
-  /** A user's password and must_change come from the shared accounts when they are on (not partner BBSs). */
+  /**
+   * A user's password and must_change come from the shared accounts when they are on (not partner BBSs).
+   * A sysop is always a person here: a BBS flag ticked on the sysop's own call must not lock them out.
+   */
   private overlay(u: User | undefined): User | undefined {
-    if (!u || !this.shared || u.is_bbs) return u;
+    if (!u || !this.shared || (u.is_bbs && !u.is_sysop)) return u;
     const p = this.shared.passwordFor(u.call);
     return { ...u, password: p.password, must_change: p.mustChange ? 1 : 0 };
   }
@@ -294,8 +297,9 @@ export class Store {
 
   updateUser(call: string, fields: Partial<User>) {
     if (this.shared && ('password' in fields || 'must_change' in fields)) {
-      const u = this.db.prepare(`SELECT is_bbs FROM users WHERE call = ?`).get(call.toUpperCase()) as { is_bbs?: number } | undefined;
-      if (!u?.is_bbs) {
+      const u = this.db.prepare(`SELECT is_bbs, is_sysop FROM users WHERE call = ?`).get(call.toUpperCase()) as { is_bbs?: number; is_sysop?: number } | undefined;
+      // as in overlay(): a BBS keeps its own password here, a sysop always uses the shared one
+      if (!u?.is_bbs || u.is_sysop) {
         if ('password' in fields) this.shared.setPassword(call, String(fields.password ?? ''), !!fields.must_change, 'bbs');
         else this.shared.setMustChange(call, !!fields.must_change, 'bbs');
       }

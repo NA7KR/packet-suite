@@ -25,6 +25,7 @@
  *   packet-suite-setup --data-root DIR     write under DIR instead (Windows, tests)
  *   packet-suite-setup --answers FILE      no questions: take the answers from a JSON file
  *   packet-suite-setup --dry-run           show what would be written, write nothing
+ *   packet-suite-setup --new-password      locked out: give the sysop a new starting password (nothing else changes)
  *
  * The answers are kept in <data-root>/packet-suite/setup.json and offered as defaults next time.
  */
@@ -41,18 +42,21 @@ const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSI
   packet-suite-setup --data-root DIR     write under DIR instead (Windows, tests)
   packet-suite-setup --answers FILE      no questions: take the answers from a JSON file
   packet-suite-setup --dry-run           show what would be written, write nothing
+  packet-suite-setup --new-password      locked out: give the sysop a new starting password
+                                         (written to a file; nothing else changes)
 
 The answers are kept in <data-root>/packet-suite/setup.json and offered as defaults next time.`;
 
-interface Opts { dataRoot: string; answersFile: string; dryRun: boolean }
+interface Opts { dataRoot: string; answersFile: string; dryRun: boolean; newPassword: boolean }
 
 function parseArgs(argv: string[]): Opts {
-  const o: Opts = { dataRoot: process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib', answersFile: '', dryRun: false };
+  const o: Opts = { dataRoot: process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib', answersFile: '', dryRun: false, newPassword: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--data-root') o.dataRoot = argv[++i];
     else if (a === '--answers') o.answersFile = argv[++i];
     else if (a === '--dry-run') o.dryRun = true;
+    else if (a === '--new-password') o.newPassword = true;
     else if (a === '-h' || a === '--help') { console.log(HELP); process.exit(0); }
     else { console.error(`unknown option ${a} (try --help)`); process.exit(2); }
   }
@@ -162,13 +166,14 @@ function writeAll(o: Opts, a: Answers) {
  * to create the database. Returns the file the starting password was written to, or '' if the
  * sysop already had a password.
  */
-function sysopAccount(o: Opts, a: Answers): string {
+function sysopAccount(o: Opts, a: Answers, fresh = false): string {
   if (!a.accountsFile || o.dryRun) return '';
   const sa = new SharedAccounts(a.accountsFile, 'node');
   let pwFile = '';
   try {
     const acct = sa.get(a.call);
-    if (!acct?.password) {
+    // fresh: --new-password, a sysop who can't sign in any more gets a new starting password
+    if (!acct?.password || fresh) {
       const pw = crypto.randomBytes(9).toString('base64url');
       const salt = crypto.randomBytes(16);
       const hash = `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
@@ -196,6 +201,19 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   const keep = path.join(o.dataRoot, 'packet-suite', 'setup.json');
   const prev: Answers | null = fs.existsSync(keep) ? JSON.parse(fs.readFileSync(keep, 'utf8')) : null;
+  if (o.newPassword) {
+    if (!prev) { console.error(`setup: no ${keep} yet; run the setup first.`); process.exit(1); }
+    if (!prev.accountsFile) {
+      console.error(`setup: this station doesn't use one shared password for the apps. Run the setup again, answer "y" to ` +
+        `"One password per user for all the apps", then run this again.`);
+      process.exit(1);
+    }
+    const f = sysopAccount(o, prev, true);
+    console.log(`\nA new starting password for ${prev.call} (the same in every app) is in\n  ${f}\n` +
+      `${process.platform === 'win32' ? 'Open it with Notepad run as administrator' : 'Read it with sudo'}. Sign in to any web console as ${prev.call} (no SSID) with it; ` +
+      `you'll be asked to choose your own. Then delete the file.\nYour messages, settings and other users are unchanged. No restart is needed.\n`);
+    return;
+  }
   let a: Answers;
   if (o.answersFile) {
     const given = JSON.parse(fs.readFileSync(o.answersFile, 'utf8'));

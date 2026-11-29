@@ -55,6 +55,7 @@ Section "Install"
   CreateDirectory "$SMPROGRAMS\Packet Suite"
   WriteINIStr "$SMPROGRAMS\Packet Suite\Packet Suite landing page.url" "InternetShortcut" "URL" "http://localhost:8070/"
   CreateShortcut "$SMPROGRAMS\Packet Suite\Packet Suite setup.lnk" "$INSTDIR\packet-suite-setup.cmd" "" "$SYSDIR\shell32.dll" 21
+  CreateShortcut "$SMPROGRAMS\Packet Suite\Reset sysop password.lnk" "$INSTDIR\packet-suite-setup.cmd" "--new-password" "$SYSDIR\shell32.dll" 47
   CreateShortcut "$SMPROGRAMS\Packet Suite\Restart the packet apps.lnk" "powershell.exe" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" restart' "$SYSDIR\shell32.dll" 238
   CreateShortcut "$SMPROGRAMS\Packet Suite\Uninstall Packet Suite.lnk" "$INSTDIR\Uninstall.exe"
 

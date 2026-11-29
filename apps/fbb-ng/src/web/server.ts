@@ -259,8 +259,8 @@ export class WebConsole {
       const call = handed ?? lb.call, password = lb.password;
       const u = this.bbs.store.getUser(baseCall(String(call ?? '').trim()));
       await new Promise(r => setTimeout(r, 300));
-      // any user with a password may sign in (BBSs and excluded users may not); sysops get the console
-      if (!u || !u.password || u.excluded || u.is_bbs || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
+      // any user with a password may sign in (BBSs and excluded users may not; a sysop always may); sysops get the console
+      if (!u || !u.password || u.excluded || (u.is_bbs && !u.is_sysop) || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
         const c = (f?.n ?? 0) + 1;
         this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
         bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
@@ -491,6 +491,10 @@ export class WebConsole {
         }
         if (b.clear_password) { f.password = ''; f.must_change = 0; }
         if (call === sess.call && f.is_sysop === 0) return this.json(res, 400, { error: 'you cannot remove your own sysop flag' });
+        // the sysop is a person; a BBS that uses the same callsign is set up as a forwarding partner instead
+        if (f.is_bbs === 1 && (f.is_sysop === 1 || (f.is_sysop === undefined && st.getUser(call)?.is_sysop))) {
+          return this.json(res, 400, { error: `${call} is a sysop account, so it can't also be a BBS. To forward with a BBS that uses this callsign, add it under Forwarding → Add partner.` });
+        }
         st.updateUser(call, f);
         return this.json(res, 200, this.publicUser(st.getUser(call)!));
       }
