@@ -91,7 +91,11 @@ netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=7810 conne
 ```
 
 (it needs the IP Helper service) and allow only the node's address in on 8300, 8301 and 7810 in Windows Firewall.
-Then set the PTT port to 7810. `Setup-Radio-PC-for-node.ps1` (Cloud-Drive\Apps\Packet & BBS\VARA) does all of this.
+Then set the PTT port to 7810. `scripts/radio-pc/Setup-Radio-PC-for-node.ps1` does all of this.
+
+**Without HRD.** Hamlib's rigctld does the same job: `rigctld -m 1042 -r COM5 -s 38400 -T 0.0.0.0` (1042 = Yaesu FTDX10,
+`rigctld -l` lists the rest) and PTT = rigctld, port 4532; the script's `-Ptt rigctld -RigModel 1042 -RigCom COM5`
+starts it at logon. VARA FM, VOX and SignaLink-style interfaces need no PTT at all (`-Ptt none`).
 
 **Listening on HF.** In the US an automatically controlled HF station that answers calls must be in the
 §97.221(b) sub-bands (e.g. 20 m 14.0950–14.0995 / 14.1005–14.112, 40 m 7.100–7.105, 80 m 3.585–3.600) or

@@ -6,11 +6,19 @@
 #      command port 8515, data port 8516, and its level page on http://localhost:8514
 #   3. lets only the node's address in on 8515 and 8516 (ardopcf has no password and keys the radio)
 #   4. starts it now and shows which sound devices it found
-# ardopcf does not key the radio itself here: HRD owns the radio's COM port, so the node keys it through
-# HRD (port 7810, set up by Setup-Radio-PC-for-node.ps1), as for VARA HF.
+# Who keys the radio:
+#   - With HRD (or Hamlib rigctld) running, they own the radio's COM port, so ardopcf leaves keying to the node,
+#     which keys through HRD / rigctld (Setup-Radio-PC-for-node.ps1), as for VARA HF. This is the default.
+#   - Without HRD, ardopcf can key the radio itself:
+#       -CatCom COM5:38400   CAT on that port; sends -KeyHex / -UnkeyHex (default TX1; / TX0;, Yaesu FTDX10 and
+#                            other newer Yaesu; Kenwood / Elecraft: -KeyHex 54583B -UnkeyHex 52583B = TX; RX;)
+#       -PttCom COM6         RTS on that port (a simple PTT interface)
+#     Then set the node's ARDOP port to "ardopcf itself". VOX or a SignaLink needs neither.
 #
 # Run in PowerShell AS ADMINISTRATOR (right-click PowerShell, Run as administrator), logged in as yourself:
 #   powershell -ExecutionPolicy Bypass -File .\Setup-Radio-PC-for-ARDOP.ps1 -NodeIP 192.168.10.237
+# Without HRD, ardopcf keying an FTDX10 over CAT (its "Enhanced COM Port", CAT RATE set on the radio):
+#   ... -NodeIP 192.168.10.237 -CatCom COM5:38400
 # Another sound card (part of its name, as Windows shows it under Sound):
 #   ... -NodeIP 192.168.10.237 -Audio "USB PnP Sound Device"
 #
@@ -24,7 +32,11 @@ param(
   [string] $Audio = 'USB Audio CODEC',
   [int] $Port = 8515,
   [string] $Folder = 'C:\ardop',
-  [string] $Version = '1.0.4.1.3'
+  [string] $Version = '1.0.4.1.3',
+  [string] $CatCom = '',
+  [string] $KeyHex = '5458313B',
+  [string] $UnkeyHex = '5458303B',
+  [string] $PttCom = ''
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -45,19 +57,28 @@ if (-not (Test-Path $exe)) {
   Unblock-File $exe
 }
 
-# 2. start at logon, in your own session (Windows gives programs started without a logged-in user no sound)
+# 2. firewall: only the node, on any network profile (this PC's network is "Public").
+# The rule names ardopcf.exe, so Windows doesn't ask about it. If it asked before and nobody answered, Windows
+# added Block rules for ardopcf.exe, and a Block rule beats any Allow rule: remove those.
+Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule |
+  Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | ForEach-Object {
+    Write-Host "Removing Windows' block rule for ardopcf.exe ($($_.DisplayName), $($_.Profile))" -ForegroundColor Yellow
+    $_ | Remove-NetFirewallRule
+  }
+$rule = "ARDOP from packet node ($Port/$($Port + 1))"
+Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName $rule -Direction Inbound -Program $exe -Protocol TCP -LocalPort $Port, ($Port + 1) -RemoteAddress $NodeIP -Profile Any -Action Allow | Out-Null
+
+# 3. start at logon, in your own session (Windows gives programs started without a logged-in user no sound)
 $name = 'ARDOP for packet node'
 $args_ = "$Port `"$Audio`" `"$Audio`" -l $Folder\logs -G $($Port - 1)"
+if ($CatCom) { $args_ += " -c $CatCom -k $KeyHex -u $UnkeyHex" }
+if ($PttCom) { $args_ += " -p $PttCom" }
 $action = New-ScheduledTaskAction -Execute $exe -Argument $args_ -WorkingDirectory $Folder
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me.Name
 $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-
-# 3. firewall: only the node, on any network profile (this PC's network is "Public")
-$rule = "ARDOP from packet node ($Port/$($Port + 1))"
-Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $Port, ($Port + 1) -RemoteAddress $NodeIP -Profile Any -Action Allow | Out-Null
 
 # 4. start it now and show what it found
 Get-Process ardopcf -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -66,7 +87,12 @@ Start-ScheduledTask -TaskName $name
 Start-Sleep 5
 $log = Get-ChildItem "$Folder\logs" -Filter 'ARDOPDebug*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
 Write-Host "`nSound devices ardopcf sees (it uses the ones whose name contains `"$Audio`"):" -ForegroundColor Green
-if ($log) { Get-Content $log.FullName | Select-String 'Capture Devices|Playback Devices|^\S+ I \d+ |rror|not found|fail' | Select-Object -Last 20 | ForEach-Object { '  ' + $_.Line } }
+if ($log) {
+  # this start only: the log keeps every start of the day
+  $lines = Get-Content $log.FullName
+  $from = ($lines | Select-String 'ardopcf Version' | Select-Object -Last 1).LineNumber
+  if ($from) { $lines = $lines[($from - 1)..($lines.Count - 1)] }
+  $lines | Select-String 'Capture Devices|Playback Devices|^\S+ I \d+ |rror|not found|fail' | Select-Object -Last 20 | ForEach-Object { '  ' + $_.Line } }
 Write-Host 'Listening:' -ForegroundColor Green
 $up = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $Port, ($Port + 1)
 $up | ForEach-Object { '  {0}:{1}' -f $_.LocalAddress, $_.LocalPort }
@@ -75,6 +101,8 @@ Get-NetFirewallRule -DisplayName $rule | ForEach-Object { '  {0} ({1})' -f $_.Di
 
 if (@($up).Count -ge 2) {
   Write-Host "`nDone: ardopcf runs on $Port/$($Port + 1) for the node at $NodeIP, and starts at each logon." -ForegroundColor Green
+  if ($CatCom -or $PttCom) { Write-Host "ardopcf keys the radio itself ($((@($CatCom, $PttCom) -ne '') -join ', ')): set the node's ARDOP port to `"ardopcf itself`"." }
+  else { Write-Host "ardopcf does not key the radio: set the node's ARDOP port to HRD (port 7810) or rigctld (4532), or use VOX." }
   Write-Host "Set its audio levels at http://localhost:$($Port - 1) (receive in the green, drive level so the radio's ALC barely moves)."
 } else {
   Write-Host "`nardopcf is not listening. Check the device names above (use -Audio with part of the right name) and the log in $Folder\logs." -ForegroundColor Red

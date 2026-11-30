@@ -5,6 +5,9 @@ computer. Run each in PowerShell **as administrator**. Also on https://packet.na
 
 | Script | What it does |
 |---|---|
-| `Setup-Radio-PC-for-node.ps1 -NodeIP <node>` | VARA (8300/8301) and HRD Rig Control for PTT: relays port 7810 to HRD (which only listens on 127.0.0.1) and lets only the node in on 8300, 8301 and 7810. |
-| `Setup-Radio-PC-for-ARDOP.ps1 -NodeIP <node> [-Audio "<sound card>"]` | Downloads ardopcf, starts it at logon on the radio's sound card (8515/8516, level page on 8514) and lets only the node in on 8515 and 8516. |
+| `Setup-Radio-PC-for-node.ps1 -NodeIP <node> [-Ptt hrd\|rigctld\|none]` | VARA (8300/8301) and what keys the radio: `hrd` (default) relays port 7810 to HRD Rig Control, which only listens on 127.0.0.1; `rigctld` opens 4532 and, with `-RigModel 1042 -RigCom COM5 [-RigBaud 38400]`, starts Hamlib rigctld at logon (no HRD needed); `none` for VARA FM, VOX or a SignaLink. Only the node's address gets in. |
+| `Setup-Radio-PC-for-ARDOP.ps1 -NodeIP <node> [-Audio "<sound card>"] [-CatCom COM5:38400 \| -PttCom COM6]` | Downloads ardopcf, starts it at logon on the radio's sound card (8515/8516, level page on 8514), lets only the node in. With `-CatCom` ardopcf keys the radio over CAT (TX1;/TX0;, change with `-KeyHex`/`-UnkeyHex`), with `-PttCom` by RTS; otherwise the node keys it through HRD or rigctld. |
 | `Check-Radio-PC.ps1` | Changes nothing: writes what listens on those ports, the relay, firewall rules and ardopcf's log to Check-Radio-PC.txt. |
+
+Only one program can use the radio's CAT COM port: HRD, rigctld or ardopcf. VARA HF can't key the radio itself, so
+it needs HRD, rigctld or VOX.
