@@ -6,10 +6,10 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 ### New
 - **Node: VARA ports.** URONode-NG can now use VARA FM, VARA HF or VARA SAT, EA5HVK's sound-card modems, as a port. VARA runs on the computer the radio is connected to (it can be another computer on your network) and keys the radio itself; the node talks to it over VARA's TCP ports (8300 for commands, 8301 for data). Add it in the node's web console under Ports → + VARA port.
-  - Stations calling the node's call over VARA get the node prompt; calling the BBS, cluster or chat call (an application call) goes straight to that program.
-  - Users call out with `C <port> <call>`, and on VARA FM also `C <port> <call> via <digi> [<digi>]`.
-  - VARA carries one session at a time, so a second user is told the port is in use. VARA is not AX.25: no NET/ROM or digipeating over it.
-  - VARA itself is not included: each station installs it from EA5HVK's site. The free version works at its lowest speed; a VARA licence ($75) unlocks the full speed.
+- Stations calling the node's call over VARA get the node prompt; calling the BBS, cluster or chat call (an application call) goes straight to that program.
+- Users call out with `C <port> <call>`, and on VARA FM also `C <port> <call> via <digi> [<digi>]`.
+- VARA carries one session at a time, so a second user is told the port is in use. VARA is not AX.25: no NET/ROM or digipeating over it.
+- VARA itself is not included: each station installs it from EA5HVK's site. The free version works at its lowest speed; a VARA licence ($75) unlocks the full speed.
 
 ### Tested with
 - Two copies of VARA FM 4.4.3 on Windows 11 joined by a virtual audio cable: a station calling the node, a user calling out, text both ways, and hanging up from either end. VARA HF 4.9.3 on another computer answered over the network. Not yet tried on the air.
