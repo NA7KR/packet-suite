@@ -145,9 +145,11 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
       bus.warn('link', `login to ${p.call} failed: ${(e as Error).message}`);
       return `login to ${p.call} failed: ${(e as Error).message}`;
     }
-    connecting.delete(p.call);
+    // stay "connecting" until the link closes: a link only joins node.links once the handshake is done,
+    // and some nodes (AR-Cluster 6.6 on its DX Spider port) take over 2 minutes to send PC18, so the
+    // retry timer would otherwise open a second login that the far side then drops
     const link = new NodeLink(node, ch, p.call, true, p);
-    void link.run();
+    void link.run().finally(() => connecting.delete(p.call));
     return `connecting to ${p.call}`;
   }
   node.connectPartner = async call => {
