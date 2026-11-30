@@ -2,10 +2,13 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.7 — pre-release beta — 2026-11-30
 
 ### New
 - **Cluster: country flags.** The cluster web console shows a small flag in front of the DX call and in front of the spotter's call on the Spots and Dashboard pages, in the map's station list and in the call lookup. Point at a flag to see the country name. The country comes from the cty.dat country file. Islands and other DXCC entities without a flag of their own show the flag of the country they belong to, for example Alaska and Hawaii show the US flag and the Canary Islands show the Canaries flag. England, Scotland, Wales and Northern Ireland each have their own flag. A few entities, like Spratly and the Sovereign Military Order of Malta, have no flag.
+
+### Tested with
+- Both test stations (Debian 13 and Windows 11) upgraded from 0.1.6, and the live NA7KR-2 cluster.
 
 ## 0.1.6 — pre-release beta — 2026-11-30
 
