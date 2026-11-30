@@ -29,6 +29,7 @@ import { NetRom, NrCircuit } from './netrom/netrom';
 import { Port } from './transports/port';
 import { AxudpPort } from './transports/axudp';
 import { KissTcpPort } from './transports/kiss';
+import { VaraPort, VaraIncoming } from './transports/vara';
 import { Ax25Channel, NetromChannel } from './channels';
 import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
 import { bus } from './bus';
@@ -45,6 +46,8 @@ export class Node extends EventEmitter {
   readonly stack: Ax25Stack;
   readonly netrom: NetRom;
   sessions = new Set<Session>();
+  /** VARA ports: session ports, not AX.25 frame ports, so they live beside the stack */
+  vara = new Map<string, VaraPort>();
   shuttingDown = false;
   private beaconTimers: NodeJS.Timeout[] = [];
   /** set by main: starts a user session on a channel */
@@ -92,6 +95,7 @@ export class Node extends EventEmitter {
   startPorts() {
     for (const pc of this.cfg.ports) {
       if (!pc.enabled) continue;
+      if (pc.kind === 'vara') { this.startVara(pc); continue; }
       const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : new KissTcpPort(pc);
       this.stack.addPort(p);
       // a port that comes up (or back) after the start-up broadcast tells its neighbours about us at once
@@ -109,6 +113,28 @@ export class Node extends EventEmitter {
     for (const t of this.beaconTimers) { clearTimeout(t); clearInterval(t); }
     this.beaconTimers = [];
     for (const name of [...this.stack.ports.keys()]) this.stack.removePort(name);
+    for (const v of this.vara.values()) v.stop();
+    this.vara.clear();
+  }
+
+  /** calls a VARA port answers to: the node call and the application calls (VARA takes up to 5, no aliases) */
+  private varaCalls() {
+    const calls = [this.call, ...(this.cfg.applications ?? []).map(a => a.call).filter(Boolean)];
+    return [...new Set(calls.map(c => c.toUpperCase()))].slice(0, 5);
+  }
+
+  private startVara(pc: import('./config').PortConfig) {
+    const v = new VaraPort(pc);
+    v.myCalls = this.varaCalls();
+    v.on('incoming', ({ ch, to, via }: VaraIncoming) => {
+      const app = this.appAt(to);
+      if (app) { void this.runApp(ch, app); return; }
+      if (this.shuttingDown || !pc.users) { ch.writeLine(`${this.nodeId}} This port is for node links only.`); ch.disconnect(); return; }
+      if (this.sessions.size >= this.cfg.limits.maxUsers) { ch.writeLine(`${this.nodeId}} Sorry, the node is full. Try later.`); ch.disconnect(); return; }
+      void this.runSession(ch, 'ax25', `${pc.name} (VARA)${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
+    });
+    this.vara.set(pc.name, v);
+    v.start();
   }
 
   /** after Ports / Settings change in the web console */
@@ -195,7 +221,7 @@ export class Node extends EventEmitter {
   }
 
   /** A NET/ROM or AX.25 connect to one of our application calls: straight to the program, no node prompt. */
-  private async runApp(ch: NetromChannel | Ax25Channel, app: AppCall) {
+  private async runApp(ch: NetromChannel | Ax25Channel | import('./transports/vara').VaraChannel, app: AppCall) {
     const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
     if (!m) { bus.warn('app', `${app.alias}:${app.call}: only "telnet <host> <port>" commands work for application calls`); ch.disconnect(); return; }
     bus.info('app', `${ch.call} connected to ${app.alias}:${app.call}`);

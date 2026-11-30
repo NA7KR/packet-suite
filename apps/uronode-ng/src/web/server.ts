@@ -155,7 +155,7 @@ export class WebConsole {
     return {
       ...this.publicStatus(),
       sysop: n.sysop, hostName: n.cfg.node.hostName, node: process.version, platform: `${process.platform} ${process.arch}`,
-      ports: [...n.stack.ports.values()].map(p => ({ ...p.status(), peers: p instanceof AxudpPort ? p.peerInfo() : undefined })),
+      ports: [...[...n.stack.ports.values()].map(p => ({ ...p.status(), peers: p instanceof AxudpPort ? p.peerInfo() : undefined })), ...[...n.vara.values()].map(v => v.status())],
       configuredPorts: n.cfg.ports.map(p => ({ name: p.name, kind: p.kind, enabled: p.enabled })),
       sessions: [...n.sessions].map(s => s.info()),
       links: [...n.stack.links.values()].map(l => ({ key: l.key, ...l.info() })),

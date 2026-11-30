@@ -41,7 +41,7 @@ export interface PortConfig {
   /** short name used in commands: "Connect udp N0CALL" */
   name: string;
   enabled: boolean;
-  kind: 'axudp' | 'kiss-tcp';
+  kind: 'axudp' | 'kiss-tcp' | 'vara';
   description: string;
   /** axudp: local UDP port to listen on (BPQ's default is 10093) */
   udpPort?: number;
@@ -52,6 +52,12 @@ export interface PortConfig {
   tcpPort?: number;
   /** KISS channel (radio port) on that TNC */
   channel?: number;
+  /** vara: host + tcpPort are VARA's command port (8300); its data port is dataPort, or command port + 1 */
+  dataPort?: number;
+  /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100) */
+  varaMode?: 'fm' | 'hf' | 'sat';
+  /** vara hf: 500, 2300 or 2750 Hz */
+  bandwidth?: number;
   /** maximum info bytes per frame */
   paclen: number;
   /** I frames outstanding (AX.25 window) */

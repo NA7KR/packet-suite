@@ -219,7 +219,7 @@ function logRow(e) {
 
 const PORT_COLS = [
   { t: 'Port', cls: 'call', f: p => p.name },
-  { t: 'Kind', f: p => p.kind === 'axudp' ? 'AXUDP' : 'KISS-TCP' },
+  { t: 'Kind', f: p => KIND_NAME[p.kind] || p.kind },
   { t: 'State', f: p => pill(p.up, 'up', p.enabled ? 'down' : 'off') },
   { t: 'Description', f: p => p.description },
   { t: 'Detail', cls: 'muted', f: p => p.detail },
@@ -445,7 +445,10 @@ const restartNode = guard(async () => {
 
 // ------------------------------------------------------------------ ports
 
-const newPort = kind => kind === 'axudp'
+const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA' };
+const newPort = kind => kind === 'vara'
+  ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
+  : kind === 'axudp'
   ? { name: 'udp', enabled: true, kind, description: 'AXUDP internet links', udpPort: 10093, udpBind: '0.0.0.0', peers: [], paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : { name: 'vhf', enabled: true, kind, description: '2 m 1200 bd', host: '127.0.0.1', tcpPort: 8001, channel: 0, paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node', beaconMin: 20 };
 
@@ -455,13 +458,16 @@ VIEWS.ports = async view => {
   const live = Object.fromEntries(st.ports.map(p => [p.name, p]));
   actions(
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('axudp')) - 1, true) }, '+ AXUDP port'),
-    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'));
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'));
   view.replaceChildren(
-    ...cfg.ports.map((p, i) => card(`${p.name} · ${p.kind === 'axudp' ? 'AXUDP' : 'KISS-TCP'}`, h('div', { class: 'card-body' },
+    ...cfg.ports.map((p, i) => card(`${p.name} · ${KIND_NAME[p.kind] || p.kind}`, h('div', { class: 'card-body' },
       h('div', { class: 'kv' },
         h('b', {}, 'State'), h('span', {}, live[p.name] ? pill(live[p.name].up, 'up', 'down') : pill(false, '', 'off', false)),
         h('b', {}, 'Description'), h('span', {}, p.description),
-        h('b', {}, p.kind === 'axudp' ? 'UDP' : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}` : `${p.host}:${p.tcpPort} channel ${p.channel}`),
+        h('b', {}, p.kind === 'axudp' ? 'UDP' : p.kind === 'vara' ? 'VARA' : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
+          : p.kind === 'vara' ? `VARA ${String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
+          : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}` : 'off'),
         h('b', {}, 'Users'), h('span', {}, p.users ? 'may connect in' : 'node links only'),
         live[p.name] ? [h('b', {}, 'Frames'), h('span', {}, `${live[p.name].rxFrames} in, ${live[p.name].txFrames} out, ${live[p.name].rxErrors} bad`)] : null),
@@ -491,12 +497,18 @@ function editPort(cfg, idx, isNew = false) {
     sec('Port', field(p, 'name', 'Name (used in "C <port> <call>")'), field(p, 'description', 'Description'), field(p, 'enabled', 'Enabled', 'check'),
       p.kind === 'axudp'
         ? [field(p, 'udpBind', 'Listen on'), field(p, 'udpPort', 'UDP port', 'number')]
+        : p.kind === 'vara'
+        ? [field(p, 'varaMode', 'VARA program', 'select', [['fm', 'VARA FM (VHF/UHF)'], ['hf', 'VARA HF'], ['sat', 'VARA SAT (QO-100)']]),
+          field(p, 'host', 'Computer running VARA'), field(p, 'tcpPort', 'VARA command port (8300)', 'number'), field(p, 'dataPort', 'VARA data port (0 = command port + 1)', 'number'),
+          p.varaMode === 'hf' ? field(p, 'bandwidth', 'VARA HF bandwidth', 'select', [[500, '500 Hz narrow'], [2300, '2300 Hz standard'], [2750, '2750 Hz tactical']]) : null,
+          field(p, 'users', 'Stations may connect in on this port', 'check'),
+          h('div', { class: 'muted full' }, 'VARA carries one session at a time and keys the radio itself (set CAT / PTT and the sound card in VARA). Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
         : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number')]),
-    sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
+    p.kind === 'vara' ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),
       field(p, 'users', 'Users may connect in on this port', 'check'), field(p, 'digipeat', 'Digipeat for the node call', 'check'),
       field(p, 'beacon', 'ID beacon text ($A alias, $C call)'), field(p, 'beaconMin', 'Beacon every (min, 0 = off)', 'number')),
-    sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check')),
+    p.kind === 'vara' ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check')),
     p.kind === 'axudp' ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Peers'), peersBox) : null,
     h('div', { class: 'actions' },
       isNew ? null : h('button', { class: 'btn danger', onclick: guard(async () => {

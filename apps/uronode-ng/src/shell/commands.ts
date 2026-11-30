@@ -93,7 +93,7 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
   const first = args[0].toLowerCase();
 
   // Connect <port> <call> [via digi ...]
-  const port = node.stack.ports.get(first);
+  const port = node.stack.ports.get(first) ?? node.vara.get(first);
   if (port && args.length >= 2) {
     if (!perms.rf) { s.say(`${s.prefix}Sorry, you may not make AX.25 connects from this node.`); return 'ok'; }
     const target = normCall(args[1]);
@@ -166,7 +166,9 @@ async function gatewayAx25(s: Session, port: string, call: string, digis: string
   s.setState(`connecting to ${call}`);
   // the user can abort while we wait: a line with the escape char
   try {
-    const ch = await ax25Out(s.node, s.call, port, call, digis);
+    const vara = s.node.vara.get(port);
+    // VARA calls from the node's own call (the one VARA is set to); one session at a time on the port
+    const ch = vara ? await vara.connect(s.node.call, call, digis) : await ax25Out(s.node, s.call, port, call, digis);
     return runBridge(s, ch, call, stay);
   } catch (e) {
     s.say(`${s.prefix}*** Failure with ${call}: ${(e as Error).message}`);
@@ -259,7 +261,7 @@ function doLinks(s: Session) {
 function doPorts(s: Session) {
   s.say(`${s.prefix}${s.node.nodeId} Interfaces:`);
   s.say('Port  Kind      Up  Description');
-  for (const p of s.node.stack.ports.values()) s.say(`${pad(p.name, 5)} ${pad(p.cfg.kind, 9)} ${p.up ? 'yes' : 'no '} ${p.cfg.description}`);
+  for (const p of [...s.node.stack.ports.values(), ...s.node.vara.values()]) s.say(`${pad(p.name, 5)} ${pad(p.cfg.kind, 9)} ${p.up ? 'yes' : 'no '} ${p.cfg.description}`);
   s.say('      telnet    ' + (s.node.cfg.telnet.enabled ? `yes port ${s.node.cfg.telnet.port}` : 'no'));
 }
 
