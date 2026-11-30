@@ -131,3 +131,26 @@ test('no PTT set (VARA FM keys the radio itself): PTT lines are only passed on',
     assert.deepEqual(seen, [true, false]);
   } finally { p.stop(); V.close(); }
 });
+
+test('activity: signals heard, CQs and calls are recorded for the Ports page', async () => {
+  const V = await fakeVara();
+  const p = new VaraPort(cfg({ tcpPort: V.port }));
+  p.start();
+  try {
+    await until(() => p.up, 'up');
+    V.say('BUSY ON');
+    await until(() => p.status().vara!.busy, 'busy');
+    await sleep(1100);
+    V.say('BUSY OFF');
+    V.say('CQFRAME K7EK-1 2300');
+    V.say('PENDING');
+    V.say('CANCELPENDING');
+    await until(() => p.activity.length >= 4, 'four activity entries');
+    const what = p.status().vara!.activity.map(a => a.what);
+    assert.match(what[0], /^signal on the frequency for 1 s$/);
+    assert.equal(what[1], 'CQ from K7EK-1 2300');
+    assert.match(what[2], /a station is calling/);
+    assert.match(what[3], /did not complete/);
+    assert.equal(p.status().vara!.busy, false);
+  } finally { p.stop(); V.close(); }
+});

@@ -27,6 +27,8 @@ import type { PortConfig } from '../config';
 export interface PortStatus {
   name: string; kind: string; description: string; enabled: boolean; up: boolean;
   detail: string; rxFrames: number; txFrames: number; rxErrors: number;
+  /** VARA ports: what VARA reports (channel busy, CQs decoded, calls, link quality) */
+  vara?: { busy: boolean; busySince: number; sn: string; bitrate: string; keyed: boolean; activity: { ts: number; what: string }[] };
 }
 
 export abstract class Port extends EventEmitter {

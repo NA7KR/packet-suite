@@ -456,6 +456,9 @@ VIEWS.ports = async view => {
   const cfg = await get('/api/config');
   const st = await get('/api/status');
   const live = Object.fromEntries(st.ports.map(p => [p.name, p]));
+  varaBoxes.clear();
+  // VARA activity updates live; nothing else on the page is redrawn (an open editor stays as it is)
+  S.live.status = s => { for (const p of s.ports || []) { const el = varaBoxes.get(p.name); if (el && el.isConnected) drawVara(el, p); } };
   actions(
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('axudp')) - 1, true) }, '+ AXUDP port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
@@ -474,11 +477,36 @@ VIEWS.ports = async view => {
       p.kind === 'axudp' ? h('div', { style: { marginTop: '12px' } }, table([
         { t: 'Peer', cls: 'call', f: x => x.call }, { t: 'Host', f: x => x.host || h('span', { class: 'muted' }, 'dynamic') }, { t: 'UDP', num: true, f: x => x.port },
         { t: 'Address', cls: 'muted', f: x => x.ip }, { t: 'Last frame', f: x => ago(x.lastRx) }, { t: '', f: x => x.enabled ? '' : 'off' },
-      ], live[p.name]?.peers || (p.peers || []).map(x => ({ ...x, ip: '', lastRx: 0 })), null, 'No peers yet: add the nodes you link with.')) : null),
+      ], live[p.name]?.peers || (p.peers || []).map(x => ({ ...x, ip: '', lastRx: 0 })), null, 'No peers yet: add the nodes you link with.')) : null,
+      p.kind === 'vara' ? varaBox(p.name, live[p.name]) : null),
     h('span', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => editPort(cfg, i) }, 'Edit')))),
     ...(cfg.ports.length ? [] : [h('div', { class: 'card card-body empty' }, 'No ports. Add an AXUDP port to link with other nodes over the internet, or a KISS port for a radio.')]),
     h('div', { class: 'muted' }, 'AXUDP is the same as BPQ32 / LinBPQ "AXIP" with UDP, Xrouter and JNOS AXUDP: each side lists the other’s call, address and UDP port. Open the UDP port in the router / firewall. AXIP over raw IP (protocol 93) is not supported; use UDP.'));
 };
+
+/** A VARA port's live view: channel busy or clear, link quality, and what VARA has reported. */
+const varaBoxes = new Map();
+function varaBox(name, st) {
+  const el = h('div', { style: { marginTop: '12px' } });
+  varaBoxes.set(name, el);
+  drawVara(el, st);
+  return el;
+}
+function drawVara(el, st) {
+  const v = st?.vara;
+  if (!v) { el.replaceChildren(h('div', { class: 'muted' }, st ? 'VARA is not connected.' : 'Port off.')); return; }
+  const t = ts => { const d = new Date(ts); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`; };
+  el.replaceChildren(
+    h('div', { class: 'kv' },
+      h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
+      v.sn ? [h('b', {}, 'S/N'), h('span', {}, `${v.sn} dB`)] : null,
+      v.bitrate ? [h('b', {}, 'Speed'), h('span', {}, v.bitrate)] : null),
+    h('div', { class: 'card-head', style: { padding: '10px 0 4px' } }, 'Activity (UTC, newest first)'),
+    v.activity.length
+      ? h('div', { class: 'mono', style: { maxHeight: '260px', overflow: 'auto', fontSize: '12px' } },
+          v.activity.slice().reverse().map(a => h('div', {}, h('span', { class: 'muted' }, t(a.ts) + '  '), a.what)))
+      : h('div', { class: 'muted' }, 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
+}
 
 function editPort(cfg, idx, isNew = false) {
   const p = JSON.parse(JSON.stringify(cfg.ports[idx]));

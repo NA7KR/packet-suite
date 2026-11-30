@@ -76,6 +76,10 @@ export class VaraPort extends EventEmitter {
   readonly ptt: Ptt | null;
   private keyed = false;
   private keyTimer: NodeJS.Timeout | null = null;
+  /** what VARA has reported, newest last: the Ports page's activity list */
+  readonly activity: { ts: number; what: string }[] = [];
+  private busySince = 0;
+  private sn = '';
 
   constructor(public cfg: PortConfig) {
     super();
@@ -129,7 +133,16 @@ export class VaraPort extends EventEmitter {
     return {
       name: this.cfg.name, kind: this.cfg.kind, description: this.cfg.description, enabled: this.cfg.enabled, up: this.up,
       detail: this.detail(), rxFrames: this.rxFrames, txFrames: this.txFrames, rxErrors: this.rxErrors,
+      vara: { busy: this.busy, busySince: this.busySince, sn: this.sn, bitrate: this.lastInfo, keyed: this.keyed, activity: this.activity.slice(-60) },
     };
+  }
+
+  /** Something worth showing on the Ports page (and, if `log`, in the node's log). */
+  private note(what: string, log = false) {
+    this.activity.push({ ts: Date.now(), what });
+    if (this.activity.length > 300) this.activity.splice(0, this.activity.length - 300);
+    if (log) bus.info('vara', `${this.name}: ${what}`);
+    bus.emit('ports:changed');
   }
 
   private open() {
@@ -207,11 +220,25 @@ export class VaraPort extends EventEmitter {
       case 'CONNECTED': return this.onConnected(rest);
       case 'DISCONNECTED': return this.onDisconnected();
       case 'BUFFER': this.buffer = Number(rest[0]) || 0; return;
-      case 'BUSY': this.busy = /^ON$/i.test(rest[0] ?? ''); return;
+      case 'BUSY': {
+        const on = /^ON$/i.test(rest[0] ?? '');
+        if (on === this.busy) return;
+        this.busy = on;
+        if (on) { this.busySince = Date.now(); bus.emit('ports:changed'); return; }
+        // our own transmissions also make the channel busy: only signals heard while we were quiet count
+        const secs = Math.round((Date.now() - this.busySince) / 1000);
+        if (!this.current && !this.outgoing && secs >= 1) this.note(`signal on the frequency for ${secs} s`);
+        else bus.emit('ports:changed');
+        return;
+      }
+      case 'CQFRAME': this.note(`CQ from ${rest.join(' ')}`, true); return;
+      case 'PENDING': if (!this.outgoing) this.note('a station is calling (connect request heard)', true); return;
+      case 'CANCELPENDING': if (!this.current && !this.outgoing) this.note('the call did not complete'); return;
+      case 'SN': this.sn = rest[0] ?? ''; return;
       case 'PTT': { const on = /^ON$/i.test(rest[0] ?? ''); this.emit('ptt', on); void this.key(on); return; }
       case 'VERSION': this.version = rest.join(' '); bus.emit('ports:changed'); return;
-      case 'BITRATE': this.lastInfo = line; return;
-      case 'MISSING': bus.error('vara', `${this.name}: VARA reports ${line} (its sound card driver stopped; restart that PC)`); return;
+      case 'BITRATE': this.lastInfo = rest.join(' '); return;
+      case 'MISSING': this.note(line, false); bus.error('vara', `${this.name}: VARA reports ${line} (its sound card driver stopped; restart that PC)`); return;
       case 'WRONG': bus.warn('vara', `${this.name}: VARA refused a command`); return;
       default: return; // OK, IAMALIVE, PENDING, CANCELPENDING, SN, REGISTERED, LINK ..., ENCRYPTION ...
     }
@@ -229,7 +256,7 @@ export class VaraPort extends EventEmitter {
       clearTimeout(o.timer);
       const ch = new VaraChannel(this, o.target, true);
       this.current = ch;
-      bus.info('vara', `${this.name}: connected to ${o.target}${via.length ? ' via ' + via.join(',') : ''}`);
+      this.note(`connected to ${o.target}${via.length ? ' via ' + via.join(',') : ''}${more.length ? ' (' + more.filter(x => !via.includes(x) && x !== 'VIA').join(' ') + ')' : ''}`, true);
       bus.emit('ports:changed');
       o.resolve(ch);
       return;
@@ -237,7 +264,7 @@ export class VaraPort extends EventEmitter {
     if (this.current) { bus.warn('vara', `${this.name}: CONNECTED while a session is up; ignored`); return; }
     const ch = new VaraChannel(this, src, false);
     this.current = ch;
-    bus.info('vara', `${this.name}: ${src} connected to ${dst}${via.length ? ' via ' + via.join(',') : ''}`);
+    this.note(`${src} connected to ${dst}${via.length ? ' via ' + via.join(',') : ''}`, true);
     bus.emit('ports:changed');
     this.emit('incoming', { ch, to: dst, via } as VaraIncoming);
   }
@@ -249,10 +276,12 @@ export class VaraPort extends EventEmitter {
       this.outgoing = null;
       clearTimeout(o.timer);
       o.reject(new Error('no answer'));
+      this.note(`no answer from ${o.target}`, true);
     }
     const ch = this.current;
     this.current = null;
-    if (ch) { bus.info('vara', `${this.name}: ${ch.call} disconnected`); ch.gone('disconnected'); }
+    if (ch) { this.note(`${ch.call} disconnected${this.sn ? ` (last S/N ${this.sn} dB)` : ''}`, true); ch.gone('disconnected'); }
+    this.sn = '';
     bus.emit('ports:changed');
   }
 
@@ -277,6 +306,7 @@ export class VaraPort extends EventEmitter {
         reject(new Error('no answer'));
       }, timeoutMs);
       this.outgoing = { target, resolve, reject, timer };
+      this.note(`calling ${target}${digis.length ? ' via ' + digis.join(',') : ''}`);
       this.send(`CONNECT ${from} ${target}${digis.length ? ' VIA ' + digis.join(' ') : ''}`);
     });
   }
