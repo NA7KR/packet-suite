@@ -134,6 +134,8 @@ tbody tr.click { cursor: pointer; }
 tbody tr.click:hover td { background: var(--panel2); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td.call { font-family: var(--mono); font-weight: 600; }
+/* country flags (flag-icons, 4:3) in front of DX and spotter calls */
+img.flag { width: 20px; height: 15px; margin-right: 6px; vertical-align: -2px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(127,127,127,.35); object-fit: cover; }
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 
 .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line);

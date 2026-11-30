@@ -11,6 +11,9 @@ programs and people below.
   version 3 or later. `lzhuf.c` was written by Haruyasu Yoshizaki (1988), with comments translated
   by Haruhiko Okumura (1989), and adapted for FBB by Jean-Paul Roubelat F6FBB (1990).
 
+- **Country flags** (`apps/dxcluster-ng/web/flags/`) are from flag-icons 7.6.0 by Panayiotis
+  Lipiridis and contributors, MIT licence (`apps/dxcluster-ng/web/flags/LICENSE`).
+
 ## Formats and protocols
 
 - **7PLUS** file format by Axel Bauda, DG1BBQ. FBB-NG's 7PLUS code (`apps/fbb-ng/src/sevenplus/`)

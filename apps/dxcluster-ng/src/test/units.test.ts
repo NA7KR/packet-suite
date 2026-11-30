@@ -26,8 +26,27 @@ import { bandOf, bandRanges } from '../bands';
 import { parsePc, decHops, dupeKey, pc, decode92, encode92 } from '../protocol';
 import { cldate, ztime, parseClDate, locatorToLatLon, latLonToLocator, bearingDistance, isCallsign, sunTimes, isPublicIp } from '../util';
 import { resolve } from '../user/commands';
+import { flagOf, FLAG_CODES } from '../flags';
+import fs from 'node:fs';
 
 cty.load(path.join(__dirname, '..', '..', 'data-default', 'cty.dat'));
+
+test('country flags', () => {
+  const flag = (c: string) => flagOf(cty.lookup(c)?.prefix);
+  assert.equal(flag('K1ABC'), 'us');
+  assert.equal(flag('KH6XX'), 'us', 'Hawaii gets the US flag');
+  assert.equal(flag('GW4ABC'), 'gb-wls');
+  assert.equal(flag('3Y0J'), 'bv');
+  assert.equal(flag('DL/G4ABC'), 'de');
+  assert.equal(flag('1S1A'), '', 'Spratly has no flag');
+  // every entity in the shipped cty.dat has a flag, except the few with none
+  const none = new Set(['1A', '1S', 'BS7']);
+  const missing = cty.entities.filter(e => !flagOf(e.prefix) && !none.has(e.prefix.toUpperCase())).map(e => `${e.prefix} ${e.name}`);
+  assert.deepEqual(missing, []);
+  // and every flag has its picture
+  const dir = path.join(__dirname, '..', '..', 'web', 'flags');
+  assert.deepEqual(FLAG_CODES.filter(c => !fs.existsSync(path.join(dir, c + '.svg'))), []);
+});
 
 test('country lookup', () => {
   assert.equal(cty.lookup('K1ABC')?.name, 'United States');

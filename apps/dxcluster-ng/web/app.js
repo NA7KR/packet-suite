@@ -223,15 +223,20 @@ function logRow(e) {
 
 // ------------------------------------------------------------------ spots table
 
+/** Small flag for a flag-icons code (from the server's cty.dat lookup), or nothing. */
+const flagImg = (code, title) => code && /^[a-z]{2}(-[a-z]{2,3})?$/.test(code)
+  ? h('img', { class: 'flag', src: `flags/${code}.svg`, alt: '', title: title || '', loading: 'lazy' }) : null;
+
 const SPOT_COLS = [
   { t: 'Time', f: s => utc(s.time), cls: 'mono' },
   { t: 'kHz', num: true, f: s => s.freq.toFixed(1), cls: 'mono' },
   { t: 'Band', f: s => s.band ? h('span', { class: 'band' }, s.band) : '' },
   { t: 'Mode', f: s => s.mode ? h('span', { class: `mode m-${s.mode.toLowerCase()}` }, s.mode) : '' },
-  { t: 'DX', cls: 'call', f: s => S.hits.has(`${s.call}|${s.freq}`) ? h('span', { class: 'watched-call', title: 'On your watch list' }, '★ ', s.call) : s.call },
+  { t: 'DX', cls: 'call', f: s => [flagImg(s.flag, s.country),
+    S.hits.has(`${s.call}|${s.freq}`) ? h('span', { class: 'watched-call', title: 'On your watch list' }, '★ ', s.call) : s.call] },
   { t: 'Country', f: s => s.country ? `${s.country}${s.cont ? ' · ' + s.cont : ''}` : '' },
   { t: 'Comment', cls: 'cmt', f: s => s.comment },
-  { t: 'Spotter', f: s => s.spotter, cls: 'mono' },
+  { t: 'Spotter', f: s => [flagImg(s.spotterFlag, s.spotterCountry), s.spotter], cls: 'mono' },
   { t: 'Origin', f: s => s.origin, cls: 'muted' },
 ];
 
@@ -253,7 +258,7 @@ async function lookupDrawer(call) {
   const e = r.entity;
   openDrawer(drawerHead(call),
     h('div', { class: 'card card-body kv' },
-      e ? [h('b', {}, 'Country'), h('span', {}, `${e.name} (${e.prefix})`), h('b', {}, 'Continent'), h('span', {}, e.cont),
+      e ? [h('b', {}, 'Country'), h('span', {}, flagImg(e.flag, e.name), `${e.name} (${e.prefix})`), h('b', {}, 'Continent'), h('span', {}, e.cont),
         h('b', {}, 'CQ / ITU zone'), h('span', {}, `${e.cq} / ${e.itu}`), h('b', {}, 'UTC offset'), h('span', {}, String(e.utc))] : h('span', {}, 'Not in the country file'),
       r.locator ? [h('b', {}, 'Locator'), h('span', {}, `${r.locator.loc} (${r.locator.from})`)] : null),
     card(`Recent spots of ${call}`, spotsTable(recent)));
@@ -815,14 +820,14 @@ VIEWS.map = async view => {
     if (!rows.length) return h('div', { class: 'empty' }, 'No spots in this window.');
     const cols = [
       { t: 'Time', v: r => utc(r.time), cls: 'mono' },
-      { t: 'Call', v: r => h('b', { class: 'mono' }, r.call) },
+      { t: 'Call', v: r => [flagImg(r.flag, r.country), h('b', { class: 'mono' }, r.call)] },
       { t: 'Freq', v: r => r.freq.toFixed(1), num: true, cls: 'mono' },
       { t: 'Band', v: r => h('span', { class: 'map-key' }, h('i', { style: { background: bandColor(r.band) } }), r.band) },
       { t: 'Mode', v: r => r.mode },
       { t: 'Country', v: r => r.country },
       { t: 'Distance', v: r => fmtDist(r.km, u), num: true },
       { t: 'Bearing', v: r => `${Math.round(r.bearing)}°`, num: true },
-      { t: 'Spotter', v: r => r.spotter, cls: 'mono' },
+      { t: 'Spotter', v: r => [flagImg(r.spotterFlag, r.spotterCountry), r.spotter], cls: 'mono' },
     ];
     return h('div', { class: 'table-wrap' }, h('table', { class: 'spots' },
       h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.num ? 'num' : '' }, c.t)))),

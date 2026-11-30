@@ -41,6 +41,7 @@ import type { Config } from '../config';
 import type { RbnFeed } from '../rbn';
 import type { WatchService } from '../watch';
 import { spotMode, MODES } from '../mode';
+import { flagOf } from '../flags';
 import { PUSH_SECRETS, PushPrefs } from '../notify';
 import { MysqlArchive } from '../archive';
 import { Stats, RANGES, Range } from '../stats';
@@ -122,8 +123,11 @@ export class WebConsole {
 
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
     const e = cty.lookup(s.call);
+    // skimmer spotters look like "DK9IP-#": drop the suffix before the lookup
+    const se = s.spotter ? cty.lookup(s.spotter.replace(/-[#\d]+$/, '')) : null;
     const r2 = (v: number) => Math.round(v * 100) / 100;
     return { ...s, band: bandOf(s.freq), mode: spotMode(s.freq, s.comment), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '',
+      flag: flagOf(e?.prefix), spotterCountry: se?.name ?? '', spotterFlag: flagOf(se?.prefix),
       lat: e ? r2(e.lat) : null, lon: e ? r2(e.lon) : null };
   }
 
@@ -512,7 +516,7 @@ export class WebConsole {
       const c = url.searchParams.get('call') ?? '';
       const e = cty.lookup(c);
       const loc = n.locatorOf(c);
-      return this.json(res, 200, { entity: e, locator: loc });
+      return this.json(res, 200, { entity: e ? { ...e, flag: flagOf(e.prefix) } : null, locator: loc });
     }
 
     // ---------------- links
@@ -633,7 +637,8 @@ export class WebConsole {
     }
     res.writeHead(200, {
       'content-type': MIME[path.extname(file)] ?? 'application/octet-stream',
-      'cache-control': 'no-cache',
+      // flags never change between builds; everything else is revalidated
+      'cache-control': rel.startsWith('flags/') ? 'public, max-age=604800' : 'no-cache',
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
       'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' ws: wss:; img-src 'self' data:",
