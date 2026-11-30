@@ -2,6 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.10 — pre-release beta — 2026-11-30
+
+### New
+- **Node: see what a VARA port hears.** Under Ports, each VARA port now shows live whether the channel is clear, a signal is on the frequency, or the node is transmitting, the S/N and speed during a link, and a list of what VARA reported: signals heard on the frequency (and for how long), VARA CQs it decoded (VarAC, VARA Chat), stations calling the node, calls the node made, and connects and disconnects. CQs, calls and connects also go to the node's log.
+- VARA decodes only VARA CQs and calls to the node, not other stations' contacts, so this is not a heard list like on packet.
+
+### Tested with
+- A stand-in VARA. The live NA7KR VARA HF port.
+
 ## 0.1.9 — pre-release beta — 2026-11-30
 
 ### New
