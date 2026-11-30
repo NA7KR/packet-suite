@@ -34,6 +34,7 @@ import { Channel } from '../channel';
 import { bus } from '../bus';
 import type { PortConfig } from '../config';
 import type { PortStatus } from './port';
+import { makePtt, Ptt } from './ptt';
 
 /** One VARA session, read and written like any other channel. */
 export class VaraChannel extends Channel {
@@ -71,8 +72,15 @@ export class VaraPort extends EventEmitter {
   private outgoing: { target: string; resolve: (ch: VaraChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout } | null = null;
   /** calls VARA answers to; set by the node (its call and application calls) */
   myCalls: string[] = [];
+  /** keys the radio on VARA's PTT ON / OFF (VARA HF has no CAT PTT of its own) */
+  readonly ptt: Ptt | null;
+  private keyed = false;
+  private keyTimer: NodeJS.Timeout | null = null;
 
-  constructor(public cfg: PortConfig) { super(); }
+  constructor(public cfg: PortConfig) {
+    super();
+    this.ptt = makePtt(cfg.name, cfg.pttKind, cfg.pttHost, cfg.pttPort);
+  }
 
   get name() { return this.cfg.name; }
   private get cmdPort() { return this.cfg.tcpPort ?? 8300; }
@@ -81,6 +89,7 @@ export class VaraPort extends EventEmitter {
 
   start() {
     this.stopped = false;
+    this.ptt?.start();
     this.open();
   }
 
@@ -90,10 +99,29 @@ export class VaraPort extends EventEmitter {
     this.fail('port stopped');
     this.cmd?.destroy();
     this.data?.destroy();
+    // unkey before letting go of the radio
+    const p = this.ptt;
+    if (p) void this.key(false).finally(() => p.stop());
+  }
+
+  /** VARA's PTT ON / OFF to the radio, with a cut-off so a lost PTT OFF can't leave it transmitting. */
+  private async key(on: boolean) {
+    if (this.keyTimer) { clearTimeout(this.keyTimer); this.keyTimer = null; }
+    if (!this.ptt) return;
+    if (!on && !this.keyed) return;
+    this.keyed = on;
+    if (on) {
+      const max = (this.cfg.pttMaxSec || 60) * 1000;
+      this.keyTimer = setTimeout(() => {
+        bus.warn('ptt', `${this.name}: keyed for ${max / 1000} s without PTT OFF from VARA: unkeying the radio`);
+        void this.key(false);
+      }, max);
+    }
+    await this.ptt.set(on);
   }
 
   detail() {
-    return `${this.host}:${this.cmdPort}/${this.dataPortNo}${this.version ? ' · ' + this.version : ''}` +
+    return `${this.host}:${this.cmdPort}/${this.dataPortNo}${this.version ? ' · ' + this.version : ''}${this.ptt ? ' · PTT ' + this.ptt.detail() : ''}` +
       (this.current ? ` · connected to ${this.current.call}` : this.busy ? ' · channel busy' : '');
   }
 
@@ -125,6 +153,8 @@ export class VaraPort extends EventEmitter {
       if (this.cmd !== cmd) return;
       this.cmd = null; this.data = null;
       cmd.destroy(); data.destroy();
+      void this.key(false);
+      if (this.stopped) { this.up = false; return; }
       if (this.up) bus.warn('vara', `${this.name}: lost VARA (${why}); retrying`);
       else if (!this.stopped) bus.warn('vara', `${this.name}: cannot reach VARA at ${this.host}:${this.cmdPort} (${why}); retrying every 30 s`);
       this.up = false;
@@ -178,7 +208,7 @@ export class VaraPort extends EventEmitter {
       case 'DISCONNECTED': return this.onDisconnected();
       case 'BUFFER': this.buffer = Number(rest[0]) || 0; return;
       case 'BUSY': this.busy = /^ON$/i.test(rest[0] ?? ''); return;
-      case 'PTT': this.emit('ptt', /^ON$/i.test(rest[0] ?? '')); return;
+      case 'PTT': { const on = /^ON$/i.test(rest[0] ?? ''); this.emit('ptt', on); void this.key(on); return; }
       case 'VERSION': this.version = rest.join(' '); bus.emit('ports:changed'); return;
       case 'BITRATE': this.lastInfo = line; return;
       case 'MISSING': bus.error('vara', `${this.name}: VARA reports ${line} (its sound card driver stopped; restart that PC)`); return;

@@ -124,7 +124,8 @@ export class Node extends EventEmitter {
   }
 
   private startVara(pc: import('./config').PortConfig) {
-    const v = new VaraPort(pc);
+    // HRD / rigctld for PTT normally runs on the VARA computer
+    const v = new VaraPort({ ...pc, pttHost: pc.pttHost || pc.host });
     v.myCalls = this.varaCalls();
     v.on('incoming', ({ ch, to, via }: VaraIncoming) => {
       const app = this.appAt(to);

@@ -447,7 +447,7 @@ const restartNode = guard(async () => {
 
 const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA' };
 const newPort = kind => kind === 'vara'
-  ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
+  ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'axudp'
   ? { name: 'udp', enabled: true, kind, description: 'AXUDP internet links', udpPort: 10093, udpBind: '0.0.0.0', peers: [], paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : { name: 'vhf', enabled: true, kind, description: '2 m 1200 bd', host: '127.0.0.1', tcpPort: 8001, channel: 0, paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node', beaconMin: 20 };
@@ -502,7 +502,10 @@ function editPort(cfg, idx, isNew = false) {
           field(p, 'host', 'Computer running VARA'), field(p, 'tcpPort', 'VARA command port (8300)', 'number'), field(p, 'dataPort', 'VARA data port (0 = command port + 1)', 'number'),
           p.varaMode === 'hf' ? field(p, 'bandwidth', 'VARA HF bandwidth', 'select', [[500, '500 Hz narrow'], [2300, '2300 Hz standard'], [2750, '2750 Hz tactical']]) : null,
           field(p, 'users', 'Stations may connect in on this port', 'check'),
-          h('div', { class: 'muted full' }, 'VARA carries one session at a time and keys the radio itself (set CAT / PTT and the sound card in VARA). Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
+          field(p, 'pttKind', 'Who keys the radio', 'select', [['none', 'VARA itself or the radio’s VOX (VARA FM, RA-Board)'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
+          field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the VARA computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
+          field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
+          h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
         : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number')]),
     p.kind === 'vara' ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),

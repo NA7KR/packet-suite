@@ -58,6 +58,13 @@ export interface PortConfig {
   varaMode?: 'fm' | 'hf' | 'sat';
   /** vara hf: 500, 2300 or 2750 Hz */
   bandwidth?: number;
+  /** vara: who keys the radio when VARA says PTT ON (VARA HF can't itself): none = VARA / VOX, hrd = HRD Rig Control, rigctld = Hamlib */
+  pttKind?: 'none' | 'hrd' | 'rigctld';
+  pttHost?: string;
+  /** 7809 for HRD, 4532 for rigctld */
+  pttPort?: number;
+  /** safety: unkey after this many seconds keyed (default 60) */
+  pttMaxSec?: number;
   /** maximum info bytes per frame */
   paclen: number;
   /** I frames outstanding (AX.25 window) */
