@@ -41,7 +41,7 @@ export interface PortConfig {
   /** short name used in commands: "Connect udp N0CALL" */
   name: string;
   enabled: boolean;
-  kind: 'axudp' | 'kiss-tcp' | 'vara';
+  kind: 'axudp' | 'kiss-tcp' | 'vara' | 'ardop';
   description: string;
   /** axudp: local UDP port to listen on (BPQ's default is 10093) */
   udpPort?: number;
@@ -56,7 +56,12 @@ export interface PortConfig {
   dataPort?: number;
   /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100) */
   varaMode?: 'fm' | 'hf' | 'sat';
-  /** vara hf: 500, 2300 or 2750 Hz */
+  /** vara / ardop ports with the same radio name share one radio: while one has a session the others don't listen or call */
+  radio?: string;
+  /** ardop: ARQCALL repeats (2-15) and seconds without traffic before ardopcf drops a session */
+  arqRepeats?: number;
+  arqTimeout?: number;
+  /** vara hf: 500, 2300 or 2750 Hz; ardop: 200, 500, 1000 or 2000 Hz */
   bandwidth?: number;
   /** vara: who keys the radio when VARA says PTT ON (VARA HF can't itself): none = VARA / VOX, hrd = HRD Rig Control, rigctld = Hamlib */
   pttKind?: 'none' | 'hrd' | 'rigctld';

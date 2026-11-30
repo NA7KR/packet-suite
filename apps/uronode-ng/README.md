@@ -10,7 +10,7 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 
 | URONode | URONode-NG |
 |---|---|
-| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **Telnet** for users (port 3694, as URONode). |
+| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). VARA and ARDOP ports can share one radio. **Telnet** for users (port 3694, as URONode). |
 | AX.25 | Its own layer 2 (v2.0, modulo 8): SABM/UA, I frames with a window, RR/RNR/REJ, T1 polling and retries, T3 keep-alive, DISC/DM, digipeater paths, and digipeating for the node call. PACLEN, MAXFRAME, FRACK and RETRIES are set per port. |
 | NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. |
 | Commands | `?` `Help` `Announce` `Bye`/`Quit`/`EXit` `Connect` `Telnet` `Escape` `Finger` `HOst` `Info` `INTerfaces` (`Ports`) `Jheard` (`MHeard`) `JLong` `Links` `MSg` `Nodes [<node>\|*]` `Ping` `Routes` `Sessions` `STatus` `Users` `Version` `Who`. The capital letters are what must be typed, as in URONode. |
@@ -100,6 +100,23 @@ use 500 Hz bandwidth. Turn *Stations may connect in* on only there.
 **Tested:** against real VARA FM (two copies on one PC through VB-Cable, both directions), and with real VARA HF on an
 FTDX10 and HRD (VARA and HRD reached, keying set up; an on-air connect is still to be tried). Unregistered VARA runs
 at its slowest speed.
+
+## ARDOP
+
+**Ports → + ARDOP port** drives ardopcf (free, Windows and Linux, https://github.com/pflarue/ardop) over its command
+port (8515) and data port (8516). Settings: host and command port, the widest bandwidth (200/500/1000/2000 Hz),
+call attempts and the idle time-out, whether stations may connect in, and PTT. ardopcf can key the radio itself
+(`ardopcf 8515 <capture> <playback> -c COM5 -k <hex> -u <hex>`, or `-p COM5` for RTS); if HRD already has the
+radio's COM port, leave ardopcf's PTT off and set the port's PTT to HRD, as for VARA HF. One session at a time,
+no digipeaters. The node's call is `MYCALL`, the application calls are `MYAUX`.
+
+## One radio, several modems
+
+VARA HF and ARDOP can both run on one radio and its sound card (Windows lets both programs use it). Give both ports
+the same **Radio** name. Both listen; when one has a session or is calling out, the others send `LISTEN OFF` and
+refuse `C` ("the radio is in use by port hf"), so only one transmits, and they listen again when it ends. A station
+that gets in on the other modem in the moment before that is dropped. For two modems really at the same time,
+use a second radio with its own sound card.
 
 ## Files
 

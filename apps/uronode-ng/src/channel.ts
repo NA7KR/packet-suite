@@ -31,7 +31,7 @@ type Waiter =
   | { kind: 'expect'; pat: string; resolve: (ok: boolean | null) => void; timer?: NodeJS.Timeout }
   | { kind: 'some'; resolve: (b: Buffer | null) => void; timer?: NodeJS.Timeout };
 
-export type ChannelKind = 'telnet' | 'ax25' | 'netrom' | 'vara' | 'local';
+export type ChannelKind = 'telnet' | 'ax25' | 'netrom' | 'vara' | 'ardop' | 'local';
 
 export interface ChannelInfo {
   id: number; call: string; port: string; kind: ChannelKind; started: number;

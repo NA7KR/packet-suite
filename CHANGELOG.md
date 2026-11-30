@@ -2,6 +2,17 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.11 — pre-release beta — 2026-11-30
+
+### New
+- **Node: ARDOP ports.** URONode-NG can now use ARDOP through ardopcf, the free sound-card modem used by Winlink RMS stations and BPQ nodes (Windows and Linux). Add it under Ports → + ARDOP port: the computer running ardopcf, its command port (8515), the widest bandwidth (200, 500, 1000 or 2000 Hz), and whether stations may connect in. Users call out with "C <port> <call>"; one session at a time, no digipeaters.
+- ardopcf keys the radio itself (its -p / -c options), or the node keys it through HRD or rigctld as for VARA HF.
+- An ARDOP port shows the same live activity as a VARA port: channel clear / signal heard / transmitting, ARDOP's state, station IDs and pings heard, calls and connects.
+- **Node: VARA and ARDOP on one radio.** Give the ports the same Radio name (e.g. VARA HF and ARDOP on the FTDX10 and its one sound card). Both listen; while one has a session or is calling, the others stop listening and refuse calls ("the radio is in use by port …"), so only one transmits. They listen again when it is over.
+
+### Tested with
+- A stand-in ardopcf, and two real ardopcf 1.0.4.1.3 copies on one PC through a virtual audio cable.
+
 ## 0.1.10 — pre-release beta — 2026-11-30
 
 ### New

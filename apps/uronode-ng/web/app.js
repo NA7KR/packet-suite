@@ -445,9 +445,13 @@ const restartNode = guard(async () => {
 
 // ------------------------------------------------------------------ ports
 
-const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA' };
-const newPort = kind => kind === 'vara'
-  ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
+const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA', ardop: 'ARDOP' };
+/** session modems (VARA, ARDOP): no AX.25 or NET/ROM settings of their own */
+const isModem = p => p.kind === 'vara' || p.kind === 'ardop';
+const newPort = kind => kind === 'ardop'
+  ? { name: 'ardop', enabled: true, kind, description: 'HF ARDOP', host: '127.0.0.1', tcpPort: 8515, dataPort: 0, bandwidth: 500, arqRepeats: 10, arqTimeout: 120, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
+  : kind === 'vara'
+  ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'axudp'
   ? { name: 'udp', enabled: true, kind, description: 'AXUDP internet links', udpPort: 10093, udpBind: '0.0.0.0', peers: [], paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : { name: 'vhf', enabled: true, kind, description: '2 m 1200 bd', host: '127.0.0.1', tcpPort: 8001, channel: 0, paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node', beaconMin: 20 };
@@ -462,15 +466,18 @@ VIEWS.ports = async view => {
   actions(
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('axudp')) - 1, true) }, '+ AXUDP port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
-    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'));
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'),
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('ardop')) - 1, true) }, '+ ARDOP port'));
   view.replaceChildren(
     ...cfg.ports.map((p, i) => card(`${p.name} · ${KIND_NAME[p.kind] || p.kind}`, h('div', { class: 'card-body' },
       h('div', { class: 'kv' },
         h('b', {}, 'State'), h('span', {}, live[p.name] ? pill(live[p.name].up, 'up', 'down') : pill(false, '', 'off', false)),
         h('b', {}, 'Description'), h('span', {}, p.description),
-        h('b', {}, p.kind === 'axudp' ? 'UDP' : p.kind === 'vara' ? 'VARA' : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
+        h('b', {}, p.kind === 'axudp' ? 'UDP' : isModem(p) ? KIND_NAME[p.kind] : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
+          : p.kind === 'ardop' ? `ardopcf ${p.bandwidth || 500} Hz at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'vara' ? `VARA ${String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
+        p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}` : 'off'),
         h('b', {}, 'Users'), h('span', {}, p.users ? 'may connect in' : 'node links only'),
         live[p.name] ? [h('b', {}, 'Frames'), h('span', {}, `${live[p.name].rxFrames} in, ${live[p.name].txFrames} out, ${live[p.name].rxErrors} bad`)] : null),
@@ -478,7 +485,7 @@ VIEWS.ports = async view => {
         { t: 'Peer', cls: 'call', f: x => x.call }, { t: 'Host', f: x => x.host || h('span', { class: 'muted' }, 'dynamic') }, { t: 'UDP', num: true, f: x => x.port },
         { t: 'Address', cls: 'muted', f: x => x.ip }, { t: 'Last frame', f: x => ago(x.lastRx) }, { t: '', f: x => x.enabled ? '' : 'off' },
       ], live[p.name]?.peers || (p.peers || []).map(x => ({ ...x, ip: '', lastRx: 0 })), null, 'No peers yet: add the nodes you link with.')) : null,
-      p.kind === 'vara' ? varaBox(p.name, live[p.name]) : null),
+      isModem(p) ? varaBox(p.name, live[p.name]) : null),
     h('span', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => editPort(cfg, i) }, 'Edit')))),
     ...(cfg.ports.length ? [] : [h('div', { class: 'card card-body empty' }, 'No ports. Add an AXUDP port to link with other nodes over the internet, or a KISS port for a radio.')]),
     h('div', { class: 'muted' }, 'AXUDP is the same as BPQ32 / LinBPQ "AXIP" with UDP, Xrouter and JNOS AXUDP: each side lists the other’s call, address and UDP port. Open the UDP port in the router / firewall. AXIP over raw IP (protocol 93) is not supported; use UDP.'));
@@ -494,18 +501,18 @@ function varaBox(name, st) {
 }
 function drawVara(el, st) {
   const v = st?.vara;
-  if (!v) { el.replaceChildren(h('div', { class: 'muted' }, st ? 'VARA is not connected.' : 'Port off.')); return; }
+  if (!v) { el.replaceChildren(h('div', { class: 'muted' }, st ? 'The modem is not connected.' : 'Port off.')); return; }
   const t = ts => { const d = new Date(ts); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`; };
   el.replaceChildren(
     h('div', { class: 'kv' },
-      h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
+      h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.heldBy ? pill(false, '', `radio in use by ${v.heldBy}`, false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
       v.sn ? [h('b', {}, 'S/N'), h('span', {}, `${v.sn} dB`)] : null,
-      v.bitrate ? [h('b', {}, 'Speed'), h('span', {}, v.bitrate)] : null),
+      v.bitrate ? [h('b', {}, st.kind === 'ardop' ? 'State' : 'Speed'), h('span', {}, v.bitrate)] : null),
     h('div', { class: 'card-head', style: { padding: '10px 0 4px' } }, 'Activity (UTC, newest first)'),
     v.activity.length
       ? h('div', { class: 'mono', style: { maxHeight: '260px', overflow: 'auto', fontSize: '12px' } },
           v.activity.slice().reverse().map(a => h('div', {}, h('span', { class: 'muted' }, t(a.ts) + '  '), a.what)))
-      : h('div', { class: 'muted' }, 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
+      : h('div', { class: 'muted' }, st.kind === 'ardop' ? 'Nothing heard yet. ARDOP reports signals on the frequency, station IDs and pings it decodes, and stations calling the node (while "Stations may connect in" is on).' : 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
 }
 
 function editPort(cfg, idx, isNew = false) {
@@ -533,13 +540,24 @@ function editPort(cfg, idx, isNew = false) {
           field(p, 'pttKind', 'Who keys the radio', 'select', [['none', 'VARA itself or the radio’s VOX (VARA FM, RA-Board)'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
           field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the VARA computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
+          field(p, 'radio', 'Radio (ports with the same name share it)'),
           h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
+        : p.kind === 'ardop'
+        ? [field(p, 'host', 'Computer running ardopcf'), field(p, 'tcpPort', 'ardopcf command port (8515)', 'number'), field(p, 'dataPort', 'Data port (0 = command port + 1)', 'number'),
+          field(p, 'bandwidth', 'Widest bandwidth', 'select', [[200, '200 Hz'], [500, '500 Hz'], [1000, '1000 Hz'], [2000, '2000 Hz']]),
+          field(p, 'arqRepeats', 'Call attempts when calling out (2-15)', 'number'), field(p, 'arqTimeout', 'Drop a silent session after (seconds, 30-240)', 'number'),
+          field(p, 'users', 'Stations may connect in on this port', 'check'),
+          field(p, 'pttKind', 'Who keys the radio', 'select', [['none', 'ardopcf itself (its -p / -c options) or VOX'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
+          field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the ardopcf computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
+          field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
+          field(p, 'radio', 'Radio (ports with the same name share it)'),
+          h('div', { class: 'muted full' }, 'ARDOP (ardopcf) carries one session at a time. Users call out with "C ', p.name, ' <call>"; no digipeaters. Give a VARA port and an ARDOP port on the same radio the same Radio name: both listen, and while one has a session the other stops listening and refuses calls, so only one transmits.')]
         : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number')]),
-    p.kind === 'vara' ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
+    isModem(p) ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),
       field(p, 'users', 'Users may connect in on this port', 'check'), field(p, 'digipeat', 'Digipeat for the node call', 'check'),
       field(p, 'beacon', 'ID beacon text ($A alias, $C call)'), field(p, 'beaconMin', 'Beacon every (min, 0 = off)', 'number')),
-    p.kind === 'vara' ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check')),
+    isModem(p) ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check')),
     p.kind === 'axudp' ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Peers'), peersBox) : null,
     h('div', { class: 'actions' },
       isNew ? null : h('button', { class: 'btn danger', onclick: guard(async () => {
