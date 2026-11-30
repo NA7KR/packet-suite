@@ -2,6 +2,19 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.9 — pre-release beta — 2026-11-30
+
+### New
+- **Node: VARA ports can key the radio through HRD or Hamlib.** VARA HF cannot key a radio over CAT or a COM port itself (its only choice is EA5HVK's RA-Board): it tells the program using it "PTT ON" and "PTT OFF", and that program keys the radio. The node now does this through Ham Radio Deluxe's Rig Control (TCP port 7809) or Hamlib's rigctld (port 4532), normally running on the computer with the radio and VARA. Set it on the VARA port under "Who keys the radio".
+- For safety the node unkeys the radio if VARA never says PTT OFF within 60 seconds (adjustable), and at once if VARA goes away or the port is stopped.
+- Allow only the node to reach HRD's or rigctld's port: like VARA's, they have no password.
+
+### Fixed
+- A VARA port shutting down no longer logs it as "lost VARA".
+
+### Tested with
+- A stand-in HRD and rigctld; not yet on the air.
+
 ## 0.1.8 — pre-release beta — 2026-11-30
 
 ### New
