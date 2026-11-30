@@ -1,0 +1,31 @@
+# Why can't the packet node (URONode-NG) reach VARA, ARDOP or HRD on this PC? Run in PowerShell as administrator:
+#   powershell -ExecutionPolicy Bypass -File .\Check-Radio-PC.ps1
+# It changes nothing; it writes what it finds to Check-Radio-PC.txt next to this script.
+
+$ports = 8300, 8301, 8515, 8516, 7809, 7810
+$out = Join-Path $PSScriptRoot 'Check-Radio-PC.txt'
+& {
+  "=== $(Get-Date) on $env:COMPUTERNAME"
+  "`n=== Programs listening on the VARA / ARDOP / HRD ports ($($ports -join ', '))"
+  Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $ports |
+    ForEach-Object { "{0}:{1}  {2}" -f $_.LocalAddress, $_.LocalPort, (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Path }
+  "`n=== HRD relay (netsh portproxy; HRD itself only listens on 127.0.0.1)"
+  netsh interface portproxy show v4tov4
+  "IP Helper service (needed by the relay): $((Get-Service iphlpsvc -ErrorAction SilentlyContinue).Status)"
+  "`n=== Network profile (Public / Private)"
+  Get-NetConnectionProfile | ForEach-Object { "{0}: {1}" -f $_.InterfaceAlias, $_.NetworkCategory }
+  "`n=== Inbound firewall rules for VARA, ARDOP, HRD or the packet node"
+  Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -match 'VARA|ARDOP|HRD|Ham Radio|Rig Control|packet node' } | ForEach-Object {
+      $app = ($_ | Get-NetFirewallApplicationFilter).Program
+      $port = ($_ | Get-NetFirewallPortFilter)
+      $addr = ($_ | Get-NetFirewallAddressFilter).RemoteAddress
+      "{0} | {1} | enabled={2} | profile={3} | ports={4} {5} | from={6} | program={7}" -f $_.Action, $_.DisplayName, $_.Enabled, $_.Profile, $port.Protocol, ($port.LocalPort -join ','), ($addr -join ','), $app
+    }
+  "`n=== All enabled inbound BLOCK rules (these win over Allow rules)"
+  Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue | ForEach-Object { "{0} | profile={1} | program={2}" -f $_.DisplayName, $_.Profile, ($_ | Get-NetFirewallApplicationFilter).Program }
+  "`n=== ARDOP start-up task and its last log lines"
+  Get-ScheduledTask -TaskName 'ARDOP for packet node' -ErrorAction SilentlyContinue | ForEach-Object { "task: {0}" -f $_.State }
+  Get-ChildItem C:\ardop\logs -Filter 'ARDOPDebug*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 15 }
+} *>&1 | Out-File -FilePath $out -Encoding utf8
+Write-Host "Written to $out"
