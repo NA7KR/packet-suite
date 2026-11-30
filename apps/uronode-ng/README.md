@@ -10,7 +10,7 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 
 | URONode | URONode-NG |
 |---|---|
-| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **Telnet** for users (port 3694, as URONode). |
+| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **Telnet** for users (port 3694, as URONode). |
 | AX.25 | Its own layer 2 (v2.0, modulo 8): SABM/UA, I frames with a window, RR/RNR/REJ, T1 polling and retries, T3 keep-alive, DISC/DM, digipeater paths, and digipeating for the node call. PACLEN, MAXFRAME, FRACK and RETRIES are set per port. |
 | NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. |
 | Commands | `?` `Help` `Announce` `Bye`/`Quit`/`EXit` `Connect` `Telnet` `Escape` `Finger` `HOst` `Info` `INTerfaces` (`Ports`) `Jheard` (`MHeard`) `JLong` `Links` `MSg` `Nodes [<node>\|*]` `Ping` `Routes` `Sessions` `STatus` `Users` `Version` `Who`. The capital letters are what must be typed, as in URONode. |
@@ -21,7 +21,8 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 
 The web console has a dashboard, a terminal (a real node session), NET/ROM nodes and routes, the heard list, sessions
 (users, AX.25 links with V(S)/V(R)/V(A), circuits; message or drop any of them), a live frame monitor, ports and AXUDP
-peers, users and permissions, settings, and the log.
+peers, VARA activity (channel clear / signal heard / transmitting, S/N, speed, CQs and calls), users and permissions,
+settings, and the log.
 
 **Not done:** AXIP over raw IP (protocol 93; Node.js has no raw sockets, so use AXUDP), ROSE and FlexNet, INP3,
 serial KISS TNCs (put a KISS-TCP bridge or Direwolf in front), AX.25 v2.2 (SABME / modulo 128), IP over AX.25,
@@ -66,6 +67,39 @@ ENDPORT
 
 On this side: **Ports → udp → Add peer**, with their node call, host and UDP port, and *Send NODES* on. Both ends then
 learn each other from the NODES broadcasts. To see them at once, use Nodes → *Broadcast NODES now*.
+
+## VARA (HF and FM)
+
+URONode-NG drives the VARA program (by EA5HVK) over its TCP ports; VARA itself runs on a Windows PC with the radio's
+sound card. **Ports → + VARA port**:
+
+| Setting | What |
+|---|---|
+| Mode | VARA HF, VARA FM or VARA SAT |
+| Host, command port | The PC running VARA and its TCP command port (8300); the data port is the next one (8301) |
+| Bandwidth | VARA HF only: 500, 2300 or 2750 Hz |
+| Stations may connect in | `LISTEN ON`. Off = the node only calls out (`C <port> <call>`) |
+| PTT | VARA HF has no CAT PTT of its own, so the node keys the radio when VARA says `PTT ON/OFF`: **HRD Rig Control** (TCP 7809) or **Hamlib rigctld** (4532). VARA FM keys the radio itself: leave this at *None*. A safety timer (60 s) unkeys a stuck transmitter. |
+
+The node's call and its application calls (BBS, chat …, up to 5) are given to VARA as `MYCALL`, so a caller can
+connect straight to the BBS. One VARA session at a time; `C <port> <call> [via d1 d2]` (digipeaters on FM only).
+
+**HRD on another PC.** HRD Rig Control only listens on 127.0.0.1. On the radio PC, as administrator:
+
+```
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=7810 connectaddress=127.0.0.1 connectport=7809
+```
+
+(it needs the IP Helper service) and allow only the node's address in on 8300, 8301 and 7810 in Windows Firewall.
+Then set the PTT port to 7810. `Setup-Radio-PC-for-node.ps1` (Cloud-Drive\Apps\Packet & BBS\VARA) does all of this.
+
+**Listening on HF.** In the US an automatically controlled HF station that answers calls must be in the
+§97.221(b) sub-bands (e.g. 20 m 14.0950–14.0995 / 14.1005–14.112, 40 m 7.100–7.105, 80 m 3.585–3.600) or
+use 500 Hz bandwidth. Turn *Stations may connect in* on only there.
+
+**Tested:** against real VARA FM (two copies on one PC through VB-Cable, both directions), and with real VARA HF on an
+FTDX10 and HRD (VARA and HRD reached, keying set up; an on-air connect is still to be tried). Unregistered VARA runs
+at its slowest speed.
 
 ## Files
 
