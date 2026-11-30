@@ -1,7 +1,7 @@
 {
   "name": "packet-suite",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "NA7KR packet suite: FBB-NG (BBS), URONode-NG (node), DXCluster-NG (DX cluster) and Chat-NG (chat)",
   "workspaces": [
     "packages/common",

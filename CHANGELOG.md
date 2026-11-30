@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.6 — pre-release beta — 2026-11-30
+
+### Fixed
+- **Cluster: a second login to a slow partner node.** Some nodes take a couple of minutes after login before the link starts (AR-Cluster 6.6 on its DX Spider port takes about two). While waiting, the cluster's retry timer opened a second connection to the same node, which the far end dropped; against a DX Spider node a second login can also close the first. The cluster now waits for the first attempt to finish before trying again.
+
+### Tested with
+- The live NA7KR-2 cluster linked to W7JD-1 (AR-Cluster 6.6.247.15, DX Spider node port) and PI1ZTM-7 (DXSpider 1.57).
+
 ## 0.1.5 — pre-release beta — 2026-11-29
 
 ### Fixed
