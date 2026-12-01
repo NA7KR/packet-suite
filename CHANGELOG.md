@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+- Settings showed the wrong version number when run from source; it now always shows DigiStation's own.
+
 ## 0.1.3 — 2026-12-01
 
 ### New

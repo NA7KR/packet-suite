@@ -27,7 +27,8 @@ import path from 'node:path';
 import type { UpdateInfo } from '../shared/types';
 
 export const UPDATE_PAGE = 'https://packet.na7kr.radio/digistation/';
-const LATEST_URL = `${UPDATE_PAGE}latest.json`;
+// DIGISTATION_LATEST_URL: tests and the guide screenshots point it at a local file.
+const LATEST_URL = process.env.DIGISTATION_LATEST_URL || `${UPDATE_PAGE}latest.json`;
 const EVERY_MS = 6 * 3600_000;
 
 export function appVersion(): string {
@@ -57,7 +58,7 @@ export class UpdateChecker {
 
   start() {
     if (this.timer) return;
-    setTimeout(() => void this.check(), 15_000);
+    setTimeout(() => void this.check(), process.env.DIGISTATION_LATEST_URL ? 1_000 : 15_000);
     this.timer = setInterval(() => void this.check(), EVERY_MS);
     this.timer.unref?.();
   }

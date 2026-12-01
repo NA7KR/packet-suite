@@ -701,6 +701,7 @@ async function editSettings() {
   const dlg = $('#settings-dialog') as HTMLDialogElement;
   const s = { ...settings };
   const info = await api.appInfo();
+  const version = (await api.updateInfo().catch(() => null))?.current || info.version;
   const mycall = h('input', { value: s.mycall, placeholder: 'N0CALL', style: 'text-transform:uppercase' }) as HTMLInputElement;
   const theme = h('select', {}, ...(['dark', 'light', 'system'] as const).map(t => h('option', { value: t, selected: s.theme === t }, t[0].toUpperCase() + t.slice(1)))) as HTMLSelectElement;
   const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
@@ -886,7 +887,7 @@ async function editSettings() {
       field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
       h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
       h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
-      h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${info.version || 'DigiStation'}`),
+      h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${version || 'DigiStation'}`),
       field('Data folder', h('div', { class: 'row' }, dataDir,
         api.isWeb ? null : h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
         h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
@@ -898,7 +899,7 @@ async function editSettings() {
       ...rigSection,
       ...logSection,
       ...webSection,
-      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${info.version} · ${info.platform}`),
+      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${version} · ${info.platform}`),
     ),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
