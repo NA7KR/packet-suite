@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.14 — pre-release beta — 2026-12-01
 
 ### New (DXCluster-NG)
 - **Watch list export and import** on the Watch list page: **Export** saves it as a file, **CSV** for a spreadsheet, and **Import…** adds watches from a file exported here, from another DXCluster-NG, from DigiStation, or a CSV. Watches you already have are updated, not doubled.
