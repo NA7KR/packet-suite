@@ -72,7 +72,7 @@ let cache: StoredSettings | null = null;
 function load(): StoredSettings {
   if (cache) return cache;
   try {
-    cache = { ...defaults(), ...JSON.parse(fs.readFileSync(file(), 'utf8')) } as StoredSettings;
+    cache = { ...defaults(), ...JSON.parse(fs.readFileSync(file(), 'utf8').replace(/^FEFF/, '')) } as StoredSettings;
   } catch {
     cache = defaults();
   }
