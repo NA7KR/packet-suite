@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.4 — 2026-12-01
 
 ### New
 - **DX cluster windows.** Add a connection of the new type **DX cluster** and it opens in a window of its own: put it on
