@@ -114,6 +114,14 @@ call attempts and the idle time-out, whether stations may connect in, and PTT. a
 radio's COM port, leave ardopcf's PTT off and set the port's PTT to HRD, as for VARA HF. One session at a time,
 no digipeaters. The node's call is `MYCALL`, the application calls are `MYAUX`.
 
+## Mercury
+
+Mercury (Rhizomatica's free HF modem, https://github.com/Rhizomatica/mercury) has VARA's TCP interface, so it is a
+VARA port with *VARA program* = Mercury (sends `BW` like VARA HF). Start it on other ports than VARA
+(`mercury.exe -p 8400`); `scripts/radio-pc/Setup-Radio-PC-for-Mercury.ps1` does that at logon. It keys the radio
+itself (`-P hamlib -R 1042 -A COM5`, or `-P serial`) or sends PTT ON/OFF for the node to key through HRD/rigctld.
+On the air it only talks to Mercury 1.9.25+. Tested with two real Mercury 1.9.26 copies (calls both ways, ~3.7 kbps).
+
 ## Pactor I (PK-232MBX)
 
 **Ports → + Pactor (PK-232) port** drives an AEA / Timewave PK-232MBX (firmware 7.x) in AEA host mode, the way

@@ -2,6 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.13 — pre-release beta — 2026-12-01
+
+### New
+- **Node: Mercury.** Mercury, Rhizomatica's free open-source HF modem (Windows, Linux, macOS, Raspberry Pi), talks to programs exactly like VARA, so a VARA port now offers "Mercury" as its program. Run Mercury on its own ports (e.g. 8400) so it doesn't clash with VARA. It keys the radio itself (Hamlib or RTS), or says PTT ON/OFF and the node keys it through HRD or rigctld. On the air Mercury only talks to other Mercury stations (1.9.25 and newer).
+- scripts/radio-pc/Setup-Radio-PC-for-Mercury.ps1 downloads Mercury, starts it at logon on the radio's sound card on port 8400, and lets only the node in.
+
+### Tested with
+- Two real Mercury 1.9.26 copies on one PC through a virtual audio cable: a station called the node (prompt, a command, BYE) and a node user called out (text both ways), at about 3.7 kbps in 2300 Hz.
+
 ## 0.1.12 — pre-release beta — 2026-12-01
 
 ### New

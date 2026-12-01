@@ -197,7 +197,7 @@ export class VaraPort extends EventEmitter {
   protected hello() {
     this.send('VERSION');
     this.send(`MYCALL ${this.myCalls.slice(0, 5).join(' ')}`);
-    if (this.cfg.varaMode === 'hf') this.send(`BW${this.cfg.bandwidth ?? 2300}`);
+    if (this.cfg.varaMode === 'hf' || this.cfg.varaMode === 'mercury') this.send(`BW${this.cfg.bandwidth ?? 2300}`);
     this.send(this.listenCmd(this.listening));
   }
 
@@ -370,6 +370,7 @@ export class VaraPort extends EventEmitter {
 
   protected digiProblem(digis: string[]): string {
     if (digis.length && this.cfg.varaMode !== 'fm') return 'only VARA FM can go via digipeaters';
+    // (Mercury, VARA HF and SAT: none)
     if (digis.length > 2) return 'VARA FM takes at most two digipeaters';
     return '';
   }

@@ -479,7 +479,7 @@ VIEWS.ports = async view => {
         h('b', {}, p.kind === 'axudp' ? 'UDP' : isModem(p) ? KIND_NAME[p.kind] : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
           : p.kind === 'pk232' ? `PK-232 through the relay at ${p.host}:${p.tcpPort}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'ardop' ? `ardopcf ${p.bandwidth || 500} Hz at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
-          : p.kind === 'vara' ? `VARA ${String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
+          : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}` : 'off'),
@@ -537,15 +537,15 @@ function editPort(cfg, idx, isNew = false) {
       p.kind === 'axudp'
         ? [field(p, 'udpBind', 'Listen on'), field(p, 'udpPort', 'UDP port', 'number')]
         : p.kind === 'vara'
-        ? [field(p, 'varaMode', 'VARA program', 'select', [['fm', 'VARA FM (VHF/UHF)'], ['hf', 'VARA HF'], ['sat', 'VARA SAT (QO-100)']]),
+        ? [field(p, 'varaMode', 'VARA program', 'select', [['fm', 'VARA FM (VHF/UHF)'], ['hf', 'VARA HF'], ['sat', 'VARA SAT (QO-100)'], ['mercury', 'Mercury (free HF modem, talks VARA; only to other Mercury stations)']]),
           field(p, 'host', 'Computer running VARA'), field(p, 'tcpPort', 'VARA command port (8300)', 'number'), field(p, 'dataPort', 'VARA data port (0 = command port + 1)', 'number'),
-          p.varaMode === 'hf' ? field(p, 'bandwidth', 'VARA HF bandwidth', 'select', [[500, '500 Hz narrow'], [2300, '2300 Hz standard'], [2750, '2750 Hz tactical']]) : null,
+          p.varaMode === 'hf' || p.varaMode === 'mercury' ? field(p, 'bandwidth', 'HF bandwidth', 'select', [[500, '500 Hz narrow'], [2300, '2300 Hz standard'], [2750, '2750 Hz tactical']]) : null,
           field(p, 'users', 'Stations may connect in on this port', 'check'),
           field(p, 'pttKind', 'Who keys the radio', 'select', [['none', 'VARA itself or the radio’s VOX (VARA FM, RA-Board)'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
           field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the VARA computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
           field(p, 'radio', 'Radio (ports with the same name share it)'),
-          h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
+          h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program. Mercury (Rhizomatica’s free modem) uses the same interface: run it on another port than VARA (mercury.exe -p 8400) and key the radio with its own -P option or through HRD / rigctld here.')]
         : p.kind === 'pk232'
         ? [field(p, 'host', 'Computer with the PK-232 (running PK232-Relay)'), field(p, 'tcpPort', 'Relay TCP port (8232)', 'number'),
           field(p, 'pactorCall', 'Pactor call (empty = the node call)'),
