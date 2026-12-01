@@ -53,6 +53,27 @@ test('encodes exactly like the real 7PLUS (apart from the timestamp)', () => {
   ours.forEach((p, i) => assert.equal(strip(p.text), strip(fxt(`longfile.p0${i + 1}`)), p.name));
 });
 
+test('8.3 names match the real 7PLUS 2.25', () => {
+  // each checked against the original program: anything but A-Z a-z 0-9 - _ becomes _, then 8 + 3
+  const cases: [string, string][] = [
+    ['Repair Me.bin', 'REPAIR_M.BIN'],
+    ['a b c d e f g h.x y', 'A_B_C_D_.X_Y'],
+    ['dots.in.name.tar.gz', 'DOTS_IN_.GZ'],
+    ['x  y.b n', 'X__Y.B_N'],
+    ['a+b(c).png', 'A_B_C_.PNG'],
+    ['x-y_z~1.p-g', 'X-Y_Z_1.P-G'],
+    ['café.txt', 'CAF_.TXT'],
+    ['noext file', 'NOEXT_FI'],
+  ];
+  for (const [file, want] of cases) {
+    const d = c7.dosName(file);
+    assert.equal((d.ext ? `${d.base}.${d.ext}` : d.base).toUpperCase(), want, file);
+  }
+  const parts = c7.encode(Buffer.alloc(200, 7), 'Repair Me.bin', { linesPerPart: 2 });
+  assert.equal(parts[0].name, 'repair_m.p01');
+  assert.ok(parts[0].text.includes(' REPAIR_M.BIN '));
+});
+
 test('real 7PLUS correction file completes our parts; our COR answers its error report', () => {
   const orig = fx('ourfile.bin');
   const parts = ['p01', 'p02', 'p04'].map(e => c7.parsePart(fxt(`ourfile.${e}`))!);
@@ -108,11 +129,11 @@ test('collects a 7PLUS bulletin series, asks for the missing part after 24h, dec
   const parts = c7.encode(data, 'Antenna Model.nec', { linesPerPart: 60 });
   assert.equal(parts.length, 4);
   for (const p of parts) if (p.part !== 3) incoming(`${p.name.toUpperCase()} Antenna Model.nec`, `Here is part ${p.part}\n\n${p.text}\n73 de W7XYZ`);
-  const row = sp.get('antennam')!;
+  const row = sp.get('antenna_')!;
   assert.equal(row.status, 'collecting');
   assert.equal(row.parts_seen, '1,2,4');
   assert.equal(row.reply_at, 'W7XYZ.#WWA.WA.USA.NOAM');
-  assert.ok(fs.existsSync(path.join(sp.partsDir, 'antennam.p01')));
+  assert.ok(fs.existsSync(path.join(sp.partsDir, 'antenna_.p01')));
 
   sp.tick(Date.now() + 2 * 3600_000);
   assert.equal(mailFor('W7XYZ').length, 0, 'no request before 24 hours');
@@ -120,15 +141,15 @@ test('collects a 7PLUS bulletin series, asks for the missing part after 24h, dec
   const req = mailFor('W7XYZ');
   assert.equal(req.length, 1);
   assert.equal(req[0].at_bbs, 'W7XYZ.#WWA.WA.USA.NOAM');
-  assert.equal(req[0].subject, 'ANTENNAM.ERR');
+  assert.equal(req[0].subject, 'ANTENNA_.ERR');
   const err = c7.parseErr(req[0].body)!;
   assert.deepEqual([...err.missing.keys()], [3]);
   sp.tick(Date.now() + 26 * 3600_000);
   assert.equal(mailFor('W7XYZ').length, 1, 'not asked again within the waiting time');
 
   // the sender answers with a correction file, as private mail to us
-  incoming('ANTENNAM.COR', c7.makeCor(data, err), 'P', 'NA7KR', 'NA7KR');
-  const done = sp.get('antennam')!;
+  incoming('ANTENNA_.COR', c7.makeCor(data, err), 'P', 'NA7KR', 'NA7KR');
+  const done = sp.get('antenna_')!;
   assert.equal(done.status, 'done');
   assert.equal(done.file, 'public/7plus/Antenna Model.nec');
   assert.ok(fs.readFileSync(path.join(sp.root, done.file)).equals(data));

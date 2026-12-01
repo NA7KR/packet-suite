@@ -193,8 +193,10 @@ export function dosName(file: string): { base: string; ext: string } {
   const dot = name.lastIndexOf('.');
   let base = name, ext = '';
   if (dot > 0) { base = name.slice(0, dot); ext = name.slice(dot + 1); }
-  base = base.replace(/\s+/g, '').slice(0, 8);
-  ext = ext.replace(/\s+/g, '').slice(0, 3);
+  // As the original program does: any character but a letter, digit, '-' or '_' becomes '_'
+  // (spaces, dots in the base, punctuation, accented letters), then cut to 8 + 3.
+  base = base.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 8);
+  ext = ext.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 3);
   return { base: base || 'file', ext };
 }
 

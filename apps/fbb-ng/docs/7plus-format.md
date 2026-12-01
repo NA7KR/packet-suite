@@ -126,8 +126,10 @@ is the timestamp.
 ## 7. 8.3 names
 
 From a file name: remove any path (up to the last `/` or `\`). The extension is what follows the
-last dot (only if the dot is not the first character), the base is what comes before it. Remove
-all whitespace from both; cut the base to 8 characters and the extension to 3. An empty base
+last dot (only if the dot is not the first character), the base is what comes before it. In both,
+every character that is not a letter, digit, `-` or `_` becomes `_` (spaces, tabs, the other dots,
+punctuation, accented letters: `a b.x y` → `A_B.X_Y`, `dots.in.name.tar.gz` → `DOTS_IN_.GZ`);
+then cut the base to 8 characters and the extension to 3 (checked against 7PLUS 2.25 itself). An empty base
 becomes `file`. The header shows `BASE.EXT` (or `BASE` with no extension) in upper case.
 
 ## 8. Error report (`.err`)
