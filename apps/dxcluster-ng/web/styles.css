@@ -47,6 +47,9 @@ body {
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); }
+/* inside DigiStation: click a frequency to tune the radio */
+button.tune { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; }
+button.tune:hover { text-decoration: underline; }
 a { color: var(--accent); }
 
 /* ---------- login */

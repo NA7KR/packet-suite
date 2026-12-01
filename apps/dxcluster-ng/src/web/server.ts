@@ -56,6 +56,8 @@ const MIME: Record<string, string> = {
 interface Sess { call: string; priv: number; expires: number; mustChange?: boolean }
 const SYSOP = 5;
 const MASK = '••••••••';
+/** Watch-list files (export / import, DigiStation sync). */
+export const WATCH_FORMAT = 'dxcluster-ng-watch-list';
 /** changes on every start: open pages reload themselves after an update */
 const BUILD = String(Date.now());
 /** live events only sysops get */
@@ -190,6 +192,22 @@ export class WebConsole {
   // ------------------------------------------------------------ helpers
 
   /** bands (lower case, known) or modes (upper case, known) from an array or comma list */
+  /** One watch from a form, an import file or DigiStation: checked and cleaned, or why not. */
+  private checkWatch(b: Record<string, unknown> | null | undefined):
+    { kind: 'country' | 'call'; value: string; bands: string; modes: string; email: number; push: number; active: number } | { error: string } {
+    const kind = b?.kind === 'country' ? 'country' : b?.kind === 'call' ? 'call' : '';
+    let value = String(b?.value ?? '').trim().toUpperCase();
+    if (!kind || !value) return { error: 'Choose a country or type a call.' };
+    if (kind === 'country' && !cty.entities.some(e => e.prefix.toUpperCase() === value)) return { error: 'Unknown country.' };
+    if (kind === 'call' && !/^[A-Z0-9/*,\s-]{2,60}$/.test(value)) return { error: 'Type a call, a prefix with *, or several separated by commas.' };
+    value = value.replace(/\s+/g, '');
+    const flag = (v: unknown, dflt: number) => v === undefined ? dflt : v === false || v === 0 || v === '0' || v === 'false' || v === 'no' ? 0 : 1;
+    return {
+      kind, value, bands: this.cleanList(b?.bands, false), modes: this.cleanList(b?.modes, true),
+      email: flag(b?.email, 1), push: flag(b?.push, 1), active: flag(b?.active, 1),
+    };
+  }
+
   private cleanList(v: unknown, modes: boolean): string {
     const a = (Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => String(x).trim()).filter(Boolean);
     return [...new Set(modes
@@ -460,18 +478,44 @@ export class WebConsole {
     if (p === '/api/countries') return this.json(res, 200, cty.entities.filter(e => !e.waeOnly).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont })).sort((a, b) => a.name.localeCompare(b.name)));
     if (seg[0] === 'watch') {
       if (seg[1] === 'test' && m === 'POST') return this.json(res, 200, await this.extra.watch.test(sess.call));
+      // Export: the whole list as a file another cluster (or DigiStation) can import.
+      if (seg[1] === 'export' && m === 'GET') {
+        const out = {
+          format: WATCH_FORMAT, version: 1, owner: sess.call, exported: new Date().toISOString(),
+          watches: st.watches(sess.call).map(w => ({
+            kind: w.kind, value: w.value, bands: w.bands ? w.bands.split(',') : [], modes: w.modes ? w.modes.split(',') : [],
+            email: !!w.email, push: !!w.push, active: !!w.active,
+          })),
+        };
+        return this.json(res, 200, out, { 'content-disposition': `attachment; filename="watch-list-${sess.call.replace(/[^A-Z0-9-]/gi, '_')}.json"` });
+      }
+      // Import: add each entry; one already on the list (same kind and value) is updated, not doubled.
+      if (seg[1] === 'import' && m === 'POST') {
+        const b = await this.body(req);
+        const items: unknown[] = Array.isArray(b?.watches) ? b.watches : Array.isArray(b) ? b : [];
+        if (!items.length) return this.json(res, 400, { error: 'No watches in that file.' });
+        if (items.length > 500) return this.json(res, 400, { error: 'That file has more than 500 watches.' });
+        if (b?.replace === true) for (const w of st.watches(sess.call)) st.deleteWatch(w.id);
+        let added = 0, updated = 0;
+        const skipped: { value: string; error: string }[] = [];
+        for (const it of items) {
+          const c = this.checkWatch(it as Record<string, unknown>);
+          if ('error' in c) { skipped.push({ value: String((it as any)?.value ?? ''), error: c.error }); continue; }
+          const have = st.watches(sess.call).find(w => w.kind === c.kind && w.value === c.value);
+          if (have) { st.updateWatch(have.id, { bands: c.bands, modes: c.modes, email: c.email, push: c.push, active: c.active }); updated++; continue; }
+          if (st.watches(sess.call).length >= 100) { skipped.push({ value: c.value, error: 'That is 100 watches already.' }); continue; }
+          st.addWatch({ owner: sess.call, ...c });
+          added++;
+        }
+        return this.json(res, 200, { added, updated, skipped, watches: st.watches(sess.call) });
+      }
       if (!seg[1]) {
         if (m === 'GET') return this.json(res, 200, st.watches(sess.call));
         if (m === 'POST') {
-          const b = await this.body(req);
-          const kind = b.kind === 'country' ? 'country' : b.kind === 'call' ? 'call' : '';
-          let value = String(b.value ?? '').trim().toUpperCase();
-          if (!kind || !value) return this.json(res, 400, { error: 'Choose a country or type a call.' });
-          if (kind === 'country' && !cty.entities.some(e => e.prefix.toUpperCase() === value)) return this.json(res, 400, { error: 'Unknown country.' });
-          if (kind === 'call' && !/^[A-Z0-9/*,\s-]{2,60}$/.test(value)) return this.json(res, 400, { error: 'Type a call, a prefix with *, or several separated by commas.' });
-          value = value.replace(/\s+/g, '');
+          const c = this.checkWatch(await this.body(req));
+          if ('error' in c) return this.json(res, 400, { error: c.error });
           if (st.watches(sess.call).length >= 100) return this.json(res, 400, { error: 'That is 100 watches already.' });
-          const w = st.addWatch({ owner: sess.call, kind, value, bands: this.cleanList(b.bands, false), modes: this.cleanList(b.modes, true), email: b.email === false ? 0 : 1, push: b.push === false ? 0 : 1, active: 1 });
+          const w = st.addWatch({ owner: sess.call, ...c, active: 1 });
           return this.json(res, 200, w);
         }
       }

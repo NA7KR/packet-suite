@@ -148,6 +148,26 @@ test('watch list: email + ntfy on a match, once per station/band/mode; secrets m
   assert.match(posts[0].body, /VP8LP .* on 14025\.0 kHz 20m CW/);
   assert.equal((await u('GET', '/api/watch')).body[0].hits, 1);
 
+  // Export, then import that file plus new and bad entries: duplicates update, bad ones are skipped
+  const ex = (await u('GET', '/api/watch/export')).body;
+  assert.equal(ex.format, 'dxcluster-ng-watch-list');
+  assert.deepEqual(ex.watches, [{ kind: 'country', value: vp8, bands: ['20m'], modes: ['CW'], email: true, push: true, active: true }]);
+  const imp = (await u('POST', '/api/watch/import', { watches: [
+    { ...ex.watches[0], modes: ['CW', 'SSB'] },
+    { kind: 'call', value: 'k1abc, w9xyz', bands: ['40m', 'bogus'], email: 'no' },
+    { kind: 'country', value: 'NOT-A-PREFIX' },
+    { kind: 'grid', value: 'CN84' },
+  ] })).body;
+  assert.equal(imp.added, 1);
+  assert.equal(imp.updated, 1);
+  assert.deepEqual(imp.skipped.map((x: any) => x.error), ['Unknown country.', 'Choose a country or type a call.']);
+  const after = (await u('GET', '/api/watch')).body;
+  assert.equal(after.length, 2);
+  assert.equal(after[0].modes, 'CW,SSB');
+  assert.equal(after[0].hits, 1, 'an update keeps the hit count');
+  assert.deepEqual([after[1].value, after[1].bands, after[1].email], ['K1ABC,W9XYZ', '40m', 0]);
+  await u('DELETE', `/api/watch/${after[1].id}`);
+
   // Send test
   const t = (await u('POST', '/api/watch/test', {})).body;
   assert.match(t.email, /^sent/);

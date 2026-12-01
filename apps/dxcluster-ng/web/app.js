@@ -227,9 +227,25 @@ function logRow(e) {
 const flagImg = (code, title) => code && /^[a-z]{2}(-[a-z]{2,3})?$/.test(code)
   ? h('img', { class: 'flag', src: `flags/${code}.svg`, alt: '', title: title || '', loading: 'lazy' }) : null;
 
+/**
+ * Running inside DigiStation (its DX cluster window gives the page window.digistation): a spot's frequency is a
+ * button that tunes the user's radio through DigiStation's rig control. A plain browser shows plain text.
+ */
+const DS = window.digistation && typeof window.digistation.tune === 'function' ? window.digistation : null;
+async function tune(s) {
+  try {
+    const r = await DS.tune({ freqKHz: s.freq, mode: s.mode || '', call: s.call });
+    if (r && r.ok === false) toast(r.error || 'The radio did not answer', true);
+    else toast(`Tuned to ${s.freq.toFixed(1)} kHz${s.mode ? ' ' + s.mode : ''} · ${s.call}`);
+  } catch (e) { toast(String(e.message || e), true); }
+}
+const freqCell = s => DS
+  ? h('button', { class: 'tune', type: 'button', title: `Tune the radio to ${s.freq.toFixed(1)} kHz (DigiStation)`, onclick: e => { e.stopPropagation(); tune(s); } }, s.freq.toFixed(1))
+  : s.freq.toFixed(1);
+
 const SPOT_COLS = [
   { t: 'Time', f: s => utc(s.time), cls: 'mono' },
-  { t: 'kHz', num: true, f: s => s.freq.toFixed(1), cls: 'mono' },
+  { t: 'kHz', num: true, f: freqCell, cls: 'mono' },
   { t: 'Band', f: s => s.band ? h('span', { class: 'band' }, s.band) : '' },
   { t: 'Mode', f: s => s.mode ? h('span', { class: `mode m-${s.mode.toLowerCase()}` }, s.mode) : '' },
   { t: 'DX', cls: 'call', f: s => [flagImg(s.flag, s.country),
@@ -375,6 +391,44 @@ VIEWS.spots = async view => {
 
 // ------------------------------------------------------------------ watch list
 
+const CSV_HEAD = ['kind', 'value', 'bands', 'modes', 'email', 'push', 'active'];
+const csvCell = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+/** The list as CSV: band and mode lists are space-separated inside their cell. */
+function watchCsv(ws) {
+  return [CSV_HEAD.join(','), ...ws.map(w => [w.kind, w.value, (w.bands || '').split(',').join(' '), (w.modes || '').split(',').join(' '),
+    w.email ? 'yes' : 'no', w.push ? 'yes' : 'no', w.active ? 'yes' : 'no'].map(x => csvCell(String(x))).join(','))].join('\r\n') + '\r\n';
+}
+function csvRows(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; continue; }
+    if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some(x => x.trim())) rows.push(row); row = []; }
+    else cell += c;
+  }
+  row.push(cell); if (row.some(x => x.trim())) rows.push(row);
+  return rows;
+}
+/** An exported .json (this cluster's or DigiStation's), a plain array, or a CSV with a header row. */
+function parseWatchFile(text) {
+  const t = text.replace(/^﻿/, '').trim();
+  if (t.startsWith('{') || t.startsWith('[')) {
+    const j = JSON.parse(t);
+    return Array.isArray(j) ? j : Array.isArray(j.watches) ? j.watches : [];
+  }
+  const rows = csvRows(t);
+  const head = (rows.shift() || []).map(x => x.trim().toLowerCase());
+  const col = k => head.indexOf(k);
+  if (col('kind') < 0 || col('value') < 0) throw new Error('The CSV needs a header row with at least kind and value.');
+  const list = v => String(v || '').split(/[\s,;]+/).filter(Boolean);
+  const yes = (v, d) => v === undefined || v === '' ? d : !/^(no|false|0|off)$/i.test(v.trim());
+  return rows.map(r => ({ kind: (r[col('kind')] || '').trim().toLowerCase(), value: (r[col('value')] || '').trim(),
+    bands: list(r[col('bands')]), modes: list(r[col('modes')]),
+    email: yes(r[col('email')], true), push: yes(r[col('push')], true), active: yes(r[col('active')], true) }));
+}
+
 VIEWS.watch = async view => {
   const [prefs, countries] = await Promise.all([get('/api/prefs'), S.countries ? Promise.resolve(S.countries) : get('/api/countries')]);
   S.countries = countries;
@@ -465,7 +519,27 @@ VIEWS.watch = async view => {
       h('button', { class: 'btn small danger', onclick: guard(async ev => { ev.stopPropagation(); await api('DELETE', `/api/watch/${w.id}`); render(); }) }, 'Delete')) },
   ], ws, null, w => (w.active ? '' : 'muted')) : h('div', { class: 'empty' }, 'Nothing watched yet. Add a country or a call above.'));
 
-  view.replaceChildren(card(`Your watch list (${ws.length})`, listBox), add, where,
+  // ---- export / import (another cluster, a spreadsheet, or DigiStation)
+  const download = (name, type, text) => {
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  const fileIn = h('input', { type: 'file', accept: '.json,.csv,text/csv,application/json', style: { display: 'none' }, onchange: guard(async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    const watches = parseWatchFile(await f.text());
+    if (!watches.length) throw new Error('No watches found in that file.');
+    const r = await api('POST', '/api/watch/import', { watches });
+    toast(`Imported: ${r.added} added, ${r.updated} updated` + (r.skipped.length ? `, ${r.skipped.length} skipped (${r.skipped.slice(0, 3).map(x => `${x.value}: ${x.error}`).join('; ')})` : ''), r.skipped.length > 0);
+    render();
+  }) });
+  const io = h('div', { class: 'actions' },
+    h('button', { class: 'btn small', type: 'button', title: 'Save your watch list as a file, to import on another DXCluster-NG or in DigiStation', onclick: () => { location.href = '/api/watch/export'; } }, 'Export'),
+    h('button', { class: 'btn small', type: 'button', title: 'Save as a CSV file for a spreadsheet', disabled: !ws.length, onclick: () => download(`watch-list-${S.me.call}.csv`, 'text/csv', watchCsv(ws)) }, 'CSV'),
+    h('button', { class: 'btn small', type: 'button', title: 'Add watches from a file exported here, from DigiStation, or a CSV (kind,value,bands,modes,email,push,active). Ones you already have are updated, not doubled.', onclick: () => fileIn.click() }, 'Import…'),
+    fileIn);
+
+  view.replaceChildren(card(`Your watch list (${ws.length})`, listBox, io), add, where,
     h('div', { class: 'muted' }, 'A station alerts again on the same band and mode only after a pause, so a busy DXpedition does not flood you. Matching spots are also marked ★ on the Spots page while it is open.'));
 };
 

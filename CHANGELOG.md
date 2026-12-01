@@ -2,6 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### New (DXCluster-NG)
+- **Watch list export and import** on the Watch list page: **Export** saves it as a file, **CSV** for a spreadsheet, and **Import…** adds watches from a file exported here, from another DXCluster-NG, from DigiStation, or a CSV. Watches you already have are updated, not doubled.
+- In **DigiStation**'s DX cluster window, a spot's frequency is a button that tunes your radio (through DigiStation's rig control). In a browser nothing changes.
+
+### Fixed
+- **BBS: 7PLUS short names.** Files FBB-NG encodes now get the same 8.3 name as the original 7PLUS gives them when the name has spaces or symbols (`Station Photo 2026.jpg` → `STATION_.JPG`, was `STATIONP.JPG`), so other stations' error reports match. Decoding was not affected.
+
 ## 0.1.13 — pre-release beta — 2026-12-01
 
 ### New
