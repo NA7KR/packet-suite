@@ -1,3 +1,21 @@
+/**
+ * File Name main.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -145,6 +163,7 @@ ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(p));
 ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
 ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
+ipcMain.handle('app:update', () => core.updateInfo());
 
 ipcMain.handle('file:pick', async (_e, title: string) => {
   const p = await openOne(title || 'Choose a file');
@@ -215,6 +234,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(allowAudio(wc, permission)));
   session.defaultSession.setPermissionCheckHandler((wc, permission) => allowAudio(wc, permission));
   core.rescan();
+  core.update.start();
   createWindow();
   await web.apply().catch(() => { /* reported in appInfo */ });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });

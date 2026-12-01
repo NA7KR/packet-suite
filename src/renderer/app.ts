@@ -1,3 +1,21 @@
+/**
+ * File Name app.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
@@ -57,6 +75,14 @@ function renderProfiles() {
     h('li', { class: 'profile', title: 'Open', onclick: () => openSession(p.id) },
       h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
       h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
+      p.kind !== 'monitor' ? h('button', {
+        class: 'icon-btn mail', title: 'Mail: read downloaded messages (no connection needed)',
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          const open = [...views.values()].find(v => v.info.profileId === p.id && v.state !== 'closed');
+          void openMail(api, open ? open.info.id : null, p, settings.mycall);
+        },
+      }, '✉') : null,
       h('button', {
         class: 'icon-btn edit', title: 'Edit',
         onclick: (e: Event) => { e.stopPropagation(); editProfile(p); },
@@ -680,6 +706,7 @@ async function editSettings() {
   const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
   const auto = h('input', { type: 'checkbox', checked: s.auto7plus }) as HTMLInputElement;
   const logs = h('input', { type: 'checkbox', checked: s.logSessions }) as HTMLInputElement;
+  const updates = h('input', { type: 'checkbox', checked: s.updateCheck !== false }) as HTMLInputElement;
   const lpp = h('input', { type: 'number', min: 10, max: 512, value: s.linesPerPart }) as HTMLInputElement;
   const head = h('textarea', { placeholder: 'e.g.\nSB 7PLUS @ WW\n%O part %P of %Q' }, s.sevenPlusHead) as HTMLTextAreaElement;
   const foot = h('textarea', { placeholder: 'e.g.\n/EX' }, s.sevenPlusFoot) as HTMLTextAreaElement;
@@ -859,6 +886,7 @@ async function editSettings() {
       field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
       h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
       h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
+      h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${info.version || 'DigiStation'}`),
       field('Data folder', h('div', { class: 'row' }, dataDir,
         api.isWeb ? null : h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
         h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
@@ -883,6 +911,7 @@ async function editSettings() {
     s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
     s.auto7plus = auto.checked;
     s.logSessions = logs.checked;
+    s.updateCheck = updates.checked;
     s.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 138));
     s.sevenPlusHead = head.value;
     s.sevenPlusFoot = foot.value;
@@ -959,6 +988,19 @@ async function boot() {
     renderTransfers();
     if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');
   });
+
+  const showUpdate = async () => {
+    const u = await api.updateInfo().catch(() => null);
+    const a = $('#update-note') as HTMLAnchorElement;
+    a.classList.toggle('hidden', !u?.available);
+    if (!u?.available) return;
+    a.href = u.page;
+    a.title = 'Open the DigiStation page: release notes and downloads';
+    a.replaceChildren(h('b', {}, `DigiStation ${u.latest} is available`), h('br'), `You have ${u.current}. What's new and download ›`);
+  };
+  void showUpdate();
+  setInterval(() => void showUpdate(), 30 * 60_000);
+  setTimeout(() => void showUpdate(), 20_000);
 
   $('#open-ft8').onclick = () => openFt8();
   api.onFt8(e => {

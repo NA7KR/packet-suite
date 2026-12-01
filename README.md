@@ -33,9 +33,12 @@ order, over different sessions, or across restarts; two files with the same 7PLU
   with recent destinations one click away.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
 
-The codec is a TypeScript port of 7PLUS 2.25 (DG1BBQ). `scripts/compat-7plus.sh` checks it against a build of the
-original: encoded parts are identical, error reports identical, correction files byte-identical, and each side's
-correction repairs files in the other.
+The 7PLUS format is by Axel Bauda, DG1BBQ. DigiStation's codec (`src/main/codec7plus.ts`, shared with the NA7KR
+Packet Suite's FBB-NG) is our own implementation, written from the format description in `docs/7plus-format.md`;
+it contains no 7PLUS source code. The repair of single-character damage is our own too: every one-character change
+is tried and kept only when exactly one passes both of the line's checks. `scripts/compat-7plus.sh` checks it
+against a build of the original program: encoded parts are identical, error reports identical, correction files
+byte-identical, and each side's correction repairs files in the other.
 
 ## Web interface
 
@@ -74,3 +77,8 @@ For serial ports on Linux, add yourself to the `dialout` group: `sudo usermod -a
 
 Settings live in the app's user-data folder. Downloads, 7PLUS parts and logs go to `Documents/DigiStation` by
 default (changeable in Settings).
+
+## Licence
+
+DigiStation is free software under the GNU General Public License, version 3 or (at your option) any later version:
+see `LICENSE`. Code and formats it builds on are listed in `CREDITS.md`.

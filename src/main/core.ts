@@ -1,3 +1,21 @@
+/**
+ * File Name core.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /*
  * Everything the user interface can ask for, shared by the desktop window
  * (over IPC) and the web interface (over a WebSocket). Both see the same
@@ -25,6 +43,7 @@ import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, Err
 import { serialModule } from './transports';
 import { MailStore, wantReason } from './maillist';
 import { MiniBbs } from './minibbs';
+import { UpdateChecker } from './update';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
 
 const HISTORY_EVENTS = 4000;
@@ -49,6 +68,7 @@ export interface AudioAdapter {
 export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
   readonly mail = new MailStore(dirs.mail);
+  readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
   readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
   private entries = new Map<string, Entry>();
   readonly ft8: Ft8Engine;
@@ -312,6 +332,7 @@ export class Core extends EventEmitter {
     if (this.ft8.running && saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audio?.start(saved.ft8?.inputLabel);
     if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
+    if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
     this.emit('settings', saved);
     return saved;
   }
@@ -438,6 +459,7 @@ export class Core extends EventEmitter {
   transfers() { return this.store.list(); }
   clearTransfers() { this.store.clearFinished(); }
   removeTransfer(key: string) { this.store.remove(key); }
+  updateInfo() { return this.update.info(); }
 
   /** Encode a file to 7PLUS part files in 7plus/outgoing. */
   encodeToOutgoing(file: string, name = path.basename(file)): string {

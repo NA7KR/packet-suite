@@ -1,3 +1,21 @@
+/**
+ * File Name types.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 // Types shared by the main process, preload and renderer.
 
 export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor';
@@ -79,6 +97,17 @@ export interface Settings {
   ft8?: Ft8Settings;
   rig?: RigSettings;
   logging?: LogSettings;
+  /** look for a new version on the DigiStation page (default on) */
+  updateCheck?: boolean;
+}
+
+export interface UpdateInfo {
+  current: string;
+  /** newest version on the download page, once it has been read */
+  latest?: string;
+  date?: string;
+  page: string;
+  available: boolean;
 }
 
 export interface LogSettings {
@@ -377,6 +406,7 @@ export interface PacketApi {
   clearTransfers(): Promise<void>;
   /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
   removeTransfer(key: string): Promise<void>;
+  updateInfo(): Promise<UpdateInfo>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
   showFile(p: string): Promise<void>;
   chooseDataDir(): Promise<string | null>;

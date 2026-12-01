@@ -1,3 +1,21 @@
+/**
+ * File Name mailview.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /*
  * Mini BBS window: the BBS's message list kept between sessions, the user's rules
  * (TO and subject words) and picks, and a reader for downloaded messages.
@@ -113,7 +131,15 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
           h('td', {}, pick(r)), h('td', { class: 'num' }, String(r.num)), h('td', {}, r.ts), h('td', { class: 'num' }, String(r.size)),
           h('td', { class: 'call' }, r.to), h('td', { class: 'call' }, r.at), h('td', { class: 'call' }, r.from), h('td', {}, r.date),
           h('td', { class: 'subj' }, r.subject), h('td', {}, badge(r)));
-        if (view.got[r.num]) { tr.classList.add('click'); tr.addEventListener('click', e => { if ((e.target as HTMLElement).tagName !== 'INPUT') void read(r.num); }); }
+        if (view.got[r.num]) {
+          tr.classList.add('click');
+          tr.addEventListener('click', e => {
+            if ((e.target as HTMLElement).tagName === 'INPUT') return;
+            // Prev / Next in the reader walk the downloaded messages in this list's order.
+            order = rowsShown().filter(x => view.got[x.num]).map(x => x.num);
+            void read(r.num);
+          });
+        }
         return tr;
       }))));
     const n = Object.keys(view.got).length;
@@ -121,15 +147,22 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     countNote.textContent = `${view.rows.length} in the list · ${n} downloaded · ${waiting} to download${view.compressed ? ' · this BBS sends compressed' : ''}`;
   }
 
+  let order: number[] = [];
   async function read(num: number) {
     const text = await api.mailRead(profile.id, num);
     if (text === null) { toast('That message is not on this computer any more.', 'err'); return; }
     reading = num;
     const r = view.rows.find(x => x.num === num);
+    const i = order.indexOf(num);
+    const step = (d: number) => { const n = order[i + d]; if (n !== undefined) void read(n); };
     reader.replaceChildren(
       h('div', { class: 'reader-bar' },
         h('button', { type: 'button', onclick: () => { reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); void refresh(); } }, '← List'),
-        h('b', {}, `#${num} ${r?.subject ?? ''}`),
+        h('b', {}, `#${num} ${r?.from ? `from ${r.from} · ` : ''}${r?.subject ?? ''}`),
+        h('span', { class: 'nav' },
+          h('button', { type: 'button', title: 'Previous message (←)', disabled: i <= 0, onclick: () => step(-1) }, '‹ Prev'),
+          h('span', { class: 'muted' }, i >= 0 ? `${i + 1} of ${order.length}` : ''),
+          h('button', { type: 'button', title: 'Next message (→)', disabled: i < 0 || i >= order.length - 1, onclick: () => step(1) }, 'Next ›')),
         h('button', { type: 'button', class: 'danger', onclick: async () => { view = await api.mailForget(profile.id, [num]); reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); draw(); } }, 'Delete copy')),
       h('pre', {}, text));
     tableBox.classList.add('hidden');

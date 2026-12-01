@@ -6,7 +6,7 @@
   "main": "dist/main/main.js",
   "author": "NA7KR",
   "homepage": "https://na7kr.us",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-static.js",
@@ -37,7 +37,9 @@
     "files": [
       "dist/**/*",
       "!dist/test/**",
-      "package.json"
+      "package.json",
+      "LICENSE",
+      "CREDITS.md"
     ],
     "asarUnpack": [
       "node_modules/@serialport/**"

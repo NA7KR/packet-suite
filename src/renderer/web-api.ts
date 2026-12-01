@@ -1,3 +1,21 @@
+/**
+ * File Name web-api.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /*
  * window.packet for the web interface: the same API the desktop preload gives
  * the app, carried over a WebSocket. Loaded before app.js only when the page
@@ -85,6 +103,7 @@ const api: PacketApi = {
   transfers: () => call('transfers'),
   clearTransfers: () => call('clearTransfers'),
   removeTransfer: key => call('removeTransfer', key),
+  updateInfo: () => call('updateInfo'),
   listSessions: () => call('listSessions'),
   appInfo: () => call('appInfo'),
 

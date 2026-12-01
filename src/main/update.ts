@@ -1,0 +1,91 @@
+/**
+ * File Name update.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * "A new version is available": reads latest.json from the DigiStation download
+ * page at start-up and every 6 hours. Nothing is downloaded or installed; the
+ * app only shows a notice linking to the page. Settings → updateCheck = false
+ * turns it off.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { UpdateInfo } from '../shared/types';
+
+export const UPDATE_PAGE = 'https://packet.na7kr.radio/digistation/';
+const LATEST_URL = `${UPDATE_PAGE}latest.json`;
+const EVERY_MS = 6 * 3600_000;
+
+export function appVersion(): string {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')).version;
+  } catch { return '0.0.0'; }
+}
+
+/** Compare plain x.y.z versions; anything after the numbers (a dev build) sorts below the release. */
+export function newer(a: string, b: string): boolean {
+  const parse = (v: string) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(v.trim());
+    return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] !== '' } : null;
+  };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] > y.n[i];
+  return !x.pre && y.pre;
+}
+
+export class UpdateChecker {
+  private timer: NodeJS.Timeout | null = null;
+  private latest: { version: string; date?: string } | null = null;
+  readonly current = appVersion();
+
+  constructor(private enabled: () => boolean) {}
+
+  start() {
+    if (this.timer) return;
+    setTimeout(() => void this.check(), 15_000);
+    this.timer = setInterval(() => void this.check(), EVERY_MS);
+    this.timer.unref?.();
+  }
+
+  async check() {
+    if (!this.enabled()) return;
+    try {
+      const r = await fetch(LATEST_URL, {
+        headers: { 'User-Agent': `DigiStation/${this.current}` },
+        signal: AbortSignal.timeout(15_000),
+        cache: 'no-store',
+      });
+      if (!r.ok) return;
+      const j = await r.json() as { version?: unknown; date?: unknown };
+      if (typeof j.version === 'string' && /^\d+\.\d+\.\d+$/.test(j.version)) {
+        this.latest = { version: j.version, date: typeof j.date === 'string' ? j.date : undefined };
+      }
+    } catch { /* offline: try again next time */ }
+  }
+
+  info(): UpdateInfo {
+    const l = this.enabled() ? this.latest : null;
+    return {
+      current: this.current,
+      latest: l?.version,
+      date: l?.date,
+      page: UPDATE_PAGE,
+      available: !!l && newer(l.version, this.current),
+    };
+  }
+}

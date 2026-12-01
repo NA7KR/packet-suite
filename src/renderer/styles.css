@@ -155,6 +155,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .transfer .top .remove { margin: 0 -6px 0 0; padding: 0 6px; font-size: 12px; line-height: 1.4; }
 @keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
 .hint { color: var(--faint); font-size: 12px; padding: 4px 6px; }
+.update-note { display: block; margin: 0 10px 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--accent); color: var(--text); text-decoration: none; font-size: 12.5px; line-height: 1.35; }
+.update-note b { color: var(--accent); }
+.update-note:hover { background: var(--panel-2); }
+.update-note.hidden { display: none; }
+.reader-bar .nav { display: inline-flex; gap: 4px; margin-left: auto; }
 .side-foot { display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }
 .side-foot button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
