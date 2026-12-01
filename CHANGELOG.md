@@ -1,0 +1,59 @@
+# Release notes
+
+## 0.1.3 — 2026-12-01
+
+### New
+- **Tells you when a new version is out.** DigiStation looks at packet.na7kr.radio every 6 hours and shows a
+  notice in the sidebar with a link to the release notes and downloads. Nothing is downloaded or installed by
+  itself. Settings → *Tell me when a new version is out* turns it off.
+- **Read your mail offline.** Each connection in the sidebar has a ✉ button that opens its downloaded mail without
+  connecting. The reader has **‹ Prev** and **Next ›** (or the ← → keys) to go through every downloaded message in
+  the list's order, so you can read them all one after another.
+
+### Changed
+- **New 7PLUS code.** DigiStation's 7PLUS is now our own implementation of the format, shared with the NA7KR Packet
+  Suite, and contains no 7PLUS source code. Files, error reports and correction files are the same as before, and
+  the same as the original 7PLUS 2.25 makes: checked against the original program, and every file already received
+  on a test station decodes to the same bytes. Repair of a line with one wrong, missing or extra character is kept.
+- 8.3 names of files with spaces or odd characters follow 7PLUS exactly (`My Photo.jpg` → `MY_PHOTO.JPG`).
+- DigiStation is now free software under the GNU GPL, version 3 or later. `LICENSE` and `CREDITS.md` are installed
+  with it.
+
+## 0.1.2 — 2026-12-01
+
+### New
+- Each file in the 7PLUS list has a **✕** to take it off the list. The parts of an unfinished file are moved to
+  `7plus/incoming/removed`, not deleted.
+- A file still waiting for parts says which ones: *5 of 6 parts, missing 1*. Read those parts on the BBS again.
+
+### Fixed
+- A file that was already decoded and then sent again by the BBS (or read twice) no longer starts a new entry stuck
+  at *6 of 9*, and no longer saves a second copy as `name (2).jpg`. Delete the file from Downloads if you want it
+  decoded again.
+
+## 0.1.1 — 2026-11-23
+
+### New
+- **✉ Mail (mini BBS)** on BBS connections: keeps the BBS's message list between sessions and lists only what is
+  new. Personal mail for you always downloads; TO and subject rules and single picks download the rest. Compressed
+  on FBB-NG BBSs (FBB's LZHUF), plain reading on any other BBS. 7PLUS parts in downloaded mail are decoded into files.
+- *On connect*: list and download each time the connection is made.
+
+## 0.1.0 — 2026-11-18
+
+First version under the DigiStation name (it was *Packet Terminal* before; settings and files move over by
+themselves on first start).
+
+- Packet sessions over Telnet, AGW (Direwolf, SoundModem, BPQ), KISS (the app's own AX.25) and serial TNCs, plus a
+  Monitor tab.
+- Automatic 7PLUS: parts collected from the terminal and decoded when complete, error reports and correction files,
+  Send 7PLUS.
+- The WSJT-X modes: FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR (and FST4/FST4W receive) with a waterfall, rig
+  control through HRD, Hamlib or VOX, Auto CQ / Auto Call with WSJT-Z's options, ADIF log and HRD Logbook
+  forwarding. Decoding uses WSJT-X's own programs, so WSJT-X must be installed.
+- Optional web interface with login, sharing the app's sessions with a browser.
+
+### Known issues
+- The digital modes have been tested on the bench, not yet on the air.
+- The mail list understands BPQ and F6FBB listings but has only been tried against FBB-NG.
+- Windows builds are not code-signed yet, so SmartScreen may warn.
