@@ -34,6 +34,8 @@ export interface ClusterHost {
   /** the native window's page and its preload */
   nativePage: string;
   nativePreload: string;
+  /** a cluster window closed */
+  closed?(profileId: string): void;
 }
 
 const windows = new Map<string, BrowserWindow>();
@@ -163,7 +165,7 @@ export function setupClusterWindows(host: ClusterHost) {
       w.setMenuBarVisibility(false);
       w.once('ready-to-show', () => { if (place.maximized) w.maximize(); if (place.fullScreen) w.setFullScreen(true); w.show(); });
       remember(key, w);
-      w.on('closed', () => { if (windows.get(key) === w) windows.delete(key); });
+      w.on('closed', () => { if (windows.get(key) === w) windows.delete(key); host.closed?.(p.id); });
       if (native) {
         await w.loadFile(host.nativePage, { query: { id: p.id } });
       } else {

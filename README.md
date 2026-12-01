@@ -18,6 +18,19 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   share one KISS TNC.
 - Sessions in tabs, command history, per-session logs. Anything typed at a password prompt is hidden on screen and in logs.
 
+## DX cluster windows
+
+A **DX cluster** connection opens in a window of its own (for another monitor; it remembers where it was):
+
+- **DXCluster-NG console**: the cluster's own web page, signed in with your call and password.
+- **Any cluster (telnet)**: DigiStation's own spot window in the same look, for DXSpider, AR-Cluster, CC Cluster or
+  DXCluster-NG, with country and flag (AD1C's `cty.dat`), band and mode, filters, watch list and a terminal.
+
+In both, a spot's frequency tunes the radio (HRD or Hamlib: CW, LSB/USB, data for FT8/FT4 at the band's usual dial).
+With a DXCluster-NG web address, the telnet window's watch list is kept the same as the one on the cluster, both ways.
+`npx electron scripts/cluster-test.js` tests both windows against a real DXCluster-NG (built in `../packet-suite`)
+and a fake rigctld.
+
 ## Auto 7PLUS
 
 Read a message that carries a 7PLUS file and the terminal doesn't fill with code lines: each part is pulled out of the

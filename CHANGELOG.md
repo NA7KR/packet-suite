@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### New
+- **DX cluster windows.** Add a connection of the new type **DX cluster** and it opens in a window of its own: put it on
+  another monitor, and it comes back there (same size, maximised or full screen) next time. It closes with DigiStation.
+  - **DXCluster-NG console**: the cluster's own web page (NA7KR's at https://dxcluster.na7kr.radio/ and any other
+    DXCluster-NG), signed in for you with your call and cluster password. Your watch list is the one on the cluster.
+  - **Any cluster (telnet)**: DigiStation's own spot window, made to look the same, for DXSpider, AR-Cluster, CC Cluster
+    or DXCluster-NG: live spots with country and flag, band and mode, filters, a watch list, a terminal for cluster
+    commands, and posting spots. Watched stations are marked ★ and pop up as a desktop notification.
+  - **Click a spot's frequency to tune the radio** (Settings → Radio: HRD or Hamlib) in either window: CW and SSB
+    spots tune there in CW, LSB or USB; an FT8 or FT4 spot tunes to that band's usual dial in data mode and switches the
+    digital window to it if it is running.
+  - **Watch list shared both ways**: give the telnet window a DXCluster-NG web address and your password, and the watch
+    list there and here stay the same: add, change or delete on either side. Export, CSV and Import use the same file
+    as DXCluster-NG's watch list page.
+
 ### Fixed
 - Settings showed the wrong version number when run from source; it now always shows DigiStation's own.
 

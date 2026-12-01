@@ -14,6 +14,12 @@ any later version (see `LICENSE`). It builds on the work below.
   Haruyasu Yoshizaki (1988), with comments translated by Haruhiko Okumura (1989), and adapted for FBB by
   Jean-Paul Roubelat F6FBB (1990).
 
+- **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's country lookup.
+- **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
+  (`src/renderer/flags/LICENSE`).
+- The DX cluster window's country, band and mode lookup and its look come from the NA7KR Packet Suite's DXCluster-NG
+  (same author, GPL).
+
 ## Formats and protocols
 
 - **7PLUS** file format by Axel Bauda, DG1BBQ. DigiStation's 7PLUS code (`src/main/codec7plus.ts`,

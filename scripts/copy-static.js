@@ -29,3 +29,13 @@ for (const f of fs.readdirSync(src)) {
     fs.copyFileSync(path.join(src, f), path.join(dst, f));
   }
 }
+
+// Country flags for the DX cluster window (flag-icons, MIT: see flags/LICENSE).
+const flagsSrc = path.join(src, 'flags'), flagsDst = path.join(dst, 'flags');
+fs.mkdirSync(flagsDst, { recursive: true });
+for (const f of fs.readdirSync(flagsSrc)) fs.copyFileSync(path.join(flagsSrc, f), path.join(flagsDst, f));
+
+// AD1C's country file for the DX cluster window's country lookup.
+const ctyDst = path.join(__dirname, '..', 'dist', 'main', 'dxc');
+fs.mkdirSync(ctyDst, { recursive: true });
+fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'dxc', 'cty.dat'), path.join(ctyDst, 'cty.dat'));

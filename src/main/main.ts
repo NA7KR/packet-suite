@@ -26,6 +26,7 @@ import { Core } from './core';
 import { WebServer } from './web';
 import { migrateFromPacketTerminal } from './migrate';
 import { setupClusterWindows } from './clusterwin';
+import { setupNativeClusters } from './nativecluster';
 
 migrateFromPacketTerminal();
 
@@ -172,7 +173,9 @@ const clusters = setupClusterWindows({
   tune: req => core.tune(req),
   nativePage: path.join(rendererDir, 'cluster.html'),
   nativePreload: path.join(__dirname, '..', 'preload', 'cluster-native-preload.js'),
+  closed: id => nativeClusters.closed(id),
 });
+const nativeClusters = setupNativeClusters(clusters, req => core.tune(req));
 ipcMain.handle('dxc:open', (_e, id: string) => clusters.open(id));
 
 ipcMain.handle('file:pick', async (_e, title: string) => {
