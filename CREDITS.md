@@ -20,6 +20,18 @@ programs and people below.
   is our own implementation, written from the format description in
   `apps/fbb-ng/docs/7plus-format.md`; it contains no 7PLUS source code.
 - **FBB forwarding protocol** (B, B1, B1F) and BBS conventions from F6FBB's FBB.
+- **VARA** (VARA HF, FM and SAT) by José Alberto Nieto Ros, EA5HVK: URONode-NG talks to VARA over its
+  TCP interface as described in VARA's "TNC commands" document. VARA itself is EA5HVK's program and is
+  not included.
+- **ARDOP**: ardopcf by Peter LaRue, from ardopc by John Wiseman G8BPQ and the ARDOP protocol by Rick
+  Muething KN6KB. URONode-NG uses ardopcf's TCP host interface (from its documentation and
+  `TCPHostInterface.c`); ardopcf is not included.
+- **Mercury** HF modem by Rhizomatica (HERMES project), GPL 3: used through its VARA-compatible TCP
+  interface; not included.
+- **AEA / Timewave PK-232MBX host mode**: the PK-232 Pactor port follows the protocol as used by
+  G8BPQ's `AEAPactor.c` in LinBPQ (GPL); it is our own code, written from that description.
+- **Hamlib** rigctld protocol (Hamlib project) and **Ham Radio Deluxe** Rig Control's TCP interface
+  (HRD Software LLC), used for keying the radio; neither is included.
 - **NET/ROM**, AX.25, AXUDP/AXIP and the PC92 DX cluster protocol, as used by BPQ32/LinBPQ,
   JNOS, Xrouter, the Linux kernel, DXSpider and AR-Cluster.
 
