@@ -202,6 +202,11 @@ export class Session {
           via: (p.via || '').split(/[\s,]+/).filter(Boolean), monitor: p.kind === 'monitor',
         });
         break;
+      default:
+        // a DX cluster opens in its own window (clusterwin.ts), never as a session
+        this.sys('This connection opens in its own window.', 'error');
+        this.emit({ id: this.id, type: 'state', state: 'closed' });
+        return;
     }
     this.transport = t;
     this.emit({ id: this.id, type: 'state', state: 'connecting' });

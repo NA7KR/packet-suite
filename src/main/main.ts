@@ -25,6 +25,7 @@ import { dirs } from './settings';
 import { Core } from './core';
 import { WebServer } from './web';
 import { migrateFromPacketTerminal } from './migrate';
+import { setupClusterWindows } from './clusterwin';
 
 migrateFromPacketTerminal();
 
@@ -139,7 +140,8 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.on('closed', () => { win = null; });
+  // the cluster windows belong to DigiStation: they close with it
+  win.on('closed', () => { win = null; clusters.closeAll(); });
 }
 
 async function openOne(title: string, filters?: Electron.FileFilter[]) {
@@ -164,6 +166,14 @@ ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
 ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
 ipcMain.handle('app:update', () => core.updateInfo());
+
+// DX cluster windows (each on a monitor of its own)
+const clusters = setupClusterWindows({
+  tune: req => core.tune(req),
+  nativePage: path.join(rendererDir, 'cluster.html'),
+  nativePreload: path.join(__dirname, '..', 'preload', 'cluster-native-preload.js'),
+});
+ipcMain.handle('dxc:open', (_e, id: string) => clusters.open(id));
 
 ipcMain.handle('file:pick', async (_e, title: string) => {
   const p = await openOne(title || 'Choose a file');

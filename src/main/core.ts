@@ -44,6 +44,7 @@ import { serialModule } from './transports';
 import { MailStore, wantReason } from './maillist';
 import { MiniBbs } from './minibbs';
 import { UpdateChecker } from './update';
+import { tunePlan } from './tune';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
 
 const HISTORY_EVENTS = 4000;
@@ -164,6 +165,33 @@ export class Core extends EventEmitter {
     this.rigPoll = null;
     if (this.rig) { const r = this.rig; this.rig = null; r.ptt(false).catch(() => undefined).finally(() => r.close()); }
     this.rigDial = undefined;
+  }
+
+  /**
+   * Tune the radio to a DX spot (the DX cluster windows). Opens the radio when the digital window
+   * hasn't. A spot for FT8/FT4 on its usual dial also switches a running digital window to it.
+   */
+  async tune(req: { freqKHz: number; mode?: string; call?: string }): Promise<{ ok: boolean; error?: string; note?: string }> {
+    try {
+      const plan = tunePlan(Number(req.freqKHz), String(req.mode ?? ''));
+      const rs = getSettings().rig;
+      if (!rs || rs.kind === 'vox') return { ok: false, error: 'No radio control is set up: Settings → Radio (HRD or Hamlib).' };
+      if (this.tx.state().transmitting) return { ok: false, error: 'Transmitting: try again when the transmission ends.' };
+      if (!this.rig) await this.openRig();
+      const rig = this.rig as Rig | null;
+      if (!rig) return { ok: false, error: this.rigError ?? 'The radio did not answer.' };
+      if (plan.digi && this.ft8.running) {
+        this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
+        if (!getSettings().rig?.qsy) await rig.setFreq(plan.hz);
+      } else {
+        await rig.setFreq(plan.hz);
+      }
+      if (plan.mode) await rig.setMode(plan.mode);
+      this.rigDial = plan.hz;
+      return { ok: true, note: `${plan.note}${req.call ? ' · ' + String(req.call).slice(0, 20) : ''}` };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
   }
 
   async hamlibModels() {
@@ -406,6 +434,7 @@ export class Core extends EventEmitter {
   openSession(profileId: string): SessionInfo {
     const profile = getSettings().profiles.find(p => p.id === profileId);
     if (!profile) throw new Error('Unknown connection');
+    if (profile.kind === 'dxcluster') throw new Error('A DX cluster opens in its own window, in the DigiStation app.');
     const id = randomUUID();
     const info: SessionInfo = { id, profileId, title: profile.name, kind: profile.kind };
     const session = new Session(id, profile, getSettings, this.store, e => this.record(e), () => profileSecret(profileId), dirs.logs);

@@ -126,6 +126,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .profile .kind.agw { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .profile .kind.serial { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
 .profile .kind.monitor { color: var(--sys); background: color-mix(in srgb, var(--sys) 13%, transparent); }
+.profile .kind.dxcluster { color: #fbbf24; background: color-mix(in srgb, #fbbf24 13%, transparent); }
 .profile .meta { min-width: 0; flex: 1; }
 .profile .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .profile .sub { color: var(--muted); font: 11.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -273,6 +274,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .modal .kinds.three { grid-template-columns: repeat(3, 1fr); }
 .modal .kinds.two { grid-template-columns: repeat(2, 1fr); }
 .modal .kinds.five { grid-template-columns: repeat(5, 1fr); }
+.modal .kinds.six { grid-template-columns: repeat(6, 1fr); }
 .profile .kind.kiss { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
 .modal .dest { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .recents { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -331,7 +333,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .toolbar .title .sub { display: none; }
   .term { padding: 8px 10px 12px; }
   .modal { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 14px 14px 0 0; }
-  .modal .kinds.five { grid-template-columns: repeat(3, 1fr); }
+  .modal .kinds.five, .modal .kinds.six { grid-template-columns: repeat(3, 1fr); }
   .modal .dest { grid-template-columns: 1fr; }
 }
 

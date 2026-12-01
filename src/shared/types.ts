@@ -18,7 +18,7 @@
  */
 // Types shared by the main process, preload and renderer.
 
-export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor';
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster';
 
 export interface Profile {
   id: string;
@@ -53,6 +53,11 @@ export interface Profile {
   lineDelayMs?: number;
   /** mini BBS: refresh the message list and download wanted mail each time this connection is made */
   mailAuto?: boolean;
+  // dxcluster: its own window. 'console' = a DXCluster-NG's web console; 'native' = DigiStation's
+  // own window on any cluster's telnet port (host/port), watch list synced with webUrl if given.
+  clusterView?: 'console' | 'native';
+  /** a DXCluster-NG's web address, e.g. https://dxcluster.na7kr.radio/ */
+  webUrl?: string;
 }
 
 // ------------------------------------------------------------------ mini BBS (mail list)
@@ -99,7 +104,11 @@ export interface Settings {
   logging?: LogSettings;
   /** look for a new version on the DigiStation page (default on) */
   updateCheck?: boolean;
+  /** where each extra window was last (DX cluster windows), by window key */
+  windowBounds?: Record<string, WindowBounds>;
 }
+
+export interface WindowBounds { x: number; y: number; width: number; height: number; maximized?: boolean; fullScreen?: boolean }
 
 export interface UpdateInfo {
   current: string;
@@ -407,6 +416,8 @@ export interface PacketApi {
   /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
   removeTransfer(key: string): Promise<void>;
   updateInfo(): Promise<UpdateInfo>;
+  /** open a DX cluster connection's window (desktop app only) */
+  openCluster(profileId: string): Promise<void>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
   showFile(p: string): Promise<void>;
   chooseDataDir(): Promise<string | null>;

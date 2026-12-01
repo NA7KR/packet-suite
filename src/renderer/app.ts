@@ -26,7 +26,7 @@ import { h, $, toast, Attrs } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { openMail, mailEvent } from './mailview.js';
 
-const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON' };
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC' };
 
 const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : `${p.serialPath || '?'}`);
 
@@ -37,6 +37,9 @@ function profileSub(p: Profile) {
     case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
     case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
     case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+    case 'dxcluster': return p.clusterView === 'native'
+      ? `${p.host || '?'}:${p.port || 7300} · own window`
+      : `${(p.webUrl || '?').replace(/^https?:\/\//, '').replace(/\/$/, '')} · console`;
   }
 }
 
@@ -72,10 +75,11 @@ const MAX_NODES = 6000;
 function renderProfiles() {
   const ul = $('#profiles');
   ul.replaceChildren(...settings.profiles.map(p =>
-    h('li', { class: 'profile', title: 'Open', onclick: () => openSession(p.id) },
+    h('li', { class: 'profile', title: p.kind === 'dxcluster' ? 'Open in its own window' : 'Open',
+      onclick: () => p.kind === 'dxcluster' ? void api.openCluster(p.id).catch(e => toast(String((e as Error).message ?? e), 'err')) : openSession(p.id) },
       h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
       h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
-      p.kind !== 'monitor' ? h('button', {
+      p.kind !== 'monitor' && p.kind !== 'dxcluster' ? h('button', {
         class: 'icon-btn mail', title: 'Mail: read downloaded messages (no connection needed)',
         onclick: (e: Event) => {
           e.stopPropagation();
@@ -441,19 +445,20 @@ async function editProfile(existing?: Profile) {
 
   const draw = () => {
     for (const k of Object.keys(inputs)) delete inputs[k];
-    const kindBtns = h('div', { class: 'kinds five' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor'] as ConnKind[]).map(k =>
+    const kindBtns = h('div', { class: 'kinds six' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster'] as ConnKind[]).map(k =>
       h('button', {
         type: 'button', class: p.kind === k ? 'sel' : '',
         onclick: () => {
           collect();
           const was = p.kind;
           p.kind = k;
-          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : undefined;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
           if (!p.port || p.port === defPort(was)) p.port = defPort(k);
-          if (k !== 'telnet' && k !== 'serial') p.host ||= '127.0.0.1';
+          if (k !== 'telnet' && k !== 'serial' && k !== 'dxcluster') p.host ||= '127.0.0.1';
+          if (k === 'dxcluster') { p.clusterView ??= 'console'; p.loginUser ||= settings.mycall; }
           draw();
         },
-      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor' }[k])));
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster' }[k])));
     const kids: HTMLElement[] = [
       field('Type', kindBtns, 'full', {
         telnet: 'A BBS or node over the network.',
@@ -461,6 +466,7 @@ async function editProfile(existing?: Profile) {
         kiss: 'AX.25 done by this app, through a KISS TNC or Direwolf/SoundModem\'s KISS port.',
         serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
         monitor: 'Watch everything heard on the radio port.',
+        dxcluster: 'Spots in a window of their own (put it on another monitor). Click a spot to tune the radio.',
       }[p.kind]),
       field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
     ];
@@ -506,7 +512,27 @@ async function editProfile(existing?: Profile) {
       );
     }
     if (p.kind === 'serial') kids.push(...serialFields(true));
-    if (p.kind !== 'monitor') {
+    if (p.kind === 'dxcluster') {
+      const view = p.clusterView ?? 'console';
+      const views = h('div', { class: 'kinds two' }, ...(['console', 'native'] as const).map(v => h('button', {
+        type: 'button', class: view === v ? 'sel' : '',
+        onclick: () => { collect(); p.clusterView = v; if (v === 'native' && !p.port) p.port = 7300; draw(); },
+      }, v === 'console' ? 'DXCluster-NG console' : 'Any cluster (telnet)')));
+      kids.push(field('Window', views, 'full', view === 'console'
+        ? 'The cluster\'s own web page (NA7KR and other DXCluster-NG nodes): same look, your watch list on the cluster.'
+        : 'DigiStation\'s own spot window for any cluster (DXSpider, AR-Cluster, CC Cluster, DXCluster-NG) over telnet.'));
+      if (view === 'native') {
+        kids.push(
+          field('Host', inp('host', { placeholder: 'dxc.na7kr.radio', required: true })),
+          field('Port', inp('port', { type: 'number', min: 1, max: 65535, placeholder: '7300' })));
+      }
+      kids.push(
+        field(view === 'console' ? 'Web address' : 'Web address (to share the watch list)', inp('webUrl', { placeholder: 'https://dxcluster.na7kr.radio/', required: view === 'console' }), 'full',
+          view === 'console' ? 'The DXCluster-NG web page' : 'Optional: a DXCluster-NG\'s web page. Your watch list here and there is kept the same, both ways.'),
+        field('Callsign', inp('loginUser', { placeholder: 'your call', style: 'text-transform:uppercase' })),
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'cluster web password', value: '' }), '', 'Your DXCluster-NG password, stored encrypted on this computer'));
+    }
+    if (p.kind !== 'monitor' && p.kind !== 'dxcluster') {
       const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
       const cs = h('select', {}, h('option', { value: 'latin1', selected: p.charset === 'latin1' }, 'Latin-1 / CP437 (classic BBS)'),
         h('option', { value: 'utf8', selected: p.charset === 'utf8' }, 'UTF-8'));
@@ -539,6 +565,8 @@ async function editProfile(existing?: Profile) {
     if (inputs.kissInit) p.kissInit = (inputs.kissInit as HTMLInputElement).value.split('/').map(s => s.trim()).filter(Boolean).join('\n');
     if (inputs.paclen) p.paclen = num('paclen');
     if (inputs.maxframe) p.maxframe = num('maxframe');
+    if (inputs.webUrl) p.webUrl = val('webUrl');
+    if (p.kind === 'dxcluster' && p.loginUser) p.loginUser = p.loginUser.toUpperCase();
   };
 
   draw();

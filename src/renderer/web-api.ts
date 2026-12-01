@@ -104,6 +104,7 @@ const api: PacketApi = {
   clearTransfers: () => call('clearTransfers'),
   removeTransfer: key => call('removeTransfer', key),
   updateInfo: () => call('updateInfo'),
+  openCluster: () => Promise.reject(new Error('DX cluster windows open in the DigiStation app on the station computer.')),
   listSessions: () => call('listSessions'),
   appInfo: () => call('appInfo'),
 

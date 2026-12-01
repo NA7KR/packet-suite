@@ -20,7 +20,7 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { Profile, Settings, WebSettings } from '../shared/types';
+import type { Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
@@ -125,8 +125,17 @@ export function saveSettings(next: Settings): Settings {
   }
   web.port = Math.min(65535, Math.max(1024, Number(web.port) || 8073));
   if (web.enabled && !web.passwordHash) web.enabled = false; // never run the web interface without a password
-  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web });
+  // window places are kept by the main process; the renderer's copy may be older
+  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, windowBounds: old.windowBounds });
   return getSettings();
+}
+
+/** Remember where an extra window was (DX cluster windows). */
+export function setWindowBounds(key: string, b: WindowBounds | undefined) {
+  const s = load();
+  const all = { ...s.windowBounds };
+  if (b) all[key] = b; else delete all[key];
+  persist({ ...s, windowBounds: all });
 }
 
 export function profileSecret(id: string): string | undefined {

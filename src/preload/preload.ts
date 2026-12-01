@@ -38,6 +38,7 @@ const api: PacketApi = {
   clearTransfers: () => ipcRenderer.invoke('7plus:clear'),
   removeTransfer: key => ipcRenderer.invoke('7plus:remove', key),
   updateInfo: () => ipcRenderer.invoke('app:update'),
+  openCluster: id => ipcRenderer.invoke('dxc:open', id),
   openFolder: w => ipcRenderer.invoke('open:folder', w),
   showFile: p => ipcRenderer.invoke('open:file', p),
   chooseDataDir: () => ipcRenderer.invoke('choose:dataDir'),

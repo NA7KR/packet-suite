@@ -31,6 +31,9 @@ import { spawn, ChildProcess, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import type { RigSettings } from '../shared/types';
 
+/** Radio modes a spot can ask for (DATA = USB-D / PKTUSB, for FT8 and other sound-card modes). */
+export type RadioMode = 'CW' | 'USB' | 'LSB' | 'DATA' | 'RTTY' | 'FM' | 'AM';
+
 export interface Rig extends EventEmitter {
   readonly kind: string;
   open(): Promise<void>;
@@ -39,8 +42,25 @@ export interface Rig extends EventEmitter {
   setFreq(hz: number): Promise<void>;
   /** USB / data-USB for FT8 */
   setDataMode(): Promise<void>;
+  /** best match the radio offers; a radio without the mode is left as it is */
+  setMode(m: RadioMode): Promise<void>;
   ptt(on: boolean): Promise<void>;
 }
+
+/** HRD mode drop-down entries for each mode, best first. */
+const HRD_MODES: Record<RadioMode, RegExp[]> = {
+  DATA: [/^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB|USB-DATA)$/i, /^(USB\(N\)|USB)$/i],
+  USB: [/^(USB|USB\(N\))$/i],
+  LSB: [/^(LSB|LSB\(N\))$/i],
+  CW: [/^(CW|CW-U|CW\(U\)|CW-USB|CWU)$/i, /^CW/i],
+  RTTY: [/^(RTTY|RTTY-L|FSK|RTTY\(L\))$/i, /^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB)$/i],
+  FM: [/^(FM|FM-N|NFM|FM\(N\))$/i, /^FM/i],
+  AM: [/^(AM|AM-N|AM\(N\))$/i, /^AM/i],
+};
+/** Hamlib mode names for each mode, best first. */
+const HAMLIB_MODES: Record<RadioMode, string[]> = {
+  DATA: ['PKTUSB', 'USB'], USB: ['USB'], LSB: ['LSB'], CW: ['CW'], RTTY: ['RTTY', 'PKTUSB'], FM: ['FM'], AM: ['AM'],
+};
 
 /** Serialises request/response exchanges on one socket. */
 class Queue {
@@ -143,13 +163,15 @@ export class HrdRig extends EventEmitter implements Rig {
 
   setFreq(hz: number) { return this.simple(`set frequency-hz ${Math.round(hz)}`); }
 
-  async setDataMode() {
+  setDataMode() { return this.setMode('DATA'); }
+
+  async setMode(mode: RadioMode) {
     if (!this.modeDropdown) return;
     const list = (await this.cmd(`get dropdown-list {${this.modeDropdown}}`)).split(',').map(s => s.trim());
-    const want = list.findIndex(m => /^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB|USB-DATA)$/i.test(m));
-    const usb = want >= 0 ? want : list.findIndex(m => /^(USB\(N\)|USB)$/i.test(m));
-    if (usb < 0) return;
-    await this.simple(`set dropdown ${this.modeDropdown.replace(/ /g, '~')} ${list[usb].replace(/ /g, '~')} ${usb}`);
+    let i = -1;
+    for (const re of HRD_MODES[mode]) { i = list.findIndex(m => re.test(m)); if (i >= 0) break; }
+    if (i < 0) return;
+    await this.simple(`set dropdown ${this.modeDropdown.replace(/ /g, '~')} ${list[i].replace(/ /g, '~')} ${i}`);
   }
 
   ptt(on: boolean) { return this.simple(`set button-select ${this.txButton.replace(/ /g, '~')} ${on ? 1 : 0}`); }
@@ -227,8 +249,12 @@ export class HamlibRig extends EventEmitter implements Rig {
 
   setFreq(hz: number) { return this.simple(`F ${Math.round(hz)}`); }
 
-  async setDataMode() {
-    try { await this.simple('M PKTUSB 0'); } catch { await this.simple('M USB 0').catch(() => undefined); }
+  setDataMode() { return this.setMode('DATA'); }
+
+  async setMode(mode: RadioMode) {
+    for (const m of HAMLIB_MODES[mode]) {
+      try { await this.simple(`M ${m} 0`); return; } catch { /* the radio lacks it: try the next */ }
+    }
   }
 
   ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
@@ -275,6 +301,7 @@ export class VoxRig extends EventEmitter implements Rig {
   async getFreq() { return null; }
   async setFreq() { /* no CAT */ }
   async setDataMode() { /* no CAT */ }
+  async setMode() { /* no CAT */ }
   async ptt() { /* the radio keys on the audio */ }
 }
 

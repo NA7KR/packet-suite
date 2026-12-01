@@ -93,6 +93,7 @@ class FakeRig extends EventEmitter implements Rig {
   async getFreq() { return 14_074_000; }
   async setFreq() { /* */ }
   async setDataMode() { /* */ }
+  async setMode() { /* */ }
   async ptt(on: boolean) { this.keyed.push(on); }
 }
 
