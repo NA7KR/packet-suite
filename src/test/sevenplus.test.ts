@@ -211,3 +211,49 @@ test('stream collector picks parts out of terminal traffic in odd chunks', () =>
   assert.ok(res.ok);
   assert.deepEqual(res.data, data);
 });
+
+test('a file decoded earlier and sent again is ignored, not a new "6 of 9"; removing an unfinished transfer keeps its parts', () => {
+  const os = require('node:os') as typeof import('node:os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-repeat-'));
+  const inDir = path.join(tmp, 'in');
+  let store = new SevenPlusStore(() => inDir, () => path.join(tmp, 'dl'));
+  const data = Buffer.alloc(27_219);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 31 + (i >> 4)) & 255;
+  const enc = encode7plus('wx-rep_2.jpg', data, 50);
+  for (const p of enc.parts) store.addPartText(p.lines.join('\n'));
+  assert.equal(store.list()[0].state, 'decoded');
+
+  // after a restart, the BBS sends 6 of the parts again
+  store = new SevenPlusStore(() => inDir, () => path.join(tmp, 'dl'));
+  store.rescan();
+  const again = enc.parts.slice(0, 6).map(p => store.addPartText(p.lines.join('\n'))[0]);
+  assert.ok(again.every(t => t.repeat), 'parts flagged as repeats');
+  assert.equal(store.list().length, 0, 'nothing new on the list');
+  assert.equal(fs.readdirSync(path.join(tmp, 'dl')).length, 1, 'no duplicate download');
+
+  // a leftover repeat folder from an older version is tidied away on rescan
+  const leftover = path.join(inDir, fs.readdirSync(path.join(inDir, 'done'))[0]);
+  fs.mkdirSync(leftover);
+  fs.writeFileSync(path.join(leftover, 'wx-rep_2.p01'), enc.parts[0].lines.join('\n'));
+  store = new SevenPlusStore(() => inDir, () => path.join(tmp, 'dl'));
+  store.rescan();
+  assert.equal(store.list().length, 0);
+  assert.ok(!fs.existsSync(leftover));
+
+  // an unfinished transfer: missing parts are named, and it can be removed
+  const other = encode7plus('norths_1.jpg', data.subarray(0, 18_922), 50);
+  for (const p of other.parts.slice(1)) store.addPartText(p.lines.join('\n'));
+  const t = store.list()[0];
+  assert.equal(t.state, 'waiting');
+  assert.match(t.message!, /^\d+ of \d+ parts, missing 1$/);
+  const removed: boolean[] = [];
+  store.on('update', u => removed.push(!!u.removed));
+  store.remove(t.key);
+  assert.deepEqual(removed, [true]);
+  assert.equal(store.list().length, 0);
+  assert.equal(fs.readdirSync(path.join(inDir, 'removed')).length, 1, 'parts kept in removed/');
+  store = new SevenPlusStore(() => inDir, () => path.join(tmp, 'dl'));
+  store.rescan();
+  assert.equal(store.list().length, 0, 'does not come back on restart');
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

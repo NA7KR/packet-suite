@@ -116,7 +116,7 @@ app.whenReady().then(async () => {
   const upData = require('crypto').randomBytes(15000);
   fs.writeFileSync(up, upData);
   require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [up] });
-  await js(`document.querySelector('.view.active .toolbar button').click()`);
+  await js(`[...document.querySelectorAll('.view.active .toolbar button')].find(b => b.textContent.includes('Send 7PLUS')).click()`);
   await sleep(800);
   const formState = await js(`(() => { const d = document.querySelector('#send-dialog'); return { open: d.open, file: d.querySelector('.row .note').textContent, preview: d.querySelector('.send-preview').textContent }; })()`);
   if (!formState.open || !formState.file.includes('upload test.bin') || !formState.preview.startsWith('SP N0CALL\n7+ upload test.bin 1/')) {
@@ -154,8 +154,10 @@ app.whenReady().then(async () => {
   await sleep(1500);
   t = await termText();
   if (!/CONNECTED With Station N0BBS-1/.test(t)) return fail('agw: no connect\n' + t);
+  // The download was deleted, so reading the file again decodes it again.
+  fs.rmSync(dl);
   await type('R 1');
-  const dl2 = path.join(dataDir, 'Downloads', fake.FILE_NAME.replace('.jpg', ' (1).jpg'));
+  const dl2 = dl;
   await waitFor(() => fs.existsSync(dl2));
   await sleep(500);
   if (!fs.existsSync(dl2) || !fs.readFileSync(dl2).equals(fake.FILE)) return fail('agw: decoded file missing or differs\n' + (await termText()));
@@ -185,11 +187,17 @@ app.whenReady().then(async () => {
   if (!(await waitFor(async () => /CONNECTED to N0BBS-1/.test(await termText()) && (await termText()).includes('de N0BBS>'), 15000))) {
     return fail('kiss: no connect\n' + (await termText()));
   }
+  // Still in Downloads this time: the repeat is read in full and ignored, no duplicate.
   await type('R 1');
-  const dl4 = path.join(dataDir, 'Downloads', fake.FILE_NAME.replace('.jpg', ' (2).jpg'));
-  if (!(await waitFor(() => fs.existsSync(dl4), 60000))) return fail('kiss: 7PLUS not decoded\n' + (await termText()).slice(-1500));
-  if (!fs.readFileSync(dl4).equals(fake.FILE)) return fail('kiss: decoded file differs');
-  console.log('kiss OK — AX.25 via KISS, 7PLUS decoded as', path.basename(dl4));
+  if (!(await waitFor(async () => (await termText()).includes('already decoded earlier, ignored'), 60000))) return fail('kiss: 7PLUS parts not read\n' + (await termText()).slice(-1500));
+  const dupes = fs.readdirSync(path.join(dataDir, 'Downloads')).filter(f => f.startsWith(fake.FILE_NAME.replace('.jpg', ' (')));
+  if (dupes.length) return fail('kiss: repeat was decoded as a duplicate: ' + dupes.join(', '));
+  const listed = await js(`[...document.querySelectorAll('.transfer .fname')].filter(e => e.textContent === ${JSON.stringify(fake.FILE_NAME)}).length`);
+  if (listed !== 1) return fail('kiss: repeat changed the transfer list, entries=' + listed);
+  // ✕ takes it off the list
+  await js(`[...document.querySelectorAll('.transfer')].find(li => li.querySelector('.fname').textContent === ${JSON.stringify(fake.FILE_NAME)}).querySelector('.remove').click()`);
+  if (!(await waitFor(async () => (await js(`[...document.querySelectorAll('.transfer .fname')].some(e => e.textContent === ${JSON.stringify(fake.FILE_NAME)})`)) === false, 5000))) return fail('kiss: ✕ did not remove the transfer');
+  console.log('kiss OK — AX.25 via KISS, 7PLUS repeat read and ignored; ✕ removes from the list');
   await shot('08-kiss.png');
   await type('B');
   if (!(await waitFor(async () => (await js(`document.querySelector('.tab.active .status-dot').className`)).includes('closed'), 15000))) {

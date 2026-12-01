@@ -84,6 +84,7 @@ const api: PacketApi = {
   fileInfo: p => call('fileInfo', p),
   transfers: () => call('transfers'),
   clearTransfers: () => call('clearTransfers'),
+  removeTransfer: key => call('removeTransfer', key),
   listSessions: () => call('listSessions'),
   appInfo: () => call('appInfo'),
 

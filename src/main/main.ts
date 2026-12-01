@@ -144,6 +144,7 @@ ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => core.s
 ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(p));
 ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
+ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
 
 ipcMain.handle('file:pick', async (_e, title: string) => {
   const p = await openOne(title || 'Choose a file');

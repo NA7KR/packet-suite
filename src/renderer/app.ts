@@ -86,7 +86,12 @@ function renderTransfers() {
     return h('li', { class: 'transfer' },
       h('div', { class: 'top' },
         h('span', { class: 'fname', title: t.name }, t.name),
-        h('span', { class: `state ${t.state}` }, stateLabel)),
+        h('span', { class: `state ${t.state}` }, stateLabel),
+        h('button', {
+          class: 'icon-btn remove',
+          title: t.state === 'decoded' ? 'Remove from the list' : 'Remove from the list (parts received so far move to 7plus/incoming/removed)',
+          onclick: () => api.removeTransfer(t.key),
+        }, '✕')),
       h('div', { class: 'msg' },
         t.current && t.state === 'receiving'
           ? `part ${t.current.part}/${t.parts} · line ${t.current.lines} of ${t.current.expected}`
@@ -949,6 +954,7 @@ async function boot() {
   api.onTransfer(t => {
     const prev = transfers.get(t.key);
     transfers.delete(t.key);
+    if (t.removed) { renderTransfers(); return; }
     transfers.set(t.key, t);
     renderTransfers();
     if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');

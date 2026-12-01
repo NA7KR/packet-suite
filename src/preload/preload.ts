@@ -18,6 +18,7 @@ const api: PacketApi = {
   decode7plusFiles: () => ipcRenderer.invoke('7plus:decodeFiles'),
   transfers: () => ipcRenderer.invoke('7plus:list'),
   clearTransfers: () => ipcRenderer.invoke('7plus:clear'),
+  removeTransfer: key => ipcRenderer.invoke('7plus:remove', key),
   openFolder: w => ipcRenderer.invoke('open:folder', w),
   showFile: p => ipcRenderer.invoke('open:file', p),
   chooseDataDir: () => ipcRenderer.invoke('choose:dataDir'),

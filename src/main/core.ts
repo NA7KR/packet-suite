@@ -437,6 +437,7 @@ export class Core extends EventEmitter {
 
   transfers() { return this.store.list(); }
   clearTransfers() { this.store.clearFinished(); }
+  removeTransfer(key: string) { this.store.remove(key); }
 
   /** Encode a file to 7PLUS part files in 7plus/outgoing. */
   encodeToOutgoing(file: string, name = path.basename(file)): string {

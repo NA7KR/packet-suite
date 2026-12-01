@@ -42,7 +42,9 @@ export class Session {
     this.stream.on('part', (p: PartEvent) => {
       const [t] = this.store.addPartText(p.text);
       if (!t) { this.sys('7PLUS part could not be read.', 'warn'); return; }
-      const msg = t.state === 'decoded'
+      const msg = t.repeat
+        ? `7PLUS ${t.name} part ${p.header.part}: already decoded earlier, ignored`
+        : t.state === 'decoded'
         ? `✔ 7PLUS decoded ${t.name} (${t.message}) → ${t.savedPath}`
         : t.state === 'error'
           ? `7PLUS ${t.name}: ${t.message}`

@@ -295,6 +295,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'fileInfo': return insideData(str(0)) ? c.fileInfo(str(0)) : null;
       case 'transfers': return c.transfers();
       case 'clearTransfers': return c.clearTransfers();
+      case 'removeTransfer': return c.removeTransfer(str(0));
       case 'listSessions': return c.listSessions();
       case 'encodeToOutgoing': {
         const f = insideData(str(0));

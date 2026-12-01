@@ -342,6 +342,8 @@ export interface TransferStatus {
   savedPath?: string;
   errPath?: string;
   current?: { part: number; lines: number; expected: number };
+  /** set on the last update for a transfer taken off the list */
+  removed?: boolean;
 }
 
 export interface AppInfo {
@@ -373,6 +375,8 @@ export interface PacketApi {
   fileInfo(path: string): Promise<PickedFile | null>;
   transfers(): Promise<TransferStatus[]>;
   clearTransfers(): Promise<void>;
+  /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
+  removeTransfer(key: string): Promise<void>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
   showFile(p: string): Promise<void>;
   chooseDataDir(): Promise<string | null>;

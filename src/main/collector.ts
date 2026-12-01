@@ -187,6 +187,18 @@ export interface TransferStatus {
   /** 7PLUS error report written when lines are still bad */
   errPath?: string;
   current?: { part: number; lines: number; expected: number };
+  /** set on the last update for a transfer taken off the list */
+  removed?: boolean;
+  /** a part of a file decoded earlier, ignored */
+  repeat?: boolean;
+}
+
+/** "5 of 6 parts, missing 1" */
+function partsMessage(have: number[], parts: number) {
+  const missing: number[] = [];
+  for (let i = 1; i <= parts; i++) if (!have.includes(i)) missing.push(i);
+  const m = missing.length > 8 ? `${missing.slice(0, 8).join(', ')}…` : missing.join(', ');
+  return `${have.length} of ${parts} parts` + (missing.length ? `, missing ${m}` : '');
 }
 
 export class SevenPlusStore extends EventEmitter {
@@ -201,7 +213,53 @@ export class SevenPlusStore extends EventEmitter {
   }
 
   clearFinished() {
-    for (const [k, t] of this.transfers) if (t.state === 'decoded') this.transfers.delete(k);
+    for (const [k, t] of this.transfers) {
+      if (t.state !== 'decoded') continue;
+      this.transfers.delete(k);
+      this.emit('update', { ...t, removed: true });
+    }
+  }
+
+  /**
+   * Take a transfer off the list. Parts of an unfinished one are moved to
+   * 7plus/incoming/removed (not deleted), so it doesn't come back on restart.
+   */
+  remove(key: string) {
+    const t = this.transfers.get(key);
+    if (!t) return;
+    this.transfers.delete(key);
+    if (t.state !== 'decoded') {
+      const [hdrName, size, parts] = key.split('|');
+      const dir = this.transferDir({ hdrName, size: Number(size), parts: Number(parts) } as PartHeader);
+      if (fs.existsSync(dir)) {
+        const removed = path.join(this.incomingDir(), 'removed');
+        fs.mkdirSync(removed, { recursive: true });
+        try { fs.renameSync(dir, uniquePath(removed, path.basename(dir))); } catch { /* ignore */ }
+      }
+    }
+    this.emit('update', { ...t, removed: true });
+  }
+
+  /** Folder a decoded transfer was moved to. */
+  private doneDir(h: PartHeader) {
+    return path.join(this.incomingDir(), 'done', path.basename(this.transferDir(h)));
+  }
+
+  /**
+   * The same file (name, size and part count) was already decoded and is still
+   * in Downloads: a BBS sending it again, or the bulletin read twice. Its parts
+   * are ignored instead of starting a new transfer that would sit at "6 of 9"
+   * or decode a duplicate. Delete the download to have it decoded again.
+   */
+  private alreadyDecoded(h: PartHeader) {
+    const t = this.transfers.get(this.keyOf(h));
+    if (t && t.state !== 'decoded') return false;
+    if (!fs.existsSync(this.doneDir(h))) return false;
+    if (t?.savedPath) return fs.existsSync(t.savedPath);
+    const dl = this.downloadDir();
+    try {
+      return fs.readdirSync(dl).some(f => { try { return fs.statSync(path.join(dl, f)).size === h.size; } catch { return false; } });
+    } catch { return false; }
   }
 
   private keyOf(h: PartHeader) {
@@ -225,6 +283,7 @@ export class SevenPlusStore extends EventEmitter {
 
   /** Live progress while a part is coming in. */
   progress(ev: ProgressEvent) {
+    if (this.alreadyDecoded(ev.header)) return;
     const t = this.status(ev.header);
     t.state = 'receiving';
     t.current = { part: ev.header.part, lines: ev.lines, expected: ev.expected };
@@ -300,8 +359,14 @@ export class SevenPlusStore extends EventEmitter {
     fs.writeFileSync(uniquePath(dir, this.partFileName(h)), Buffer.from(p.raw, 'latin1'));
   }
 
-  private addParsed(p: ParsedPart, _source: string): TransferStatus {
+  private addParsed(p: ParsedPart, source: string): TransferStatus {
     const h = p.header;
+    // Parts read from the link; files the user opens are always decoded.
+    if (source === 'link' && this.alreadyDecoded(h)) {
+      const t = this.transfers.get(this.keyOf(h));
+      if (t?.current) { t.current = undefined; this.emit('update', t); }
+      return { key: this.keyOf(h), name: t?.name || p.fullName || h.hdrName, size: h.size, parts: h.parts, have: [], state: 'decoded', repeat: true, savedPath: t?.savedPath, message: 'already decoded earlier' };
+    }
     const t = this.status(h);
     if (p.fullName) t.name = p.fullName;
     t.current = undefined;
@@ -319,14 +384,14 @@ export class SevenPlusStore extends EventEmitter {
     const hasCor = copies.some(c => c.isCor);
     if (t.have.length < t.parts && !hasCor) {
       t.state = 'waiting';
-      t.message = `${t.have.length} of ${t.parts} parts`;
+      t.message = partsMessage(t.have, t.parts);
       return;
     }
     const res = decode7plus(copies.map(c => c.part));
     if (!res.ok) {
       if (t.have.length < t.parts) {
         t.state = 'waiting';
-        t.message = `${t.have.length} of ${t.parts} parts (correction file kept)`;
+        t.message = `${partsMessage(t.have, t.parts)} (correction file kept)`;
         return;
       }
       t.state = 'error';
@@ -369,7 +434,12 @@ export class SevenPlusStore extends EventEmitter {
     }
     for (const d of fs.readdirSync(dir)) {
       const sub = path.join(dir, d);
-      if (d === 'done' || !fs.statSync(sub).isDirectory()) continue;
+      if (d === 'done' || d === 'removed' || !fs.statSync(sub).isDirectory()) continue;
+      if (fs.existsSync(path.join(dir, 'done', d))) {
+        // Left over from a repeat of a file that was already decoded.
+        try { fs.renameSync(sub, uniquePath(path.join(dir, 'done'), `${d} (repeat)`)); } catch { /* ignore */ }
+        continue;
+      }
       for (const f of fs.readdirSync(sub)) {
         const p = parsePart(fs.readFileSync(path.join(sub, f)).toString('latin1'));
         if (!p) continue;
@@ -378,7 +448,7 @@ export class SevenPlusStore extends EventEmitter {
         if (!t.have.includes(p.header.part)) t.have.push(p.header.part);
         t.have.sort((a, b) => a - b);
         t.state = 'waiting';
-        t.message = `${t.have.length} of ${t.parts} parts`;
+        t.message = partsMessage(t.have, t.parts);
       }
     }
     for (const t of this.transfers.values()) {

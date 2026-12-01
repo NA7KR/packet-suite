@@ -151,6 +151,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .transfer .bar { height: 4px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: 6px; }
 .transfer .bar > i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .transfer button { margin-top: 6px; font-size: 12px; padding: 3px 8px; }
+.transfer .top .state { margin-left: auto; }
+.transfer .top .remove { margin: 0 -6px 0 0; padding: 0 6px; font-size: 12px; line-height: 1.4; }
 @keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
 .hint { color: var(--faint); font-size: 12px; padding: 4px 6px; }
 .side-foot { display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }

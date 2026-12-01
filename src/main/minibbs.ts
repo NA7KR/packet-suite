@@ -192,7 +192,7 @@ export class MiniBbs extends EventEmitter {
     st.on('part', (p: PartEvent) => {
       const [t] = this.sevenPlus.addPartText(p.text);
       if (!t) return;
-      s.notice(t.state === 'decoded' ? `✔ 7PLUS decoded ${t.name} → ${t.savedPath}` : `7PLUS ${t.name}: part ${p.header.part} stored, have ${t.have.length} of ${t.parts}`);
+      s.notice(t.repeat ? `7PLUS ${t.name} part ${p.header.part}: already decoded earlier, ignored` : t.state === 'decoded' ? `✔ 7PLUS decoded ${t.name} → ${t.savedPath}` : `7PLUS ${t.name}: part ${p.header.part} stored, have ${t.have.length} of ${t.parts}`);
     });
     st.on('correction', (c: string) => { const t = this.sevenPlus.addCorrectionText(c); if (t) s.notice(`7PLUS correction for ${t.name}: ${t.message}`); });
     st.push(Buffer.from(text.replace(/\n/g, '\r\n'), 'latin1'));
