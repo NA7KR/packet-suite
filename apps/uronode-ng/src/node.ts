@@ -31,6 +31,7 @@ import { AxudpPort } from './transports/axudp';
 import { KissTcpPort } from './transports/kiss';
 import { VaraPort, VaraIncoming } from './transports/vara';
 import { ArdopPort } from './transports/ardop';
+import { Pk232Port } from './transports/pk232';
 import { Ax25Channel, NetromChannel } from './channels';
 import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
 import { bus } from './bus';
@@ -96,7 +97,7 @@ export class Node extends EventEmitter {
   startPorts() {
     for (const pc of this.cfg.ports) {
       if (!pc.enabled) continue;
-      if (pc.kind === 'vara' || pc.kind === 'ardop') { this.startVara(pc); continue; }
+      if (pc.kind === 'vara' || pc.kind === 'ardop' || pc.kind === 'pk232') { this.startVara(pc); continue; }
       const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : new KissTcpPort(pc);
       this.stack.addPort(p);
       // a port that comes up (or back) after the start-up broadcast tells its neighbours about us at once
@@ -127,14 +128,14 @@ export class Node extends EventEmitter {
   private startVara(pc: import('./config').PortConfig) {
     // HRD / rigctld for PTT normally runs on the VARA computer
     const cfg = { ...pc, pttHost: pc.pttHost || pc.host };
-    const v = pc.kind === 'ardop' ? new ArdopPort(cfg) : new VaraPort(cfg);
+    const v = pc.kind === 'ardop' ? new ArdopPort(cfg) : pc.kind === 'pk232' ? new Pk232Port({ ...cfg, pttKind: 'none' }) : new VaraPort(cfg);
     v.myCalls = this.varaCalls();
     v.on('incoming', ({ ch, to, via }: VaraIncoming) => {
       const app = this.appAt(to);
       if (app) { void this.runApp(ch, app); return; }
       if (this.shuttingDown || !pc.users) { ch.writeLine(`${this.nodeId}} This port is for node links only.`); ch.disconnect(); return; }
       if (this.sessions.size >= this.cfg.limits.maxUsers) { ch.writeLine(`${this.nodeId}} Sorry, the node is full. Try later.`); ch.disconnect(); return; }
-      void this.runSession(ch, 'ax25', `${pc.name} (${pc.kind === 'ardop' ? 'ARDOP' : 'VARA'})${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
+      void this.runSession(ch, 'ax25', `${pc.name} (${pc.kind === 'ardop' ? 'ARDOP' : pc.kind === 'pk232' ? 'Pactor' : 'VARA'})${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
     });
     // ports on the same radio take turns: while one has a session, the others stop listening and calling
     v.on('active', (on: boolean) => {

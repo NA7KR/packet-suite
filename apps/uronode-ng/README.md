@@ -114,9 +114,19 @@ call attempts and the idle time-out, whether stations may connect in, and PTT. a
 radio's COM port, leave ardopcf's PTT off and set the port's PTT to HRD, as for VARA HF. One session at a time,
 no digipeaters. The node's call is `MYCALL`, the application calls are `MYAUX`.
 
+## Pactor I (PK-232MBX)
+
+**Ports → + Pactor (PK-232) port** drives an AEA / Timewave PK-232MBX (firmware 7.x) in AEA host mode, the way
+BPQ's AEA driver does: `OMf<call>` sets the Pactor call, `OPt` is Pactor standby (answers calls), `@PG<call>` calls
+out, `ODI` disconnects, `OAG` asks for the link, Ctrl-Z in CONV mode hands it back. The PK-232 is on a serial port
+of the radio's computer; `scripts/radio-pc/Setup-Radio-PC-for-PK232.ps1 -NodeIP <node> -Com COM4` installs a relay
+there (TCP 8232 ↔ the COM port, node only). The PK-232 keys the radio itself. Settings: relay host and port, the
+Pactor call (empty = node call), whether stations may connect in, and the Radio name. Not yet tried with a real
+PK-232.
+
 ## One radio, several modems
 
-VARA HF and ARDOP can both run on one radio and its sound card (Windows lets both programs use it). Give both ports
+VARA HF, ARDOP and a PK-232 can all share one radio and its sound card (Windows lets both programs use it). Give both ports
 the same **Radio** name. Both listen; when one has a session or is calling out, the others send `LISTEN OFF` and
 refuse `C` ("the radio is in use by port hf"), so only one transmits, and they listen again when it ends. A station
 that gets in on the other modem in the moment before that is dropped. For two modems really at the same time,

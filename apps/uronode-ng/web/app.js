@@ -445,10 +445,12 @@ const restartNode = guard(async () => {
 
 // ------------------------------------------------------------------ ports
 
-const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA', ardop: 'ARDOP' };
+const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor (PK-232)' };
 /** session modems (VARA, ARDOP): no AX.25 or NET/ROM settings of their own */
-const isModem = p => p.kind === 'vara' || p.kind === 'ardop';
-const newPort = kind => kind === 'ardop'
+const isModem = p => p.kind === 'vara' || p.kind === 'ardop' || p.kind === 'pk232';
+const newPort = kind => kind === 'pk232'
+  ? { name: 'pactor', enabled: true, kind, description: 'HF Pactor I (PK-232)', host: '127.0.0.1', tcpPort: 8232, pactorCall: '', radio: '', pttKind: 'none', paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
+  : kind === 'ardop'
   ? { name: 'ardop', enabled: true, kind, description: 'HF ARDOP', host: '127.0.0.1', tcpPort: 8515, dataPort: 0, bandwidth: 500, arqRepeats: 10, arqTimeout: 120, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'vara'
   ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
@@ -467,13 +469,15 @@ VIEWS.ports = async view => {
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('axudp')) - 1, true) }, '+ AXUDP port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'),
-    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('ardop')) - 1, true) }, '+ ARDOP port'));
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('ardop')) - 1, true) }, '+ ARDOP port'),
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('pk232')) - 1, true) }, '+ Pactor (PK-232) port'));
   view.replaceChildren(
     ...cfg.ports.map((p, i) => card(`${p.name} · ${KIND_NAME[p.kind] || p.kind}`, h('div', { class: 'card-body' },
       h('div', { class: 'kv' },
         h('b', {}, 'State'), h('span', {}, live[p.name] ? pill(live[p.name].up, 'up', 'down') : pill(false, '', 'off', false)),
         h('b', {}, 'Description'), h('span', {}, p.description),
         h('b', {}, p.kind === 'axudp' ? 'UDP' : isModem(p) ? KIND_NAME[p.kind] : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
+          : p.kind === 'pk232' ? `PK-232 through the relay at ${p.host}:${p.tcpPort}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'ardop' ? `ardopcf ${p.bandwidth || 500} Hz at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'vara' ? `VARA ${String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
@@ -507,12 +511,12 @@ function drawVara(el, st) {
     h('div', { class: 'kv' },
       h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.heldBy ? pill(false, '', `radio in use by ${v.heldBy}`, false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
       v.sn ? [h('b', {}, 'S/N'), h('span', {}, `${v.sn} dB`)] : null,
-      v.bitrate ? [h('b', {}, st.kind === 'ardop' ? 'State' : 'Speed'), h('span', {}, v.bitrate)] : null),
+      v.bitrate ? [h('b', {}, st.kind === 'vara' ? 'Speed' : 'State'), h('span', {}, v.bitrate)] : null),
     h('div', { class: 'card-head', style: { padding: '10px 0 4px' } }, 'Activity (UTC, newest first)'),
     v.activity.length
       ? h('div', { class: 'mono', style: { maxHeight: '260px', overflow: 'auto', fontSize: '12px' } },
           v.activity.slice().reverse().map(a => h('div', {}, h('span', { class: 'muted' }, t(a.ts) + '  '), a.what)))
-      : h('div', { class: 'muted' }, st.kind === 'ardop' ? 'Nothing heard yet. ARDOP reports signals on the frequency, station IDs and pings it decodes, and stations calling the node (while "Stations may connect in" is on).' : 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
+      : h('div', { class: 'muted' }, st.kind === 'pk232' ? 'Nothing yet. The PK-232 reports calls in and out, connects and disconnects.' : st.kind === 'ardop' ? 'Nothing heard yet. ARDOP reports signals on the frequency, station IDs and pings it decodes, and stations calling the node (while "Stations may connect in" is on).' : 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
 }
 
 function editPort(cfg, idx, isNew = false) {
@@ -542,6 +546,12 @@ function editPort(cfg, idx, isNew = false) {
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
           field(p, 'radio', 'Radio (ports with the same name share it)'),
           h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program.')]
+        : p.kind === 'pk232'
+        ? [field(p, 'host', 'Computer with the PK-232 (running PK232-Relay)'), field(p, 'tcpPort', 'Relay TCP port (8232)', 'number'),
+          field(p, 'pactorCall', 'Pactor call (empty = the node call)'),
+          field(p, 'users', 'Stations may connect in (Pactor standby)', 'check'),
+          field(p, 'radio', 'Radio (ports with the same name share it)'),
+          h('div', { class: 'muted full' }, 'An AEA / Timewave PK-232MBX (firmware 7.x) for Pactor I. It sits on a serial port of the radio’s computer, where PK232-Relay.ps1 passes it to a TCP port; the node puts it in host mode. The PK-232 keys the radio itself (its PTT line to the radio’s DATA jack). One session at a time, no digipeaters: users call out with "C ', p.name, ' <call>". With this off the PK-232 sits in packet mode and calls are refused.')]
         : p.kind === 'ardop'
         ? [field(p, 'host', 'Computer running ardopcf'), field(p, 'tcpPort', 'ardopcf command port (8515)', 'number'), field(p, 'dataPort', 'Data port (0 = command port + 1)', 'number'),
           field(p, 'bandwidth', 'Widest bandwidth', 'select', [[200, '200 Hz'], [500, '500 Hz'], [1000, '1000 Hz'], [2000, '2000 Hz']]),

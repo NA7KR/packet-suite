@@ -2,6 +2,21 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.12 — pre-release beta — 2026-12-01
+
+### New
+- **Node: Pactor I through a PK-232MBX.** An AEA / Timewave PK-232MBX (firmware 7.x) can now be a node port: Ports → + Pactor (PK-232) port. The node puts it into AEA host mode (as BPQ does), calls out with "C <port> <call>", answers calls while "Stations may connect in" is on (Pactor standby), and hands the link back and forth as Pactor needs. The PK-232 keys the radio itself.
+- The PK-232 sits on a serial port (a USB-serial adapter is fine) of the radio's computer. scripts/radio-pc/Setup-Radio-PC-for-PK232.ps1 installs a small relay there that passes that serial port to TCP port 8232, for the node only.
+- A Pactor port takes turns on the radio with VARA and ARDOP ports that have the same Radio name.
+- Radio PC scripts can now set up Hamlib rigctld (or no PTT) instead of HRD, and let ardopcf key the radio itself over CAT or RTS.
+
+### Known not to work yet
+- Not yet tried with a real PK-232: only against a stand-in that follows BPQ's AEA driver. The PK-232MBX manual's host-mode chapter wasn't available, so expect fixes after the first real test.
+- One mode at a time: while the node has the PK-232 in host mode for Pactor it isn't a KISS packet TNC.
+
+### Tested with
+- A stand-in PK-232 (host mode, polling, changeover, calls in and out). The relay on a Windows test PC (no serial port there, so only the network side).
+
 ## 0.1.11 — pre-release beta — 2026-11-30
 
 ### New

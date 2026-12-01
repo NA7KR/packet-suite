@@ -41,7 +41,7 @@ export interface PortConfig {
   /** short name used in commands: "Connect udp N0CALL" */
   name: string;
   enabled: boolean;
-  kind: 'axudp' | 'kiss-tcp' | 'vara' | 'ardop';
+  kind: 'axudp' | 'kiss-tcp' | 'vara' | 'ardop' | 'pk232';
   description: string;
   /** axudp: local UDP port to listen on (BPQ's default is 10093) */
   udpPort?: number;
@@ -58,6 +58,8 @@ export interface PortConfig {
   varaMode?: 'fm' | 'hf' | 'sat';
   /** vara / ardop ports with the same radio name share one radio: while one has a session the others don't listen or call */
   radio?: string;
+  /** pk232: the Pactor call (MYPTCALL); empty = the node call */
+  pactorCall?: string;
   /** ardop: ARQCALL repeats (2-15) and seconds without traffic before ardopcf drops a session */
   arqRepeats?: number;
   arqTimeout?: number;

@@ -1,12 +1,12 @@
-# Why can't the packet node (URONode-NG) reach VARA, ARDOP or HRD on this PC? Run in PowerShell as administrator:
+# Why can't the packet node (URONode-NG) reach VARA, ARDOP, HRD or the PK-232 on this PC? Run in PowerShell as administrator:
 #   powershell -ExecutionPolicy Bypass -File .\Check-Radio-PC.ps1
 # It changes nothing; it writes what it finds to Check-Radio-PC.txt next to this script.
 
-$ports = 8300, 8301, 8515, 8516, 7809, 7810
+$ports = 8300, 8301, 8515, 8516, 7809, 7810, 4532, 8232
 $out = Join-Path $PSScriptRoot 'Check-Radio-PC.txt'
 & {
   "=== $(Get-Date) on $env:COMPUTERNAME"
-  "`n=== Programs listening on the VARA / ARDOP / HRD ports ($($ports -join ', '))"
+  "`n=== Programs listening on the VARA / ARDOP / HRD / rigctld / PK-232 ports ($($ports -join ', '))"
   Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $ports |
     ForEach-Object { "{0}:{1}  {2}" -f $_.LocalAddress, $_.LocalPort, (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Path }
   "`n=== HRD relay (netsh portproxy; HRD itself only listens on 127.0.0.1)"
@@ -16,7 +16,7 @@ $out = Join-Path $PSScriptRoot 'Check-Radio-PC.txt'
   Get-NetConnectionProfile | ForEach-Object { "{0}: {1}" -f $_.InterfaceAlias, $_.NetworkCategory }
   "`n=== Inbound firewall rules for VARA, ARDOP, HRD or the packet node"
   Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -match 'VARA|ARDOP|HRD|Ham Radio|Rig Control|packet node' } | ForEach-Object {
+    Where-Object { $_.DisplayName -match 'VARA|ARDOP|HRD|Ham Radio|Rig Control|rigctld|PK-232|packet node' } | ForEach-Object {
       $app = ($_ | Get-NetFirewallApplicationFilter).Program
       $port = ($_ | Get-NetFirewallPortFilter)
       $addr = ($_ | Get-NetFirewallAddressFilter).RemoteAddress
@@ -24,6 +24,9 @@ $out = Join-Path $PSScriptRoot 'Check-Radio-PC.txt'
     }
   "`n=== All enabled inbound BLOCK rules (these win over Allow rules)"
   Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue | ForEach-Object { "{0} | profile={1} | program={2}" -f $_.DisplayName, $_.Profile, ($_ | Get-NetFirewallApplicationFilter).Program }
+  "`n=== PK-232 relay task and its log"
+  Get-ScheduledTask -TaskName 'PK-232 relay for packet node' -ErrorAction SilentlyContinue | ForEach-Object { "task: {0}" -f $_.State }
+  Get-Content C:\pk232\PK232-Relay.log -Tail 10 -ErrorAction SilentlyContinue
   "`n=== ARDOP start-up task and its last log lines"
   Get-ScheduledTask -TaskName 'ARDOP for packet node' -ErrorAction SilentlyContinue | ForEach-Object { "task: {0}" -f $_.State }
   Get-ChildItem C:\ardop\logs -Filter 'ARDOPDebug*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Tail 15 }
