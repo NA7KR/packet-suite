@@ -2,6 +2,18 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.15 — pre-release beta — 2026-12-02
+
+### New
+- **Node: Data2G.** Data2G, a free open-source HF modem (Windows, Linux, macOS, Raspberry Pi 4/5 on a 64-bit OS, github.com/arodland/Data2G), has a VARA-compatible interface, so a VARA port now offers "Data2G" as its program, with the 500 / 2300 / 2750 Hz bandwidth choice (500 Hz keeps it in a narrow segment). Its ports default to VARA's 8300/8301: give it its own (e.g. 8500) if VARA runs on the same computer. It keys the radio itself (Hamlib CAT, RTS/DTR, CM108 or VOX), or says PTT ON/OFF and the node keys it through HRD or rigctld. On the air it only talks to other Data2G stations.
+
+### Tested with
+- Two real Data2G 0.6.0 modems on Linux joined by Data2G's own audio pipes (no sound card): a station called the node (prompt, a command, BYE) and a node user called out (text both ways, far end hung up), at 2300 Hz and at 500 Hz.
+
+### Known issues
+- No Radio PC setup script for Data2G yet: set it up in its own settings (see the setup page).
+- Not yet tried on the air.
+
 ## 0.1.14 — pre-release beta — 2026-12-01
 
 ### New (DXCluster-NG)
