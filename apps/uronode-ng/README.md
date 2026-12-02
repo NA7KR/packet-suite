@@ -122,6 +122,16 @@ VARA port with *VARA program* = Mercury (sends `BW` like VARA HF). Start it on o
 itself (`-P hamlib -R 1042 -A COM5`, or `-P serial`) or sends PTT ON/OFF for the node to key through HRD/rigctld.
 On the air it only talks to Mercury 1.9.25+. Tested with two real Mercury 1.9.26 copies (calls both ways, ~3.7 kbps).
 
+## Data2G
+
+Data2G (free open-source HF modem, https://github.com/arodland/Data2G; Windows, Linux, macOS, Raspberry Pi 4/5
+64-bit) also has VARA's TCP interface: a VARA port with *VARA program* = Data2G (sends `BW` like VARA HF; 500 Hz
+keeps it inside a narrow segment, centred about 1500 Hz). Its default ports are VARA's 8300/8301, so give it its own
+(`data2g-host --command-port 8500`) if VARA runs on the same computer. It keys the radio itself (Hamlib CAT, RTS/DTR,
+CM108 GPIO or VOX) or sends PTT ON/OFF for the node to key through HRD/rigctld. On the air it only talks to other
+Data2G stations. Tested with two real Data2G 0.6.0 hosts joined by named pipes (`--audio-io pipe:IN,OUT`): calls both
+ways at 2300 and 500 Hz.
+
 ## Pactor I (PK-232MBX)
 
 **Ports → + Pactor (PK-232) port** drives an AEA / Timewave PK-232MBX (firmware 7.x) in AEA host mode, the way

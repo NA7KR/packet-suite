@@ -54,8 +54,8 @@ export interface PortConfig {
   channel?: number;
   /** vara: host + tcpPort are VARA's command port (8300); its data port is dataPort, or command port + 1 */
   dataPort?: number;
-  /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem, VARA-compatible) */
-  varaMode?: 'fm' | 'hf' | 'sat' | 'mercury';
+  /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem) / Data2G (free HF modem), both VARA-compatible */
+  varaMode?: 'fm' | 'hf' | 'sat' | 'mercury' | 'data2g';
   /** vara / ardop ports with the same radio name share one radio: while one has a session the others don't listen or call */
   radio?: string;
   /** pk232: the Pactor call (MYPTCALL); empty = the node call */
@@ -63,7 +63,7 @@ export interface PortConfig {
   /** ardop: ARQCALL repeats (2-15) and seconds without traffic before ardopcf drops a session */
   arqRepeats?: number;
   arqTimeout?: number;
-  /** vara hf / mercury: 500, 2300 or 2750 Hz; ardop: 200, 500, 1000 or 2000 Hz */
+  /** vara hf / mercury / data2g: 500, 2300 or 2750 Hz; ardop: 200, 500, 1000 or 2000 Hz */
   bandwidth?: number;
   /** vara: who keys the radio when VARA says PTT ON (VARA HF can't itself): none = VARA / VOX, hrd = HRD Rig Control, rigctld = Hamlib */
   pttKind?: 'none' | 'hrd' | 'rigctld';
