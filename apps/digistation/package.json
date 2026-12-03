@@ -9,7 +9,7 @@
   "license": "GPL-3.0-or-later",
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-static.js",
+    "build": "npm run clean && node scripts/copy-common.js && tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-static.js",
     "start": "npm run build && electron .",
     "test": "npm run build && node --test --test-timeout=120000 --test-force-exit \"dist/test/*.test.js\"",
     "dist:win": "npm run build && electron-builder --win nsis portable",
