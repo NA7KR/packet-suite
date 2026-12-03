@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.5 — 2026-12-02
 
 ### New
 - **RTTY.** A new **RTTY** screen under *Digital*: receive and transmit through the sound card, 45.45, 50, 75 or
