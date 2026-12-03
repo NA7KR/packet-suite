@@ -9,3 +9,5 @@ release/
 
 # copied from packages/common at build time
 web/accounts.js
+web/stats.js
+web/stats.css

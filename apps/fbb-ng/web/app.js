@@ -177,9 +177,9 @@ function renderPages() {
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', channels: 'Channels', messages: 'Messages', forward: 'Forwarding', users: 'Users',
   wp: 'White pages', files: 'Files', sevenplus: '7PLUS', satellites: 'Satellites', monitor: 'Monitor', log: 'Log', settings: 'Settings',
-  terminal: 'Terminal', account: 'My account' };
+  terminal: 'Terminal', account: 'My account', stats: 'Stats' };
 /** what a signed-in user who is not the sysop sees */
-const USER_VIEWS = new Set(['terminal', 'account']);
+const USER_VIEWS = new Set(['terminal', 'stats', 'account']);
 const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -803,6 +803,35 @@ VIEWS.files = async view => {
 
 // ------------------------------------------------------------------ monitor
 
+// ------------------------------------------------------------------ stats (stats.js draws the page)
+
+VIEWS.stats = view => statsPage(view, (s, per) => {
+  const t = s.totals, b = s.buckets;
+  const kinds = s.loginsByKind.map(k => `${statsN(k.n)} ${k.k}`).join(', ') || 'none';
+  return [
+    h('div', { class: 'stats' },
+      statsTile('Messages in', t.received, `${statsN(t.local)} written here, ${statsN(t.forwardedIn)} forwarded in`, true),
+      statsTile('Forwarded out', t.sent, 'messages sent to partners'),
+      statsTile('Personal', t.personal, t.traffic ? `and ${statsN(t.traffic)} NTS traffic` : 'private mail received'),
+      statsTile('Bulletins', t.bulletins, 'bulletins received'),
+      statsTile('Forwarding sessions', t.sessions, `${statsN(t.partners)} partner${t.partners === 1 ? '' : 's'}${t.failed ? `, ${statsN(t.failed)} failed` : ''}`),
+      statsTile('Logins', t.logins, kinds),
+      statsTile('Users', t.users, 'different calls logged in')),
+    card(`Messages in per ${per}`, statsBars(s, i => [b[i].personal, b[i].bulletins, b[i].traffic],
+      i => `${statsN(b[i].personal)} personal, ${statsN(b[i].bulletins)} bulletins${b[i].traffic ? `, ${statsN(b[i].traffic)} traffic` : ''}`), statsKey('personal', 'bulletins', 'NTS traffic')),
+    card(`Forwarded out per ${per}`, statsBars(s, i => b[i].out, i => `${statsN(b[i].out)} messages in ${statsN(b[i].sessions)} forwarding sessions`, ['var(--bull)'])),
+    card(`Logins per ${per}`, statsBars(s, i => b[i].logins, i => `${statsN(b[i].logins)} logins by ${statsN(b[i].users)} users`)),
+    h('div', { class: 'grid g2' },
+      card('Forwarding by partner', statsRank(s.partners, x => x.k,
+        x => `${statsN(x.received)} in, ${statsN(x.sent)} out${x.failed ? `, ${statsN(x.failed)} failed` : ''}`)),
+      card('Where messages came from', statsRank(s.sources))),
+    h('div', { class: 'grid g2' },
+      card('Top writers (here)', statsRank(s.senders)),
+      card('Logins by how they came in', statsRank(s.loginsByKind))),
+    h('div', { class: 'grid g2' }, statsUsersCard(s)),
+    statsSource(s, 'logins, messages and forwarding')];
+});
+
 VIEWS.monitor = async view => {
   const d = await get('/api/heard');
   const frames = h('div', { class: 'term', style: { height: '46vh' } });
@@ -913,6 +942,7 @@ VIEWS.settings = async view => {
       field(cfg, 'satellites.updateHours', 'CelesTrak every (hours)', 'number'), field(cfg, 'satellites.dropAfterDays', 'Drop elements older than (days)', 'number'),
       field(cfg, 'satellites.minElevation', 'Lowest pass elevation shown (degrees)', 'number')),
     emailSettingsCard(cfg, sec),
+    mysqlArchiveCard(cfg, 'logins, messages and forwarding sessions'),
   );
 };
 

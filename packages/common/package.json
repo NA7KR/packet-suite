@@ -2,7 +2,7 @@
   "name": "@na7kr/packet-common",
   "version": "0.1.0",
   "private": true,
-  "description": "Code shared by FBB-NG, URONode-NG, DXCluster-NG and Chat-NG: shared accounts, the accounts web page, the desktop shell",
+  "description": "Code shared by FBB-NG, URONode-NG, DXCluster-NG and Chat-NG: shared accounts, the accounts web page, the Stats page and its MySQL archive, the desktop shell",
   "main": "dist/accounts.js",
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json"
@@ -13,5 +13,8 @@
     "typescript": "~5.9.3"
   },
   "license": "GPL-3.0-or-later",
-  "author": "NA7KR"
+  "author": "NA7KR",
+  "dependencies": {
+    "mysql2": "^3.24.6"
+  }
 }

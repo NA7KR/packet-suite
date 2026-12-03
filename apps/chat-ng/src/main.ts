@@ -30,6 +30,7 @@ import crypto from 'node:crypto';
 import { ConfigStore } from './config';
 import { Store } from './store';
 import { SharedAccounts } from './accounts';
+import { ChatStats } from './stats';
 import { ChatServer, SOFTWARE, VERSION } from './chat';
 import { dialLink } from './link';
 import { bus } from './bus';
@@ -50,6 +51,8 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   const store = new Store(dataDir);
   if (conf.cfg.accounts?.file) store.shared = new SharedAccounts(conf.cfg.accounts.file, 'chat');
   const chat = new ChatServer(conf, store);
+  chat.stats = new ChatStats(chat, dataDir);
+  chat.stats.start();
   chat.dial = link => { void dialLink(chat, link); };
   bus.info('main', `${SOFTWARE} ${VERSION} starting as ${chat.alias}:${chat.call}, data in ${path.resolve(dataDir)}`);
   if (chat.call.startsWith('N0CALL')) bus.warn('main', `edit ${conf.file} (or Settings on the web page) to set the chat server's callsign`);
@@ -90,7 +93,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     bus.info('main', 'shutting down');
     chat.stop();
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { store.close(); resolve(); }, 1200);
+    setTimeout(() => { chat.stats?.stop(); store.close(); resolve(); }, 1200);
   });
   shutdown = (restart: unknown = false) => { void stop().then(() => onExit(restart === true ? 75 : 0)); };
   return { chat, web, shutdown, stop };

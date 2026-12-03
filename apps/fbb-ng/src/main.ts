@@ -40,6 +40,7 @@ import { scheduleHousekeeping } from './housekeeping';
 import { SevenPlus } from './sevenplus/service';
 import { Satellites } from './satellites';
 import { EmailGateway } from './email/gateway';
+import { BbsStats } from './stats';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -67,6 +68,12 @@ export function boot(dataDir: string) {
 
   const forwarder = new Forwarder(bbs);
   const closers: (() => void)[] = [];
+
+  // Stats page: logins, messages, forwarding; optionally copied to MySQL
+  const stats = new BbsStats(bbs);
+  bbs.stats = stats;
+  bbs.onPost.push(m => stats.message(m));
+  stats.start();
 
   // 7PLUS collector and REQDIR/REQFIL/7PLSRV servers
   const sevenPlus = new SevenPlus(bbs);
@@ -126,7 +133,7 @@ export function boot(dataDir: string) {
     bus.info('main', 'shutting down');
     for (const ch of bbs.channels) { ch.writeLine(`\n*** ${bbs.call} BBS is shutting down. 73!`); ch.disconnect(); }
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { store.close(); resolve(); }, 1500);
+    setTimeout(() => { stats.stop(); store.close(); resolve(); }, 1500);
   });
   const shutdown = () => { void stop().then(() => process.exit(0)); };
   return { bbs, forwarder, web, shutdown, stop };

@@ -6,6 +6,7 @@ A packet radio chat server in the style of G8BPQ's BPQ Chat, for Windows and Lin
 - **Telnet** users (port 3600). Through a packet node on a trusted address (URONode-NG's `CHAT` alias on 127.0.0.1) the callsign is enough; from the internet a password is needed.
 - **Web page** (port 8078): chat with topics and a user list, plus links, users, log and settings for the sysop.
 - **Links** to other chat servers over telnet: straight to another Chat-NG, to a BPQ node's telnet port (login, then `C <node>` steps and the chat alias), as BPQ's connect script does. A link comes up while someone is on the chat and closes after the last user leaves, one try at a time, two minutes apart after a failure. A node already reached through one link is never linked a second way.
+- **Stats page** for every signed-in user: messages (here and from linked nodes), talkers, topics, logins, linked chat nodes and how long they were up, by day, week, month, year or all years (UTC); logins by user for the sysop. Settings → MySQL archive keeps the history in MySQL / MariaDB for years ([set-up, Grafana and schema](../../docs/stats-mysql-grafana.md)).
 - **Shared accounts** with FBB-NG, DXCluster-NG and URONode-NG (one password per call; Users → Shared accounts), and the app menu under the name at the top left.
 - **Desktop app** (Electron) with a tray icon and "run as a service", like the other three.
 

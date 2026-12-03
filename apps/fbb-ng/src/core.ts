@@ -107,6 +107,8 @@ export class Bbs {
   sevenPlus?: SevenPlus;
   satellites?: Satellites;
   email?: EmailGateway;
+  /** the Stats page's log (set by main) */
+  stats?: import('./stats').BbsStats;
   readonly startedAt = Date.now();
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {}

@@ -109,6 +109,8 @@ export class ChatServer extends EventEmitter {
   readonly linkState = new Map<string, LinkState>();
   readonly startedAt = Date.now();
   shuttingDown = false;
+  /** the Stats page's log (set by main) */
+  stats: import('./stats').ChatStats | null = null;
   /** set by main: start an outgoing link */
   dial: (link: ChatLink) => void = () => {};
   private dups = new Map<string, number>();
@@ -191,6 +193,7 @@ export class ChatServer extends EventEmitter {
 
   private history(u: ChatUser, text: string) {
     this.store.addHistory({ ts: this.now(), call: u.call, node: u.node, topic: u.topic, text }, this.cfg.chat.historyHours);
+    this.stats?.said(u.call, u.node, u.topic);
   }
 
   // ---------------------------------------------------------------- link output
@@ -227,6 +230,7 @@ export class ChatServer extends EventEmitter {
     m.user = u;
     this.members.add(m);
     this.store.loggedIn(call);
+    this.stats?.joined(m, call);
     this.closeLinksAt = 0;
     this.tell(u, { type: 'join', ts: this.now(), call, node: this.call, name: u.name, qth: u.qth, topic: u.topic }, 'all');
     this.sendAll(this.userFrame('J', u));
@@ -238,6 +242,7 @@ export class ChatServer extends EventEmitter {
 
   leave(m: Member) {
     this.members.delete(m);
+    this.stats?.left(m);
     const u = m.user;
     m.user = null;
     if (!u || this.users.get(key(u.call, u.node)) !== u) return;
@@ -373,6 +378,7 @@ export class ChatServer extends EventEmitter {
       c.send(`${FMT}T${this.call} ${u.call} ${u.topic}`);
     }
     bus.info('link', `chat link with ${c.link.alias}:${call} is up (${c.outgoing ? 'we called' : 'it called us'})`);
+    this.stats?.linkUp(c, call, c.link.alias || call, c.outgoing);
     this.changed();
     return true;
   }
@@ -382,6 +388,7 @@ export class ChatServer extends EventEmitter {
     const wasUp = c.state === 'up';
     this.circuits.delete(c);
     c.state = 'closed';
+    this.stats?.linkDown(c);
     const st = this.state(c.link);
     if (wasUp) this.setLinkState(c.link, 'idle', reason);
     else if (st.state === 'setup' || st.state === 'up') this.setLinkState(c.link, 'failed', reason);

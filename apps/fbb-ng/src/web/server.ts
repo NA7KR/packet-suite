@@ -33,6 +33,7 @@ import { bus } from '../bus';
 import type { Forwarder } from '../forward/forwarder';
 import { runHousekeeping } from '../housekeeping';
 import type { Config } from '../config';
+import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
 import { Channel } from '../channel';
 import { runInbound } from '../bbs/session';
 import { locatorToLatLon, passes, parseTle, type Pass } from '../satellites';
@@ -271,6 +272,7 @@ export class WebConsole {
       const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change };
       this.sessions.set(tok, sess);
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sess.sysop ? ' (sysop)' : ''}`);
+      this.bbs.stats?.login(u.call, 'web');
       return this.json(res, 200, { call: u.call, sysop: sess.sysop, mustChange: sess.mustChange }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
@@ -334,8 +336,24 @@ export class WebConsole {
       });
     }
 
+    // ---------------- Stats page (everyone signed in; logins by user for the sysop only)
+    if (p === '/api/stats') {
+      const r = (url.searchParams.get('range') ?? 'day') as Range;
+      if (!RANGES.includes(r)) return this.json(res, 400, { error: 'range must be day, week, month, year or years' });
+      if (!this.bbs.stats) return this.json(res, 503, { error: 'stats are not running' });
+      return this.json(res, 200, await this.bbs.stats.get(r, sess.sysop));
+    }
+
     // everything else is the sysop console
     if (!sess.sysop) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+
+    if (p === '/api/mysql/status' && this.bbs.stats) return this.json(res, 200, await this.bbs.stats.archive.status());
+    if (p === '/api/mysql/test' && m === 'POST') {
+      const b = await this.body(req);
+      const c = { ...this.bbs.cfg.mysql, ...b, port: Number(b?.port) || 3306 };
+      unmaskMysql({ mysql: c }, this.bbs.cfg.mysql);
+      return this.json(res, 200, { result: await StatsArchive.test(c) });
+    }
 
     // ---------------- email gateway (sysop): requests, approvals, log, test
     if (seg0(p) === 'email' && this.bbs.email) {
@@ -574,11 +592,12 @@ export class WebConsole {
       if (m === 'GET') {
         const c = JSON.parse(JSON.stringify(this.bbs.cfg)) as Config;
         if (c.email?.imap) c.email.imap.pass = c.email.imap.pass ? KEEP_SECRET : '';
-        return this.json(res, 200, c);
+        return this.json(res, 200, maskMysql(c));
       }
       if (m === 'PUT') {
         const next = await this.body(req) as Config;
         if (next.email?.imap && (next.email.imap.pass === KEEP_SECRET || next.email.imap.pass === undefined)) next.email.imap.pass = this.bbs.cfg.email.imap.pass;
+        unmaskMysql(next, this.bbs.cfg.mysql);
         const before = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
         this.bbs.conf.replace(next);
         this.bbs.email?.start();

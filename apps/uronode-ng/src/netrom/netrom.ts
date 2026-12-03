@@ -607,6 +607,7 @@ export class NetRom extends EventEmitter {
     c.acceptFrom(yourIdx, yourId, window);
     bus.info('netrom', `circuit from ${user} at ${userNode} via ${origin}${to.toUpperCase() !== this.myCall ? ` to ${to.toUpperCase()}` : ''}`);
     bus.emit('circuits:changed');
+    this.emit('circuit', c);
     this.emit('incoming', c);
   }
 
@@ -619,6 +620,7 @@ export class NetRom extends EventEmitter {
     const c = new NrCircuit(this, idx, crypto.randomInt(0, 256), d.call, user, this.myCall, true);
     this.circuits.set(idx, c);
     bus.emit('circuits:changed');
+    this.emit('circuit', c);
     return new Promise((resolve, reject) => {
       const up = () => { c.off('closed', fail); resolve(c); };
       const fail = (why: string) => { c.off('connected', up); reject(new Error(why)); };

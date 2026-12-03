@@ -51,6 +51,8 @@ export class Node extends EventEmitter {
   /** VARA ports: session ports, not AX.25 frame ports, so they live beside the stack */
   vara = new Map<string, VaraPort>();
   shuttingDown = false;
+  /** the Stats page's log (set by main) */
+  stats: import('./stats').NodeStats | null = null;
   private beaconTimers: NodeJS.Timeout[] = [];
   /** set by main: starts a user session on a channel */
   runSession: (ch: import('./channel').Channel, via: 'ax25' | 'netrom' | 'telnet' | 'web', from: string, call?: string, sysop?: boolean) => Promise<void> = async () => {};

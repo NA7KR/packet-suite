@@ -37,6 +37,7 @@ import { runSession } from '../shell/session';
 import { normCall } from '../ax25/frame';
 import { AxudpPort } from '../transports/axudp';
 import type { Config } from '../config';
+import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
 
 const STATIC = path.join(__dirname, '..', '..', 'web');
 const MIME: Record<string, string> = {
@@ -172,7 +173,7 @@ export class WebConsole {
   }
 
   private maskedConfig(): Config {
-    return JSON.parse(JSON.stringify(this.node.cfg));
+    return maskMysql(JSON.parse(JSON.stringify(this.node.cfg)) as Config);
   }
 
   // ------------------------------------------------------------ helpers
@@ -262,6 +263,7 @@ export class WebConsole {
       const sysop = u.sysop || u.call === Store.base(n.sysop);
       this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sysop ? ' (sysop)' : ''}`);
+      n.stats?.login(u.call, 'web', ip);
       return this.json(res, 200, { call: u.call, sysop, mustChange: !!u.mustChange },
         { 'set-cookie': `${COOKIE}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
@@ -301,6 +303,12 @@ export class WebConsole {
     // ---------------- anyone signed in
     if (p === '/api/nodes') return this.json(res, 200, { nodes: n.netrom.nodesList(), routes: n.netrom.routesList() });
     if (p === '/api/heard') return this.json(res, 200, st.heardList().slice(0, 500));
+    if (p === '/api/stats') {
+      const r = (url.searchParams.get('range') ?? 'day') as Range;
+      if (!RANGES.includes(r)) return this.json(res, 400, { error: 'range must be day, week, month, year or years' });
+      if (!n.stats) return this.json(res, 503, { error: 'stats are not running' });
+      return this.json(res, 200, await n.stats.get(r, sess.sysop));
+    }
 
     if (!sess.sysop) return this.json(res, 403, { error: 'sysop only' });
 
@@ -308,10 +316,18 @@ export class WebConsole {
     if (p === '/api/status') return this.json(res, 200, this.status());
     if (p === '/api/logs') return this.json(res, 200, bus.recentLogs());
     if (p === '/api/lastlog') return this.json(res, 200, st.lastlog.slice(0, 200));
+    if (p === '/api/mysql/status' && n.stats) return this.json(res, 200, await n.stats.archive.status());
+    if (p === '/api/mysql/test' && m === 'POST') {
+      const b = await this.body(req);
+      const c = { ...n.cfg.mysql, ...b, port: Number(b?.port) || 3306 };
+      unmaskMysql({ mysql: c }, n.cfg.mysql);
+      return this.json(res, 200, { result: await StatsArchive.test(c) });
+    }
 
     if (p === '/api/config') {
       if (m === 'POST') {
         const next = (await this.body(req)) as Config;
+        unmaskMysql(next, n.cfg.mysql);
         const before = n.cfg;
         const needRestart = before.node.call !== next.node?.call || before.node.alias !== next.node?.alias
           || JSON.stringify(before.telnet) !== JSON.stringify(next.telnet) || JSON.stringify(before.web) !== JSON.stringify(next.web);

@@ -23,6 +23,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultMysql, type MysqlCfg } from '@na7kr/packet-common/dist/stats';
 
 /** One AXUDP partner: frames to `call` go to host:port over UDP. */
 export interface AxudpPeer {
@@ -178,6 +179,8 @@ export interface Config {
   escapeChar: string;
   /** shared accounts with FBB-NG and DXCluster-NG on this computer: one password per call (empty = this app's own) */
   accounts: { file: string };
+  /** Stats page: copy the stats to MySQL / MariaDB, kept for years */
+  mysql: MysqlCfg;
 }
 
 export function defaultConfig(): Config {
@@ -220,6 +223,7 @@ export function defaultConfig(): Config {
     perms: { rf: true, netrom: true, telnetLocal: true, telnetInternet: false },
     escapeChar: '^T',
     accounts: { file: '' },
+    mysql: defaultMysql('uronode'),
   };
 }
 

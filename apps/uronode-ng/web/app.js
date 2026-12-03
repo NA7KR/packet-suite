@@ -164,8 +164,8 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', terminal: 'Terminal', nodes: 'NET/ROM nodes & routes', heard: 'Heard', sessions: 'Sessions & links',
-  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account' };
-const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'account']);
+  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats' };
+const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account']);
 const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -389,6 +389,34 @@ VIEWS.sessions = async view => {
 };
 
 // ------------------------------------------------------------------ monitor
+
+// ------------------------------------------------------------------ stats (stats.js draws the page)
+
+VIEWS.stats = view => statsPage(view, (s, per) => {
+  const t = s.totals, b = s.buckets;
+  const kinds = s.loginsByKind.map(k => `${statsN(k.n)} ${k.k}`).join(', ') || 'none';
+  return [
+    h('div', { class: 'stats' },
+      statsTile('Logins', t.logins, kinds, true),
+      statsTile('Users', t.users, 'different calls logged in'),
+      statsTile('NET/ROM circuits', t.circuits, `with ${statsN(t.nodes)} node${t.nodes === 1 ? '' : 's'}`),
+      statsTile('Frames in', t.rx, `${statsN(Math.round(t.rx / b.length))} per ${per} on average`),
+      statsTile('Frames out', t.tx, 'sent on all ports'),
+      statsTile('Stations heard', t.heard, 'different calls heard')),
+    card(`Logins per ${per}`, statsBars(s, i => b[i].logins, i => `${statsN(b[i].logins)} logins by ${statsN(b[i].users)} users`)),
+    card(`NET/ROM circuits per ${per}`, statsBars(s, i => b[i].circuits, i => `${statsN(b[i].circuits)} circuits`, ['var(--bull)'])),
+    card(`Frames per ${per}`, statsBars(s, i => [b[i].rx, b[i].tx], i => `${statsN(b[i].rx)} in, ${statsN(b[i].tx)} out`), statsKey('in', 'out')),
+    h('div', { class: 'grid g2' },
+      card('Logins by how they came in', statsRank(s.loginsByKind)),
+      card('Logins by radio / AXUDP port', statsRank(s.loginsByPort))),
+    h('div', { class: 'grid g2' },
+      card('Frames by port', statsRank(s.ports, x => x.k, x => `${x.kind ? x.kind + ': ' : ''}${statsN(x.rx)} in, ${statsN(x.tx)} out`)),
+      card('NET/ROM circuits by node', statsRank(s.circuitNodes, x => x.k, x => x.secs >= 1 ? statsSecs(x.secs) + ' up' : ''))),
+    h('div', { class: 'grid g2' },
+      card('Most heard (frames)', statsRank(s.heard)),
+      statsUsersCard(s)),
+    statsSource(s, 'logins, circuits and frame counts')];
+});
 
 VIEWS.monitor = async view => {
   const box = h('div', { class: 'log mono' });
@@ -689,6 +717,7 @@ VIEWS.settings = async view => {
       field(cfg, 'escapeChar', 'Escape character (^T = Ctrl-T)')),
     sec('Limits', field(cfg, 'limits.maxUsers', 'Most users at once', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Disconnect idle users after (min, 0 = never)', 'number'),
       field(cfg, 'limits.connTimeoutMin', 'Drop an outgoing connection with no traffic after (min)', 'number')),
+    mysqlArchiveCard(cfg, 'logins, NET/ROM circuits and frame counts'),
     card('Command aliases', aliasBox),
     card('Fixed AX.25 links (C <name>)', linkBox));
 };

@@ -75,6 +75,8 @@ export class Store {
   shared: SharedAccounts | null = null;
   lastlog: LastLog[] = [];
   heard = new Map<string, Heard>();
+  /** every frame heard (the Stats page counts them) */
+  onHear: ((port: string, call: string) => void) | null = null;
   private dirty = new Set<string>();
   private timer: NodeJS.Timeout;
 
@@ -174,6 +176,7 @@ export class Store {
   hear(port: string, call: string, dest: string, via: string, kind?: string) {
     const k = `${port}|${call}`;
     const now = Date.now();
+    this.onHear?.(port, call);
     let h = this.heard.get(k);
     if (!h) { h = { port, call, first: now, last: now, frames: 0, dest, via, kind: kind ?? '' }; this.heard.set(k, h); }
     h.last = now;

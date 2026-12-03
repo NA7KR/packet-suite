@@ -128,6 +128,8 @@ export async function runSession(node: Node, ch: Channel, via: Via, from: string
   ch.call = s.call;
   node.sessions.add(s);
   s.log = node.store.logIn(s.call, via, from);
+  // web terminals are counted when the browser signs in
+  const statId = via === 'web' ? 0 : node.stats?.login(s.call, via, from) ?? 0;
   bus.info('login', `${s.call} logged in (${via} ${from})${s.sysop ? ' as sysop' : ''}`);
   bus.emit('sessions:changed');
   const cfg = node.cfg;
@@ -168,6 +170,7 @@ export async function runSession(node: Node, ch: Channel, via: Via, from: string
   } finally {
     node.sessions.delete(s);
     if (s.log) node.store.logOut(s.log);
+    if (statId) node.stats?.logout(statId);
     bus.info('login', `${s.call} logged out`);
     bus.emit('sessions:changed');
     if (!ch.closed) {

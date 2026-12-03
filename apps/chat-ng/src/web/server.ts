@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { ChatServer, ChatEvent, Member, ChatUser, SOFTWARE, VERSION } from '../chat';
 import { Store, User } from '../store';
+import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
 import { SharedAccounts } from '../accounts';
 import { runCommand, helpText } from '../commands';
 import { normLink, type Config } from '../config';
@@ -171,7 +172,7 @@ export class WebConsole {
   private maskedConfig(): Config {
     const c: Config = JSON.parse(JSON.stringify(this.chat.cfg));
     for (const l of c.links) if (l.password) l.password = MASK;
-    return c;
+    return maskMysql(c);
   }
 
   // ------------------------------------------------------------ helpers
@@ -320,7 +321,23 @@ export class WebConsole {
       return this.json(res, 200, { ok: true });
     }
 
+    // ---------------- Stats page (everyone signed in; logins by user for the sysop only)
+    if (p === '/api/stats') {
+      const r = (url.searchParams.get('range') ?? 'day') as Range;
+      if (!RANGES.includes(r)) return this.json(res, 400, { error: 'range must be day, week, month, year or years' });
+      if (!c.stats) return this.json(res, 503, { error: 'stats are not running' });
+      return this.json(res, 200, await c.stats.get(r, sess.sysop));
+    }
+
     if (!sess.sysop) return this.json(res, 403, { error: 'sysop only' });
+
+    if (p === '/api/mysql/status' && c.stats) return this.json(res, 200, await c.stats.archive.status());
+    if (p === '/api/mysql/test' && m === 'POST') {
+      const b = await this.body(req);
+      const x = { ...c.cfg.mysql, ...b, port: Number(b?.port) || 3306 };
+      unmaskMysql({ mysql: x }, c.cfg.mysql);
+      return this.json(res, 200, { result: await StatsArchive.test(x) });
+    }
 
     // ---------------- sysop
     if (p === '/api/status') return this.json(res, 200, this.status());
@@ -330,6 +347,7 @@ export class WebConsole {
       if (m === 'POST') {
         const next = (await this.body(req)) as Config;
         const before = c.cfg;
+        unmaskMysql(next, before.mysql);
         // masked link passwords stay as they were
         next.links = (next.links ?? []).map(l => {
           const n = normLink(l);

@@ -100,6 +100,11 @@ class Session {
     this.isBbs = this.user.is_sysop ? false : (!!this.user.is_bbs || !!partner);
     this.connId = this.store.logConnect(this.user.call, ch.port, this.isBbs ? 'bbs' : 'user');
     ch.once('closed', () => this.store.endConnect(this.connId));
+    // users, not partner BBSs (forwarding sessions); the web terminal is counted when the browser signs in
+    if (!this.isBbs && ch.kind !== 'local') {
+      const sid = this.bbs.stats?.login(this.user.call, ch.kind, ch.port) ?? 0;
+      if (sid) ch.once('closed', () => this.bbs.stats?.logout(sid));
+    }
     this.store.updateUser(this.user.call, { last_login: Date.now(), logins: this.user.logins + 1 });
     bus.info('session', `${ch.call} connected on ${ch.port}${this.sysop ? ' (sysop)' : ''}`);
 

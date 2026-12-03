@@ -2,7 +2,22 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## 0.1.15 — pre-release beta — 2026-12-02
+## 0.1.16 — pre-release beta — 2026-12-03
+
+### New
+- **Stats page on the node, the BBS and the chat server**, like DXCluster-NG's: Day, Week, Month, Year and All years, in UTC, for everyone signed in; "Logins by user" only for the sysop.
+  - **URONode-NG:** logins by how they came in (telnet, web, NET/ROM, RF, AXUDP, VARA, ARDOP, Pactor) and by port, NET/ROM circuits per node, frames in and out per port, most heard stations.
+  - **FBB-NG:** messages in (personal, bulletins, NTS traffic; written here or forwarded in, and from which partner), messages forwarded out, forwarding sessions per partner (with failures), logins, top writers. The first start copies the logins and messages fbb.db already has, so the page does not start empty.
+  - **Chat-NG:** messages (here and from linked nodes), talkers, topics, logins, link sessions per chat node and how long they were up.
+- **Settings → MySQL archive** in all three, as in DXCluster-NG: copies the stats to MySQL / MariaDB (an `events` table; default databases `uronode`, `fbb`, `chat`), where nothing is purged, and the Stats page then reads from it. Off unless switched on; the password is never sent back to the browser. Without it each app keeps about a year (URONode-NG and Chat-NG in a new `stats.db`, FBB-NG in fbb.db).
+- The page, the log and the MySQL copy are one shared piece of code (packages/common) for the three apps.
+- **Grafana:** `grafana/mkpacket.py` makes one "NA7KR Packet" dashboard for all four apps from their MySQL archives.
+- **docs/stats-mysql-grafana.md:** how to make the database and account, switch the archive on, add the Grafana dashboard, and the table schemas.
+
+### Known issues
+- The node, BBS and chat start counting when this version starts (FBB-NG excepted, see above): earlier logins, circuits, frames and chat lines were not recorded.
+- DXCluster-NG keeps its own Stats page and archive code for now.
+
 
 ### New
 - **Node: Data2G.** Data2G, a free open-source HF modem (Windows, Linux, macOS, Raspberry Pi 4/5 on a 64-bit OS, github.com/arodland/Data2G), has a VARA-compatible interface, so a VARA port now offers "Data2G" as its program, with the 500 / 2300 / 2750 Hz bandwidth choice (500 Hz keeps it in a narrow segment). Its ports default to VARA's 8300/8301: give it its own (e.g. 8500) if VARA runs on the same computer. It keys the radio itself (Hamlib CAT, RTS/DTR, CM108 or VOX), or says PTT ON/OFF and the node keys it through HRD or rigctld. On the air it only talks to other Data2G stations.

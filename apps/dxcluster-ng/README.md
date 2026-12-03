@@ -55,6 +55,9 @@ W7JD-1 (CC Cluster 3.397, port 9000) logs NA7KR-2 in as a user, not a node, unti
   and every setting. It comes in light and dark themes and works on a phone.
 - **SQLite storage** in one file (`dxcluster.db`) for users, spots, WWV/WCY, announcements, mail and filters,
   instead of DXSpider's users.v3j, spot day files and msg folder.
+- **Stats page** (spots, countries, bands, modes, logins by day, week, month, year or all years) and an optional
+  **MySQL archive** that keeps spots and logins for years and feeds Grafana: see
+  [docs/stats-mysql-grafana.md](../../docs/stats-mysql-grafana.md) for set-up and the table schema.
 - **One settings file**, `dxcluster.json`, instead of DXVars.pm, Listeners.pm and connect scripts.
 - **Passwords** are stored as scrypt hashes. As on DXSpider, nobody is asked for one at login (logging programs only send the call);
   privileged users start at privilege 0 and type `SYSOP` and their password to get their privilege. Settings → Telnet

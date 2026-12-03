@@ -23,6 +23,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultMysql, type MysqlCfg } from '@na7kr/packet-common/dist/stats';
 import type { ConnectFilterConfig } from './bbs/access';
 import type { MsgFilterConfig } from './msgfilter';
 import type { SatConfig } from './satellites';
@@ -102,6 +103,8 @@ export interface Config {
   web: { enabled: boolean; bind: string; port: number; trustProxy?: string[] };
   /** shared accounts with DXCluster-NG and URONode-NG on this computer: one password per call (empty = this app's own) */
   accounts?: { file: string };
+  /** Stats page: copy the stats to MySQL / MariaDB, kept for years */
+  mysql: MysqlCfg;
   agw: AgwConfig[];
   forwarding: { enabled: boolean; blockSize: number; partners: Partner[] };
   housekeeping: {
@@ -169,6 +172,7 @@ export function defaultConfig(): Config {
     telnet: { enabled: true, bind: '0.0.0.0', port: 6300, allowNewUsers: true, trustedHosts: [] },
     web: { enabled: true, bind: '127.0.0.1', port: 8088 },
     accounts: { file: '' },
+    mysql: defaultMysql('fbb'),
     agw: [
       { name: 'radio', enabled: false, host: '127.0.0.1', port: 8000, calls: ['N0CALL-1'], monitor: true },
     ],

@@ -35,6 +35,7 @@ import { bus } from './bus';
 import { startTelnetServer } from './transports/telnet';
 import { runSession } from './shell/session';
 import { WebConsole } from './web/server';
+import { NodeStats } from './stats';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -65,6 +66,8 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     bus.warn('main', `sysop ${node.sysop} password written to ${f}`);
   } else if (!sysop.sysop) store.updateUser(node.sysop, { sysop: true });
 
+  node.stats = new NodeStats(node, dataDir);
+  node.stats.start();
   node.start();
   const closers: (() => void)[] = [];
 
@@ -86,7 +89,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     bus.info('main', 'shutting down');
     node.stop();
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { store.close(); resolve(); }, 1500);
+    setTimeout(() => { node.stats?.stop(); store.close(); resolve(); }, 1500);
   });
   const shutdown = (restart: unknown = false) => {
     if (node.shuttingDown) return;

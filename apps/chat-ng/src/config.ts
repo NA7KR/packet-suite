@@ -23,6 +23,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultMysql, type MysqlCfg } from '@na7kr/packet-common/dist/stats';
 
 /** One step of a telnet login on an outgoing link: wait for `expect` (anywhere in the input), then send `send`. */
 export interface LoginStep { expect: string; send: string }
@@ -86,6 +87,8 @@ export interface Config {
   links: ChatLink[];
   /** shared accounts with the other packet apps (one password per call) */
   accounts?: { file: string };
+  /** Stats page: copy the stats to MySQL / MariaDB, kept for years */
+  mysql: MysqlCfg;
 }
 
 export function defaultConfig(): Config {
@@ -101,6 +104,7 @@ export function defaultConfig(): Config {
     web: { enabled: true, bind: '0.0.0.0', port: 8078, trustProxy: [] },
     links: [],
     accounts: { file: '' },
+    mysql: defaultMysql('chat'),
   };
 }
 

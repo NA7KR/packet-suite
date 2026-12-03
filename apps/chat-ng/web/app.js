@@ -207,8 +207,8 @@ async function loadHistory() {
 // ------------------------------------------------------------------ router
 
 const VIEWS = {};
-const TITLES = { chat: 'Chat', links: 'Links & nodes', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account' };
-const USER_VIEWS = new Set(['chat', 'account']);
+const TITLES = { chat: 'Chat', links: 'Links & nodes', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats' };
+const USER_VIEWS = new Set(['chat', 'stats', 'account']);
 const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -499,8 +499,37 @@ VIEWS.settings = async view => {
       field(cfg, 'telnet.trustedHosts', 'Packet nodes that log users in by callsign only (their IPs, e.g. 127.0.0.1 for URONode-NG’s CHAT alias)', 'list', null, 'full')),
     sec('Web page', field(cfg, 'web.bind', 'Listen on (127.0.0.1 = this computer only)'), field(cfg, 'web.port', 'Port', 'number'),
       field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs)', 'list', null, 'full'),
-      field(cfg, 'accounts.file', 'Shared accounts file (one password for the BBS, cluster, node and chat on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')));
+      field(cfg, 'accounts.file', 'Shared accounts file (one password for the BBS, cluster, node and chat on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')),
+    mysqlArchiveCard(cfg, 'logins, messages and link sessions'));
 };
+
+// ------------------------------------------------------------------ stats (stats.js draws the page)
+
+VIEWS.stats = view => statsPage(view, (s, per) => {
+  const t = s.totals, b = s.buckets;
+  const kinds = s.loginsByKind.map(k => `${statsN(k.n)} ${k.k}`).join(', ') || 'none';
+  return [
+    h('div', { class: 'stats' },
+      statsTile('Messages', t.messages, `${statsN(t.local)} here, ${statsN(t.remote)} from linked nodes`, true),
+      statsTile('Talkers', t.talkers, 'different calls who said something'),
+      statsTile('Logins', t.logins, kinds),
+      statsTile('Users', t.users, 'different calls joined here'),
+      statsTile('Link sessions', t.links, `with ${statsN(t.linkNodes)} chat node${t.linkNodes === 1 ? '' : 's'}`),
+      statsTile('Link time', Math.round(t.linkSecs / 3600), 'hours linked (ended sessions)')),
+    card(`Messages per ${per}`, statsBars(s, i => [b[i].local, b[i].remote], i => `${statsN(b[i].local)} here, ${statsN(b[i].remote)} from linked nodes`), statsKey('here', 'linked nodes')),
+    card(`Logins per ${per}`, statsBars(s, i => b[i].logins, i => `${statsN(b[i].logins)} logins by ${statsN(b[i].users)} users`)),
+    card(`Link sessions per ${per}`, statsBars(s, i => b[i].links, i => `${statsN(b[i].links)} link sessions`, ['var(--bull)'])),
+    h('div', { class: 'grid g2' },
+      card('Top talkers', statsRank(s.talkers)),
+      card('Topics', statsRank(s.topics))),
+    h('div', { class: 'grid g2' },
+      card('Linked chat nodes', statsRank(s.links, x => x.k, x => x.secs >= 1 ? statsSecs(x.secs) + ' up' : '')),
+      card('Messages by chat node', statsRank(s.nodes))),
+    h('div', { class: 'grid g2' },
+      card('Logins by how they came in', statsRank(s.loginsByKind)),
+      statsUsersCard(s)),
+    statsSource(s, 'logins, messages and link sessions')];
+});
 
 function rawConfig(cfg) {
   const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });

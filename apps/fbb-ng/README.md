@@ -39,6 +39,10 @@ received with their MIDs, text and R: lines intact. Notes for linking with a Lin
 - Web console: live dashboard, channel monitor with sysop chat, message browser and editor, forwarding queue per partner,
   user editor, white pages, file manager, AGW traffic monitor, log, and all settings, in light or dark theme, on a phone too.
 - SQLite database (one file) instead of DIRMES.SYS / INF.SYS / WP.SYS and mail folders.
+- Stats page for every signed-in user: messages in (personal, bulletins, NTS) and forwarded out, forwarding sessions per
+  partner, logins, by day, week, month, year or all years (UTC); logins by user for the sysop. Settings → MySQL archive
+  copies the history to MySQL / MariaDB, kept for years, as in DXCluster-NG (set-up, Grafana and schema:
+  [docs/stats-mysql-grafana.md](../../docs/stats-mysql-grafana.md)).
 - Telnet logins use hashed passwords; new telnet users choose a password at first login (can be switched off).
 - One `fbb.json` instead of INIT.SRV, FORWARD.SYS, BBS.SYS, PORT.SYS…
 

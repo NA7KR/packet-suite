@@ -84,6 +84,8 @@ export class Store {
   db: DatabaseSync;
   /** shared accounts (Settings → accounts.file): users' passwords live there, not in this database */
   shared: SharedAccounts | null = null;
+  /** a message went to a partner (the Stats page counts it) */
+  onFwdSent: ((num: number, partner: string) => void) | null = null;
 
   /**
    * A user's password and must_change come from the shared accounts when they are on (not partner BBSs).
@@ -248,6 +250,7 @@ export class Store {
 
   setFwd(num: number, partner: string, state: FwdRow['state']) {
     this.db.prepare(`UPDATE fwd SET state = ?, updated = ? WHERE num = ? AND partner = ?`).run(state, now(), num, partner);
+    if (state === 'sent') this.onFwdSent?.(num, partner);
   }
 
   pendingFor(partner: string): Message[] {

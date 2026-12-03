@@ -139,6 +139,17 @@ test('users on two linked servers chat across the link', async () => {
   assert.equal(A.chat.findUser('W7BBB'), undefined);
   ub.close(); ua.close();
   await until(() => !A.chat.findUser('K7AAA'));
+
+  // the Stats page saw all of it: K7AAA's login (ended), lines said here and over the link, the link to B
+  A.chat.stats!.engine.clear();
+  const s = await A.chat.stats!.get('day', true);
+  assert.equal(s.totals.local, 2);
+  assert.equal(s.totals.remote, 1);
+  assert.deepEqual(s.nodes.map(x => x.k).sort(), ['AA1AA-4', 'BB1BB-4']);
+  assert.ok(s.topics.some(x => x.k === 'General'));
+  assert.ok(s.links.some(x => x.k === 'BB1BB-4'));
+  assert.ok(s.users!.some(x => x.k === 'K7AAA' && x.n === 1));
+  assert.deepEqual(s.loginsByKind, [{ k: 'telnet', n: 1 }]);
 });
 
 test('a BPQ chat server links in (it calls us) and speaks the node protocol', async () => {

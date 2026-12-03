@@ -158,6 +158,7 @@ use a second radio with its own sound card.
 | `users.json` | Accounts, passwords (scrypt), permissions |
 | `lastlog.json` | Logins (`Who`) |
 | `heard.json` | Stations heard (`Jheard`) |
+| `stats.db` | The Stats page's history: logins, NET/ROM circuits, frames per port, stations heard (about a year; Settings → MySQL archive keeps it for good, see [docs/stats-mysql-grafana.md](../../docs/stats-mysql-grafana.md)) |
 | `logs/uronode.log` | The log |
 
 The reference source (URONode 2.15, from Debian) is in `Cloud-Drive\Apps\Packet & BBS\uronode-src`. No code was copied
