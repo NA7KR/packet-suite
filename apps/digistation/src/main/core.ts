@@ -141,7 +141,8 @@ export class Core extends EventEmitter {
       ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
       setSideband: async () => {
         await this.openRig(false);
-        const want = rs().sideband;
+        const r = rs();
+        const want = (r.mode ?? 'RTTY') === 'RTTY' ? r.sideband : (r.pskSideband ?? 'USB');
         if (!this.rig || want === 'leave') return;
         await this.rig.setMode(want === 'DATA' ? 'DATA' : want);
       },
@@ -329,13 +330,14 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    if (lg?.wrl && !key) this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
+    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63';
+    if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
         const r = await wrlLog(key, q, lg?.wrlLogbookId);
         where.push(r === 'logged' ? 'World Radio League' : 'World Radio League (it was there already)');
       } catch (e) {
-        this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: `World Radio League: could not log ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
+        this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: `World Radio League: could not log ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
       }
     }
     return where.join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -388,8 +390,15 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
+    if (!['RTTY', 'PSK31', 'PSK63'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    next.pskHz = Math.min(3000, Math.max(200, Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
+    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY');
+    // another mode while sending: stop sending first, it would change the signal mid-way
+    if (modeChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
     this.rtty.applySettings();
+    // RTTY and PSK want the radio on different sidebands
+    if (modeChanged && this.rtty.running) void this.rtty.restartRadio();
     return this.rttyStatus();
   }
 
@@ -397,16 +406,19 @@ export class Core extends EventEmitter {
   rttyRx() { this.rtty.rx(); }
   rttyAbort() { this.rtty.abort(); }
 
-  /** Log an RTTY QSO: the dial plus the center frequency of the tones (as fldigi logs it). */
+  /** Log a QSO from the keyboard screen: the dial plus the audio frequency (as fldigi logs it). */
   async rttyLog(q: RttyQso): Promise<string> {
     const call = String(q.call ?? '').trim().toUpperCase();
     if (!/^[A-Z0-9/]{3,}$/.test(call)) throw new Error('Type the other station\'s call');
     const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
     const dial = this.rigDial ?? getSettings().ft8?.dialHz ?? 14_080_000;
-    // LSB: the signal is below the dial; USB / data: above it
-    const freqHz = rs.sideband === 'LSB' ? dial - rs.centerHz : dial + rs.centerHz;
+    // LSB: the signal is below the dial; USB / data: above it. PSK is on USB.
+    const mode = rs.mode ?? 'RTTY';
+    const psk = mode !== 'RTTY';
+    const audio = psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
-      call, mode: 'RTTY', freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',
+      call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',
       name: q.name?.trim() || undefined, qth: q.qth?.trim() || undefined, grid: q.grid?.trim().toUpperCase() || undefined,
       notes: q.notes?.trim() || undefined, timeOn: q.timeOn || Date.now(), timeOff: Date.now(),
       myCall: getSettings().mycall, myGrid: getSettings().ft8?.myGrid,

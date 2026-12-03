@@ -17,17 +17,17 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The RTTY screen: waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31, PSK63): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
-import type { PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
+import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
 
-export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void }
+export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; setMode(m: KeyboardMode): Promise<void> }
 
 const CALL_RE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]{1,4})?$/;
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -40,9 +40,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   // ---------------- toolbar
   const dot = h('span', { class: 'status-dot' });
-  const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, h('span', {}, 'RTTY'),
+  const tabLabel = h('span', {}, 'RTTY');
+  const titleText = h('b', {}, 'RTTY');
+  const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', 'PSK31', 'PSK63'] as const).map(m => h('option', { value: m }, m))) as HTMLSelectElement;
+  const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK starts (PSK is sent on USB)' },
+    h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
+  const isPsk = () => (rs().mode ?? 'RTTY') !== 'RTTY';
   const baudSel = h('select', { class: 'band', title: 'Speed, baud' }, ...[45.45, 50, 75, 100].map(b => h('option', { value: b }, `${b} Bd`))) as HTMLSelectElement;
   const shiftSel = h('select', { class: 'band', title: 'Shift, Hz' }, ...[170, 200, 425, 850].map(s => h('option', { value: s }, `${s} Hz`))) as HTMLSelectElement;
   const sideSel = h('select', { class: 'band', title: 'Radio mode set when RTTY starts (and for tuning from the DX cluster)' },
@@ -59,6 +65,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   shiftSel.onchange = () => set({ shift: Number(shiftSel.value) });
   sideSel.onchange = () => set({ sideband: sideSel.value as RttySettings['sideband'], reverse: sideSel.value === 'USB' || sideSel.value === 'DATA' });
   revBox.onchange = () => set({ reverse: revBox.checked });
+  modeSel.onchange = () => set({ mode: modeSel.value as KeyboardMode });
+  pskSideSel.onchange = () => set({ pskSideband: pskSideSel.value as RttySettings['pskSideband'] });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
   startBtn.onclick = async () => {
     try { st = st?.running ? await api.rttyStop() : await api.rttyStart(); render(); } catch (e) { toast(clean(e), 'err'); }
@@ -73,10 +81,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const spaceLine = h('div', { class: 'wf-tone space', title: 'Space' });
   const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
     h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
-  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (between its two tones)' }, canvas, markLine, spaceLine, axis);
+  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (RTTY: between its two tones)' }, canvas, markLine, spaceLine, axis);
   canvas.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
-    void set({ centerHz: Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ) });
+    const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
+    void set(isPsk() ? { pskHz: hz } : { centerHz: hz });
   });
   const drawRow = (b64: string) => {
     const bin = atob(b64);
@@ -172,10 +181,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   rxBtn.onclick = () => { const t = txBox.value; txBox.value = ''; void (t ? send(t + '<RX>') : api.rttyRx()); };
   abortBtn.onclick = () => void api.rttyAbort();
 
+  const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      h('b', {}, 'RTTY'), startBtn, baudSel, shiftSel, sideSel,
-      h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse'),
+      titleText, modeSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
+      revLabel,
       h('label', { class: 'check', title: 'Squelch' }, 'SQL', squelch), meter, freqText),
     statusLine, wf, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
@@ -196,7 +206,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const myQth = h('input', { value: s.myQth ?? '', placeholder: 'e.g. SALEM OR' }) as HTMLInputElement;
     const exch = h('input', { value: s.exch ?? '', placeholder: 'e.g. OR or 5NN 03' }) as HTMLInputElement;
     const form = h('form', { method: 'dialog' },
-      h('h2', {}, 'RTTY macros'),
+      h('h2', {}, 'Macros (RTTY and PSK)'),
       h('div', { class: 'body' },
         h('div', { class: 'full note' }, 'Fields: <MYCALL> <CALL> <RST> <NAME> <MYNAME> <MYQTH> <MYGRID> <EXCH> <DATE> <TIME>. <TX> at the start transmits; <RX> at the end goes back to receive.'),
         h('label', { class: 'field' }, h('span', {}, 'My name'), myName), h('label', { class: 'field' }, h('span', {}, 'My QTH'), myQth),
@@ -225,20 +235,41 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     startBtn.className = st.running ? '' : 'primary';
     baudSel.value = String(s.baud); shiftSel.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
     squelch.value = String(s.squelch);
-    const lo = s.centerHz - s.shift / 2, hi = s.centerHz + s.shift / 2;
-    const mark = s.reverse ? hi : lo, space = s.reverse ? lo : hi;
-    markLine.style.left = `${(mark / WF_MAX_HZ) * 100}%`;
-    spaceLine.style.left = `${(space / WF_MAX_HZ) * 100}%`;
-    freqText.textContent = `M ${Math.round(mark)} / S ${Math.round(space)}`;
+    const mode = s.mode ?? 'RTTY';
+    const psk = mode !== 'RTTY';
+    modeSel.value = mode;
+    pskSideSel.value = s.pskSideband ?? 'USB';
+    titleText.textContent = mode; tabLabel.textContent = mode;
+    for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
+    pskSideSel.hidden = !psk;
+    view.classList.toggle('psk', psk);
+    if (psk) {
+      const hz = (s.pskHz ?? 1500) + (st.afcHz ?? 0);
+      markLine.style.left = `${(hz / WF_MAX_HZ) * 100}%`;
+      markLine.title = 'Carrier';
+      spaceLine.hidden = true;
+      freqText.textContent = `${Math.round(hz)} Hz${st.afcHz ? ` (AFC ${st.afcHz > 0 ? '+' : ''}${st.afcHz.toFixed(1)})` : ''}`;
+      freqText.title = 'Carrier, Hz (the AFC keeps it on the signal)';
+    } else {
+      const lo = s.centerHz - s.shift / 2, hi = s.centerHz + s.shift / 2;
+      const mark = s.reverse ? hi : lo, space = s.reverse ? lo : hi;
+      markLine.style.left = `${(mark / WF_MAX_HZ) * 100}%`;
+      markLine.title = 'Mark';
+      spaceLine.hidden = false;
+      spaceLine.style.left = `${(space / WF_MAX_HZ) * 100}%`;
+      freqText.textContent = `M ${Math.round(mark)} / S ${Math.round(space)}`;
+      freqText.title = 'Tones (mark / space), Hz';
+    }
     dot.className = `status-dot ${st.transmitting ? 'tx' : st.running ? 'connected' : ''}`;
     view.classList.toggle('transmitting', st.transmitting);
     txBtn.disabled = false;
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running ? 'Press Start to listen. Click the middle of an RTTY signal on the waterfall.'
+      : !st.running ? `Press Start to listen. Click the middle of ${psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
-          : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
+          : psk ? `Listening · ${mode} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
+            : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
     statusLine.classList.toggle('error', !!st.error);
     drawMacros();
   }
@@ -254,13 +285,26 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
     }
   });
-  setInterval(async () => { if (st?.running && !document.hidden && view.isConnected) { try { const s = await api.rttyStatus(); setMeter(s.quality); } catch { /* */ } } }, 700);
+  setInterval(async () => {
+    if (st?.running && !document.hidden && view.isConnected) {
+      try {
+        const s = await api.rttyStatus();
+        setMeter(s.quality);
+        // PSK: the AFC moves the carrier; follow it on the waterfall
+        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && s.afcHz !== st.afcHz) { st = s; render(); }
+      } catch { /* */ }
+    }
+  }, 700);
 
   return {
     tab, view,
     async shown() {
       if (!loaded) { loaded = true; st = await api.rttyStatus(); render(); }
       txBox.focus();
+    },
+    async setMode(m: KeyboardMode) {
+      if (!st) st = await api.rttyStatus();
+      if ((st.settings.mode ?? 'RTTY') !== m) await set({ mode: m });
     },
   };
 }

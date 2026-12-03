@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.1.8 — 2026-12-03
+
+### New
+- **PSK31 and PSK63.** A new **PSK31 · PSK63** entry under *Digital* opens the keyboard screen (the same one RTTY uses)
+  in PSK. Pick **RTTY**, **PSK31** or **PSK63** from the list at the top of that screen.
+  - Click a signal on the waterfall to tune to it; the **AFC** pulls onto it from up to 25 Hz away and shows how
+    far it moved (for example *1508 Hz (AFC +8)*).
+  - The meter shows how clean the signal is, and the squelch keeps noise off the screen.
+  - Type ahead, TX / RX / Esc and the F1–F8 macros work as in RTTY. PSK sends lower case as typed.
+  - The radio goes to USB (or data, or is left alone: your choice) when PSK starts, and back to LSB when you switch
+    to RTTY.
+  - QSOs log as mode PSK, submode PSK31 or PSK63 (ADIF), to HRD Logbook and World Radio League as with RTTY, with
+    the frequency of the signal you were on.
+  - PSK31 copies down to about -10 dB signal-to-noise (in 3 kHz), PSK63 to about -8 dB. Checked against
+    DigiStation's own transmitter; not yet against fldigi or a radio on the air.
+
+### Changed
+- **Settings in tabs**: General, 7PLUS, Digital modes, Radio, Logging and Web access, instead of one long page.
+  Settings opens on the tab you used last.
+
 ## 0.1.7 — 2026-12-03
 
 ### New

@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -276,8 +276,10 @@ const RTTY_ID = 'rtty';
 let rttyScreen: ReturnType<typeof createRttyView> | null = null;
 let rttyOpen = false;
 
-function openRtty() {
+/** The keyboard screen (RTTY, PSK31, PSK63); `mode` switches it, as the sidebar entries do. */
+function openRtty(mode?: KeyboardMode) {
   rttyScreen ??= createRttyView(api, () => settings, closeRtty, () => activate(RTTY_ID));
+  if (mode) void rttyScreen.setMode(mode);
   if (!rttyOpen) {
     $('#tabs').prepend(rttyScreen.tab);
     $('#views').append(rttyScreen.view);
@@ -1083,7 +1085,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes and RTTY.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY and PSK31 · PSK63.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
@@ -1164,7 +1166,8 @@ async function boot() {
   setTimeout(() => void showUpdate(), 20_000);
 
   $('#open-ft8').onclick = () => openFt8();
-  $('#open-rtty').onclick = () => openRtty();
+  $('#open-rtty').onclick = () => openRtty('RTTY');
+  $('#open-psk').onclick = () => openRtty((settings.rtty?.mode ?? 'RTTY') === 'PSK63' ? 'PSK63' : 'PSK31');
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;

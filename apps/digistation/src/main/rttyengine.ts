@@ -17,7 +17,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The RTTY screen's engine: receive (demodulator, waterfall, level) and keyboard transmit.
+ * The keyboard screen's engine (RTTY, PSK31, PSK63): receive (demodulator, waterfall, level) and
+ * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
+ *
+ * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
+ * fldigi does.
  *
  * Transmitting keeps about 0.8 s of audio queued ahead in the sound card: the typed text while there
  * is some, LTRS "diddles" while waiting for more, so the other station stays in step. "<RX>" in the
@@ -26,10 +30,12 @@
  */
 import { EventEmitter } from 'node:events';
 import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
+import { PskDemodulator, PskModulator } from './psk';
 import { spectrumRow } from './ft8';
-import type { RttySettings, RttyStatus } from '../shared/types';
+import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
+  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB',
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -52,7 +58,7 @@ export interface RttyDeps {
   streamStop(): void;
   txLevel(): number;
   ptt(on: boolean): Promise<void>;
-  /** set the radio's sideband for RTTY (as Settings say), when the screen starts */
+  /** set the radio's mode (as the screen's settings say for the current mode), when the screen starts */
   setSideband(): Promise<void>;
   now?(): number;
 }
@@ -64,6 +70,8 @@ export class RttyEngine extends EventEmitter {
   running = false;
   transmitting = false;
   private demod: RttyDemodulator;
+  private psk: PskDemodulator;
+  private pskMod: PskModulator | null = null;
   private sinceRow = 0;
   private ring = new Int16Array(4096);
   private total = 0;
@@ -81,13 +89,21 @@ export class RttyEngine extends EventEmitter {
     super();
     const s = { ...RTTY_DEFAULTS, ...d.settings() };
     this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
+    this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
   }
+
+  private mode(): KeyboardMode { return ({ ...RTTY_DEFAULTS, ...this.d.settings() }).mode ?? 'RTTY'; }
+  private isPsk() { return this.mode() !== 'RTTY'; }
+  private get quality() { return this.isPsk() ? this.psk.quality : this.demod.quality; }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
 
   status(): RttyStatus {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
-    return { running: this.running, transmitting: this.transmitting, quality: this.demod.quality, queued: this.queue.length, error: this.error, settings: s };
+    return {
+      running: this.running, transmitting: this.transmitting, quality: this.quality, queued: this.queue.length, error: this.error, settings: s,
+      afcHz: this.isPsk() ? Math.round(this.psk.offsetHz * 10) / 10 : undefined,
+    };
   }
 
   private changed() { this.emit('status', this.status()); }
@@ -98,6 +114,13 @@ export class RttyEngine extends EventEmitter {
     this.error = undefined;
     this.d.audioStart();
     this.applySettings();
+    await this.d.setSideband().catch(e => { this.error = `Radio: ${(e as Error).message}`; });
+    this.changed();
+  }
+
+  /** the mode changed while running: set the radio's mode for the new one */
+  async restartRadio() {
+    this.error = undefined;
     await this.d.setSideband().catch(e => { this.error = `Radio: ${(e as Error).message}`; });
     this.changed();
   }
@@ -115,6 +138,10 @@ export class RttyEngine extends EventEmitter {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos });
     this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, level: this.d.txLevel() });
+    const pm = s.mode === 'PSK63' ? 'PSK63' : 'PSK31';
+    this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch });
+    // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
+    this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
     this.changed();
   }
 
@@ -122,7 +149,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) this.demod.push(samples);
+    if (!this.transmitting) (this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -130,7 +157,7 @@ export class RttyEngine extends EventEmitter {
       this.sinceRow = 0;
       const block = new Int16Array(this.ring.length);
       for (let i = 0; i < block.length; i++) block[i] = this.ring[(this.total - this.ring.length + i) % this.ring.length];
-      this.emit('spectrum', spectrumRow(block), this.demod.quality);
+      this.emit('spectrum', spectrumRow(block), this.quality);
     }
   }
 
@@ -138,7 +165,7 @@ export class RttyEngine extends EventEmitter {
 
   /** Add text to send; starts transmitting if not yet. "<RX>" ends after the text before it. */
   async send(text: string) {
-    if (!this.running) throw new Error('Start RTTY first');
+    if (!this.running) throw new Error(`Start ${this.mode()} first`);
     const parts = text.split(/<RX>/i);
     this.queue += parts[0].replace(/<TX>/gi, '');
     if (parts.length > 1) this.endAfterQueue = true;
@@ -161,11 +188,16 @@ export class RttyEngine extends EventEmitter {
     this.finishing = false;
     this.transmitting = false;
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
+    this.pskMod = null;
   }
 
   private async keyUp() {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    const psk = this.isPsk();
     this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse }, RATE_OUT, this.d.txLevel());
+    this.pskMod = psk
+      ? new PskModulator({ mode: s.mode === 'PSK63' ? 'PSK63' : 'PSK31', centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
+      : null;
     this.figs = { figs: false };
     this.transmitting = true;
     this.finishing = false;
@@ -179,9 +211,14 @@ export class RttyEngine extends EventEmitter {
       throw e;
     }
     this.aheadUntil = this.now() + 150;
-    // a little steady mark and two LTRS, so the other side's receiver locks before the text
-    this.queueAudio(this.mod.wave([], 150), '');
-    this.queueAudio(this.mod.wave([31, 31]), '');
+    if (this.pskMod) {
+      // about a second of reversals, so the other side's receiver finds the timing before the text
+      this.queueAudio(this.pskMod.idle(Math.round(this.pskMod.baud)), '');
+    } else {
+      // a little steady mark and two LTRS, so the other side's receiver locks before the text
+      this.queueAudio(this.mod.wave([], 150), '');
+      this.queueAudio(this.mod.wave([31, 31]), '');
+    }
     this.pump = setInterval(() => this.fill(), 100);
     this.fill();
   }
@@ -200,8 +237,24 @@ export class RttyEngine extends EventEmitter {
   private fill() {
     if (!this.transmitting || !this.mod) return;
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
-    const charMs = (7.5 / s.baud) * 1000;
+    const pm = this.pskMod;
+    // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
+    const charMs = pm ? (9 / pm.baud) * 1000 : (7.5 / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
+      if (pm) {
+        if (this.queue) {
+          const n = Math.max(1, Math.floor(300 / charMs));
+          const take = this.queue.slice(0, n);
+          this.queue = this.queue.slice(n);
+          this.queueAudio(pm.text(take), take);
+          this.changed();
+          continue;
+        }
+        if (this.endAfterQueue) { void this.finish(); return; }
+        // nothing typed yet: idle with reversals (a quarter second at a time)
+        this.queueAudio(pm.idle(Math.round(pm.baud / 4)), '');
+        continue;
+      }
       if (this.queue) {
         // a few characters at a time, so typing ahead joins in quickly
         const n = Math.max(1, Math.floor(300 / charMs));
@@ -224,10 +277,16 @@ export class RttyEngine extends EventEmitter {
     this.finishing = true;
     if (this.pump) clearInterval(this.pump);
     this.pump = null;
-    const tail = this.mod.wave([31]);
-    const mark = RttyModulator.fadeOut(this.mod.wave([], 120), RATE_OUT);
-    this.queueAudio(tail, '');
-    this.queueAudio(mark, '');
+    if (this.pskMod) {
+      // a few reversals to end the last character, then steady carrier fading out
+      this.queueAudio(this.pskMod.idle(4), '');
+      this.queueAudio(PskModulator.fadeOut(this.pskMod.carrier(Math.round(this.pskMod.baud / 2)), RATE_OUT), '');
+    } else {
+      const tail = this.mod.wave([31]);
+      const mark = RttyModulator.fadeOut(this.mod.wave([], 120), RATE_OUT);
+      this.queueAudio(tail, '');
+      this.queueAudio(mark, '');
+    }
     const wait = Math.max(0, this.aheadUntil - this.now()) + 150;
     await new Promise(r => setTimeout(r, wait));
     if (!this.finishing) return;   // aborted meanwhile

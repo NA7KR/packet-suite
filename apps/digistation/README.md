@@ -2,7 +2,8 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, and an optional **web interface**. More modes (CW, RTTY …) are planned.
+HRD logging, RTTY, PSK31 and PSK63, and an optional **web interface**. More modes (JTTY, Olivia, THOR, Hell, CW) are
+planned.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
 `Documents/Packet Terminal` folder and `packet-terminal.adi` over to the new name.
@@ -25,6 +26,15 @@ normal or reverse, waterfall click-to-tune, squelch, type-ahead keyboard sending
 Logbook, World Radio League). `src/main/rtty.ts` is the modem (Baudot, continuous-phase FSK, matched-filter receiver with
 start-bit framing); `test-fixtures/minimodem-rtty-45.wav` (made by minimodem 0.24) is decoded in the tests, and
 minimodem decodes DigiStation's transmit. `npx electron scripts/rtty-test.js` drives the real screen end to end.
+
+## PSK31 and PSK63
+
+**PSK31 · PSK63** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25 or 62.5 baud with Varicode,
+waterfall click-to-tune with AFC (±25 Hz), squelch, the same macros and logging (ADIF mode PSK, submode PSK31/PSK63).
+`src/main/psk.ts` is the modem: raised-cosine reversals on transmit; on receive an NCO mix, decimation, a windowed-sinc
+filter, symbol timing from the amplitude dips, differential phase decisions, a squared-phase AFC and a spectral
+search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests.
+`npx electron scripts/psk-test.js` drives the real screen end to end. Not yet checked against fldigi or on the air.
 
 ## Logging
 

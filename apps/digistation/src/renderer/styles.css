@@ -433,6 +433,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .rtty-macros b { color: var(--muted); font-weight: 600; }
 .rtty-txrow { display: flex; gap: 8px; padding: 6px 10px 10px; }
 .rtty-tx { flex: 1; min-height: 62px; resize: vertical; font: 14px var(--mono); text-transform: uppercase; }
+.rtty-view.psk .rtty-tx { text-transform: none; }
 .rtty-txbtns { display: flex; flex-direction: column; gap: 6px; }
 .rtty-txbtns button { min-width: 88px; }
 .status-dot.tx { background: var(--err); box-shadow: 0 0 6px var(--err); }
@@ -577,3 +578,9 @@ body.login-page, body.files-page { overflow: auto; }
 .settings-form .pane { height: min(calc(86vh - 150px), 540px); align-content: start; padding-top: 14px; }
 .settings-form .pane[hidden] { display: none; }
 .tabs-bar:focus { outline: none; }
+
+/* PSK on the keyboard screen */
+.profile .kind.psk { color: #60a5fa; background: color-mix(in srgb, #60a5fa 13%, transparent); }
+.rtty-view [hidden] { display: none !important; }
+.rtty-view.psk .wf-tone.mark { border-left-color: #60a5fa; }
+.rtty-view.psk .wf-tone.mark::after { content: 'PSK'; color: #60a5fa; }

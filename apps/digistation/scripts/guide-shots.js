@@ -54,8 +54,11 @@ const tdir = path.join(dataDir, '7plus', 'incoming', `norths_1.jpg_${pic.length}
 fs.mkdirSync(tdir, { recursive: true });
 for (const p of enc.parts.slice(1)) fs.writeFileSync(path.join(tdir, p.fileName), p.lines.join('\n') + '\n', 'latin1');
 
-// "a new version is out"
-const server = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end('{"version":"9.9.9","date":"2026-12-31"}'); });
+// "a new version is out", for the sidebar shot only: the next patch version, so it looks real
+const ver = require('../package.json').version;
+const next = ver.replace(/(\d+)$/, n => String(Number(n) + 1));
+let offer = true;
+const server = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ version: offer ? next : ver, date: new Date().toISOString().slice(0, 10) })); });
 server.listen(0, '127.0.0.1');
 
 // the BBS
@@ -103,6 +106,9 @@ async function run() {
   // sidebar: the waiting file and, after ~20 s, the new-version notice
   if (!(await waitFor(() => js(`!document.querySelector('#update-note').classList.contains('hidden')`), 40000))) throw new Error('no update notice');
   await shot('g01-sidebar.png');
+  // the other shots show no notice
+  offer = false;
+  await js(`document.querySelector('#update-note').classList.add('hidden')`);
 
   // connect: mail is listed and downloaded on connect
   await js(`document.querySelectorAll('.profile')[0].click()`);
@@ -129,6 +135,8 @@ async function run() {
   await js(`document.querySelector('.mail-dialog[open]')?.close()`);
   await js(`document.querySelector('#app-version').click()`);
   await waitFor(() => js(`!!document.querySelector('#about-dialog[open] .about-grid')`));
+  // About remembers the example offer from the sidebar shot: leave it out here
+  await js(`document.querySelector('#about-dialog .about-update.new')?.remove()`);
   await shot('g05-about.png');
 
   // Settings, one shot per tab

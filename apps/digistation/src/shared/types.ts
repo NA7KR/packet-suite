@@ -138,7 +138,16 @@ export interface LogSettings {
 
 export interface RttyMacro { label: string; text: string }
 
+/** the keyboard screen's modes: one screen, the modem changes */
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63';
+
 export interface RttySettings {
+  /** which keyboard mode the screen runs (default RTTY) */
+  mode?: KeyboardMode;
+  /** PSK: audio frequency of the carrier, Hz */
+  pskHz?: number;
+  /** PSK: radio mode to set when PSK starts (PSK is sent on USB) */
+  pskSideband?: 'USB' | 'DATA' | 'leave';
   /** audio frequency halfway between mark and space, Hz */
   centerHz: number;
   shift: number;
@@ -167,6 +176,8 @@ export interface RttyStatus {
   queued: number;
   error?: string;
   settings: RttySettings;
+  /** PSK: how far the AFC has pulled the carrier from pskHz, Hz */
+  afcHz?: number;
   /** radio dial, Hz, when the radio says */
   dialHz?: number;
 }
@@ -288,7 +299,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | 'RTTY';
+  mode: DigiMode | KeyboardMode;
   name?: string;
   qth?: string;
   notes?: string;
