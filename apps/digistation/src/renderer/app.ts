@@ -1029,6 +1029,57 @@ async function editSettings() {
   dlg.showModal();
 }
 
+// ---------------------------------------------------------------- about
+
+const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', linux: 'Linux', darwin: 'macOS', web: 'web interface' };
+
+async function showAbout() {
+  const dlg = $('#about-dialog') as HTMLDialogElement;
+  const [info, u] = await Promise.all([api.appInfo(), api.updateInfo().catch(() => null)]);
+  const version = u?.current || info.version || '';
+  const page = u?.page || 'https://packet.na7kr.radio/digistation/';
+  const where = `${PLATFORM_NAMES[info.platform] ?? info.platform}${info.arch ? ` (${info.arch})` : ''}`;
+  const update = !u ? null
+    : u.available ? h('div', { class: 'about-update new' }, h('b', {}, `DigiStation ${u.latest} is available`), ` (${u.date ?? 'new'}). `,
+      h('a', { href: page, target: '_blank', rel: 'noopener' }, "What's new and download ›"))
+    : u.latest ? h('div', { class: 'about-update ok' }, h('b', {}, '✓ Up to date'), ` — ${u.latest} is the newest version on the DigiStation page.`)
+    : h('div', { class: 'about-update' }, settings?.updateCheck === false
+      ? 'Checking for new versions is off (Settings).'
+      : 'Not checked for a new version yet.');
+  const row = (k: string, v: string) => [h('dt', {}, k), h('dd', {}, v)];
+  const form = h('form', { method: 'dialog' },
+    h('div', { class: 'body' },
+      h('div', { class: 'full about-head' },
+        h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
+        h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes and RTTY.'),
+      ...(update ? [h('div', { class: 'full' }, update)] : []),
+      h('div', { class: 'full about-links' },
+        h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
+        h('a', { href: page + 'guide.html', target: '_blank', rel: 'noopener' }, 'User guide'),
+        h('a', { href: page + '#changes', target: '_blank', rel: 'noopener' }, 'Release notes')),
+      h('dl', { class: 'full about-grid' },
+        ...row('Version', version || '?'),
+        ...row('System', where),
+        ...(info.versions ? row('Built on', `Electron ${info.versions.electron} · Chromium ${info.versions.chrome} · Node ${info.versions.node}`) : []),
+        ...row('Data folder', info.dataDir)),
+      h('p', { class: 'full about-text' },
+        h('b', {}, '© 2026 NA7KR.'), ' Free software under the GNU General Public License, version 3 or later; it comes with no warranty. ',
+        'Source code on request from NA7KR.'),
+      h('p', { class: 'full about-text' },
+        'Thanks to WSJT-X (K1JT and the WSJT Development Group) for the decoders and modes, F6FBB for FBB and LZHUF ',
+        '(after Yoshizaki and Okumura), DG1BBQ for the 7PLUS format, AD1C for cty.dat, and the AGWPE, Direwolf, ',
+        'SoundModem, BPQ and Hamlib projects. The full list is in CREDITS.md.'),
+    ),
+    h('div', { class: 'actions' },
+      ...(api.isWeb ? [] : [h('button', { type: 'button', class: 'ghost left', onclick: () => api.openFolder('data') }, 'Open data folder')]),
+      h('button', { type: 'submit', class: 'primary' }, 'Close')),
+  );
+  dlg.replaceChildren(form);
+  dlg.showModal();
+  (form.querySelector('.actions .primary') as HTMLButtonElement).focus();
+}
+
 // ---------------------------------------------------------------- boot
 
 async function boot() {
@@ -1093,6 +1144,9 @@ async function boot() {
   $('#welcome-settings').onclick = () => editSettings();
   $('#open-settings').onclick = () => editSettings();
   $('#mycall').onclick = () => editSettings();
+  $('#open-about').onclick = () => void showAbout();
+  $('#app-version').onclick = () => void showAbout();
+  void api.appInfo().then(i => { if (i.version) $('#app-version').textContent = 'v' + i.version; else $('#app-version').remove(); }).catch(() => $('#app-version').remove());
   $('#open-downloads').onclick = () => api.openFolder('downloads');
   $('#decode-files').onclick = async () => {
     try {

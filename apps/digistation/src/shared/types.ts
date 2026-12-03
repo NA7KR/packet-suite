@@ -459,6 +459,10 @@ export interface AppInfo {
   /** addresses the web interface answers on, when it is running */
   webUrls: string[];
   webError?: string;
+  /** Electron, Chromium and Node versions (desktop app only) */
+  versions?: { electron: string; chrome: string; node: string };
+  /** CPU architecture, e.g. x64 (desktop app only) */
+  arch?: string;
 }
 
 export interface SerialPortInfo { path: string; manufacturer?: string; friendlyName?: string }

@@ -19,7 +19,7 @@
 /*
  * Screenshots for the user guide that the smoke test doesn't take: the sidebar with a 7PLUS file
  * waiting for a part and the new-version notice, the mail list downloaded on connect, the Mail
- * window opened offline, and the reader. A throwaway profile, a local FBB-NG with sample mail
+ * window opened offline, the reader, and About. A throwaway profile, a local FBB-NG with sample mail
  * (apps/fbb-ng/dist in this repo), and a local latest.json saying a newer version is out.
  *   npm run build && npx electron scripts/guide-shots.js <folder>   (DS_THEME=light for the light theme)
  */
@@ -124,6 +124,12 @@ async function run() {
   await js(`document.querySelectorAll('.mail-dialog .reader-bar .nav button')[1].click()`);
   await sleep(500);
   await shot('g04-mail-reader.png');
+
+  // About: version, the new-version notice, links, data folder, licence
+  await js(`document.querySelector('.mail-dialog[open]')?.close()`);
+  await js(`document.querySelector('#app-version').click()`);
+  await waitFor(() => js(`!!document.querySelector('#about-dialog[open] .about-grid')`));
+  await shot('g05-about.png');
   console.log('done, shots in', out);
   fbb.forwarder.stop();
   server.close();

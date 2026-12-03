@@ -39,6 +39,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import { checkWebLogin, dirs, webConfig } from './settings';
+import { appVersion } from './update';
 
 const SESSION_MS = 12 * 3600_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -351,7 +352,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'mailRead': return c.mailRead(str(0), Number(a[1]));
       case 'mailForget': return c.mailForget(str(0), (a[1] as unknown[]).map(Number));
       case 'mailSetAuto': return c.mailSetAuto(str(0), !!a[1]);
-      case 'appInfo': return{ version: '', platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
+      case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }
   }

@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.1.7 — 2026-12-03
+
+### New
+- **Version and About.** The version shows under the DigiStation name, next to your callsign. Click it, or the **ⓘ**
+  button beside Settings, for **About DigiStation**:
+  - the version, your system, and whether a newer version is out, with a link to download it
+  - links to the DigiStation page, the user guide and the release notes
+  - where your data folder is, with a button to open it
+  - the licence (GNU GPL) and credits
+- The web interface shows the same version and About.
+
 ## 0.1.6 — 2026-12-03
 
 ### Changed

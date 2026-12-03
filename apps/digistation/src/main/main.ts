@@ -22,6 +22,7 @@ import path from 'node:path';
 import { session } from 'electron';
 import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
+import { appVersion } from './update';
 import { Core } from './core';
 import { WebServer } from './web';
 import { migrateFromPacketTerminal } from './migrate';
@@ -256,7 +257,8 @@ ipcMain.handle('mail:forget', (_e, p: string, nums: number[]) => core.mailForget
 ipcMain.handle('mail:auto', (_e, p: string, on: boolean) => core.mailSetAuto(p, on));
 
 ipcMain.handle('app:info',(): AppInfo => ({
-  version: app.getVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,
+  version: appVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,
+  versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, arch: process.arch,
 }));
 
 app.whenReady().then(async () => {
