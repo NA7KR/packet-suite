@@ -76,7 +76,7 @@ button.primary:hover { filter: brightness(1.08); }
 button.ghost { background: transparent; }
 button.ghost:hover { background: var(--panel-2); }
 button.danger { color: var(--err); }
-.icon-btn { padding: 2px 8px; background: transparent; border-color: transparent; color: var(--muted); font-size: 15px; }
+.icon-btn { padding: 0 8px; font-weight: 600; background: transparent; border-color: transparent; color: var(--muted); font-size: 15px; }
 .icon-btn:hover { color: var(--text); background: var(--panel-2); }
 
 input, select, textarea {
