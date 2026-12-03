@@ -47,6 +47,8 @@ function profileSub(p: Profile) {
 // ---------------------------------------------------------------- state
 
 let settings: Settings;
+/** the Settings tab shown last, opened again next time */
+let lastSettingsTab = 'general';
 const transfers = new Map<string, TransferStatus>();
 
 interface View {
@@ -953,29 +955,58 @@ async function editSettings() {
       field('HTTPS key', webKey),
       webStatus];
 
-  const form = h('form', { method: 'dialog' },
-    h('h2', {}, 'Settings'),
-    h('div', { class: 'body' },
-      field('My callsign', mycall, '', 'Used for AGW connections'),
+  // Settings in tabs; each section's own heading becomes the tab name.
+  const noTitle = (els: (Node | null)[]) => els.filter(e => !(e instanceof HTMLElement && e.classList.contains('section-title')));
+  const tabDefs: [string, string, (Node | null)[]][] = [
+    ['general', 'General', [
+      field('My callsign', mycall, '', 'Used for AGW and KISS connections, 7PLUS and the digital modes'),
       field('Theme', theme),
       field('Terminal font size', font),
-      field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
-      h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
+      h('div'),
       h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
       h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${version || 'DigiStation'}`),
       field('Data folder', h('div', { class: 'row' }, dataDir,
         api.isWeb ? null : h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
         h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
-        'Downloads, 7PLUS incoming/outgoing parts and logs live here'),
+        'Downloads, 7PLUS incoming/outgoing parts, mail and logs live here'),
+      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${version} · ${PLATFORM_NAMES[info.platform] ?? info.platform}`)]],
+    ['7plus', '7PLUS', [
+      h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
+      field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
+      h('div'),
       field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
       field('Text after each part', foot, 'full'),
-      field('Template', preset, 'full'),
-      ...digiSection,
-      ...rigSection,
-      ...logSection,
-      ...webSection,
-      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${version} · ${info.platform}`),
-    ),
+      field('Template', preset, 'full')]],
+    ['digital', 'Digital modes', noTitle(digiSection)],
+    ['radio', 'Radio', noTitle(rigSection)],
+    ['logging', 'Logging', noTitle(logSection)],
+    ['web', 'Web access', noTitle(webSection)],
+  ];
+  const panes = new Map<string, HTMLElement>();
+  const tabBtns = new Map<string, HTMLElement>();
+  const showTab = (id: string) => {
+    for (const [k, p] of panes) p.hidden = k !== id;
+    for (const [k, b] of tabBtns) { b.classList.toggle('sel', k === id); b.setAttribute('aria-selected', String(k === id)); }
+    lastSettingsTab = id;
+  };
+  /** bring the tab holding this field forward (for a field that needs fixing on Save) */
+  const showTabFor = (el: Element) => { for (const [k, p] of panes) if (p.contains(el)) showTab(k); };
+  const tabBar = h('div', { class: 'tabs-bar', role: 'tablist', tabindex: -1 }, ...tabDefs.map(([id, label]) => {
+    const b = h('button', { type: 'button', role: 'tab', class: 'tab-btn', onclick: () => showTab(id) }, label);
+    tabBtns.set(id, b);
+    return b;
+  }));
+  const paneEls = tabDefs.map(([id, , els]) => {
+    const p = h('div', { class: 'body pane', role: 'tabpanel' }, ...els);
+    panes.set(id, p);
+    return p;
+  });
+  showTab(panes.has(lastSettingsTab) ? lastSettingsTab : 'general');
+
+  const form = h('form', { method: 'dialog', class: 'settings-form' },
+    h('h2', {}, 'Settings'),
+    tabBar,
+    ...paneEls,
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
       h('button', { type: 'submit', class: 'primary' }, 'Save')),
@@ -1005,7 +1036,7 @@ async function editSettings() {
       wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
     };
     if (!api.isWeb) {
-      if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
+      if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); showTabFor(webPass); webPass.focus(); return; }
       s.web = {
         enabled: webOn.checked, port: Number(webPort.value) || 8073, bindAll: webAll.checked,
         username: webUser.value.trim().toUpperCase(), newPassword: webPass.value || undefined,

@@ -130,6 +130,15 @@ async function run() {
   await js(`document.querySelector('#app-version').click()`);
   await waitFor(() => js(`!!document.querySelector('#about-dialog[open] .about-grid')`));
   await shot('g05-about.png');
+
+  // Settings, one shot per tab
+  await js(`document.querySelector('#about-dialog').close(); document.querySelector('#open-settings').click()`);
+  await waitFor(() => js(`!!document.querySelector('#settings-dialog[open] .tab-btn')`));
+  const tabs = await js(`[...document.querySelectorAll('#settings-dialog .tab-btn')].map(b => b.textContent)`);
+  for (const [i, t] of tabs.entries()) {
+    await js(`document.querySelectorAll('#settings-dialog .tab-btn')[${i}].click()`);
+    await shot(`g06-settings-${t.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`);
+  }
   console.log('done, shots in', out);
   fbb.forwarder.stop();
   server.close();

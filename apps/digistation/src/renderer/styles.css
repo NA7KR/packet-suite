@@ -564,3 +564,16 @@ body.login-page, body.files-page { overflow: auto; }
 .reader-bar { display: flex; gap: 10px; align-items: center; padding: 6px 0; position: sticky; top: 0; background: var(--panel); }
 .reader-bar b { flex: 1; }
 .mail-reader pre { margin: 0; white-space: pre-wrap; font: 13px/1.45 var(--mono); }
+
+/* Settings tabs */
+#settings-dialog { width: min(680px, 94vw); }
+.tabs-bar { display: flex; gap: 2px; padding: 4px 16px 0; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+.tab-btn {
+  background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px;
+  color: var(--muted); font-weight: 550; white-space: nowrap; margin-bottom: -1px;
+}
+.tab-btn:hover { color: var(--text); background: transparent; border-color: transparent; border-bottom-color: var(--border); }
+.tab-btn.sel { color: var(--text); border-bottom-color: var(--accent); }
+.settings-form .pane { height: min(calc(86vh - 150px), 540px); align-content: start; padding-top: 14px; }
+.settings-form .pane[hidden] { display: none; }
+.tabs-bar:focus { outline: none; }
