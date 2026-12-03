@@ -805,6 +805,13 @@ VIEWS.files = async view => {
 
 // ------------------------------------------------------------------ stats (stats.js draws the page)
 
+// every subject in the period, most used first, in a scrolling list
+function statsSubjects(rows) {
+  const el = statsRank(rows);
+  el.classList.add('scroll');
+  return el;
+}
+
 VIEWS.stats = view => statsPage(view, (s, per) => {
   const t = s.totals, b = s.buckets;
   const kinds = s.loginsByKind.map(k => `${statsN(k.n)} ${k.k}`).join(', ') || 'none';
@@ -826,7 +833,10 @@ VIEWS.stats = view => statsPage(view, (s, per) => {
         x => `${statsN(x.received)} in, ${statsN(x.sent)} out${x.failed ? `, ${statsN(x.failed)} failed` : ''}`)),
       card('Where messages came from', statsRank(s.sources))),
     h('div', { class: 'grid g2' },
-      card('Top writers (here)', statsRank(s.senders)),
+      card('Top senders (all messages)', statsRank(s.allSenders)),
+      card('Top writers (here)', statsRank(s.senders))),
+    h('div', { class: 'grid g2' },
+      card(`Subjects (${statsN(s.subjects.length)}${s.subjects.length >= 500 ? '+' : ''})`, statsSubjects(s.subjects)),
       card('Logins by how they came in', statsRank(s.loginsByKind))),
     h('div', { class: 'grid g2' }, statsUsersCard(s)),
     statsSource(s, 'logins, messages and forwarding')];

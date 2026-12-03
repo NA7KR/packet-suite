@@ -25,6 +25,8 @@
  *   circuit  call = the user, a = the other node, b = in / out; secs
  *   frames   a = port, b = port kind, n = frames in, m = frames out (every 15 minutes)
  *   heard    call, a = port, n = frames heard (every 15 minutes)
+ *   nodes    call = NET/ROM partner, a = its port(s), n = nodes it gives a route to, m = nodes it is the best
+ *            route to (a sample every 15 minutes); call = '' is the whole table: n = nodes known
  */
 import path from 'node:path';
 import { StatLog, StatsArchive, StatsEngine, Range } from '@na7kr/packet-common/dist/stats';
@@ -39,8 +41,10 @@ const KIND: Record<string, string> = { axudp: 'AXUDP', 'kiss-tcp': 'RF', vara: '
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
 export interface NodeStatsResult {
-  buckets: { logins: number; users: number; circuits: number; rx: number; tx: number }[];
-  totals: { logins: number; users: number; circuits: number; nodes: number; rx: number; tx: number; heard: number };
+  buckets: { logins: number; users: number; circuits: number; rx: number; tx: number; known: number }[];
+  totals: { logins: number; users: number; circuits: number; nodes: number; rx: number; tx: number; heard: number; known: number; knownAvg: number };
+  /** NET/ROM partners: nodes they give a route to now and on average in the period, and how many they are the best route to */
+  partners: { k: string; port: string; now: number; best: number; avg: number; avgBest: number }[];
   loginsByKind: { k: string; n: number }[];
   loginsByPort: { k: string; n: number }[];
   circuitNodes: { k: string; n: number; secs: number }[];
@@ -65,10 +69,21 @@ export class NodeStats {
         q.top('login', 'a', 12), q.top('login', 'b', 20, viaRf), q.top('circuit', 'a', 20),
         q.top('frames', 'a', 20, undefined, 'n'), q.top('heard', 'call', 25, undefined, 'n'), q.top('login', 'call', 25),
       ]);
-      const nodeCount = await q.distinct('circuit', 'a');
+      const [nodeCount, kb, kt, nb] = await Promise.all([
+        q.distinct('circuit', 'a'), q.series('nodes', { call: '' }), q.totals('nodes', { call: '' }), q.top('nodes', 'call', 100, undefined, 'n'),
+      ]);
+      const live = this.partnerNodes();
+      const hist = new Map(nb.map(x => [x.k, x]));
+      const avg = (v: number, rows: number) => rows ? Math.round(10 * v / rows) / 10 : 0;
+      const partners = [...new Set([...live.keys(), ...hist.keys()])].map(k => {
+        const l = live.get(k), h = hist.get(k);
+        return { k, port: l?.ports.join(', ') ?? '', now: l?.n ?? 0, best: l?.best ?? 0, avg: avg(h?.n ?? 0, h?.rows ?? 0), avgBest: avg(h?.m ?? 0, h?.rows ?? 0) };
+      }).sort((a, b) => b.now - a.now || b.avg - a.avg);
       return {
-        buckets: q.keys.map((_, i) => ({ logins: lb[i].rows, users: lb[i].calls, circuits: cb[i].rows, rx: fb[i].n, tx: fb[i].m })),
-        totals: { logins: lt.rows, users: lt.calls, circuits: ct.rows, nodes: nodeCount, rx: ft.n, tx: ft.m, heard: heardN },
+        buckets: q.keys.map((_, i) => ({ logins: lb[i].rows, users: lb[i].calls, circuits: cb[i].rows, rx: fb[i].n, tx: fb[i].m, known: avg(kb[i].n, kb[i].rows) })),
+        totals: { logins: lt.rows, users: lt.calls, circuits: ct.rows, nodes: nodeCount, rx: ft.n, tx: ft.m, heard: heardN,
+          known: node.netrom.dests.size, knownAvg: avg(kt.n, kt.rows) },
+        partners,
         loginsByKind: kinds.map(x => ({ k: x.k, n: x.rows })),
         loginsByPort: ports.map(x => ({ k: x.k, n: x.rows })),
         circuitNodes: nodes.map(x => ({ k: x.k, n: x.rows, secs: x.secs })),
@@ -81,10 +96,14 @@ export class NodeStats {
     this.log.beforeFlush = () => this.sampleFrames();
     node.store.onHear = (port, call) => this.log.tally('heard', base(call), port);
     node.netrom.on('circuit', (c: NrCircuit) => this.circuit(c));
+    // nodes per partner: a sample every 15 minutes (the first once saved routes are back)
+    this.timers.push(setTimeout(() => this.sampleNodes(), 120_000), setInterval(() => this.sampleNodes(), 15 * 60_000));
+    for (const t of this.timers) t.unref();
   }
+  private timers: NodeJS.Timeout[] = [];
 
   start() { this.archive.start(); }
-  stop() { this.archive.stop(); this.log.close(); }
+  stop() { for (const t of this.timers) clearTimeout(t); this.archive.stop(); this.log.close(); }
 
   get(range: Range, sysop: boolean) { return this.engine.get(range, sysop); }
 
@@ -104,6 +123,36 @@ export class NodeStats {
     const open = () => { if (!id) id = this.log.add('circuit', base(c.user), c.remoteNode, c.outgoing ? 'out' : 'in'); };
     if (c.outgoing) c.once('connected', open); else open();
     c.once('closed', () => { if (id) this.log.end(id); });
+  }
+
+  /** For each partner (by call, over all its ports): nodes it gives a route to, and those it is the best route to. */
+  partnerNodes() {
+    const nr = this.node.netrom, out = new Map<string, { ports: string[]; n: number; best: number }>();
+    const of = (key: string) => {
+      const nb = nr.neighbours.get(key);
+      if (!nb) return null;
+      let x = out.get(nb.call);
+      if (!x) out.set(nb.call, x = { ports: [], n: 0, best: 0 });
+      if (!x.ports.includes(nb.port)) x.ports.push(nb.port);
+      return x;
+    };
+    for (const key of nr.neighbours.keys()) of(key);
+    for (const d of nr.dests.values()) {
+      const seen = new Set<string>();
+      d.routes.forEach((r, i) => {
+        const x = of(r.nb);
+        if (!x) return;
+        const call = nr.neighbours.get(r.nb)!.call;
+        if (!seen.has(call)) { x.n++; seen.add(call); }
+        if (i === 0) x.best++;
+      });
+    }
+    return out;
+  }
+
+  sampleNodes(t = Date.now()) {
+    for (const [call, x] of this.partnerNodes()) this.log.add('nodes', call, x.ports.join(',').slice(0, 40), '', x.n, x.best, t);
+    this.log.add('nodes', '', '', '', this.node.netrom.dests.size, 0, t);
   }
 
   private sampleFrames() {

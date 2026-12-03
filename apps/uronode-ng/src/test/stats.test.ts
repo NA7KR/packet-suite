@@ -119,3 +119,27 @@ test('stats: logins by kind and port, circuits, frames, heard', async () => {
   assert.equal(N.node.cfg.mysql.password, 'secret-pw');
   assert.match((await s('POST', '/api/mysql/test', { ...cfg.mysql, host: '127.0.0.1', port: 1 })).body.result, /^Failed/);
 });
+
+test('stats: nodes per NET/ROM partner', async () => {
+  const nr = N.node.netrom, st = N.node.stats!;
+  const nb = (key: string, port: string, call: string) => nr.neighbours.set(key, { key, port, call, digis: [], quality: 200, locked: false, link: null, connecting: false, queue: [], lastHeard: 0, lastUsed: 0 } as any);
+  nb('vhf:N7XYZ-1', 'vhf', 'N7XYZ-1');
+  nb('hf:N7XYZ-1', 'hf', 'N7XYZ-1');
+  nb('vhf:K1ABC-2', 'vhf', 'K1ABC-2');
+  const dest = (call: string, ...via: string[]) => nr.dests.set(call, { call, alias: call.slice(0, 6), heard: 0, routes: via.map(v => ({ nb: v, quality: 100, obs: 6, locked: false })) });
+  // N7XYZ-1 (on two ports) reaches three nodes and is the best route to two; K1ABC-2 reaches two, best to one
+  dest('AAA-1', 'vhf:N7XYZ-1', 'vhf:K1ABC-2');
+  dest('BBB-1', 'hf:N7XYZ-1', 'vhf:N7XYZ-1');
+  dest('CCC-1', 'vhf:K1ABC-2', 'vhf:N7XYZ-1');
+  st.sampleNodes();
+  st.engine.clear();
+  const u = await signIn('K7USR', 'user-pass-1');
+  const day = (await u('GET', '/api/stats?range=day')).body;
+  assert.equal(day.totals.known, 3);
+  assert.equal(day.totals.knownAvg, 3);
+  const x = day.partners.find((p: any) => p.k === 'N7XYZ-1'), k = day.partners.find((p: any) => p.k === 'K1ABC-2');
+  assert.deepEqual([x.port, x.now, x.best, x.avg, x.avgBest], ['vhf, hf', 3, 2, 3, 2]);
+  assert.deepEqual([k.now, k.best, k.avg], [2, 1, 2]);
+  assert.equal(day.buckets.at(-1).known, 3);
+  nr.neighbours.clear(); nr.dests.clear();
+});

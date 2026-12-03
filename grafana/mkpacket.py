@@ -93,6 +93,10 @@ sections = [
         top("NET/ROM circuits by node", ranked(NODE, "a", "type = 'circuit'")),
         top("Most heard (frames)", ranked(NODE, "`call`", "type = 'heard'", val="SUM(n)")),
         top("Logins by port", ranked(NODE, "b", "type = 'login'")),
+        bars("Nodes known (NET/ROM table, average)", [q(f"SELECT $__timeGroupAlias(ts, $__interval), AVG(n) AS `nodes` FROM {NODE}.events "
+                                                        f"WHERE $__timeFilter(ts) AND type = 'nodes' AND `call` = '' GROUP BY 1 ORDER BY 1")], stacked=False),
+        bars("Nodes per NET/ROM partner (average)", [q(f"SELECT $__timeGroupAlias(ts, $__interval), `call` AS metric, AVG(n) AS value FROM {NODE}.events "
+                                                       f"WHERE $__timeFilter(ts) AND type = 'nodes' AND `call` <> '' GROUP BY 1, `call` ORDER BY 1")], stacked=False),
     ]),
     (row("FBB-NG"), [
         stat("Messages in", ev(BBS, "type = 'msg_in'")),
@@ -109,6 +113,10 @@ sections = [
         top("Forwarding sessions by partner", ranked(BBS, "`call`", "type = 'fwd'")),
         top("Messages from partners", ranked(BBS, "b", "type = 'msg_in'")),
         top("Top writers (here)", ranked(BBS, "`call`", "type = 'msg_in' AND b = ''")),
+        top("Top senders (all messages)", ranked(BBS, "`call`", "type = 'msg_in'")),
+        panel("table", "Subjects", [q(f"SELECT c AS subject, COUNT(*) AS messages, MIN(ts) AS first, MAX(ts) AS last FROM {BBS}.events "
+                                      f"WHERE $__timeFilter(ts) AND type = 'msg_in' AND c <> '' GROUP BY c ORDER BY messages DESC, last DESC LIMIT 1000", fmt="table")],
+              w=24, h=12, options={"showHeader": True, "cellHeight": "sm"}, fieldConfig={"defaults": {}, "overrides": []}),
     ]),
     (row("Chat-NG"), [
         stat("Messages", ev(CHAT, "type = 'msg'")),

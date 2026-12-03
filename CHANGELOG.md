@@ -2,6 +2,21 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.17 — pre-release beta — 2026-12-03
+
+### New
+- **FBB-NG Stats: top senders and subjects.** "Top senders (all messages)" counts who wrote every message received, wherever it was written (next to "Top writers (here)"), and a scrolling "Subjects" list shows every subject in the period, most used first (up to 500). Subjects of messages counted by 0.1.16 are filled in once from the messages still on the BBS.
+- **URONode-NG Stats: nodes per NET/ROM partner.** For each partner: how many nodes it gives a route to now, how many it is the best route to, and the average over the period (sampled every 15 minutes), plus a "Nodes known" tile and a chart of the NET/ROM table's size.
+- **Grafana:** the NA7KR Packet dashboard gets "Top senders", a "Subjects" table, "Nodes known" and "Nodes per NET/ROM partner".
+- The MySQL `events` table gets a text column `c` (the message subject); the app adds it to an existing table when it connects. Schema in docs/stats-mysql-grafana.md.
+
+### Fixed
+- The MySQL archive re-sent at most 5,000 changed rows per round and missed the rest; it now sends them all.
+
+### Known issues
+- Subjects of messages already deleted from the BBS before this version can't be filled in.
+- Nodes per partner start counting when this version starts.
+
 ## 0.1.16 — pre-release beta — 2026-12-03
 
 ### New

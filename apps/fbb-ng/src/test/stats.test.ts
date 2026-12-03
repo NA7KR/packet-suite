@@ -102,6 +102,10 @@ test('stats: messages, forwarding, logins, and what was there before', async () 
   assert.deepEqual(day.sources[0], { k: '(here)', n: 3 });
   assert.ok(day.sources.some((x: any) => x.k === 'N7PART' && x.n === 1));
   assert.equal(day.senders[0].k, 'K7USR');
+  // senders of every message, and every subject (the old one's from the copy)
+  assert.deepEqual(day.allSenders.find((x: any) => x.k === 'K7USR'), { k: 'K7USR', n: 2 });
+  assert.ok(day.allSenders.some((x: any) => x.k === 'W9XYZ'));
+  assert.deepEqual(day.subjects.map((x: any) => x.k).sort(), ['b1', 'b2', 'hi', 'old']);
   // the old telnet login, two new ones and this web sign-in; the partner BBS is not a login
   assert.equal(day.totals.logins, 4);
   assert.deepEqual(day.loginsByKind.map((k: any) => k.k).sort(), ['RF', 'telnet', 'web']);
@@ -119,4 +123,15 @@ test('stats: messages, forwarding, logins, and what was there before', async () 
   assert.equal((await s('PUT', '/api/config', c)).status, 200);
   assert.equal(B.bbs.cfg.mysql.password, 'secret-pw');
   assert.match((await s('POST', '/api/mysql/test', { ...c.mysql, host: '127.0.0.1', port: 1 })).body.result, /^Failed/);
+});
+
+test('stats: subjects filled in for messages counted before 0.1.17', async () => {
+  const st = B.bbs.stats!, db = st.log.db;
+  // as an older version recorded them: no subject
+  db.exec(`UPDATE stat_events SET c = '' WHERE type = 'msg_in'`);
+  db.prepare('DELETE FROM stat_kv WHERE k = ?').run('backfill.subject');
+  (st as any).backfillSubjects();
+  const rows = db.prepare(`SELECT c FROM stat_events WHERE type = 'msg_in' ORDER BY c`).all().map((r: any) => r.c);
+  assert.deepEqual(rows, ['b1', 'b2', 'hi', 'old']);
+  assert.ok(Number(st.log.kvGet('backfill.subject')) > 0);
 });

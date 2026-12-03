@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS events (
   `call` VARCHAR(20) NOT NULL DEFAULT '',
   a VARCHAR(40) NOT NULL DEFAULT '',
   b VARCHAR(40) NOT NULL DEFAULT '',
+  c VARCHAR(80) NOT NULL DEFAULT '' COMMENT 'free text, e.g. a message subject',
   n INT NOT NULL DEFAULT 1,
   m INT NOT NULL DEFAULT 0,
   secs INT UNSIGNED NULL,                    -- how long a session lasted (NULL while it is still on)
@@ -110,7 +111,9 @@ CREATE TABLE IF NOT EXISTS events (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-What `type`, `call`, `a`, `b`, `n` and `m` mean in each app:
+Column `c` came in suite 0.1.17; an older table gets it added by the app when it connects (its account has ALTER).
+
+What `type`, `call`, `a`, `b`, `c`, `n` and `m` mean in each app (`c` is empty unless the table says otherwise):
 
 | App | type | call | a | b | n / m | secs |
 |---|---|---|---|---|---|---|
@@ -118,8 +121,9 @@ What `type`, `call`, `a`, `b`, `n` and `m` mean in each app:
 | | `circuit` | user | the other node | `in` / `out` | 1 / 0 | yes |
 | | `frames` | | port name | port kind | frames in / out (one row per port every 15 min) | |
 | | `heard` | station heard (no SSID) | port name | | frames heard (every 15 min) | |
+| | `nodes` | NET/ROM partner (`''` = the whole table) | its port(s) | | nodes it gives a route to / nodes it is the best route to (whole table: nodes known), a sample every 15 min: average with `AVG(n)` | |
 | FBB-NG | `login` | user | `telnet`, `RF`, `web` | radio port (`radio:0`) | 1 / 0 | yes |
-| | `msg_in` | from | `P` personal, `B` bulletin, `T` NTS traffic | partner BBS it came from (empty = written here) | 1 / 0 | |
+| | `msg_in` | from | `P` personal, `B` bulletin, `T` NTS traffic | partner BBS it came from (empty = written here); `c` = subject | 1 / 0 | |
 | | `msg_out` | to | `P` / `B` / `T` | partner it was forwarded to | 1 / 0 | |
 | | `fwd` | partner BBS | `in` (they called) / `out` (we called) | `ok` / `failed` | messages received / sent | |
 | Chat-NG | `login` | user | `telnet` / `web` | | 1 / 0 | yes |

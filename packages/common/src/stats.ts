@@ -81,7 +81,7 @@ const cut = (v: unknown, n: number) => String(v ?? '').slice(0, n);
 
 // ------------------------------------------------------------------ the event log (SQLite)
 
-export interface StatRow { id: number; t: number; type: string; call: string; a: string; b: string; n: number; m: number; secs: number | null; changed: number }
+export interface StatRow { id: number; t: number; type: string; call: string; a: string; b: string; c: string; n: number; m: number; secs: number | null; changed: number }
 
 export class StatLog {
   readonly db: DatabaseSync;
@@ -108,14 +108,17 @@ export class StatLog {
       CREATE INDEX IF NOT EXISTS stat_events_changed ON stat_events(changed);
       CREATE TABLE IF NOT EXISTS stat_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `);
+    // c (free text, e.g. a message subject) came in suite 0.1.17
+    const cols = this.db.prepare('PRAGMA table_info(stat_events)').all() as { name: string }[];
+    if (!cols.some(x => x.name === 'c')) this.db.exec("ALTER TABLE stat_events ADD COLUMN c TEXT NOT NULL DEFAULT ''");
     this.timer = setInterval(() => { this.flush(); this.purge(); }, TALLY_MS);
     this.timer.unref();
   }
 
-  /** One event. Returns its id (for end()). */
-  add(type: string, call = '', a = '', b = '', n = 1, m = 0, t = Date.now()): number {
-    return Number(this.db.prepare('INSERT INTO stat_events (t, type, call, a, b, n, m, changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(t, type, call, a, b, n, m, Date.now()).lastInsertRowid);
+  /** One event. Returns its id (for end()). c is free text (up to 80 characters reach MySQL). */
+  add(type: string, call = '', a = '', b = '', n = 1, m = 0, t = Date.now(), c = ''): number {
+    return Number(this.db.prepare('INSERT INTO stat_events (t, type, call, a, b, c, n, m, changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(t, type, call, a, b, c, n, m, Date.now()).lastInsertRowid);
   }
 
   /** A session ended: its length, and (optionally) counts found out on the way. */
@@ -192,6 +195,7 @@ const SCHEMA = [
     \`call\` VARCHAR(20) NOT NULL DEFAULT '',
     a VARCHAR(40) NOT NULL DEFAULT '',
     b VARCHAR(40) NOT NULL DEFAULT '',
+    c VARCHAR(80) NOT NULL DEFAULT '' COMMENT 'free text, e.g. a message subject',
     n INT NOT NULL DEFAULT 1,
     m INT NOT NULL DEFAULT 0,
     secs INT UNSIGNED NULL,
@@ -199,6 +203,12 @@ const SCHEMA = [
     KEY node_type_ts (node, type, ts)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
+/** Make the table, and add what later versions added to an older one. */
+async function ensureSchema(pool: { query(sql: string, p?: unknown[]): Promise<any> }) {
+  for (const s of SCHEMA) await pool.query(s);
+  const [cols] = await pool.query("SELECT COUNT(*) n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'events' AND column_name = 'c'");
+  if (!Number(cols[0].n)) await pool.query("ALTER TABLE events ADD COLUMN c VARCHAR(80) NOT NULL DEFAULT '' COMMENT 'free text, e.g. a message subject' AFTER b");
+}
 const BATCH = 1000;
 const TICK_MS = 15_000;
 
@@ -283,7 +293,7 @@ export class StatsArchive {
     const pool = makePool(c);
     try {
       const [v] = await pool.query('SELECT VERSION() v') as any;
-      for (const s of SCHEMA) await pool.query(s);
+      await ensureSchema(pool);
       const [[n]] = await pool.query('SELECT COUNT(*) n FROM events') as any;
       return `Connected to ${v[0].v} on ${c.host}; tables ready (${n.n} rows in the database).`;
     } catch (e) {
@@ -302,7 +312,7 @@ export class StatsArchive {
       if (!c.enabled || !c.host) { if (this.pool) { await this.closePool(); this.bus.info('mysql', 'archive switched off'); } return; }
       const key = JSON.stringify([c.host, c.port, c.user, c.password, c.database]);
       if (key !== this.poolKey) { await this.closePool(); this.pool = makePool(c); this.poolKey = key; }
-      if (!this.schemaOk) { for (const s of SCHEMA) await this.pool!.query(s); this.schemaOk = true; }
+      if (!this.schemaOk) { await ensureSchema(this.pool!); this.schemaOk = true; }
       if (!this.st.connected) this.bus.info('mysql', `archive connected to ${c.user}@${c.host}/${c.database}`);
       await this.send();
       this.st.connected = true; this.st.error = ''; this.st.lastOk = Date.now();
@@ -318,9 +328,9 @@ export class StatsArchive {
   /** New rows by id, then rows that changed since the last round (sessions that ended). */
   private async send() {
     const lg = this.log;
-    const sql = 'INSERT INTO events (node, src_id, ts, type, `call`, a, b, n, m, secs) VALUES ? ' +
-      'ON DUPLICATE KEY UPDATE n = VALUES(n), m = VALUES(m), a = VALUES(a), b = VALUES(b), secs = VALUES(secs)';
-    const values = (rows: StatRow[]) => rows.map(r => [this.node, r.id, sqlTime(r.t), cut(r.type, 12), cut(r.call, 20), cut(r.a, 40), cut(r.b, 40), r.n, r.m, r.secs]);
+    const sql = 'INSERT INTO events (node, src_id, ts, type, `call`, a, b, c, n, m, secs) VALUES ? ' +
+      'ON DUPLICATE KEY UPDATE n = VALUES(n), m = VALUES(m), a = VALUES(a), b = VALUES(b), c = VALUES(c), secs = VALUES(secs)';
+    const values = (rows: StatRow[]) => rows.map(r => [this.node, r.id, sqlTime(r.t), cut(r.type, 12), cut(r.call, 20), cut(r.a, 40), cut(r.b, 40), cut(r.c ?? '', 80), r.n, r.m, r.secs]);
     const since = Number(lg.kvGet('mysql.sync') ?? 0);
     const now = Date.now();
     for (let round = 0; round < 50; round++) {
@@ -332,17 +342,23 @@ export class StatsArchive {
       if (rows.length < BATCH) break;
     }
     const last = Number(lg.kvGet('mysql.id') ?? 0);
-    const changed = lg.db.prepare('SELECT * FROM stat_events WHERE changed >= ? AND id <= ? ORDER BY id LIMIT 5000').all(since - 60_000, last) as unknown as StatRow[];
-    if (changed.length) await this.pool!.query(sql, [values(changed)]);
+    const changedQ = lg.db.prepare('SELECT * FROM stat_events WHERE changed >= ? AND id > ? AND id <= ? ORDER BY id LIMIT ?');
+    for (let after = 0; ;) {
+      const changed = changedQ.all(since - 60_000, after, last, BATCH) as unknown as StatRow[];
+      if (!changed.length) break;
+      await this.pool!.query(sql, [values(changed)]);
+      after = changed[changed.length - 1].id;
+      if (changed.length < BATCH) break;
+    }
     lg.kvSet('mysql.sync', String(now));
   }
 }
 
 // ------------------------------------------------------------------ queries
 
-export type Col = 'call' | 'a' | 'b';
+export type Col = 'call' | 'a' | 'b' | 'c';
 /** rows of one event type, optionally only some values of a, b or call (a list = any of them; '!x' = not x) */
-export interface Filter { call?: string | string[]; a?: string | string[]; b?: string | string[] }
+export interface Filter { call?: string | string[]; a?: string | string[]; b?: string | string[]; c?: string | string[] }
 
 interface Dialect {
   name: 'mysql' | 'sqlite';
@@ -365,7 +381,7 @@ export class Query {
   private where(type: string, f: Filter = {}): [string, unknown[]] {
     let w = `${this.d.mine} AND type = ? AND ${this.d.t} >= ?`;
     const p: unknown[] = [...this.d.mineParams, type, this.d.tv(this.from)];
-    for (const col of ['call', 'a', 'b'] as Col[]) {
+    for (const col of ['call', 'a', 'b', 'c'] as Col[]) {
       const v = f[col];
       if (v === undefined) continue;
       const list = Array.isArray(v) ? v : [v];
