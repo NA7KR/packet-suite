@@ -2,6 +2,20 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.19 — pre-release beta — 2026-12-03
+
+### Fixed
+- **FBB-NG file server, YAPP (YD / YU):** after sending a file, the BBS started its two-minute wait for the end-of-file answer as soon as the file was queued, not when it had reached the other station. A long file over the radio or a slow Internet link could fail right at the end with "no end-of-file ack". Every wait for an answer now starts once the link has carried what was sent (on AX.25: once every frame is acknowledged).
+- **FBB-NG YAPP:** when the other side refused or cancelled a transfer with a reason, the BBS misread the reason's length and hung for two minutes; it now answers at once, and a sender's cancel reason no longer ends up read as a command.
+
+### Changed
+- The 7PLUS and LZHUF (compressed forwarding) code is now shared with DigiStation, one copy for both. Nothing changes in use.
+
+### Tested with
+- YAPP tests: a file byte for byte both ways, a link slower than the answer timeout, an upload over the size limit refused at once.
+- YD of a 98 MB file from FBB-NG to DigiStation 0.1.9 over Telnet: identical, in 7 seconds.
+- LZHUF forwarding between the two test stations (Linux and Windows): 7 messages each way in one session, up to 30 KB, random and 7PLUS bodies, all byte-identical.
+
 ## 0.1.18 — pre-release beta — 2026-12-03
 
 ### New
