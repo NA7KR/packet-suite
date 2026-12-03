@@ -99,6 +99,7 @@ const api: PacketApi = {
   stopSending: id => call('stopSending', id),
   send: (id, text) => call('send', id, text),
   send7plus: (id, req) => call('send7plus', id, req),
+  sendYapp: (id, p) => call('sendYapp', id, p),
   fileInfo: p => call('fileInfo', p),
   transfers: () => call('transfers'),
   clearTransfers: () => call('clearTransfers'),

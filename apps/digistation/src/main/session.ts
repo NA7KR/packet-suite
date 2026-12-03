@@ -23,6 +23,8 @@ import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './tra
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
 import { encode7plus } from './sevenplus';
 import { KissTransport } from './kiss';
+import { YappReceiver, YappSender, YappProgress } from './yapp';
+import { dirs } from './settings';
 
 const EOL = { CR: '\r', CRLF: '\r\n', LF: '\n' } as const;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -43,6 +45,11 @@ export class Session {
   lastRx = 0;
   /** the first few kB after connecting: the BBS's SID ([FBBNG-…]) is in here */
   private greeting = '';
+  /** YAPP file transfer in progress (it takes the incoming bytes through `tap`) */
+  private yappRx: YappReceiver | null = null;
+  private yappTx: YappSender | null = null;
+  /** the last chunk ended in ENQ: a YAPP send-init may be split across two chunks */
+  private enqPending = false;
 
   constructor(
     readonly id: string,
@@ -215,11 +222,25 @@ export class Session {
     t.on('data', (d: Buffer) => {
       this.lastRx = Date.now();
       if (this.tap) { this.tap(d); return; }
+      if (this.yappAllowed()) {
+        // YAPP send-init (ENQ 01) from the other side: a file is coming (FBB: YD)
+        if (this.enqPending) { d = Buffer.concat([Buffer.from([0x05]), d]); this.enqPending = false; }
+        let i = -1;
+        for (let k = 0; k + 1 < d.length; k++) if (d[k] === 0x05 && d[k + 1] === 0x01) { i = k; break; }
+        if (i >= 0) {
+          if (i) this.stream.push(d.subarray(0, i));
+          this.startYappReceive(d.subarray(i + 2));
+          return;
+        }
+        if (d.length && d[d.length - 1] === 0x05) { this.enqPending = true; d = d.subarray(0, -1); }
+      }
       this.stream.push(d);
       if (this.idle) clearTimeout(this.idle);
       this.idle = setTimeout(() => this.stream.flush(), 400);
     });
     t.on('close', () => {
+      this.yappRx?.cancel('link lost', false);
+      this.yappTx?.cancel('link lost');
       this.stream.flush();
       this.connected = false;
       this.cancelSend = true;
@@ -284,7 +305,75 @@ export class Session {
     }
   }
 
-  stopSending() { this.cancelSend = true; }
+  stopSending() {
+    this.cancelSend = true;
+    this.yappRx?.cancel();
+    this.yappTx?.cancel();
+  }
+
+  // ------------------------------------------------------------ YAPP
+
+  private yappAllowed() {
+    return this.profile.kind !== 'monitor' && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
+  }
+
+  private yappEvent(dir: 'rx' | 'tx', p: YappProgress, state: 'active' | 'done' | 'error') {
+    this.emit({ id: this.id, type: 'yapp', dir, name: p.name, done: p.done, total: p.total, state });
+  }
+
+  private startYappReceive(rest: Buffer) {
+    this.stream.flush();
+    if (this.idle) clearTimeout(this.idle);
+    let last: YappProgress = { name: '', done: 0, total: 0 };
+    const rx = new YappReceiver(dirs.downloads(), {
+      write: b => this.transport?.write(b),
+      progress: p => { last = p; this.yappEvent('rx', p, 'active'); },
+      done: r => {
+        this.yappRx = null; this.tap = null;
+        this.yappEvent('rx', last, 'done');
+        this.sys(`✔ YAPP received ${r.name} (${r.size.toLocaleString()} bytes${r.checksums ? ', checksums OK' : ''}) → ${r.path}`);
+        this.emit({ id: this.id, type: 'sevenplus', text: `YAPP ${path.basename(r.path)} saved in Downloads`, state: 'decoded' });
+      },
+      failed: why => {
+        this.yappRx = null; this.tap = null;
+        this.yappEvent('rx', last, 'error');
+        this.sys(`YAPP receive stopped: ${why}`, 'warn');
+      },
+    });
+    this.yappRx = rx;
+    this.tap = d => rx.feed(d);
+    this.sys('⇣ YAPP: a file is coming in…');
+    if (rest.length) rx.feed(rest);
+  }
+
+  /** Send a file with YAPP. Start the upload on the other side first (FBB: YU). */
+  async sendYapp(filePath: string) {
+    if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
+    if (this.profile.kind === 'monitor') return;
+    if (this.tap || this.sending) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
+    const data = fs.readFileSync(filePath);
+    const name = path.basename(filePath);
+    const tx = new YappSender({
+      write: b => this.transport?.write(b),
+      queued: () => this.transport?.queued() ?? 0,
+      text: b => { this.stream.push(b); this.stream.flush(); },
+      progress: p => this.yappEvent('tx', p, 'active'),
+    });
+    this.yappTx = tx;
+    this.sending = true;
+    this.tap = d => tx.feed(d);
+    this.sys(`⇡ YAPP: sending ${name} (${data.length.toLocaleString()} bytes)…`);
+    try {
+      const err = await tx.send(name, data, fs.statSync(filePath).mtime);
+      this.yappEvent('tx', { name, done: err ? 0 : data.length, total: data.length }, err ? 'error' : 'done');
+      if (err) this.sys(`YAPP send of ${name} stopped: ${err}`, 'warn');
+      else this.sys(`✔ YAPP sent ${name}.`);
+    } finally {
+      this.yappTx = null;
+      this.sending = false;
+      if (this.tap) this.tap = null;
+    }
+  }
 
   async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number } = {}) {
     const s = this.settings();

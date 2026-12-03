@@ -91,6 +91,8 @@ export interface Settings {
   theme: 'dark' | 'light' | 'system';
   fontSize: number;
   auto7plus: boolean;
+  /** take files the other side sends with YAPP (FBB: YD) into Downloads; default on */
+  yappAuto?: boolean;
   linesPerPart: number;
   sevenPlusHead: string;
   sevenPlusFoot: string;
@@ -446,7 +448,8 @@ export type SessionEvent =
   | { id: string; type: 'system'; text: string; level?: 'info' | 'warn' | 'error' }
   | { id: string; type: 'state'; state: 'connecting' | 'connected' | 'closed' }
   | { id: string; type: 'sevenplus'; text: string; state: 'receiving' | 'waiting' | 'decoded' | 'error' }
-  | { id: string; type: 'sending'; done: number; total: number; label: string };
+  | { id: string; type: 'sending'; done: number; total: number; label: string }
+  | { id: string; type: 'yapp'; dir: 'rx' | 'tx'; name: string; done: number; total: number; state: 'active' | 'done' | 'error' };
 
 export interface TransferStatus {
   key: string;
@@ -490,6 +493,8 @@ export interface PacketApi {
   send(id: string, text: string): Promise<void>;
   pickFile(title: string): Promise<PickedFile | null>;
   send7plus(id: string, req: SendRequest): Promise<void>;
+  /** send a file with YAPP over a session (start the upload on the BBS first) */
+  sendYapp(id: string, path: string): Promise<void>;
   encode7plusToFiles(): Promise<string | null>;
   /** decodes parts, applies .cor files; returns any .cor files made from .err reports */
   decode7plusFiles(): Promise<PickedFile[]>;

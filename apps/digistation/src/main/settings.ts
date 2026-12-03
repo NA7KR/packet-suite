@@ -52,6 +52,7 @@ export function defaults(): StoredSettings {
     theme: 'dark',
     fontSize: 14,
     auto7plus: true,
+    yappAuto: true,
     linesPerPart: 138,
     sevenPlusHead: '',
     sevenPlusFoot: '',

@@ -19,6 +19,13 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   share one KISS TNC.
 - Sessions in tabs, command history, per-session logs. Anything typed at a password prompt is hidden on screen and in logs.
 
+## YAPP
+
+Binary file transfer over a connection (WA7MBL YAPP, with YAPP-C checksums and file date): files the BBS sends
+(FBB `YD`) are taken into Downloads automatically; **⇡ YAPP** sends one (after FBB `YU`). `src/main/yapp.ts` is the
+protocol, driven by the incoming bytes so it works on Telnet, AGW and KISS alike. `npx electron scripts/yapp-test.js`
+runs it against a real FBB-NG (see the script for the settings).
+
 ## RTTY
 
 The **RTTY** screen (under *Digital*) receives and sends RTTY through the sound card: 45.45-100 baud, 170-850 Hz shift,

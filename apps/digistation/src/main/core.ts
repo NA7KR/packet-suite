@@ -608,6 +608,12 @@ export class Core extends EventEmitter {
     }
   }
 
+  async sendYapp(id: string, filePath: string) {
+    const s = this.need(id);
+    if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
+    try { await s.sendYapp(filePath); } catch (e) { s.notice(`YAPP send failed: ${(e as Error).message}`, 'error'); }
+  }
+
   // ------------------------------------------------------------ files and 7PLUS
 
   fileInfo(p: string): PickedFile | null {

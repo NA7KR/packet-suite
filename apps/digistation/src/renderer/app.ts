@@ -190,6 +190,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
       h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
       info.kind !== 'monitor' ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
       info.kind !== 'monitor' ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
+      info.kind !== 'monitor' ? h('button', { title: 'Send a file with YAPP (binary, no 7PLUS). Start the upload on the BBS first: on FBB type YU, then press this.', onclick: () => void sendYapp(info.id) }, '⇡ YAPP') : null,
       h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
       connectBtn),
     h('div', { class: 'term-wrap' }, term, jump, sendbar),
@@ -408,6 +409,19 @@ function onSessionEvent(e: SessionEvent) {
       v.connectBtn.textContent = e.state === 'closed' ? 'Reconnect' : 'Disconnect';
       v.connectBtn.classList.toggle('primary', e.state === 'closed');
       break;
+    case 'yapp': {
+      const bar = v.sendbar;
+      const pct = e.total ? Math.round((e.done / e.total) * 100) : 0;
+      if (e.state !== 'active') { setTimeout(() => bar.classList.remove('show'), e.state === 'done' ? 800 : 2500); }
+      else bar.classList.add('show');
+      const label = `YAPP ${e.dir === 'rx' ? 'receiving' : 'sending'} ${e.name} · ${fmtBytes(e.done)}${e.total ? ' of ' + fmtBytes(e.total) : ''}`;
+      bar.replaceChildren(
+        h('span', {}, e.state === 'error' ? `${label} · stopped` : e.state === 'done' ? `YAPP ${e.name} · done` : label),
+        h('div', { class: 'bar' }, h('i', { style: `width:${e.state === 'done' ? 100 : pct}%` })),
+        ...(e.state === 'active' ? [h('button', { class: 'ghost', onclick: () => api.stopSending(v.info.id) }, 'Stop')] : []),
+      );
+      break;
+    }
     case 'sending': {
       const bar = v.sendbar;
       if (e.done >= e.total) { setTimeout(() => bar.classList.remove('show'), 800); }
@@ -420,6 +434,16 @@ function onSessionEvent(e: SessionEvent) {
       break;
     }
   }
+}
+
+function fmtBytes(n: number) {
+  return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
+}
+
+async function sendYapp(sessionId: string) {
+  const f = await api.pickFile('Send file with YAPP');
+  if (!f) return;
+  api.sendYapp(sessionId, f.path).catch(err => toast(`YAPP send failed: ${err.message ?? err}`, 'err'));
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -772,6 +796,7 @@ async function editSettings() {
   const theme = h('select', {}, ...(['dark', 'light', 'system'] as const).map(t => h('option', { value: t, selected: s.theme === t }, t[0].toUpperCase() + t.slice(1)))) as HTMLSelectElement;
   const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
   const auto = h('input', { type: 'checkbox', checked: s.auto7plus }) as HTMLInputElement;
+  const yapp = h('input', { type: 'checkbox', checked: s.yappAuto !== false }) as HTMLInputElement;
   const logs = h('input', { type: 'checkbox', checked: s.logSessions }) as HTMLInputElement;
   const updates = h('input', { type: 'checkbox', checked: s.updateCheck !== false }) as HTMLInputElement;
   const lpp = h('input', { type: 'number', min: 10, max: 512, value: s.linesPerPart }) as HTMLInputElement;
@@ -972,8 +997,9 @@ async function editSettings() {
         h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
         'Downloads, 7PLUS incoming/outgoing parts, mail and logs live here'),
       h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${version} · ${PLATFORM_NAMES[info.platform] ?? info.platform}`)]],
-    ['7plus', '7PLUS', [
+    ['7plus', '7PLUS · YAPP', [
       h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
+      h('label', { class: 'check full' }, yapp, 'Receive YAPP files automatically into Downloads (when the BBS sends one, e.g. FBB YD)'),
       field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
       h('div'),
       field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
@@ -1019,6 +1045,7 @@ async function editSettings() {
     s.theme = theme.value as Settings['theme'];
     s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
     s.auto7plus = auto.checked;
+    s.yappAuto = yapp.checked;
     s.logSessions = logs.checked;
     s.updateCheck = updates.checked;
     s.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 138));

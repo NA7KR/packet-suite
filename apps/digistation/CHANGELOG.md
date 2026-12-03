@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.1.9 — 2026-12-03
+
+### New
+- **YAPP file transfer** (binary files straight over the connection, no 7PLUS), on Telnet, AGW and KISS connections.
+  - **Receiving** is automatic: when the BBS starts sending a file (on FBB: `YD <file>` in the file server),
+    DigiStation takes it into **Downloads** and shows how far it has got, with a **Stop** button.
+  - **Sending**: start the upload on the BBS first (on FBB: `YU`), then press **⇡ YAPP** and pick the file.
+  - YAPP-C is used when the other side offers it: a checksum on every block, and the file keeps its date.
+  - Turn automatic receiving off under **Settings → 7PLUS · YAPP**.
+  - Tested over Telnet with FBB-NG (download 3 MB in about a second, upload 400 KB, both byte for byte). Not yet
+    tried with other BBSes or terminals (BPQ, LinFBB, QtTermTCP …) or over the radio.
+
 ## 0.1.8 — 2026-12-03
 
 ### New

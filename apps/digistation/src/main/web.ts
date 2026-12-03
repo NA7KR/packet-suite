@@ -311,6 +311,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
         if (!insideData(req.path)) throw new Error('File not available');
         return c.send7plus(str(0), req);
       }
+      case 'sendYapp':
+        if (!insideData(str(1))) throw new Error('File not available');
+        return c.sendYapp(str(0), str(1));
       case 'fileInfo': return insideData(str(0)) ? c.fileInfo(str(0)) : null;
       case 'transfers': return c.transfers();
       case 'clearTransfers': return c.clearTransfers();
