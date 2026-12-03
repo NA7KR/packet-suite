@@ -45,6 +45,7 @@ export function adifRecord(q: Ft8Qso): string {
     + field('rst_sent', q.rstSent) + field('rst_rcvd', q.rstRcvd)
     + field('qso_date', on.date) + field('time_on', on.time) + field('qso_date_off', off.date) + field('time_off', off.time)
     + field('band', bandOf(q.freqHz)) + field('freq', (q.freqHz / 1e6).toFixed(6))
+    + field('name', q.name) + field('qth', q.qth) + field('comment', q.notes)
     + field('station_callsign', q.myCall) + field('my_gridsquare', q.myGrid) + '<eor>';
 }
 

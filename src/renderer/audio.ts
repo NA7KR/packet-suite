@@ -22,12 +22,13 @@
  * for this window only).
  */
 interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
+interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
 interface AudioBridge {
   samples(buf: ArrayBuffer, endMs: number): void;
   status(s: { running: boolean; device?: string; error?: string }): void;
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
   played(id: number, error?: string): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay'; label?: string } | PlayCmd) => void): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop'; label?: string } | PlayCmd | StreamCmd) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -137,8 +138,39 @@ async function play(c: PlayCmd) {
   }
 }
 
+/*
+ * Streaming (RTTY): chunks go out back to back, each scheduled exactly where the last one ends in
+ * the same output context, so there is no gap or click between them.
+ */
+let streamEnd = 0;
+let streamSrcs: AudioBufferSourceNode[] = [];
+async function streamChunk(c: StreamCmd) {
+  try {
+    const ctx = await outputCtx(c.rate, c.label);
+    await ctx.resume();
+    const buf = ctx.createBuffer(1, c.samples.length, c.rate);
+    buf.copyToChannel(new Float32Array(c.samples), 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    // a new stream (or one that ran dry) starts a little ahead, so the first chunk isn't cut
+    if (streamEnd < ctx.currentTime + 0.01) streamEnd = ctx.currentTime + 0.1;
+    src.start(streamEnd);
+    streamEnd += buf.duration;
+    streamSrcs.push(src);
+    src.onended = () => { streamSrcs = streamSrcs.filter(x => x !== src); };
+  } catch { /* the next chunk tries again */ }
+}
+function streamStop() {
+  for (const s of streamSrcs) { try { s.stop(); } catch { /* not started */ } }
+  streamSrcs = [];
+  streamEnd = 0;
+}
+
 bridge.onCommand(async c => {
   if (c.cmd === 'play') { await play(c); return; }
+  if (c.cmd === 'stream') { await streamChunk(c); return; }
+  if (c.cmd === 'streamStop') { streamStop(); return; }
   if (c.cmd === 'stopPlay') { stopPlay(); return; }
   if (c.cmd === 'start') await start(c.label);
   else if (c.cmd === 'stop') { await stop(); bridge.status({ running: false }); }

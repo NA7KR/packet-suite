@@ -24,6 +24,7 @@ const api = window.packet;
 
 import { h, $, toast, Attrs } from './ui.js';
 import { createFt8View } from './ft8view.js';
+import { createRttyView } from './rttyview.js';
 import { openMail, mailEvent } from './mailview.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC' };
@@ -260,7 +261,40 @@ function activate(id: string) {
     ft8Screen.tab.classList.toggle('active', id === FT8_ID);
     ft8Screen.view.classList.toggle('active', id === FT8_ID);
   }
-  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open);
+  if (rttyScreen) {
+    rttyScreen.tab.classList.toggle('active', id === RTTY_ID);
+    rttyScreen.view.classList.toggle('active', id === RTTY_ID);
+  }
+  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open || rttyOpen);
+}
+
+// ---------------------------------------------------------------- RTTY screen (one, shared)
+
+const RTTY_ID = 'rtty';
+let rttyScreen: ReturnType<typeof createRttyView> | null = null;
+let rttyOpen = false;
+
+function openRtty() {
+  rttyScreen ??= createRttyView(api, () => settings, closeRtty, () => activate(RTTY_ID));
+  if (!rttyOpen) {
+    $('#tabs').prepend(rttyScreen.tab);
+    $('#views').append(rttyScreen.view);
+    rttyOpen = true;
+  }
+  activate(RTTY_ID);
+  rttyScreen.shown();
+}
+
+/** Closing the tab only hides the screen; receiving keeps going until Stop. */
+function closeRtty() {
+  if (!rttyScreen || !rttyOpen) return;
+  rttyScreen.tab.remove();
+  rttyScreen.view.remove();
+  rttyOpen = false;
+  if (active === RTTY_ID) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else if (ft8Open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
 }
 
 // ---------------------------------------------------------------- FT8 / FT4 screen (one, shared)
@@ -869,6 +903,16 @@ async function editSettings() {
   const hrdOn = h('input', { type: 'checkbox', checked: lg.hrd }) as HTMLInputElement;
   const hrdHost = h('input', { value: lg.hrdHost || '127.0.0.1', placeholder: '127.0.0.1' }) as HTMLInputElement;
   const hrdPort = h('input', { type: 'number', min: 1, max: 65535, value: lg.hrdPort || 2333 }) as HTMLInputElement;
+  // World Radio League: its Developer API, with the key the user makes there
+  const wrlOn = h('input', { type: 'checkbox', checked: !!lg.wrl }) as HTMLInputElement;
+  const wrlKey = h('input', { type: 'password', autocomplete: 'off', placeholder: lg.hasWrlKey ? '•••••• (saved)' : 'wrl_live_…', value: '' }) as HTMLInputElement;
+  const wrlBook = h('input', { value: lg.wrlLogbookId ?? '', placeholder: 'default logbook', spellcheck: false }) as HTMLInputElement;
+  const wrlTestBtn = h('button', { type: 'button', onclick: async () => {
+    wrlTestBtn.textContent = 'Checking…';
+    try { toast(`World Radio League: ${await api.wrlTest(wrlKey.value.trim())}`, 'ok'); }
+    catch (e) { toast(`World Radio League: ${String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'err'); }
+    wrlTestBtn.textContent = 'Test';
+  } }, 'Test') as HTMLButtonElement;
   const logSection = [
     h('div', { class: 'full section-title' }, 'Logging'),
     h('div', { class: 'full note' }, 'Every logged QSO goes to DigiStation/Logs/digistation.adi.'),
@@ -878,6 +922,9 @@ async function editSettings() {
     h('div', { class: 'full note' },
       'In HRD Logbook: Tools → Configure → QSO Forwarding. Under UDP Receive, tick the boxes, set port 2333, pick your log as the Target Database and set My Station to Merged. ',
       'Use only one route into HRD: if WSJT-X or JTAlert also forwards to it, you will get duplicates.'),
+    h('label', { class: 'check full' }, wrlOn, 'Also log to World Radio League'),
+    field('WRL API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'full', 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer.'),
+    field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
   ];
 
   // Web access (managed from the desktop app only)
@@ -953,7 +1000,10 @@ async function editSettings() {
     };
     readRig();
     s.rig = { ...rs };
-    s.logging = { hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333 };
+    s.logging = {
+      hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
+      wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
+    };
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
       s.web = {
@@ -1032,6 +1082,7 @@ async function boot() {
   setTimeout(() => void showUpdate(), 20_000);
 
   $('#open-ft8').onclick = () => openFt8();
+  $('#open-rtty').onclick = () => openRtty();
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;

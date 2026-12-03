@@ -1,0 +1,252 @@
+/**
+ * File Name rttyengine.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * The RTTY screen's engine: receive (demodulator, waterfall, level) and keyboard transmit.
+ *
+ * Transmitting keeps about 0.8 s of audio queued ahead in the sound card: the typed text while there
+ * is some, LTRS "diddles" while waiting for more, so the other station stays in step. "<RX>" in the
+ * text, or the RX button, ends the transmission once everything typed so far has gone out. Each
+ * character is echoed to the screen when it is actually sent.
+ */
+import { EventEmitter } from 'node:events';
+import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
+import { spectrumRow } from './ft8';
+import type { RttySettings, RttyStatus } from '../shared/types';
+
+export const RTTY_DEFAULTS: RttySettings = {
+  centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
+  macros: [
+    { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
+    { label: 'Answer', text: '<TX><CALL> <CALL> DE <MYCALL> <MYCALL> <MYCALL> K\n<RX>' },
+    { label: 'QSO', text: '<TX><CALL> DE <MYCALL> GM TNX FER CALL\nUR RST <RST> <RST>\nNAME <MYNAME> <MYNAME>\nQTH <MYQTH> <MYQTH>\nHW? <CALL> DE <MYCALL> K\n<RX>' },
+    { label: '73', text: '<TX><CALL> DE <MYCALL> TNX FER QSO 73 GL\n<CALL> DE <MYCALL> SK\n<RX>' },
+    { label: 'Contest', text: '<TX><CALL> 599 <EXCH> <EXCH> <CALL>\n<RX>' },
+    { label: 'TU', text: '<TX>TU <MYCALL>\n<RX>' },
+    { label: 'AGN?', text: '<TX>AGN AGN\n<RX>' },
+    { label: 'My call', text: '<TX><MYCALL> <MYCALL>\n<RX>' },
+  ],
+};
+
+export interface RttyDeps {
+  settings(): RttySettings;
+  audioStart(): void;
+  audioStop(): void;
+  /** queue audio straight after what is already queued; resolves when the sound card has it */
+  stream(samples: Float32Array, rate: number): void;
+  streamStop(): void;
+  txLevel(): number;
+  ptt(on: boolean): Promise<void>;
+  /** set the radio's sideband for RTTY (as Settings say), when the screen starts */
+  setSideband(): Promise<void>;
+  now?(): number;
+}
+
+const RATE_OUT = 48000;
+const AHEAD_MS = 800;
+
+export class RttyEngine extends EventEmitter {
+  running = false;
+  transmitting = false;
+  private demod: RttyDemodulator;
+  private sinceRow = 0;
+  private ring = new Int16Array(4096);
+  private total = 0;
+  private mod: RttyModulator | null = null;
+  private queue = '';
+  private endAfterQueue = false;
+  private figs = { figs: false };
+  private aheadUntil = 0;
+  private pump: NodeJS.Timeout | null = null;
+  private echo: NodeJS.Timeout[] = [];
+  private finishing = false;
+  error?: string;
+
+  constructor(private d: RttyDeps) {
+    super();
+    const s = { ...RTTY_DEFAULTS, ...d.settings() };
+    this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
+  }
+
+  private now() { return this.d.now ? this.d.now() : Date.now(); }
+
+  status(): RttyStatus {
+    const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    return { running: this.running, transmitting: this.transmitting, quality: this.demod.quality, queued: this.queue.length, error: this.error, settings: s };
+  }
+
+  private changed() { this.emit('status', this.status()); }
+
+  async start() {
+    if (this.running) return;
+    this.running = true;
+    this.error = undefined;
+    this.d.audioStart();
+    this.applySettings();
+    await this.d.setSideband().catch(e => { this.error = `Radio: ${(e as Error).message}`; });
+    this.changed();
+  }
+
+  stop() {
+    this.abort();
+    if (!this.running) return;
+    this.running = false;
+    this.d.audioStop();
+    this.changed();
+  }
+
+  /** Settings changed (tones, speed, squelch …). */
+  applySettings() {
+    const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos });
+    this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, level: this.d.txLevel() });
+    this.changed();
+  }
+
+  /** Audio from the radio (12 kHz). */
+  push(samples: Int16Array) {
+    if (!this.running) return;
+    // while we transmit, the receiver hears ourselves (or nothing): don't print it
+    if (!this.transmitting) this.demod.push(samples);
+    for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
+    this.total += samples.length;
+    this.sinceRow += samples.length;
+    if (this.sinceRow >= 1024 && this.total >= this.ring.length) {
+      this.sinceRow = 0;
+      const block = new Int16Array(this.ring.length);
+      for (let i = 0; i < block.length; i++) block[i] = this.ring[(this.total - this.ring.length + i) % this.ring.length];
+      this.emit('spectrum', spectrumRow(block), this.demod.quality);
+    }
+  }
+
+  // ------------------------------------------------------------ transmit
+
+  /** Add text to send; starts transmitting if not yet. "<RX>" ends after the text before it. */
+  async send(text: string) {
+    if (!this.running) throw new Error('Start RTTY first');
+    const parts = text.split(/<RX>/i);
+    this.queue += parts[0].replace(/<TX>/gi, '');
+    if (parts.length > 1) this.endAfterQueue = true;
+    this.changed();
+    if (!this.transmitting) await this.keyUp();
+  }
+
+  /** End the transmission once the text typed so far has gone out. */
+  rx() { if (this.transmitting) { this.endAfterQueue = true; this.changed(); } }
+
+  /** Stop at once: the rest of the text is dropped. */
+  abort() {
+    if (this.pump) clearInterval(this.pump);
+    this.pump = null;
+    for (const t of this.echo) clearTimeout(t);
+    this.echo = [];
+    const was = this.transmitting;
+    this.queue = '';
+    this.endAfterQueue = false;
+    this.finishing = false;
+    this.transmitting = false;
+    if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
+  }
+
+  private async keyUp() {
+    const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse }, RATE_OUT, this.d.txLevel());
+    this.figs = { figs: false };
+    this.transmitting = true;
+    this.finishing = false;
+    this.changed();
+    try {
+      await this.d.ptt(true);
+    } catch (e) {
+      this.transmitting = false;
+      this.error = `PTT: ${(e as Error).message}`;
+      this.changed();
+      throw e;
+    }
+    this.aheadUntil = this.now() + 150;
+    // a little steady mark and two LTRS, so the other side's receiver locks before the text
+    this.queueAudio(this.mod.wave([], 150), '');
+    this.queueAudio(this.mod.wave([31, 31]), '');
+    this.pump = setInterval(() => this.fill(), 100);
+    this.fill();
+  }
+
+  private queueAudio(w: Float32Array, text: string) {
+    const startAt = Math.max(this.aheadUntil, this.now() + 120);
+    const ms = (w.length / RATE_OUT) * 1000;
+    this.d.stream(w, RATE_OUT);
+    if (text) {
+      const t = setTimeout(() => { this.emit('sent', text); this.echo = this.echo.filter(x => x !== t); }, Math.max(0, startAt - this.now()));
+      this.echo.push(t);
+    }
+    this.aheadUntil = startAt + ms;
+  }
+
+  private fill() {
+    if (!this.transmitting || !this.mod) return;
+    const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    const charMs = (7.5 / s.baud) * 1000;
+    while (this.aheadUntil - this.now() < AHEAD_MS) {
+      if (this.queue) {
+        // a few characters at a time, so typing ahead joins in quickly
+        const n = Math.max(1, Math.floor(300 / charMs));
+        const take = this.queue.slice(0, n);
+        this.queue = this.queue.slice(n);
+        const codes = encodeBaudot(take, this.figs, { usos: s.usos });
+        if (codes.length) this.queueAudio(this.mod.wave(codes), take);
+        this.changed();
+        continue;
+      }
+      if (this.endAfterQueue) { void this.finish(); return; }
+      // nothing typed yet: idle with LTRS
+      this.queueAudio(this.mod.wave([31]), '');
+      this.figs.figs = false;
+    }
+  }
+
+  private async finish() {
+    if (this.finishing || !this.mod) return;
+    this.finishing = true;
+    if (this.pump) clearInterval(this.pump);
+    this.pump = null;
+    const tail = this.mod.wave([31]);
+    const mark = RttyModulator.fadeOut(this.mod.wave([], 120), RATE_OUT);
+    this.queueAudio(tail, '');
+    this.queueAudio(mark, '');
+    const wait = Math.max(0, this.aheadUntil - this.now()) + 150;
+    await new Promise(r => setTimeout(r, wait));
+    if (!this.finishing) return;   // aborted meanwhile
+    this.finishing = false;
+    this.endAfterQueue = false;
+    this.transmitting = false;
+    await this.d.ptt(false).catch(() => undefined);
+    this.emit('tx-end');
+    this.changed();
+  }
+}
+
+/** Fill a macro's fields: <MYCALL> <CALL> <RST> <NAME> <MYNAME> <MYQTH> <MYGRID> <EXCH> <QSONR> <DATE> <TIME>. */
+export function expandMacro(text: string, f: Record<string, string>): string {
+  return text.replace(/<([A-Z]+)>/gi, (all, k: string) => {
+    const key = k.toUpperCase();
+    if (key === 'TX' || key === 'RX') return `<${key}>`;
+    if (key === 'DATE') return new Date().toISOString().slice(0, 10);
+    if (key === 'TIME') return new Date().toISOString().slice(11, 16).replace(':', '') + 'Z';
+    return f[key] ?? all;
+  });
+}

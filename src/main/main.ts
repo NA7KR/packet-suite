@@ -42,6 +42,7 @@ core.on('session', e => toWindow('session', e));
 core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
+core.on('rtty', e => toWindow('rtty', e));
 core.on('mail', e => toWindow('mail', e));
 
 // ---------------------------------------------------------------- audio capture window
@@ -73,7 +74,11 @@ function allowAudio(wc: Electron.WebContents | null, permission: string) {
 }
 
 ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number) => {
-  if (audioWin && e.sender === audioWin.webContents) core.ft8.push(new Int16Array(buf), endMs);
+  if (audioWin && e.sender === audioWin.webContents) {
+    const s = new Int16Array(buf);
+    core.ft8.push(s, endMs);
+    core.rtty.push(s);
+  }
 });
 ipcMain.on('audio:status', (_e, s: { running: boolean; device?: string; error?: string }) => {
   core.ft8.device = s.device;
@@ -105,6 +110,8 @@ core.audio = {
     audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label }));
   }),
   stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
+  stream: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'stream', samples, rate, label })); },
+  streamStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'streamStop' }); },
   devices: () => new Promise(resolve => {
     devicesWaiting.push(resolve);
     audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
@@ -229,6 +236,15 @@ ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number; period?: n
 ipcMain.handle('audio:list', () => core.audioDevices());
 ipcMain.handle('ft8:tx', (_e, c: Ft8TxCommand) => core.ft8Tx(c));
 ipcMain.handle('ft8:txState', () => core.ft8TxState());
+ipcMain.handle('rtty:start', () => core.rttyStart());
+ipcMain.handle('rtty:stop', () => core.rttyStop());
+ipcMain.handle('rtty:status', () => core.rttyStatus());
+ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
+ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
+ipcMain.handle('rtty:rx', () => core.rttyRx());
+ipcMain.handle('rtty:abort', () => core.rttyAbort());
+ipcMain.handle('rtty:log', (_e, q) => core.rttyLog(q));
+ipcMain.handle('wrl:test', (_e, key?: string) => core.wrlTest(key));
 ipcMain.handle('hamlib:models', () => core.hamlibModels());
 ipcMain.handle('mail:view', (_e, p: string) => core.mailView(p));
 ipcMain.handle('mail:run', (_e, id: string) => core.mailRun(id));

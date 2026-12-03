@@ -31,6 +31,8 @@ export interface TunePlan {
   mode?: RadioMode;
   /** a WSJT-X mode: DigiStation's digital window can switch to it at this dial */
   digi?: DigiMode;
+  /** an RTTY spot (the mark frequency): the caller puts the dial so the mark lands on the RTTY tones */
+  rtty?: boolean;
   /** what was done, for the user */
   note: string;
 }
@@ -57,7 +59,7 @@ export function tunePlan(freqKHz: number, spotMode: string): TunePlan {
       const dial = best ?? hz - 1_500;
       return { hz: dial, mode: 'DATA', digi: best ? digi : undefined, note: `${khz(dial)} ${m} (data)` };
     }
-    case 'RTTY': return { hz, mode: 'RTTY', note: `${khz(hz)} RTTY` };
+    case 'RTTY': return { hz, mode: 'LSB', rtty: true, note: `${khz(hz)} RTTY` };
     case 'DIGI': case 'PSK': case 'PSK31': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
     case 'FM': return { hz, mode: 'FM', note: `${khz(hz)} FM` };
     case 'AM': return { hz, mode: 'AM', note: `${khz(hz)} AM` };

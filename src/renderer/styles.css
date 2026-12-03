@@ -387,6 +387,27 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .wf-tx { position: absolute; top: 0; bottom: 18px; width: 0; border-left: 2px solid var(--err); pointer-events: none; }
 .wf-tx::after { content: 'TX'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: var(--err); }
 .wf { cursor: crosshair; }
+/* RTTY screen */
+.profile .kind.rtty { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
+.wf-tone { position: absolute; top: 0; bottom: 18px; width: 0; pointer-events: none; }
+.wf-tone.mark { border-left: 2px solid #f87171; }
+.wf-tone.space { border-left: 2px dashed #fbbf24; }
+.wf-tone.mark::after { content: 'M'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: #f87171; }
+.wf-tone.space::after { content: 'S'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: #fbbf24; }
+.rtty-rx { flex: 1; min-height: 120px; overflow-y: auto; background: var(--term-bg); padding: 8px 14px; font: var(--term-size, 14px)/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--text); }
+.rtty-rx .tx { color: #fbbf24; }
+.rtty-view .toolbar label.check { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rtty-view .toolbar input[type=range] { width: 110px; }
+.rtty-qso { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--border); background: var(--panel); }
+.rtty-macros { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--border); }
+.rtty-macros button { font-size: 12px; padding: 4px 9px; }
+.rtty-macros b { color: var(--muted); font-weight: 600; }
+.rtty-txrow { display: flex; gap: 8px; padding: 6px 10px 10px; }
+.rtty-tx { flex: 1; min-height: 62px; resize: vertical; font: 14px var(--mono); text-transform: uppercase; }
+.rtty-txbtns { display: flex; flex-direction: column; gap: 6px; }
+.rtty-txbtns button { min-width: 88px; }
+.status-dot.tx { background: var(--err); box-shadow: 0 0 6px var(--err); }
+.ft8-status.error { color: var(--err); }
 .ft8-main { flex: 1; min-height: 0; display: flex; }
 .ft8-rx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ft8-tx {

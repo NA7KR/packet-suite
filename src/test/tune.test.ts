@@ -30,7 +30,7 @@ test('a spot becomes a dial frequency and a radio mode', () => {
   assert.deepEqual(tunePlan(14075.2, 'FT8'), { hz: 14_074_000, mode: 'DATA', digi: 'FT8', note: '14074.0 kHz FT8 (data)' });
   assert.equal(tunePlan(7048.9, 'FT4').hz, 7_047_500);
   assert.deepEqual([tunePlan(14090, 'FT8').hz, tunePlan(14090, 'FT8').digi], [14_088_500, undefined], 'off the usual window: signal at 1500 Hz');
-  assert.equal(tunePlan(14080, 'RTTY').mode, 'RTTY');
+  assert.deepEqual([tunePlan(14080, 'RTTY').mode, tunePlan(14080, 'RTTY').rtty], ['LSB', true]);
   assert.equal(tunePlan(145500, 'FM').mode, 'FM');
   assert.equal(tunePlan(14200, '').mode, undefined);
   assert.throws(() => tunePlan(0, 'CW'));

@@ -20,11 +20,12 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
+import type { LogSettings, Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
-type StoredSettings = Omit<Settings, 'profiles' | 'web'> & { profiles: StoredProfile[]; web: StoredWeb };
+type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string };
+type StoredSettings = Omit<Settings, 'profiles' | 'web' | 'logging'> & { profiles: StoredProfile[]; web: StoredWeb; logging?: StoredLog };
 
 const defaultWeb = (): StoredWeb => ({ enabled: false, port: 8073, bindAll: false, username: '' });
 
@@ -97,7 +98,15 @@ export function getSettings(): Settings {
     profiles: s.profiles.map(({ loginPassEnc, loginPassPlain, loginPassword, ...p }) => ({
       ...p, hasPassword: !!(loginPassEnc || loginPassPlain),
     })),
+    logging: s.logging ? (({ wrlKeyEnc, wrlKeyPlain, wrlKey, ...l }) => ({ ...l, hasWrlKey: !!(wrlKeyEnc || wrlKeyPlain) }))(s.logging) : undefined,
   };
+}
+
+/** The World Radio League API key, for sending QSOs (never given to the windows). */
+export function wrlSecret(): string | undefined {
+  const l = load().logging;
+  if (l?.wrlKeyEnc) { try { return safeStorage.decryptString(Buffer.from(l.wrlKeyEnc, 'base64')); } catch { return undefined; } }
+  return l?.wrlKeyPlain;
 }
 
 export function saveSettings(next: Settings): Settings {
@@ -125,8 +134,21 @@ export function saveSettings(next: Settings): Settings {
   }
   web.port = Math.min(65535, Math.max(1024, Number(web.port) || 8073));
   if (web.enabled && !web.passwordHash) web.enabled = false; // never run the web interface without a password
+  // the WRL key: a new one is encrypted; none given keeps the old one, unless it was cleared
+  let logging: StoredLog | undefined;
+  if (next.logging) {
+    const { wrlKey, hasWrlKey, ...l } = next.logging;
+    logging = { ...l };
+    if (wrlKey) {
+      if (safeStorage.isEncryptionAvailable()) logging.wrlKeyEnc = safeStorage.encryptString(wrlKey.trim()).toString('base64');
+      else logging.wrlKeyPlain = wrlKey.trim();
+    } else if (hasWrlKey !== false && old.logging) {
+      logging.wrlKeyEnc = old.logging.wrlKeyEnc;
+      logging.wrlKeyPlain = old.logging.wrlKeyPlain;
+    }
+  }
   // window places are kept by the main process; the renderer's copy may be older
-  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, windowBounds: old.windowBounds });
+  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, windowBounds: old.windowBounds });
   return getSettings();
 }
 

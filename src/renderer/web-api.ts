@@ -24,7 +24,7 @@
 import type { PacketApi, PickedFile } from '../shared/types';
 
 type Listener = (d: never) => void;
-const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [] };
+const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [], rtty: [] };
 const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
 const queue: string[] = [];
 let ws: WebSocket | null = null;
@@ -147,6 +147,16 @@ const api: PacketApi = {
   ft8Set: p => call('ft8Set', p),
   audioDevices: () => call('audioDevices'),
   onFt8: cb => { listeners.ft8.push(cb as Listener); },
+  rttyStart: () => call('rttyStart'),
+  rttyStop: () => call('rttyStop'),
+  rttyStatus: () => call('rttyStatus'),
+  rttySet: p => call('rttySet', p),
+  rttySend: t => call('rttySend', t),
+  rttyRx: () => call('rttyRx'),
+  rttyAbort: () => call('rttyAbort'),
+  rttyLog: q => call('rttyLog', q),
+  onRtty: cb => { listeners.rtty.push(cb as Listener); },
+  wrlTest: key => call('wrlTest', key ?? ''),
   ft8Tx: c => call('ft8Tx', c),
   ft8TxState: () => call('ft8TxState'),
   hamlibModels: () => call('hamlibModels'),

@@ -29,7 +29,7 @@ const WF_MAX_HZ = 3200;
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
 /** dark blue → cyan → yellow → red */
-const PALETTE = (() => {
+export const PALETTE = (() => {
   const stops: [number, number, number, number][] = [[0, 8, 12, 28], [70, 20, 50, 130], [140, 6, 182, 212], [200, 253, 224, 71], [255, 239, 68, 68]];
   const out = new Uint8ClampedArray(256 * 3);
   for (let i = 0; i < 256; i++) {

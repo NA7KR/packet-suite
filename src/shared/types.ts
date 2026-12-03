@@ -102,6 +102,7 @@ export interface Settings {
   ft8?: Ft8Settings;
   rig?: RigSettings;
   logging?: LogSettings;
+  rtty?: RttySettings;
   /** look for a new version on the DigiStation page (default on) */
   updateCheck?: boolean;
   /** where each extra window was last (DX cluster windows), by window key */
@@ -124,6 +125,70 @@ export interface LogSettings {
   hrd: boolean;
   hrdHost: string;
   hrdPort: number;
+  /** send each logged QSO to World Radio League (api.worldradioleague.com) */
+  wrl?: boolean;
+  /** write-only from the renderer: the WRL Developer API key; stored encrypted */
+  wrlKey?: string;
+  hasWrlKey?: boolean;
+  /** a WRL logbook id; empty = the account's default logbook */
+  wrlLogbookId?: string;
+}
+
+// ------------------------------------------------------------------ RTTY
+
+export interface RttyMacro { label: string; text: string }
+
+export interface RttySettings {
+  /** audio frequency halfway between mark and space, Hz */
+  centerHz: number;
+  shift: number;
+  baud: number;
+  /** swap mark and space (USB, or an inverted station) */
+  reverse: boolean;
+  /** 0..1, characters less clear than this are not printed */
+  squelch: number;
+  /** unshift on space */
+  usos: boolean;
+  /** radio mode to set when the RTTY screen starts */
+  sideband: 'LSB' | 'USB' | 'DATA' | 'leave';
+  macros: RttyMacro[];
+  myName?: string;
+  myQth?: string;
+  /** contest exchange (<EXCH>) */
+  exch?: string;
+}
+
+export interface RttyStatus {
+  running: boolean;
+  transmitting: boolean;
+  /** 0..1, how clear the bits of the last characters were */
+  quality: number;
+  /** characters still to send */
+  queued: number;
+  error?: string;
+  settings: RttySettings;
+  /** radio dial, Hz, when the radio says */
+  dialHz?: number;
+}
+
+export type RttyEvent =
+  | { type: 'status'; status: RttyStatus }
+  | { type: 'rx'; text: string }
+  | { type: 'sent'; text: string }
+  | { type: 'tx-end' }
+  | { type: 'spectrum'; row: string }
+  | { type: 'notice'; text: string; level?: 'info' | 'error' };
+
+export interface RttyQso {
+  call: string;
+  rstSent?: string;
+  rstRcvd?: string;
+  name?: string;
+  qth?: string;
+  grid?: string;
+  /** received exchange / remarks */
+  notes?: string;
+  timeOn: number;
 }
 
 export type DigiMode = 'FT8' | 'FT4' | 'JT65' | 'JT9' | 'JT4' | 'Q65' | 'FST4' | 'FST4W' | 'MSK144' | 'WSPR';
@@ -223,7 +288,10 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode;
+  mode: DigiMode | 'RTTY';
+  name?: string;
+  qth?: string;
+  notes?: string;
   timeOn: number;
   timeOff: number;
   myCall: string;
@@ -435,6 +503,21 @@ export interface PacketApi {
   onFt8(cb: (e: Ft8Event) => void): void;
   ft8Tx(c: Ft8TxCommand): Promise<Ft8TxState>;
   ft8TxState(): Promise<Ft8TxState>;
+  // RTTY (one screen, shares the radio and sound card with the FT8 screen: one runs at a time)
+  rttyStart(): Promise<RttyStatus>;
+  rttyStop(): Promise<RttyStatus>;
+  rttyStatus(): Promise<RttyStatus>;
+  rttySet(p: Partial<RttySettings>): Promise<RttyStatus>;
+  /** add text to send (starts transmitting); <RX> in it ends the transmission after it */
+  rttySend(text: string): Promise<void>;
+  /** end the transmission once the text typed so far has gone */
+  rttyRx(): Promise<void>;
+  /** stop transmitting now */
+  rttyAbort(): Promise<void>;
+  rttyLog(q: RttyQso): Promise<string>;
+  onRtty(cb: (e: RttyEvent) => void): void;
+  /** check a World Radio League API key: the account's callsign, or why not */
+  wrlTest(key?: string): Promise<string>;
   /** radio models Hamlib's rigctld knows */
   hamlibModels(): Promise<{ id: number; name: string }[]>;
   // mini BBS (per connection profile)

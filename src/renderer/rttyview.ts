@@ -1,0 +1,266 @@
+/**
+ * File Name rttyview.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * The RTTY screen: waterfall (click to put the tones on a signal), received text with what we sent
+ * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
+ * transmitting) and the macro keys F1–F8.
+ */
+import type { PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
+import { h, toast } from './ui.js';
+import { PALETTE } from './ft8view.js';
+
+const WF_MAX_HZ = 3200;
+
+export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void }
+
+const CALL_RE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]{1,4})?$/;
+const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+export function createRttyView(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): RttyView {
+  let st: RttyStatus | null = null;
+  let loaded = false;
+  let timeOn = 0;
+  const rs = (): RttySettings => st?.settings ?? (settings().rtty as RttySettings);
+
+  // ---------------- toolbar
+  const dot = h('span', { class: 'status-dot' });
+  const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, h('span', {}, 'RTTY'),
+    h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
+  const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
+  const baudSel = h('select', { class: 'band', title: 'Speed, baud' }, ...[45.45, 50, 75, 100].map(b => h('option', { value: b }, `${b} Bd`))) as HTMLSelectElement;
+  const shiftSel = h('select', { class: 'band', title: 'Shift, Hz' }, ...[170, 200, 425, 850].map(s => h('option', { value: s }, `${s} Hz`))) as HTMLSelectElement;
+  const sideSel = h('select', { class: 'band', title: 'Radio mode set when RTTY starts (and for tuning from the DX cluster)' },
+    h('option', { value: 'LSB' }, 'LSB (normal)'), h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
+  const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const squelch = h('input', { type: 'range', min: 0, max: 0.9, step: 0.05, title: 'Squelch: hide noise' }) as HTMLInputElement;
+  const meterBar = h('i');
+  const meter = h('div', { class: 'level', title: 'How clear the signal is: tune for the longest bar' }, h('div', { class: 'lvl-bar' }, meterBar), h('span', { class: 'lvl-text' }, 'signal'));
+  const freqText = h('span', { class: 'clock', title: 'Tones (mark / space), Hz' }, '');
+  const statusLine = h('div', { class: 'ft8-status note' });
+
+  const set = async (p: Partial<RttySettings>) => { try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
+  baudSel.onchange = () => set({ baud: Number(baudSel.value) });
+  shiftSel.onchange = () => set({ shift: Number(shiftSel.value) });
+  sideSel.onchange = () => set({ sideband: sideSel.value as RttySettings['sideband'], reverse: sideSel.value === 'USB' || sideSel.value === 'DATA' });
+  revBox.onchange = () => set({ reverse: revBox.checked });
+  squelch.onchange = () => set({ squelch: Number(squelch.value) });
+  startBtn.onclick = async () => {
+    try { st = st?.running ? await api.rttyStop() : await api.rttyStart(); render(); } catch (e) { toast(clean(e), 'err'); }
+  };
+
+  // ---------------- waterfall
+  const canvas = h('canvas', { width: 640, height: 150, class: 'wf' }) as HTMLCanvasElement;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#080c1c';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  const markLine = h('div', { class: 'wf-tone mark', title: 'Mark' });
+  const spaceLine = h('div', { class: 'wf-tone space', title: 'Space' });
+  const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
+    h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
+  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (between its two tones)' }, canvas, markLine, spaceLine, axis);
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    void set({ centerHz: Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ) });
+  });
+  const drawRow = (b64: string) => {
+    const bin = atob(b64);
+    const w = canvas.width;
+    g.drawImage(canvas, 0, 0, w, canvas.height - 1, 0, 1, w, canvas.height - 1);
+    const img = g.createImageData(w, 1);
+    for (let x = 0; x < w; x++) {
+      const v = bin.charCodeAt(Math.floor((x * bin.length) / w));
+      img.data[x * 4] = PALETTE[v * 3]; img.data[x * 4 + 1] = PALETTE[v * 3 + 1]; img.data[x * 4 + 2] = PALETTE[v * 3 + 2]; img.data[x * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  };
+
+  // ---------------- received text (and what we sent)
+  const rx = h('div', { class: 'rtty-rx', title: 'Double-click a call to put it in the QSO line' });
+  let rxSpan: HTMLElement | null = null, rxKind = '';
+  const stickToEnd = () => rx.scrollTop + rx.clientHeight >= rx.scrollHeight - 40;
+  const addText = (t: string, kind: 'rx' | 'tx') => {
+    const stick = stickToEnd();
+    if (!rxSpan || rxKind !== kind) {
+      // each side starts on a line of its own
+      if (rxSpan && !/\n$/.test(rx.textContent ?? '') && !t.startsWith('\n')) rxSpan.append('\n');
+      rxSpan = h('span', { class: kind }); rxKind = kind; rx.append(rxSpan);
+    }
+    rxSpan.append(t);
+    if (rx.textContent!.length > 60_000) { while (rx.firstChild && rx.textContent!.length > 45_000) rx.firstChild.remove(); }
+    if (stick) rx.scrollTop = rx.scrollHeight;
+  };
+  rx.addEventListener('dblclick', () => {
+    const w = (window.getSelection()?.toString() ?? '').trim().toUpperCase().replace(/[^A-Z0-9/]/g, '');
+    if (CALL_RE.test(w)) { callIn.value = w; timeOn = Date.now(); callIn.dispatchEvent(new Event('input')); }
+    else if (/^[A-Z]{2,12}$/.test(w)) { nameIn.value = w; }
+  });
+
+  // ---------------- QSO line
+  const inp = (ph: string, w = '', attrs: Record<string, string> = {}) => h('input', { placeholder: ph, style: `text-transform:uppercase;${w}`, spellcheck: 'false', ...attrs }) as HTMLInputElement;
+  const callIn = inp('Call', 'width:110px');
+  const rstS = inp('Sent', 'width:56px', { title: 'Report you send' });
+  const rstR = inp('Rcvd', 'width:56px', { title: 'Report you received' });
+  const nameIn = inp('Name', 'width:110px');
+  const qthIn = inp('QTH', 'width:130px');
+  const notesIn = inp('Notes / exchange', 'flex:1;min-width:120px');
+  rstS.value = '599'; rstR.value = '599';
+  callIn.addEventListener('input', () => { if (callIn.value && !timeOn) timeOn = Date.now(); });
+  const clearQso = () => { for (const i of [callIn, nameIn, qthIn, notesIn]) i.value = ''; rstS.value = '599'; rstR.value = '599'; timeOn = 0; };
+  const logBtn = h('button', { class: 'primary', title: 'Log the QSO (ADIF file, and HRD / World Radio League if set in Settings → Logging)', onclick: async () => {
+    try {
+      const where = await api.rttyLog({ call: callIn.value, rstSent: rstS.value, rstRcvd: rstR.value, name: nameIn.value, qth: qthIn.value, notes: notesIn.value, timeOn: timeOn || Date.now() });
+      toast(`Logged ${callIn.value.toUpperCase()} → ${where}`, 'ok');
+      clearQso();
+    } catch (e) { toast(clean(e), 'err'); }
+  } }, 'Log QSO');
+  const qsoBar = h('div', { class: 'rtty-qso' }, callIn, rstS, rstR, nameIn, qthIn, notesIn, logBtn,
+    h('button', { class: 'ghost', onclick: clearQso, title: 'Clear the QSO line' }, 'Clear'));
+
+  // ---------------- macros, typing, TX / RX
+  const fields = (): Record<string, string> => {
+    const s = settings();
+    return {
+      MYCALL: s.mycall, CALL: callIn.value.toUpperCase(), RST: rstS.value, NAME: nameIn.value.toUpperCase(),
+      MYNAME: (rs().myName ?? '').toUpperCase(), MYQTH: (rs().myQth ?? '').toUpperCase(), MYGRID: (s.ft8?.myGrid ?? '').toUpperCase(),
+      EXCH: (rs().exch ?? '').toUpperCase(),
+    };
+  };
+  const fill = (text: string) => text.replace(/<([A-Z]+)>/gi, (all, k: string) => {
+    const key = k.toUpperCase();
+    if (key === 'TX' || key === 'RX') return `<${key}>`;
+    if (key === 'DATE') return new Date().toISOString().slice(0, 10);
+    if (key === 'TIME') return new Date().toISOString().slice(11, 16).replace(':', '') + 'Z';
+    return fields()[key] ?? all;
+  });
+  const send = async (text: string) => {
+    try {
+      if (!st?.running) st = await api.rttyStart();
+      await api.rttySend(text);
+    } catch (e) { toast(clean(e), 'err'); }
+  };
+  const macroBar = h('div', { class: 'rtty-macros' });
+  const drawMacros = () => macroBar.replaceChildren(
+    ...rs().macros.slice(0, 8).map((m, i) => h('button', { title: m.text.replace(/\n/g, ' ⏎ '), onclick: () => void send(fill(m.text)) },
+      h('b', {}, `F${i + 1}`), ` ${m.label}`)),
+    h('button', { class: 'ghost', title: 'Edit the macros, your name, QTH and contest exchange', onclick: () => editMacros() }, '✎ Macros'));
+
+  const txBox = h('textarea', { class: 'rtty-tx', placeholder: 'Type here. TX sends it and keeps sending what you type; RX ends after it. F1–F8 macros, Esc stops at once.', spellcheck: 'false' }) as HTMLTextAreaElement;
+  txBox.addEventListener('input', () => {
+    // while transmitting, everything typed goes straight out
+    if (st?.transmitting && txBox.value) { const t = txBox.value; txBox.value = ''; void api.rttySend(t); }
+  });
+  const txBtn = h('button', { class: 'tx-enable', title: 'Transmit the box, then whatever you type' }, 'TX') as HTMLButtonElement;
+  const rxBtn = h('button', { title: 'Back to receive after what is already typed' }, 'RX') as HTMLButtonElement;
+  const abortBtn = h('button', { class: 'danger', title: 'Stop transmitting now (Esc)' }, 'Stop TX') as HTMLButtonElement;
+  txBtn.onclick = () => { const t = txBox.value; txBox.value = ''; void send(t); txBox.focus(); };
+  rxBtn.onclick = () => { const t = txBox.value; txBox.value = ''; void (t ? send(t + '<RX>') : api.rttyRx()); };
+  abortBtn.onclick = () => void api.rttyAbort();
+
+  const view = h('section', { class: 'view ft8-view rtty-view' },
+    h('div', { class: 'toolbar ft8-bar' },
+      h('b', {}, 'RTTY'), startBtn, baudSel, shiftSel, sideSel,
+      h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse'),
+      h('label', { class: 'check', title: 'Squelch' }, 'SQL', squelch), meter, freqText),
+    statusLine, wf, rx, qsoBar, macroBar,
+    h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
+
+  view.addEventListener('keydown', e => {
+    const k = (e as KeyboardEvent).key;
+    if (k === 'Escape') { e.preventDefault(); void api.rttyAbort(); return; }
+    const m = /^F([1-8])$/.exec(k);
+    if (m) { e.preventDefault(); const mac = rs().macros[Number(m[1]) - 1]; if (mac) void send(fill(mac.text)); }
+  });
+
+  function editMacros() {
+    const dlg = h('dialog', { class: 'modal' }) as HTMLDialogElement;
+    const s = rs();
+    const rows = s.macros.slice(0, 8).map(m => ({ label: h('input', { value: m.label, style: 'width:110px' }) as HTMLInputElement, text: h('textarea', { rows: 2, style: 'flex:1' }, m.text) as HTMLTextAreaElement }));
+    while (rows.length < 8) rows.push({ label: h('input', { value: '', style: 'width:110px' }) as HTMLInputElement, text: h('textarea', { rows: 2, style: 'flex:1' }) as HTMLTextAreaElement });
+    const myName = h('input', { value: s.myName ?? '', placeholder: 'e.g. KEVIN' }) as HTMLInputElement;
+    const myQth = h('input', { value: s.myQth ?? '', placeholder: 'e.g. SALEM OR' }) as HTMLInputElement;
+    const exch = h('input', { value: s.exch ?? '', placeholder: 'e.g. OR or 5NN 03' }) as HTMLInputElement;
+    const form = h('form', { method: 'dialog' },
+      h('h2', {}, 'RTTY macros'),
+      h('div', { class: 'body' },
+        h('div', { class: 'full note' }, 'Fields: <MYCALL> <CALL> <RST> <NAME> <MYNAME> <MYQTH> <MYGRID> <EXCH> <DATE> <TIME>. <TX> at the start transmits; <RX> at the end goes back to receive.'),
+        h('label', { class: 'field' }, h('span', {}, 'My name'), myName), h('label', { class: 'field' }, h('span', {}, 'My QTH'), myQth),
+        h('label', { class: 'field full' }, h('span', {}, 'Contest exchange <EXCH>'), exch),
+        ...rows.map((r, i) => h('div', { class: 'full row', style: 'gap:8px;align-items:flex-start' }, h('b', { style: 'width:28px;padding-top:6px' }, `F${i + 1}`), r.label, r.text))),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+        h('button', { type: 'submit', class: 'primary' }, 'Save')));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const macros: RttyMacro[] = rows.filter(r => r.label.value.trim() && r.text.value.trim()).map(r => ({ label: r.label.value.trim(), text: r.text.value }));
+      await set({ macros, myName: myName.value.trim(), myQth: myQth.value.trim(), exch: exch.value.trim() });
+      dlg.close();
+    });
+    dlg.append(form);
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  // ---------------- status
+  function render() {
+    if (!st) return;
+    const s = st.settings;
+    startBtn.textContent = st.running ? 'Stop' : 'Start';
+    startBtn.className = st.running ? '' : 'primary';
+    baudSel.value = String(s.baud); shiftSel.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
+    squelch.value = String(s.squelch);
+    const lo = s.centerHz - s.shift / 2, hi = s.centerHz + s.shift / 2;
+    const mark = s.reverse ? hi : lo, space = s.reverse ? lo : hi;
+    markLine.style.left = `${(mark / WF_MAX_HZ) * 100}%`;
+    spaceLine.style.left = `${(space / WF_MAX_HZ) * 100}%`;
+    freqText.textContent = `M ${Math.round(mark)} / S ${Math.round(space)}`;
+    dot.className = `status-dot ${st.transmitting ? 'tx' : st.running ? 'connected' : ''}`;
+    view.classList.toggle('transmitting', st.transmitting);
+    txBtn.disabled = false;
+    rxBtn.disabled = !st.transmitting;
+    abortBtn.disabled = !st.transmitting;
+    statusLine.textContent = st.error ? st.error
+      : !st.running ? 'Press Start to listen. Click the middle of an RTTY signal on the waterfall.'
+        : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
+          : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
+    statusLine.classList.toggle('error', !!st.error);
+    drawMacros();
+  }
+  const setMeter = (q: number) => { meterBar.style.width = `${Math.round(Math.max(0, Math.min(1, (q - 0.3) / 0.6)) * 100)}%`; };
+
+  api.onRtty((e: RttyEvent) => {
+    switch (e.type) {
+      case 'status': st = e.status; render(); setMeter(e.status.quality); break;
+      case 'rx': addText(e.text, 'rx'); break;
+      case 'sent': addText(e.text, 'tx'); break;
+      case 'tx-end': addText('\n', 'tx'); break;
+      case 'spectrum': drawRow(e.row); break;
+      case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
+    }
+  });
+  setInterval(async () => { if (st?.running && !document.hidden && view.isConnected) { try { const s = await api.rttyStatus(); setMeter(s.quality); } catch { /* */ } } }, 700);
+
+  return {
+    tab, view,
+    async shown() {
+      if (!loaded) { loaded = true; st = await api.rttyStatus(); render(); }
+      txBox.focus();
+    },
+  };
+}

@@ -61,7 +61,7 @@ export class WebServer {
   error?: string;
 
   constructor(private core: Core, private rendererDir: string) {
-    for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail'] as const) {
+    for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail', 'rtty'] as const) {
       core.on(ev, (d: unknown) => this.broadcast(ev, d));
     }
   }
@@ -333,6 +333,15 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'audioDevices': return c.audioDevices();
       case 'ft8Tx': return c.ft8Tx(a[0] as Parameters<Core['ft8Tx']>[0]);
       case 'ft8TxState': return c.ft8TxState();
+      case 'rttyStart': return c.rttyStart();
+      case 'rttyStop': return c.rttyStop();
+      case 'rttyStatus': return c.rttyStatus();
+      case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);
+      case 'rttySend': return c.rttySend(str(0));
+      case 'rttyRx': return c.rttyRx();
+      case 'rttyAbort': return c.rttyAbort();
+      case 'rttyLog': return c.rttyLog((a[0] ?? {}) as Parameters<Core['rttyLog']>[0]);
+      case 'wrlTest': return c.wrlTest(str(0));
       case 'hamlibModels': return c.hamlibModels();
       case 'mailView': return c.mailView(str(0));
       case 'mailRun': return c.mailRun(str(0));

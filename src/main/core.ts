@@ -30,13 +30,14 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
+  RttyEvent, RttyQso, RttySettings, RttyStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
 import { adifRecord, bandOf, sendAdifUdp } from './adif';
-import { getSettings, saveSettings, profileSecret, dirs } from './settings';
+import { getSettings, saveSettings, profileSecret, dirs, wrlSecret } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
 import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
@@ -45,6 +46,8 @@ import { MailStore, wantReason } from './maillist';
 import { MiniBbs } from './minibbs';
 import { UpdateChecker } from './update';
 import { tunePlan } from './tune';
+import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
+import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
 
 const HISTORY_EVENTS = 4000;
@@ -60,6 +63,9 @@ export interface AudioAdapter {
   /** play to the output device `label`, starting at wall time startMs; resolves when done */
   play(samples: Float32Array, rate: number, startMs: number, label?: string): Promise<void>;
   stopPlay(): void;
+  /** queue audio straight after what is already queued (RTTY's continuous transmit) */
+  stream(samples: Float32Array, rate: number, label?: string): void;
+  streamStop(): void;
 }
 
 /**
@@ -74,6 +80,7 @@ export class Core extends EventEmitter {
   private entries = new Map<string, Entry>();
   readonly ft8: Ft8Engine;
   audio: AudioAdapter | null = null;
+  readonly rtty: RttyEngine;
 
   constructor() {
     super();
@@ -121,6 +128,36 @@ export class Core extends EventEmitter {
     this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
     this.tx.on('logged', ({ qso, where }: { qso: Ft8Qso; where: string }) => ev({ type: 'logged', qso, where }));
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.tx.onDecodes(decodes));
+
+    // RTTY: the same sound card and radio, one screen at a time
+    const rs = () => ({ ...RTTY_DEFAULTS, ...getSettings().rtty });
+    this.rtty = new RttyEngine({
+      settings: rs,
+      audioStart: () => this.audio?.start(f().inputLabel),
+      audioStop: () => this.audio?.stop(),
+      stream: (w, rate) => this.audio?.stream(w, rate, f().outputLabel),
+      streamStop: () => this.audio?.streamStop(),
+      txLevel: () => f().txLevel ?? 0.3,
+      ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
+      setSideband: async () => {
+        await this.openRig(false);
+        const want = rs().sideband;
+        if (!this.rig || want === 'leave') return;
+        await this.rig.setMode(want === 'DATA' ? 'DATA' : want);
+      },
+    });
+    const rev = (e: RttyEvent) => this.emit('rtty', e);
+    let rx = '', rxTimer: NodeJS.Timeout | null = null;
+    this.rtty.on('rx', (ch: string) => {
+      // characters in small bunches, not one message each
+      rx += ch;
+      rxTimer ??= setTimeout(() => { rxTimer = null; const t = rx; rx = ''; rev({ type: 'rx', text: t }); }, 60);
+    });
+    this.rtty.on('sent', (text: string) => rev({ type: 'sent', text }));
+    this.rtty.on('tx-end', () => rev({ type: 'tx-end' }));
+    let rows = 0;
+    this.rtty.on('spectrum', (row: Uint8Array) => { if (++rows % 2 === 0) rev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }); });
+    this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial } }));
   }
 
   private levelN = 0;
@@ -130,7 +167,7 @@ export class Core extends EventEmitter {
   private rigDial?: number;
   private rigPoll: NodeJS.Timeout | null = null;
 
-  private async openRig() {
+  private async openRig(dataMode = true) {
     this.closeRig();
     const rs = getSettings().rig ?? { kind: 'vox' as const };
     const rig = makeRig(rs);
@@ -145,7 +182,7 @@ export class Core extends EventEmitter {
         this.tx.halt();
       });
       if (rs.kind !== 'vox') {
-        await rig.setDataMode().catch(() => undefined);
+        if (dataMode) await rig.setDataMode().catch(() => undefined);
         const poll = async () => {
           const hz = await rig.getFreq().catch(() => null);
           if (hz && hz !== this.rigDial) { this.rigDial = hz; this.ft8.setDial(hz); this.tx.emit('state', this.tx.state()); }
@@ -180,6 +217,16 @@ export class Core extends EventEmitter {
       if (!this.rig) await this.openRig();
       const rig = this.rig as Rig | null;
       if (!rig) return { ok: false, error: this.rigError ?? 'The radio did not answer.' };
+      if (plan.rtty) {
+        // AFSK: put the dial so the spot (the mark) lands on the RTTY screen's mark tone
+        const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
+        const usb = rs.sideband === 'USB' || rs.sideband === 'DATA';
+        const markAudio = usb ? rs.centerHz + rs.shift / 2 : rs.centerHz - rs.shift / 2;
+        plan.hz = usb ? Math.round(plan.hz - markAudio) : Math.round(plan.hz + markAudio);
+        plan.mode = usb ? (rs.sideband === 'DATA' ? 'DATA' : 'USB') : 'LSB';
+        if (rs.reverse !== usb) this.rttySet({ reverse: usb });
+        plan.note += ` (${plan.mode}, dial ${(plan.hz / 1000).toFixed(1)} kHz, mark at ${Math.round(markAudio)} Hz)`;
+      }
       if (plan.digi && this.ft8.running) {
         this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
         if (!getSettings().rig?.qsy) await rig.setFreq(plan.hz);
@@ -281,7 +328,17 @@ export class Core extends EventEmitter {
         this.emit('ft8', { type: 'notice', text: `HRD Logbook: could not send ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
       }
     }
-    return where.join(' and ');
+    const key = lg?.wrl ? wrlSecret() : undefined;
+    if (lg?.wrl && !key) this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
+    if (key) {
+      try {
+        const r = await wrlLog(key, q, lg?.wrlLogbookId);
+        where.push(r === 'logged' ? 'World Radio League' : 'World Radio League (it was there already)');
+      } catch (e) {
+        this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: `World Radio League: could not log ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
+      }
+    }
+    return where.join(', ').replace(/, ([^,]*)$/, ' and $1');
   }
 
   // ------------------------------------------------------------ FT8 / FT4
@@ -290,6 +347,7 @@ export class Core extends EventEmitter {
 
   ft8Start(): Ft8Status {
     if (!this.audio) throw new Error('Audio is not available');
+    if (this.rtty.running) this.rttyStop();
     this.ft8.start();
     this.audio.start(getSettings().ft8?.inputLabel);
     this.tx.start();
@@ -303,6 +361,65 @@ export class Core extends EventEmitter {
     this.audio?.stop();
     this.ft8.stop();
     return this.ft8.status();
+  }
+
+  // ------------------------------------------------------------ RTTY
+
+  rttyStatus(): RttyStatus { return { ...this.rtty.status(), dialHz: this.rigDial }; }
+
+  async rttyStart(): Promise<RttyStatus> {
+    if (!this.audio) throw new Error('Audio is not available');
+    if (this.ft8.running) this.ft8Stop();
+    await this.rtty.start();
+    return this.rttyStatus();
+  }
+
+  rttyStop(): RttyStatus {
+    this.rtty.stop();
+    if (!this.ft8.running) this.closeRig();
+    return this.rttyStatus();
+  }
+
+  rttySet(p: Partial<RttySettings>): RttyStatus {
+    const s = getSettings();
+    const cur = { ...RTTY_DEFAULTS, ...s.rtty };
+    const next: RttySettings = { ...cur, ...p };
+    next.centerHz = Math.min(3000, Math.max(300, Math.round(Number(next.centerHz) || cur.centerHz)));
+    next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
+    next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
+    next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
+    saveSettings({ ...s, rtty: next });
+    this.rtty.applySettings();
+    return this.rttyStatus();
+  }
+
+  async rttySend(text: string) { await this.rtty.send(String(text).slice(0, 4000)); }
+  rttyRx() { this.rtty.rx(); }
+  rttyAbort() { this.rtty.abort(); }
+
+  /** Log an RTTY QSO: the dial plus the center frequency of the tones (as fldigi logs it). */
+  async rttyLog(q: RttyQso): Promise<string> {
+    const call = String(q.call ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9/]{3,}$/.test(call)) throw new Error('Type the other station\'s call');
+    const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
+    const dial = this.rigDial ?? getSettings().ft8?.dialHz ?? 14_080_000;
+    // LSB: the signal is below the dial; USB / data: above it
+    const freqHz = rs.sideband === 'LSB' ? dial - rs.centerHz : dial + rs.centerHz;
+    const qso: Ft8Qso = {
+      call, mode: 'RTTY', freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',
+      name: q.name?.trim() || undefined, qth: q.qth?.trim() || undefined, grid: q.grid?.trim().toUpperCase() || undefined,
+      notes: q.notes?.trim() || undefined, timeOn: q.timeOn || Date.now(), timeOff: Date.now(),
+      myCall: getSettings().mycall, myGrid: getSettings().ft8?.myGrid,
+    };
+    const where = await this.logQso(qso);
+    this.worked.set.add(`call|${call}|${bandOf(freqHz)}`); this.worked.set.add(`call|${call}|*`);
+    return where;
+  }
+
+  async wrlTest(key?: string): Promise<string> {
+    const k = (key || '').trim() || wrlSecret();
+    if (!k) throw new Error('Paste your WRL API key first');
+    return wrlWhoAmI(k, getSettings().logging?.wrlLogbookId);
   }
 
   ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Ft8Status {
