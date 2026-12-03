@@ -56,7 +56,7 @@ def series(db, name, where):
 
 
 def ev(db, where, sel="COUNT(*)"):
-    return f"SELECT {sel} FROM {db}.events WHERE $__timeFilter(ts) AND {where}"
+    return f"SELECT COALESCE({sel}, 0) FROM {db}.events WHERE $__timeFilter(ts) AND {where}"
 
 
 def ranked(db, col, where, n=15, val="COUNT(*)"):
