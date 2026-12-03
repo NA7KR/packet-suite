@@ -25,7 +25,8 @@
 set -euo pipefail
 top=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$top"
-version=$(node -p 'require("./package.json").version')
+# VERSION=0.1.19~dev.1 overrides it for a test-box build ("~" so the release later sorts above it)
+version=${VERSION:-$(node -p 'require("./package.json").version')}
 stage=$(mktemp -d "${TMPDIR:-/tmp}/packet-suite-deb.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 root="$stage/root"

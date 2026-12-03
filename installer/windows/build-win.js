@@ -32,7 +32,8 @@ const { execFileSync } = require('node:child_process');
 
 const top = path.resolve(__dirname, '..', '..');
 const win = __dirname;
-const version = require(path.join(top, 'package.json')).version;
+// VERSION=0.1.19-dev.1 overrides it for a test-box build
+const version = process.env.VERSION || require(path.join(top, 'package.json')).version;
 const stage = path.join(win, '.stage');
 const cache = path.join(win, '.cache');
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', shell: process.platform === 'win32', ...opts });

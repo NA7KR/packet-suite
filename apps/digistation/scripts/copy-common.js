@@ -24,7 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILES = ['sevenplus.ts'];
+const FILES = ['sevenplus.ts', 'lzhuf.ts'];
 const from = path.join(__dirname, '..', '..', '..', 'packages', 'common', 'src');
 const to = path.join(__dirname, '..', 'src', 'main', 'common');
 if (!fs.existsSync(from)) {
