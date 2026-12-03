@@ -18,7 +18,7 @@
  */
 /*
  * Mini BBS: list parsing, what to download, RC blocks, and a real run against FBB-NG
- * (the sibling repo ../fbb-bbs, if built): personal mail always, TO and subject rules,
+ * (apps/fbb-ng in this repo, if built): personal mail always, TO and subject rules,
  * picks, compressed download, 7PLUS from mail decoded, the plain R fallback.
  */
 import { test, after } from 'node:test';
@@ -88,10 +88,10 @@ test('RC output: lines and B1 blocks decode; NONE and END', () => {
 
 // ------------------------------------------------------------------ against the real FBB-NG
 
-const fbbMain = path.resolve(__dirname, '../../../fbb-bbs/dist/main.js');
+const fbbMain = path.resolve(__dirname, '../../../fbb-ng/dist/main.js');
 const haveFbb = fs.existsSync(fbbMain);
 
-test('a real FBB-NG: list, rules, compressed download, 7PLUS from mail, then the plain R way', { skip: !haveFbb && 'FBB-NG not built in ../fbb-bbs' }, async () => {
+test('a real FBB-NG: list, rules, compressed download, 7PLUS from mail, then the plain R way', { skip: !haveFbb && 'FBB-NG not built in apps/fbb-ng' }, async () => {
   process.env.FBB_QUIET = '1';
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-mail-'));
   const bbsDir = path.join(tmp, 'bbs');

@@ -42,7 +42,7 @@ A **DX cluster** connection opens in a window of its own (for another monitor; i
 
 In both, a spot's frequency tunes the radio (HRD or Hamlib: CW, LSB/USB, data for FT8/FT4 at the band's usual dial).
 With a DXCluster-NG web address, the telnet window's watch list is kept the same as the one on the cluster, both ways.
-`npx electron scripts/cluster-test.js` tests both windows against a real DXCluster-NG (built in `../packet-suite`)
+`npx electron scripts/cluster-test.js` tests both windows against a real DXCluster-NG (apps/dxcluster-ng in this repo, built)
 and a fake rigctld.
 
 ## Auto 7PLUS

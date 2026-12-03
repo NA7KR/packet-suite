@@ -20,7 +20,7 @@
  * Screenshots for the user guide that the smoke test doesn't take: the sidebar with a 7PLUS file
  * waiting for a part and the new-version notice, the mail list downloaded on connect, the Mail
  * window opened offline, and the reader. A throwaway profile, a local FBB-NG with sample mail
- * (../fbb-bbs/dist), and a local latest.json saying a newer version is out.
+ * (apps/fbb-ng/dist in this repo), and a local latest.json saying a newer version is out.
  *   npm run build && npx electron scripts/guide-shots.js <folder>
  */
 const { app, BrowserWindow } = require('electron');
@@ -60,7 +60,7 @@ server.listen(0, '127.0.0.1');
 
 // the BBS
 process.env.FBB_QUIET = '1';
-const fbbDist = path.resolve(__dirname, '../../fbb-bbs/dist');
+const fbbDist = path.resolve(__dirname, '../../fbb-ng/dist');
 const bbsDir = path.join(tmp, 'bbs');
 fs.mkdirSync(bbsDir);
 const c = require(path.join(fbbDist, 'config.js')).defaultConfig();

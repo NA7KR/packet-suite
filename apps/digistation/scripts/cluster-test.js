@@ -18,7 +18,7 @@
  */
 /*
  * End-to-end test of the DX cluster windows against a real DXCluster-NG (built in
- * ../packet-suite/apps/dxcluster-ng, run under the system Node) and a fake rigctld:
+ * apps/dxcluster-ng in this repo, run under the system Node) and a fake rigctld:
  *   console  signs in by itself, shows spots, a click on a frequency tunes the radio
  *   native   telnet to the cluster, spots with country and flag, watch list shared with the
  *            cluster both ways, a click tunes the radio
@@ -66,7 +66,7 @@ const rigSrv = net.createServer(sock => {
 }).listen(RIG, '127.0.0.1');
 
 // ---- DXCluster-NG in a child process (system Node: it needs node:sqlite)
-const dxcDist = path.resolve(__dirname, '../../packet-suite/apps/dxcluster-ng/dist');
+const dxcDist = path.resolve(__dirname, '../../dxcluster-ng/dist');
 const runner = path.join(tmp, 'dxc-runner.js');
 fs.writeFileSync(runner, `
 process.env.DXC_QUIET = '1';

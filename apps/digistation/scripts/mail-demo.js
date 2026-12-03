@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * Mini BBS demo: a local FBB-NG (from ../fbb-bbs, built) with sample mail, and the app in a
+ * Mini BBS demo: a local FBB-NG (apps/fbb-ng in this repo, built) with sample mail, and the app in a
  * throwaway profile with the web interface on, so the Mail window can be looked at.
  *
  *   npx electron scripts/mail-demo.js        (web interface: http://127.0.0.1:18081, N0CALL / demo-pass-123)
@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
 
 // the BBS
 process.env.FBB_QUIET = '1';
-const fbbDist = path.resolve(__dirname, '../../fbb-bbs/dist');
+const fbbDist = path.resolve(__dirname, '../../fbb-ng/dist');
 const bbsDir = path.join(tmp, 'bbs');
 fs.mkdirSync(bbsDir);
 const c = require(path.join(fbbDist, 'config.js')).defaultConfig();

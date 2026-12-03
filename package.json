@@ -13,7 +13,11 @@
   ],
   "scripts": {
     "build": "npm run build -w @na7kr/packet-common && npm run build -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
-    "test": "npm run build -w @na7kr/packet-common && npm test -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng"
+    "test": "npm run build -w @na7kr/packet-common && npm test -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
+    "digistation:install": "npm --prefix apps/digistation ci && node apps/digistation/node_modules/electron/install.js",
+    "digistation:build": "npm --prefix apps/digistation run build",
+    "digistation:test": "npm --prefix apps/digistation test",
+    "digistation:dist:win": "npm --prefix apps/digistation run dist:win"
   },
   "license": "GPL-3.0-or-later",
   "author": "NA7KR"
