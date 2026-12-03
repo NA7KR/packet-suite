@@ -18,6 +18,20 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   share one KISS TNC.
 - Sessions in tabs, command history, per-session logs. Anything typed at a password prompt is hidden on screen and in logs.
 
+## RTTY
+
+The **RTTY** screen (under *Digital*) receives and sends RTTY through the sound card: 45.45-100 baud, 170-850 Hz shift,
+normal or reverse, waterfall click-to-tune, squelch, type-ahead keyboard sending, F1-F8 macros, and logging (ADIF, HRD
+Logbook, World Radio League). `src/main/rtty.ts` is the modem (Baudot, continuous-phase FSK, matched-filter receiver with
+start-bit framing); `test-fixtures/minimodem-rtty-45.wav` (made by minimodem 0.24) is decoded in the tests, and
+minimodem decodes DigiStation's transmit. `npx electron scripts/rtty-test.js` drives the real screen end to end.
+
+## Logging
+
+Every QSO goes to `Documents/DigiStation/Logs/digistation.adi`; optionally also to **HRD Logbook** (its QSO
+Forwarding, UDP) and **World Radio League** (its Developer API: `api.worldradioleague.com/v1/contacts`, key stored
+encrypted).
+
 ## DX cluster windows
 
 A **DX cluster** connection opens in a window of its own (for another monitor; it remembers where it was):

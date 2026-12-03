@@ -1,5 +1,28 @@
 # Release notes
 
+## Unreleased
+
+### New
+- **RTTY.** A new **RTTY** screen under *Digital*: receive and transmit through the sound card, 45.45, 50, 75 or
+  100 baud, 170, 200, 425 or 850 Hz shift, normal or reverse.
+  - Click the middle of a signal on the waterfall to put the tones on it; the meter shows how clear it is, and the
+    squelch keeps noise off the screen. Double-click a call in the text to put it in the QSO line.
+  - Type ahead: **TX** sends what you typed and keeps sending as you type; **RX** goes back to receive after it;
+    **Esc** stops at once. What you send shows in the text in another colour as it goes out.
+  - Eight macro keys (**F1–F8**: CQ, answer, QSO, 73, contest exchange …) with fields such as `<CALL>`, `<MYCALL>`,
+    `<RST>`, `<NAME>`, `<EXCH>`; edit them under **✎ Macros**.
+  - The radio is keyed through HRD or Hamlib (or VOX) and set to LSB (or USB / data) when RTTY starts. An RTTY spot
+    clicked in a DX cluster window tunes so the station lands on your tones.
+  - Copies to about -4 dB signal-to-noise (in 3 kHz); checked against minimodem, which decodes DigiStation's RTTY and
+    whose RTTY DigiStation decodes.
+- **Log QSOs to World Radio League.** Settings → Logging → *Also log to World Radio League*: paste the API key from
+  WRL (Integrations → Developer API) and press **Test**. Each logged QSO (RTTY and the WSJT-X modes) goes to your WRL
+  logbook as well as the ADIF file and HRD Logbook. A QSO WRL already has is not logged twice.
+- RTTY QSOs go to HRD Logbook (QSO Forwarding) like the others, with name, QTH and notes.
+
+### Fixed
+- Settings saved by Notepad (with a byte-order mark) are read instead of being ignored.
+
 ## 0.1.4 — 2026-12-01
 
 ### New
