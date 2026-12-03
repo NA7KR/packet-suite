@@ -1,45 +1,50 @@
+/* Same palette, fonts and radius as the packet suite's web consoles (FBB-NG, URONode-NG,
+   DXCluster-NG, Chat-NG). DigiStation's own accent is sky blue. The theme setting sets
+   Electron's nativeTheme, which drives prefers-color-scheme below. */
 :root {
-  --bg: #0e1116;
-  --panel: #141920;
-  --panel-2: #1a2029;
-  --border: #242c37;
-  --text: #dbe2ea;
-  --muted: #8794a5;
-  --faint: #5d6877;
-  --accent: #4cc2ff;
-  --on-accent: #06202e;
-  --echo: #9ad7ff;
-  --ok: #3ecf8e;
-  --warn: #f5b041;
-  --err: #ef6464;
-  --sys: #a99cff;
-  --term-bg: #0b0e12;
-  --shadow: 0 10px 40px rgba(0, 0, 0, .45);
-  --radius: 10px;
-  --mono: "Cascadia Mono", "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Ubuntu Mono", Consolas, monospace;
-  --sans: "Segoe UI Variable", "Segoe UI", "Inter", "Cantarell", "Ubuntu", system-ui, sans-serif;
+  --bg: #0b1120;
+  --bg2: #0f172a;
+  --panel: #131c31;
+  --panel-2: #1a2540;
+  --border: #24314f;
+  --text: #e2e8f0;
+  --muted: #8b9bb8;
+  --faint: #5b6b8a;
+  --accent: #38bdf8;
+  --on-accent: #04202e;
+  --echo: #7dd3fc;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --sys: #a78bfa;
+  --term-bg: #060a14;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  --radius: 12px;
+  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'Fira Code', 'DejaVu Sans Mono', Consolas, monospace;
+  --sans: Inter, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
   --term-size: 14px;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f3f5f8;
+    --bg: #f1f5f9;
+    --bg2: #ffffff;
     --panel: #ffffff;
-    --panel-2: #f0f3f7;
-    --border: #dde3ea;
-    --text: #1d2530;
-    --muted: #5d6a7a;
-    --faint: #94a0ae;
-    --accent: #0a84d6;
+    --panel-2: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --faint: #94a3b8;
+    --accent: #0284c7;
     --on-accent: #ffffff;
-    --echo: #0a6db3;
-    --ok: #1f9d63;
-    --warn: #b7791f;
-    --err: #d33f3f;
-    --sys: #6b52d9;
-    --term-bg: #fbfcfd;
-    --shadow: 0 10px 40px rgba(20, 30, 50, .18);
+    --echo: #0369a1;
+    --ok: #059669;
+    --warn: #b45309;
+    --err: #dc2626;
+    --sys: #7c3aed;
+    --term-bg: #f8fafc;
+    --shadow: 0 8px 24px rgba(15, 23, 42, .08);
     color-scheme: light;
   }
 }
@@ -49,7 +54,7 @@ html, body { height: 100%; margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
-  font: 13.5px/1.45 var(--sans);
+  font: 14px/1.5 var(--sans);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
@@ -90,15 +95,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 
 /* ------------------------------------------------ sidebar */
 #sidebar {
-  background: var(--panel);
+  background: var(--bg2);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.brand { display: flex; gap: 10px; align-items: center; padding: 16px 16px 12px; }
+.brand { display: flex; gap: 10px; align-items: center; padding: 18px 16px 12px; }
 .logo svg { width: 34px; height: 34px; display: block; }
-.brand-name { font-weight: 650; letter-spacing: .2px; }
+.brand-name { font-weight: 700; font-size: 20px; letter-spacing: .5px; line-height: 1.2; }
+.brand-name .diamond, .brand-name .ng { color: var(--accent); }
+.profile:hover, .profile.active { background: var(--panel); }
 .callchip {
   margin-top: 2px; padding: 1px 8px; font: 600 11.5px/1.6 var(--mono); letter-spacing: .5px;
   background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent);
@@ -117,7 +124,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .profile {
   display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
 }
-.profile:hover { background: var(--panel-2); }
 .profile .kind {
   width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none;
   font: 700 10px var(--mono); letter-spacing: .3px; color: var(--accent);
@@ -520,7 +526,7 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-table th { position: sticky; top: 0; background: var(--panel); text-align: left; color: var(--muted); font-weight: 550; padding: 6px; border-bottom: 1px solid var(--border); }
 .mail-table td { padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); white-space: nowrap; }
 .mail-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.mail-table td.call { font-family: ui-monospace, Consolas, monospace; }
+.mail-table td.call { font-family: var(--mono); }
 .mail-table td.subj { white-space: normal; min-width: 220px; }
 .mail-table tr.click { cursor: pointer; }
 .mail-table tr.click:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -534,4 +540,4 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-reader.hidden, .mail-table.hidden, .mail-actions .hidden { display: none; }
 .reader-bar { display: flex; gap: 10px; align-items: center; padding: 6px 0; position: sticky; top: 0; background: var(--panel); }
 .reader-bar b { flex: 1; }
-.mail-reader pre { margin: 0; white-space: pre-wrap; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+.mail-reader pre { margin: 0; white-space: pre-wrap; font: 13px/1.45 var(--mono); }

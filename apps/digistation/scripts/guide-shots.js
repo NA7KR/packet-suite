@@ -21,7 +21,7 @@
  * waiting for a part and the new-version notice, the mail list downloaded on connect, the Mail
  * window opened offline, and the reader. A throwaway profile, a local FBB-NG with sample mail
  * (apps/fbb-ng/dist in this repo), and a local latest.json saying a newer version is out.
- *   npm run build && npx electron scripts/guide-shots.js <folder>
+ *   npm run build && npx electron scripts/guide-shots.js <folder>   (DS_THEME=light for the light theme)
  */
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
@@ -38,7 +38,7 @@ const dataDir = path.join(tmp, 'data');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-  mycall: 'N0CALL', dataDir, theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
+  mycall: 'N0CALL', dataDir, theme: process.env.DS_THEME || 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false,
   profiles: [
     { id: 'demo', name: 'DEMO-1 BBS', kind: 'telnet', host: '127.0.0.1', port: 16396, loginUser: 'N0CALL', eol: 'CR', charset: 'latin1', mailAuto: true },

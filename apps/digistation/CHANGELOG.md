@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.1.6 — 2026-12-03
+
+### Changed
+- **New look, the same as the NA7KR packet suite.** DigiStation now uses the colours, fonts and rounded corners of the
+  FBB-NG, URONode-NG, DXCluster-NG and Chat-NG web consoles, so they look like one family. DigiStation's own colour is
+  sky blue. Dark and light both changed; **Settings → Theme** works as before (Dark, Light or System).
+- The browser sign-in page (web interface) has the same look.
+- The 7PLUS and LZHUF (compressed mail) code is now the same code FBB-NG uses, shared in one place. Nothing changes in
+  use: 7PLUS files and compressed mail decode byte for byte the same as in 0.1.5.
+- The source moved into the packet suite (one repository with FBB-NG, URONode-NG, DXCluster-NG and Chat-NG).
+
 ## 0.1.5 — 2026-12-02
 
 ### New

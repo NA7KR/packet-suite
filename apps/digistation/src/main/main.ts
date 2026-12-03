@@ -132,7 +132,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 480,
     title: 'DigiStation',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1216' : '#f6f7f9',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1120' : '#f1f5f9',
     autoHideMenuBar: true,
     icon: path.join(rendererDir, 'icon.png'),
     webPreferences: {

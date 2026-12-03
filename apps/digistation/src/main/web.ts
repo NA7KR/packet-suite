@@ -149,7 +149,7 @@ export class WebServer {
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DigiStation — sign in</title><link rel="stylesheet" href="/styles.css"></head>
 <body class="login-page"><form class="login-card" method="post" action="/login">
-<div class="brand"><div class="logo"><img src="/icon.png" alt="" width="34" height="34"></div><div class="brand-name">DigiStation</div></div>
+<div class="brand"><div class="brand-name"><span class="diamond">◆</span> Digi<span class="ng">Station</span></div></div>
 ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 <label>Callsign<input name="user" autocomplete="username" autocapitalize="characters" required autofocus></label>
 <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
