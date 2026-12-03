@@ -114,6 +114,9 @@ sections = [
         top("Messages from partners", ranked(BBS, "b", "type = 'msg_in'")),
         top("Top writers (here)", ranked(BBS, "`call`", "type = 'msg_in' AND b = ''")),
         top("Top senders (all messages)", ranked(BBS, "`call`", "type = 'msg_in'")),
+        top("Bulletins by To (ALL, DX, 7PLUS ...)", ranked(BBS, "d", "type = 'msg_in' AND a = 'B'", n=25)),
+        bars("Bulletins by To", [q(f"SELECT $__timeGroupAlias(ts, $__interval), d AS metric, COUNT(*) AS value FROM {BBS}.events "
+                                   f"WHERE $__timeFilter(ts) AND type = 'msg_in' AND a = 'B' AND d <> '' GROUP BY 1, d ORDER BY 1")]),
         panel("table", "Subjects", [q(f"SELECT c AS subject, COUNT(*) AS messages, MIN(ts) AS first, MAX(ts) AS last FROM {BBS}.events "
                                       f"WHERE $__timeFilter(ts) AND type = 'msg_in' AND c <> '' GROUP BY c ORDER BY messages DESC, last DESC LIMIT 1000", fmt="table")],
               w=24, h=12, options={"showHeader": True, "cellHeight": "sm"}, fieldConfig={"defaults": {}, "overrides": []}),

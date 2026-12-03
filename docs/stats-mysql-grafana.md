@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS events (
   a VARCHAR(40) NOT NULL DEFAULT '',
   b VARCHAR(40) NOT NULL DEFAULT '',
   c VARCHAR(80) NOT NULL DEFAULT '' COMMENT 'free text, e.g. a message subject',
+  d VARCHAR(40) NOT NULL DEFAULT '' COMMENT 'e.g. who a message is to',
   n INT NOT NULL DEFAULT 1,
   m INT NOT NULL DEFAULT 0,
   secs INT UNSIGNED NULL,                    -- how long a session lasted (NULL while it is still on)
@@ -111,9 +112,9 @@ CREATE TABLE IF NOT EXISTS events (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-Column `c` came in suite 0.1.17; an older table gets it added by the app when it connects (its account has ALTER).
+Column `c` came in suite 0.1.17 and `d` in 0.1.18; an older table gets them added by the app when it connects (its account has ALTER).
 
-What `type`, `call`, `a`, `b`, `c`, `n` and `m` mean in each app (`c` is empty unless the table says otherwise):
+What `type`, `call`, `a`, `b`, `c`, `d`, `n` and `m` mean in each app (`c` and `d` are empty unless the table says otherwise):
 
 | App | type | call | a | b | n / m | secs |
 |---|---|---|---|---|---|---|
@@ -123,7 +124,7 @@ What `type`, `call`, `a`, `b`, `c`, `n` and `m` mean in each app (`c` is empty u
 | | `heard` | station heard (no SSID) | port name | | frames heard (every 15 min) | |
 | | `nodes` | NET/ROM partner (`''` = the whole table) | its port(s) | | nodes it gives a route to / nodes it is the best route to (whole table: nodes known), a sample every 15 min: average with `AVG(n)` | |
 | FBB-NG | `login` | user | `telnet`, `RF`, `web` | radio port (`radio:0`) | 1 / 0 | yes |
-| | `msg_in` | from | `P` personal, `B` bulletin, `T` NTS traffic | partner BBS it came from (empty = written here); `c` = subject | 1 / 0 | |
+| | `msg_in` | from | `P` personal, `B` bulletin, `T` NTS traffic | partner BBS it came from (empty = written here); `c` = subject, `d` = who it is to (a call, or a bulletin's category: `ALL`, `DX`, `7PLUS` …) | 1 / 0 | |
 | | `msg_out` | to | `P` / `B` / `T` | partner it was forwarded to | 1 / 0 | |
 | | `fwd` | partner BBS | `in` (they called) / `out` (we called) | `ok` / `failed` | messages received / sent | |
 | Chat-NG | `login` | user | `telnet` / `web` | | 1 / 0 | yes |

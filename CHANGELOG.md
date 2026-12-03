@@ -2,6 +2,12 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.18 — pre-release beta — 2026-12-03
+
+### New
+- **FBB-NG Stats: bulletins by To.** Which categories bulletins are addressed to (ALL, DX, 7PLUS, WX, KEPS …), most used first, plus messages in by type. Grafana gets "Bulletins by To" as a top list and as a chart over time. Messages counted before are filled in once from the messages still on the BBS.
+- The MySQL `events` table gets a column `d` (who a message is to); the app adds it to an existing table when it connects.
+
 ## 0.1.17 — pre-release beta — 2026-12-03
 
 ### New
