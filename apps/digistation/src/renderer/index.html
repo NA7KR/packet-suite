@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DigiStation</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <header class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="var(--accent)"/><path d="M6 19c3-7 5-7 7 0s4 7 7 0 4-7 6-2" stroke="var(--on-accent)" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">DigiStation</div>
+          <button id="mycall" class="callchip" title="Your callsign — click to change">SET CALL</button>
+        </div>
+      </header>
+
+      <section class="side-section">
+        <div class="side-head">
+          <span>Connections</span>
+          <button id="add-conn" class="icon-btn" title="New connection">＋</button>
+        </div>
+        <ul id="profiles" class="profile-list"></ul>
+      </section>
+
+      <section class="side-section">
+        <div class="side-head"><span>Digital</span></div>
+        <ul class="profile-list">
+          <li id="open-ft8" class="profile" title="FT8, FT4, JT65, JT9, JT4, Q65, FST4, FST4W, MSK144 and WSPR with WSJT-X's decoders">
+            <div class="kind ft8">WSJT</div>
+            <div class="meta"><div class="name">FT8 · JT65 · Q65 · WSPR …</div><div class="sub" id="ft8-sub">WSJT-X modes</div></div>
+          </li>
+          <li id="open-rtty" class="profile" title="RTTY: keyboard and macros, 45 to 100 baud, through the sound card">
+            <div class="kind rtty">RTTY</div>
+            <div class="meta"><div class="name">RTTY</div><div class="sub">45.45 Bd · 170 Hz · macros</div></div>
+          </li>
+        </ul>
+      </section>
+
+      <section class="side-section grow">
+        <div class="side-head">
+          <span>7PLUS</span>
+          <span id="auto7-badge" class="badge on" title="Automatic 7PLUS decoding">AUTO</span>
+        </div>
+        <div class="side-actions">
+          <button id="decode-files" class="ghost" title="Decode .7pl/.pNN parts, apply a .cor correction, or answer someone's .err report with a correction file">Open files…</button>
+          <button id="encode-files" class="ghost">Encode file…</button>
+        </div>
+        <ul id="transfers" class="transfer-list"></ul>
+        <div id="transfers-empty" class="hint">Files sent as 7PLUS are picked out of the session and decoded on their own when every part has arrived.</div>
+      </section>
+
+      <a id="update-note" class="update-note hidden" target="_blank" rel="noopener"></a>
+      <footer class="side-foot">
+        <button id="open-downloads" class="ghost" title="Open downloads folder"><svg class="ico" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>Downloads</button>
+        <button id="open-settings" class="ghost" title="Settings"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Settings</button>
+      </footer>
+    </aside>
+
+    <main id="main">
+      <div class="topbar">
+        <button id="menu-btn" class="icon-btn" title="Connections and 7PLUS" aria-label="Menu">☰</button>
+        <nav id="tabs" role="tablist"></nav>
+      </div>
+      <div id="views"></div>
+      <div id="welcome" class="welcome">
+        <div class="welcome-card">
+          <h1>73, and welcome</h1>
+          <p>Pick a connection on the left, or add one. Telnet reaches BBSes and nodes over the network,
+            AGW talks to Direwolf, SoundModem, BPQ or AGW Packet Engine, and Serial drives a hardware TNC.</p>
+          <div class="welcome-actions">
+            <button id="welcome-add" class="primary">Add a connection</button>
+            <button id="welcome-settings" class="ghost">Settings</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="scrim"></div>
+  <dialog id="conn-dialog" class="modal"></dialog>
+  <dialog id="settings-dialog" class="modal"></dialog>
+  <dialog id="send-dialog" class="modal"></dialog>
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

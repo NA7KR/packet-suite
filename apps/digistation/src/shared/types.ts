@@ -1,0 +1,536 @@
+/**
+ * File Name types.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+// Types shared by the main process, preload and renderer.
+
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster';
+
+export interface Profile {
+  id: string;
+  name: string;
+  kind: ConnKind;
+  // telnet / agw / monitor
+  host?: string;
+  port?: number;
+  // telnet auto-login
+  loginUser?: string;
+  /** write-only from the renderer; stored encrypted */
+  loginPassword?: string;
+  hasPassword?: boolean;
+  // agw
+  radioPort?: number;
+  target?: string;
+  via?: string;
+  // serial (terminal-mode TNC, or a KISS TNC on a serial port)
+  serialPath?: string;
+  baud?: number;
+  rtscts?: boolean;
+  // kiss (and monitor when monitorVia is 'kiss')
+  kissLink?: 'tcp' | 'serial';
+  kissPort?: number;
+  kissInit?: string;
+  paclen?: number;
+  maxframe?: number;
+  monitorVia?: 'agw' | 'kiss';
+  // common
+  eol: 'CR' | 'CRLF' | 'LF';
+  charset: 'latin1' | 'utf8';
+  lineDelayMs?: number;
+  /** mini BBS: refresh the message list and download wanted mail each time this connection is made */
+  mailAuto?: boolean;
+  // dxcluster: its own window. 'console' = a DXCluster-NG's web console; 'native' = DigiStation's
+  // own window on any cluster's telnet port (host/port), watch list synced with webUrl if given.
+  clusterView?: 'console' | 'native';
+  /** a DXCluster-NG's web address, e.g. https://dxcluster.na7kr.radio/ */
+  webUrl?: string;
+}
+
+// ------------------------------------------------------------------ mini BBS (mail list)
+
+export interface MailRow { num: number; ts: string; size: number; to: string; at: string; from: string; date: string; subject: string; seen: number }
+export interface MailRules { to: string[]; subjects: string[] }
+export interface MailGot { file: string; ts: number; read: boolean; compressed: boolean }
+export interface MailState {
+  profileId: string;
+  title: string;
+  /** highest message number seen in a listing */
+  lastNum: number;
+  rows: MailRow[];
+  rules: MailRules;
+  /** single messages the user ticked (removed once downloaded) */
+  picks: number[];
+  got: Record<number, MailGot>;
+  lastRefresh: number;
+  /** the BBS answered RC (FBB-NG): downloads are compressed */
+  compressed: boolean;
+  /** RC was tried and the BBS didn't know it: read with R */
+  rcFailed?: boolean;
+}
+/** what the window gets: the state plus why each row is wanted */
+export interface MailView extends MailState { want: Record<number, 'mine' | 'to' | 'subject' | 'pick'>; busy: boolean }
+export interface MailEvent { profileId: string; status: string; busy: boolean }
+
+export interface Settings {
+  mycall: string;
+  dataDir: string;
+  theme: 'dark' | 'light' | 'system';
+  fontSize: number;
+  auto7plus: boolean;
+  linesPerPart: number;
+  sevenPlusHead: string;
+  sevenPlusFoot: string;
+  logSessions: boolean;
+  profiles: Profile[];
+  /** last destinations used in the send form, newest first */
+  recentSends?: SendDestination[];
+  web?: WebSettings;
+  ft8?: Ft8Settings;
+  rig?: RigSettings;
+  logging?: LogSettings;
+  rtty?: RttySettings;
+  /** look for a new version on the DigiStation page (default on) */
+  updateCheck?: boolean;
+  /** where each extra window was last (DX cluster windows), by window key */
+  windowBounds?: Record<string, WindowBounds>;
+}
+
+export interface WindowBounds { x: number; y: number; width: number; height: number; maximized?: boolean; fullScreen?: boolean }
+
+export interface UpdateInfo {
+  current: string;
+  /** newest version on the download page, once it has been read */
+  latest?: string;
+  date?: string;
+  page: string;
+  available: boolean;
+}
+
+export interface LogSettings {
+  /** send each logged QSO to HRD Logbook's QSO Forwarding (UDP Receive) */
+  hrd: boolean;
+  hrdHost: string;
+  hrdPort: number;
+  /** send each logged QSO to World Radio League (api.worldradioleague.com) */
+  wrl?: boolean;
+  /** write-only from the renderer: the WRL Developer API key; stored encrypted */
+  wrlKey?: string;
+  hasWrlKey?: boolean;
+  /** a WRL logbook id; empty = the account's default logbook */
+  wrlLogbookId?: string;
+}
+
+// ------------------------------------------------------------------ RTTY
+
+export interface RttyMacro { label: string; text: string }
+
+export interface RttySettings {
+  /** audio frequency halfway between mark and space, Hz */
+  centerHz: number;
+  shift: number;
+  baud: number;
+  /** swap mark and space (USB, or an inverted station) */
+  reverse: boolean;
+  /** 0..1, characters less clear than this are not printed */
+  squelch: number;
+  /** unshift on space */
+  usos: boolean;
+  /** radio mode to set when the RTTY screen starts */
+  sideband: 'LSB' | 'USB' | 'DATA' | 'leave';
+  macros: RttyMacro[];
+  myName?: string;
+  myQth?: string;
+  /** contest exchange (<EXCH>) */
+  exch?: string;
+}
+
+export interface RttyStatus {
+  running: boolean;
+  transmitting: boolean;
+  /** 0..1, how clear the bits of the last characters were */
+  quality: number;
+  /** characters still to send */
+  queued: number;
+  error?: string;
+  settings: RttySettings;
+  /** radio dial, Hz, when the radio says */
+  dialHz?: number;
+}
+
+export type RttyEvent =
+  | { type: 'status'; status: RttyStatus }
+  | { type: 'rx'; text: string }
+  | { type: 'sent'; text: string }
+  | { type: 'tx-end' }
+  | { type: 'spectrum'; row: string }
+  | { type: 'notice'; text: string; level?: 'info' | 'error' };
+
+export interface RttyQso {
+  call: string;
+  rstSent?: string;
+  rstRcvd?: string;
+  name?: string;
+  qth?: string;
+  grid?: string;
+  /** received exchange / remarks */
+  notes?: string;
+  timeOn: number;
+}
+
+export type DigiMode = 'FT8' | 'FT4' | 'JT65' | 'JT9' | 'JT4' | 'Q65' | 'FST4' | 'FST4W' | 'MSK144' | 'WSPR';
+
+export interface Ft8Settings {
+  /** audio input, remembered by its label (e.g. "USB Audio CODEC") */
+  inputLabel?: string;
+  jt9Path?: string;
+  /** decoder depth 1–3 */
+  depth: number;
+  dialHz: number;
+  mode: DigiMode;
+  /** T/R period, seconds, per mode (modes with a choice: Q65, FST4, FST4W) */
+  periods?: Partial<Record<DigiMode, number>>;
+  /** submode letter, per mode (JT65, JT4, Q65) */
+  submodes?: Partial<Record<DigiMode, string>>;
+  /** keep each slot's WAV file in DigiStation/FT8 */
+  saveWav: boolean;
+  /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */
+  myGrid?: string;
+  /** audio output to the radio, by label */
+  outputLabel?: string;
+  /** transmit audio level 0–1 */
+  txLevel?: number;
+  /** transmit audio offset, Hz */
+  txFreq?: number;
+  /** stop calling after this many minutes without an answer */
+  watchdogMin?: number;
+  /** log QSOs without asking */
+  autoLog?: boolean;
+  /** Auto CQ / Auto Call options (like WSJT-Z) */
+  auto?: AutoSettings;
+  /** WSPR beacon: power reported in the message, dBm */
+  wsprDbm?: number;
+  /** WSPR beacon: share of 2-minute periods to transmit in, % */
+  wsprPct?: number;
+}
+
+/** Auto CQ / Auto Call options, after WSJT-Z's. */
+export interface AutoSettings {
+  /** word after CQ: '' for plain CQ, or DX, POTA, NA, EU, 0–9, TEST … */
+  cqWord: string;
+  /** Auto Call: only call stations at least this strong, dB */
+  callMinSnr: number;
+  /** Auto Call: skip stations already in the log on this band (WSJT-Z "Call B4 on band") */
+  skipWorked: boolean;
+  /** skip calls worked on any band ("Call B4") */
+  skipCallAny?: boolean;
+  /** skip grids worked on this band / on any band ("Grid B4 on band", "Grid B4") */
+  skipGridBand?: boolean;
+  skipGridAny?: boolean;
+  /** Auto Call: give up on a station after this many unanswered calls */
+  maxCalls: number;
+  /** Auto Call: never call these (space/comma separated) */
+  ignore: string;
+  /** answer stations calling me even when transmit isn't armed */
+  alwaysAnswer: boolean;
+  /** which qualifying station to call: last decoded, strongest, or farthest */
+  priority?: 'last' | 'snr' | 'distance';
+  /** also call stations finishing a QSO (73 / RR73), as WSJT-Z "Treat 73's as CQ" */
+  treat73AsCq?: boolean;
+  /** Pounce: call the station in the DX box as soon as it's heard calling CQ or 73 */
+  pounce?: boolean;
+  /** add a station to the ignore list when the watchdog stops us calling it */
+  autoIgnore?: boolean;
+  /** forget auto-ignored stations after this many minutes (0 = until restart) */
+  ignoreResetMin?: number;
+  /** CQ targets (DX, EU, POTA …): include only these (plus plain CQ), exclude them, or call them first */
+  cqTargetMode?: 'off' | 'include' | 'exclude' | 'prefer';
+  cqTargets?: string;
+  /** callsign prefixes: only call these, or never call these */
+  prefixMode?: 'off' | 'include' | 'exclude';
+  prefixes?: string;
+  /** turn Auto CQ / Auto Call off after this many QSOs (0 = no limit) */
+  stopAfter?: number;
+}
+export interface RigSettings {
+  kind: 'vox' | 'hrd' | 'hamlib';
+  host?: string;
+  port?: number;
+  /** Hamlib: start rigctld for this radio (else connect to a running one) */
+  hamlibStart?: boolean;
+  rigctldPath?: string;
+  model?: number;
+  device?: string;
+  baud?: number;
+  pttType?: 'CAT' | 'RTS' | 'DTR';
+  pttDevice?: string;
+  /** change the radio's frequency when the band is changed here */
+  qsy?: boolean;
+}
+
+export interface Ft8Qso {
+  call: string;
+  grid?: string;
+  rstSent?: string;
+  rstRcvd?: string;
+  /** dial + audio, Hz */
+  freqHz: number;
+  mode: DigiMode | 'RTTY';
+  name?: string;
+  qth?: string;
+  notes?: string;
+  timeOn: number;
+  timeOff: number;
+  myCall: string;
+  myGrid?: string;
+}
+
+/** The transmit side of the FT8 screen. */
+export interface Ft8TxState {
+  /** armed: transmit in our slots */
+  enabled: boolean;
+  /** transmitting right now */
+  transmitting: boolean;
+  tuning: boolean;
+  /** 0 = even (first) slots, 1 = odd (second) */
+  parity: 0 | 1;
+  txFreq: number;
+  dxCall: string;
+  dxGrid: string;
+  /** report we send (their SNR at our end) */
+  report: number;
+  /** Tx1..Tx6 texts */
+  msgs: string[];
+  /** which one goes next, 0-based */
+  next: number;
+  /** free-text override (sent instead of msgs[next] when set) */
+  freeText: string;
+  /** what was last sent */
+  lastSent?: string;
+  /** keep calling CQ, and go back to CQ after each QSO */
+  autoCq: boolean;
+  /** pick and call stations calling CQ when not in a QSO */
+  autoCall: boolean;
+  /** QSOs left before the automation stops (when a limit is set) */
+  autoLeft?: number;
+  /** stations auto-ignored after the watchdog */
+  autoIgnored?: string[];
+  rig: string;
+  rigError?: string;
+  dialFromRig?: number;
+  /** waiting for the user to log this QSO */
+  pendingLog?: Ft8Qso;
+}
+
+export interface Ft8Decode {
+  /** slot start, ms since epoch (UTC) */
+  slot: number;
+  utc: string;
+  snr: number;
+  dt: number;
+  freq: number;
+  msg: string;
+  mode: DigiMode;
+  /** decoder marked it doubtful ('?' or a priori flags) */
+  doubtful: boolean;
+  /** WSPR/FST4W: frequency drift, Hz */
+  drift?: number;
+}
+
+export interface Ft8Status {
+  running: boolean;
+  mode: DigiMode;
+  /** T/R period, seconds */
+  period: number;
+  submode?: string;
+  dialHz: number;
+  jt9: string | null;
+  device?: string;
+  error?: string;
+  recent?: Ft8Decode[];
+}
+
+export type Ft8Event =
+  | { type: 'decodes'; decodes: Ft8Decode[] }
+  | { type: 'spectrum'; row: string }
+  | { type: 'level'; db: number }
+  | { type: 'status'; status: Ft8Status }
+  | { type: 'tx'; tx: Ft8TxState }
+  | { type: 'logged'; qso: Ft8Qso; where: string }
+  | { type: 'notice'; text: string; level: 'info' | 'error' };
+
+export type Ft8TxCommand =
+  | { a: 'enable'; on: boolean }
+  | { a: 'halt' }
+  | { a: 'tune'; on: boolean }
+  | { a: 'cq' }
+  | { a: 'call'; decode: Ft8Decode }
+  | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }
+  | { a: 'log' }
+  | { a: 'dismissLog' }
+  | { a: 'reconnectRig' }
+  | { a: 'auto'; cq?: boolean; call?: boolean }
+  | { a: 'unignore'; call?: string };
+
+export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
+
+export interface WebSettings {
+  enabled: boolean;
+  port: number;
+  /** false = this computer only (127.0.0.1); true = all network interfaces */
+  bindAll: boolean;
+  username: string;
+  /** write-only from the client: a new password to set */
+  newPassword?: string;
+  hasPassword?: boolean;
+  /** optional TLS: PEM file paths */
+  certPath?: string;
+  keyPath?: string;
+}
+
+export interface SessionSnapshot {
+  info: SessionInfo;
+  state: 'connecting' | 'connected' | 'closed';
+  history: SessionEvent[];
+}
+
+export type SessionsEvent = { type: 'opened'; info: SessionInfo } | { type: 'closed'; id: string };
+
+export interface SendDestination {
+  /** SB = bulletin, SP = personal, custom = the Settings template */
+  type: 'SB' | 'SP' | 'custom';
+  to: string;
+  at: string;
+  title: string;
+  linesPerPart: number;
+}
+
+export interface PickedFile { path: string; name: string; size: number }
+
+export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number; raw?: boolean }
+
+export interface SessionInfo {
+  id: string;
+  profileId: string;
+  title: string;
+  kind: ConnKind;
+}
+
+export type SessionEvent =
+  | { id: string; type: 'data'; text: string }
+  | { id: string; type: 'echo'; text: string }
+  | { id: string; type: 'system'; text: string; level?: 'info' | 'warn' | 'error' }
+  | { id: string; type: 'state'; state: 'connecting' | 'connected' | 'closed' }
+  | { id: string; type: 'sevenplus'; text: string; state: 'receiving' | 'waiting' | 'decoded' | 'error' }
+  | { id: string; type: 'sending'; done: number; total: number; label: string };
+
+export interface TransferStatus {
+  key: string;
+  name: string;
+  size: number;
+  parts: number;
+  have: number[];
+  state: 'receiving' | 'waiting' | 'decoded' | 'error';
+  message?: string;
+  savedPath?: string;
+  errPath?: string;
+  current?: { part: number; lines: number; expected: number };
+  /** set on the last update for a transfer taken off the list */
+  removed?: boolean;
+}
+
+export interface AppInfo {
+  version: string;
+  platform: string;
+  dataDir: string;
+  /** addresses the web interface answers on, when it is running */
+  webUrls: string[];
+  webError?: string;
+}
+
+export interface SerialPortInfo { path: string; manufacturer?: string; friendlyName?: string }
+
+export interface PacketApi {
+  getSettings(): Promise<Settings>;
+  saveSettings(s: Settings): Promise<Settings>;
+  listSerialPorts(): Promise<SerialPortInfo[]>;
+  openSession(profileId: string): Promise<SessionInfo>;
+  closeSession(id: string): Promise<void>;
+  reconnect(id: string): Promise<void>;
+  disconnect(id: string): Promise<void>;
+  stopSending(id: string): Promise<void>;
+  send(id: string, text: string): Promise<void>;
+  pickFile(title: string): Promise<PickedFile | null>;
+  send7plus(id: string, req: SendRequest): Promise<void>;
+  encode7plusToFiles(): Promise<string | null>;
+  /** decodes parts, applies .cor files; returns any .cor files made from .err reports */
+  decode7plusFiles(): Promise<PickedFile[]>;
+  fileInfo(path: string): Promise<PickedFile | null>;
+  transfers(): Promise<TransferStatus[]>;
+  clearTransfers(): Promise<void>;
+  /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
+  removeTransfer(key: string): Promise<void>;
+  updateInfo(): Promise<UpdateInfo>;
+  /** open a DX cluster connection's window (desktop app only) */
+  openCluster(profileId: string): Promise<void>;
+  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
+  showFile(p: string): Promise<void>;
+  chooseDataDir(): Promise<string | null>;
+  appInfo(): Promise<AppInfo>;
+  listSessions(): Promise<SessionSnapshot[]>;
+  onSessionEvent(cb: (e: SessionEvent) => void): void;
+  onTransfer(cb: (t: TransferStatus) => void): void;
+  onSessions(cb: (e: SessionsEvent) => void): void;
+  ft8Start(): Promise<Ft8Status>;
+  ft8Stop(): Promise<Ft8Status>;
+  /** current status with recent decodes */
+  ft8Status(): Promise<Ft8Status>;
+  ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Promise<Ft8Status>;
+  audioDevices(): Promise<AudioDevices>;
+  onFt8(cb: (e: Ft8Event) => void): void;
+  ft8Tx(c: Ft8TxCommand): Promise<Ft8TxState>;
+  ft8TxState(): Promise<Ft8TxState>;
+  // RTTY (one screen, shares the radio and sound card with the FT8 screen: one runs at a time)
+  rttyStart(): Promise<RttyStatus>;
+  rttyStop(): Promise<RttyStatus>;
+  rttyStatus(): Promise<RttyStatus>;
+  rttySet(p: Partial<RttySettings>): Promise<RttyStatus>;
+  /** add text to send (starts transmitting); <RX> in it ends the transmission after it */
+  rttySend(text: string): Promise<void>;
+  /** end the transmission once the text typed so far has gone */
+  rttyRx(): Promise<void>;
+  /** stop transmitting now */
+  rttyAbort(): Promise<void>;
+  rttyLog(q: RttyQso): Promise<string>;
+  onRtty(cb: (e: RttyEvent) => void): void;
+  /** check a World Radio League API key: the account's callsign, or why not */
+  wrlTest(key?: string): Promise<string>;
+  /** radio models Hamlib's rigctld knows */
+  hamlibModels(): Promise<{ id: number; name: string }[]>;
+  // mini BBS (per connection profile)
+  mailView(profileId: string): Promise<MailView>;
+  /** list and download now, on this open session */
+  mailRun(sessionId: string): Promise<void>;
+  mailStop(sessionId: string): Promise<void>;
+  mailSetRules(profileId: string, rules: MailRules): Promise<MailView>;
+  mailPick(profileId: string, nums: number[], on: boolean): Promise<MailView>;
+  mailRead(profileId: string, num: number): Promise<string | null>;
+  mailForget(profileId: string, nums: number[]): Promise<MailView>;
+  mailSetAuto(profileId: string, on: boolean): Promise<void>;
+  onMail(cb: (e: MailEvent) => void): void;
+  /** true in a browser using the web interface */
+  isWeb?: boolean;
+}

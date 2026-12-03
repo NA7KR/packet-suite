@@ -1,0 +1,80 @@
+/**
+ * File Name preload.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import { contextBridge, ipcRenderer } from 'electron';
+import type { Ft8Event, MailEvent, PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
+
+const api: PacketApi = {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: s => ipcRenderer.invoke('settings:save', s),
+  listSerialPorts: () => ipcRenderer.invoke('serial:list'),
+  openSession: id => ipcRenderer.invoke('session:open', id),
+  closeSession: id => ipcRenderer.invoke('session:close', id),
+  reconnect: id => ipcRenderer.invoke('session:reconnect', id),
+  disconnect: id => ipcRenderer.invoke('session:disconnect', id),
+  stopSending: id => ipcRenderer.invoke('session:stopSending', id),
+  send: (id, text) => ipcRenderer.invoke('session:send', id, text),
+  pickFile: title => ipcRenderer.invoke('file:pick', title),
+  fileInfo: p => ipcRenderer.invoke('file:info', p),
+  send7plus: (id, req) => ipcRenderer.invoke('session:send7plus', id, req),
+  encode7plusToFiles: () => ipcRenderer.invoke('7plus:encodeToFiles'),
+  decode7plusFiles: () => ipcRenderer.invoke('7plus:decodeFiles'),
+  transfers: () => ipcRenderer.invoke('7plus:list'),
+  clearTransfers: () => ipcRenderer.invoke('7plus:clear'),
+  removeTransfer: key => ipcRenderer.invoke('7plus:remove', key),
+  updateInfo: () => ipcRenderer.invoke('app:update'),
+  openCluster: id => ipcRenderer.invoke('dxc:open', id),
+  openFolder: w => ipcRenderer.invoke('open:folder', w),
+  showFile: p => ipcRenderer.invoke('open:file', p),
+  chooseDataDir: () => ipcRenderer.invoke('choose:dataDir'),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  onSessionEvent: cb => { ipcRenderer.on('session', (_e, ev: SessionEvent) => cb(ev)); },
+  onTransfer: cb => { ipcRenderer.on('transfer', (_e, t: TransferStatus) => cb(t)); },
+  listSessions: () => ipcRenderer.invoke('session:list'),
+  onSessions: cb => { ipcRenderer.on('sessions', (_e, ev: SessionsEvent) => cb(ev)); },
+  ft8Start: () => ipcRenderer.invoke('ft8:start'),
+  ft8Stop: () => ipcRenderer.invoke('ft8:stop'),
+  ft8Status: () => ipcRenderer.invoke('ft8:status'),
+  ft8Set: p => ipcRenderer.invoke('ft8:set', p),
+  audioDevices: () => ipcRenderer.invoke('audio:list'),
+  onFt8: cb => { ipcRenderer.on('ft8', (_e, ev: Ft8Event) => cb(ev)); },
+  rttyStart: () => ipcRenderer.invoke('rtty:start'),
+  rttyStop: () => ipcRenderer.invoke('rtty:stop'),
+  rttyStatus: () => ipcRenderer.invoke('rtty:status'),
+  rttySet: p => ipcRenderer.invoke('rtty:set', p),
+  rttySend: t => ipcRenderer.invoke('rtty:send', t),
+  rttyRx: () => ipcRenderer.invoke('rtty:rx'),
+  rttyAbort: () => ipcRenderer.invoke('rtty:abort'),
+  rttyLog: q => ipcRenderer.invoke('rtty:log', q),
+  onRtty: cb => { ipcRenderer.on('rtty', (_e, ev) => cb(ev)); },
+  wrlTest: key => ipcRenderer.invoke('wrl:test', key),
+  ft8Tx: c => ipcRenderer.invoke('ft8:tx', c),
+  ft8TxState: () => ipcRenderer.invoke('ft8:txState'),
+  hamlibModels: () => ipcRenderer.invoke('hamlib:models'),
+  mailView: p => ipcRenderer.invoke('mail:view', p),
+  mailRun: id => ipcRenderer.invoke('mail:run', id),
+  mailStop: id => ipcRenderer.invoke('mail:stop', id),
+  mailSetRules: (p, r) => ipcRenderer.invoke('mail:rules', p, r),
+  mailPick: (p, nums, on) => ipcRenderer.invoke('mail:pick', p, nums, on),
+  mailRead: (p, n) => ipcRenderer.invoke('mail:read', p, n),
+  mailForget: (p, nums) => ipcRenderer.invoke('mail:forget', p, nums),
+  mailSetAuto: (p, on) => ipcRenderer.invoke('mail:auto', p, on),
+  onMail: cb => { ipcRenderer.on('mail', (_e, ev: MailEvent) => cb(ev)); },
+};
+
+contextBridge.exposeInMainWorld('packet', api);

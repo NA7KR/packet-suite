@@ -1,0 +1,33 @@
+# Credits
+
+DigiStation is written by NA7KR and released under the GNU General Public License, version 3 or (at your option)
+any later version (see `LICENSE`). It builds on the work below.
+
+## Code from other projects
+
+- **WSJT-X** (Joe Taylor K1JT and the WSJT Development Group, GNU GPL version 3): the WSPR encoder (`src/main/wspr.ts`,
+  from `lib/wsprd/wsprsim_utils.c`), the FT4 tone and waveform generators (`src/main/txmodes.ts`, from `genft4` and
+  `gen_ft4wave`), the LDPC(174,91) generator table (`src/main/ldpc174.ts`) and the CRC-14 follow WSJT-X's sources.
+  Decoding runs WSJT-X's own `jt9`, `wsprd` and `ft8code`/`jt65code` programs, which are not included.
+- **LZHUF compression** (`src/main/lzhuf.ts`, for FBB compressed mail) is adapted from FBB's `lzhuf.c`,
+  Copyright (C) 1986-2000 F6FBB - Jean-Paul Roubelat, GNU GPL version 3 or later. `lzhuf.c` was written by
+  Haruyasu Yoshizaki (1988), with comments translated by Haruhiko Okumura (1989), and adapted for FBB by
+  Jean-Paul Roubelat F6FBB (1990).
+
+- **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's country lookup.
+- **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
+  (`src/renderer/flags/LICENSE`).
+- The DX cluster window's country, band and mode lookup and its look come from the NA7KR Packet Suite's DXCluster-NG
+  (same author, GPL).
+
+## Formats and protocols
+
+- **7PLUS** file format by Axel Bauda, DG1BBQ. DigiStation's 7PLUS code (`src/main/codec7plus.ts`,
+  `src/main/sevenplus.ts`) is our own implementation, written from the format description in
+  `docs/7plus-format.md`; it contains no 7PLUS source code.
+- **FBB** list and forwarding conventions from F6FBB's FBB BBS.
+- **AGWPE** TCP interface (George Rossopoulos SV2AGW), as served by Direwolf, UZ7HO SoundModem and BPQ.
+- **KISS** and **AX.25** (TAPR / ARRL).
+- **Hamlib** rigctld protocol and **Ham Radio Deluxe** Rig Control's TCP interface (HRD Software LLC); neither is
+  included.
+- The WSJT-X **logged-QSO UDP message**, as received by HRD Logbook's QSO Forwarding.

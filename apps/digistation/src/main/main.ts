@@ -1,0 +1,275 @@
+/**
+ * File Name main.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { session } from 'electron';
+import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
+import { dirs } from './settings';
+import { Core } from './core';
+import { WebServer } from './web';
+import { migrateFromPacketTerminal } from './migrate';
+import { setupClusterWindows } from './clusterwin';
+import { setupNativeClusters } from './nativecluster';
+
+migrateFromPacketTerminal();
+
+let win: BrowserWindow | null = null;
+const core = new Core();
+const rendererDir = path.join(__dirname, '..', 'web', 'renderer');
+const web = new WebServer(core, rendererDir);
+
+const toWindow = (channel: string, payload: unknown) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+};
+core.on('session', e => toWindow('session', e));
+core.on('transfer', t => toWindow('transfer', t));
+core.on('sessions', e => toWindow('sessions', e));
+core.on('ft8', e => toWindow('ft8', e));
+core.on('rtty', e => toWindow('rtty', e));
+core.on('mail', e => toWindow('mail', e));
+
+// ---------------------------------------------------------------- audio capture window
+
+let audioWin: BrowserWindow | null = null;
+let devicesWaiting: ((d: AudioDevices) => void)[] = [];
+
+function audioWindow(): Promise<BrowserWindow> {
+  if (audioWin && !audioWin.isDestroyed()) return Promise.resolve(audioWin);
+  const w = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'audio-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required',
+    },
+  });
+  audioWin = w;
+  w.on('closed', () => { audioWin = null; });
+  return w.loadFile(path.join(rendererDir, 'audio.html')).then(() => w);
+}
+
+/** Only the audio window may use the microphone (the radio's audio input). */
+function allowAudio(wc: Electron.WebContents | null, permission: string) {
+  return permission === 'media' && !!audioWin && !audioWin.isDestroyed() && wc === audioWin.webContents;
+}
+
+ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number) => {
+  if (audioWin && e.sender === audioWin.webContents) {
+    const s = new Int16Array(buf);
+    core.ft8.push(s, endMs);
+    core.rtty.push(s);
+  }
+});
+ipcMain.on('audio:status', (_e, s: { running: boolean; device?: string; error?: string }) => {
+  core.ft8.device = s.device;
+  if (s.error) core.ft8.fail(s.error);
+  else core.ft8.emit('status', core.ft8.status());
+});
+ipcMain.on('audio:devices', (_e, d: AudioDevices) => {
+  const w = devicesWaiting;
+  devicesWaiting = [];
+  w.forEach(f => f(d));
+});
+
+const playWaiting = new Map<number, (err?: string) => void>();
+let playId = 0;
+ipcMain.on('audio:played', (_e, id: number, error?: string) => {
+  const f = playWaiting.get(id);
+  playWaiting.delete(id);
+  f?.(error);
+});
+
+core.audio = {
+  start: label => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label })); },
+  stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
+  play: (samples, rate, startMs, label) => new Promise<void>((resolve, reject) => {
+    const id = ++playId;
+    const ms = (samples.length / rate) * 1000 + Math.max(0, startMs - Date.now());
+    const guard = setTimeout(() => { playWaiting.delete(id); resolve(); }, ms + 5000);
+    playWaiting.set(id, err => { clearTimeout(guard); if (err) reject(new Error(err)); else resolve(); });
+    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label }));
+  }),
+  stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
+  stream: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'stream', samples, rate, label })); },
+  streamStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'streamStop' }); },
+  devices: () => new Promise(resolve => {
+    devicesWaiting.push(resolve);
+    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
+    setTimeout(() => resolve({ inputs: [], outputs: [] }), 5000);
+  }),
+};
+core.on('settings', (s: Settings) => {
+  nativeTheme.themeSource = s.theme;
+  web.apply().catch(() => { /* error is reported in appInfo */ });
+});
+
+function createWindow() {
+  const s = core.getSettings();
+  nativeTheme.themeSource = s.theme;
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 760,
+    minHeight: 480,
+    title: 'DigiStation',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1216' : '#f6f7f9',
+    autoHideMenuBar: true,
+    icon: path.join(rendererDir, 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(rendererDir, 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // the cluster windows belong to DigiStation: they close with it
+  win.on('closed', () => { win = null; clusters.closeAll(); });
+}
+
+async function openOne(title: string, filters?: Electron.FileFilter[]) {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}
+
+ipcMain.handle('settings:get', () => core.getSettings());
+ipcMain.handle('settings:save', (_e, s: Settings) => core.saveSettings(s));
+ipcMain.handle('serial:list', () => core.listSerialPorts());
+ipcMain.handle('session:list', () => core.listSessions());
+ipcMain.handle('session:open', (_e, profileId: string) => core.openSession(profileId));
+ipcMain.handle('session:close', (_e, id: string) => core.closeSession(id));
+ipcMain.handle('session:reconnect', (_e, id: string) => core.reconnect(id));
+ipcMain.handle('session:disconnect', (_e, id: string) => core.disconnect(id));
+ipcMain.handle('session:stopSending', (_e, id: string) => core.stopSending(id));
+ipcMain.handle('session:send', (_e, id: string, text: string) => core.send(id, text));
+ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => core.send7plus(id, req));
+ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(p));
+ipcMain.handle('7plus:list', () => core.transfers());
+ipcMain.handle('7plus:clear', () => core.clearTransfers());
+ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
+ipcMain.handle('app:update', () => core.updateInfo());
+
+// DX cluster windows (each on a monitor of its own)
+const clusters = setupClusterWindows({
+  tune: req => core.tune(req),
+  nativePage: path.join(rendererDir, 'cluster.html'),
+  nativePreload: path.join(__dirname, '..', 'preload', 'cluster-native-preload.js'),
+  closed: id => nativeClusters.closed(id),
+});
+const nativeClusters = setupNativeClusters(clusters, req => core.tune(req));
+ipcMain.handle('dxc:open', (_e, id: string) => clusters.open(id));
+
+ipcMain.handle('file:pick', async (_e, title: string) => {
+  const p = await openOne(title || 'Choose a file');
+  return p ? core.fileInfo(p) : null;
+});
+
+ipcMain.handle('7plus:encodeToFiles', async () => {
+  const file = await openOne('Encode file to 7PLUS');
+  if (!file) return null;
+  const msg = core.encodeToOutgoing(file);
+  shell.openPath(dirs.outgoing());
+  return msg;
+});
+
+ipcMain.handle('7plus:decodeFiles', async () => {
+  if (!win) return [];
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Open 7PLUS files',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: '7PLUS', extensions: ['7pl', 'cor', 'err', 'c01', 'c02', 'p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p0a', 'p0b', 'p0c', 'p0d', 'p0e', 'p0f', 'upl', 'txt', 'msg', 'log'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (r.canceled) return [];
+  // An .err report is answered from our original file, so ask which one.
+  return core.processFiles(r.filePaths, report =>
+    openOne(`Original file for ${report.fullName || report.hdrName} (${report.size.toLocaleString()} bytes)`));
+});
+
+ipcMain.handle('open:folder', (_e, which: keyof typeof dirs) => {
+  const get = dirs[which];
+  if (!get) return;
+  const d = get();
+  fs.mkdirSync(d, { recursive: true });
+  shell.openPath(d);
+});
+ipcMain.handle('open:file', (_e, p: string) => shell.showItemInFolder(p));
+
+ipcMain.handle('choose:dataDir', async () => {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, { title: 'Folder for downloads, 7PLUS parts and logs', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+ipcMain.handle('ft8:start', () => core.ft8Start());
+ipcMain.handle('ft8:stop', () => core.ft8Stop());
+ipcMain.handle('ft8:status', () => core.ft8Status());
+ipcMain.handle('ft8:set', (_e, p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }) => core.ft8Set(p));
+ipcMain.handle('audio:list', () => core.audioDevices());
+ipcMain.handle('ft8:tx', (_e, c: Ft8TxCommand) => core.ft8Tx(c));
+ipcMain.handle('ft8:txState', () => core.ft8TxState());
+ipcMain.handle('rtty:start', () => core.rttyStart());
+ipcMain.handle('rtty:stop', () => core.rttyStop());
+ipcMain.handle('rtty:status', () => core.rttyStatus());
+ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
+ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
+ipcMain.handle('rtty:rx', () => core.rttyRx());
+ipcMain.handle('rtty:abort', () => core.rttyAbort());
+ipcMain.handle('rtty:log', (_e, q) => core.rttyLog(q));
+ipcMain.handle('wrl:test', (_e, key?: string) => core.wrlTest(key));
+ipcMain.handle('hamlib:models', () => core.hamlibModels());
+ipcMain.handle('mail:view', (_e, p: string) => core.mailView(p));
+ipcMain.handle('mail:run', (_e, id: string) => core.mailRun(id));
+ipcMain.handle('mail:stop', (_e, id: string) => core.mailStop(id));
+ipcMain.handle('mail:rules', (_e, p: string, r: MailRules) => core.mailSetRules(p, r));
+ipcMain.handle('mail:pick', (_e, p: string, nums: number[], on: boolean) => core.mailPick(p, nums, on));
+ipcMain.handle('mail:read', (_e, p: string, n: number) => core.mailRead(p, n));
+ipcMain.handle('mail:forget', (_e, p: string, nums: number[]) => core.mailForget(p, nums));
+ipcMain.handle('mail:auto', (_e, p: string, on: boolean) => core.mailSetAuto(p, on));
+
+ipcMain.handle('app:info',(): AppInfo => ({
+  version: app.getVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,
+}));
+
+app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(allowAudio(wc, permission)));
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => allowAudio(wc, permission));
+  core.rescan();
+  core.update.start();
+  createWindow();
+  await web.apply().catch(() => { /* reported in appInfo */ });
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+
+app.on('window-all-closed', () => {
+  core.disposeAll();
+  web.stop().finally(() => app.quit());
+});

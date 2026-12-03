@@ -1,0 +1,1125 @@
+/**
+ * File Name app.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import type { PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+// In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
+
+declare global { interface Window { packet: PacketApi } }
+const api = window.packet;
+
+import { h, $, toast, Attrs } from './ui.js';
+import { createFt8View } from './ft8view.js';
+import { createRttyView } from './rttyview.js';
+import { openMail, mailEvent } from './mailview.js';
+
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC' };
+
+const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : `${p.serialPath || '?'}`);
+
+function profileSub(p: Profile) {
+  switch (p.kind) {
+    case 'telnet': return `${p.host || '?'}:${p.port || 23}${p.loginUser ? ' · ' + p.loginUser : ''}`;
+    case 'agw': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · port ${p.radioPort ?? 0}`;
+    case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
+    case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
+    case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+    case 'dxcluster': return p.clusterView === 'native'
+      ? `${p.host || '?'}:${p.port || 7300} · own window`
+      : `${(p.webUrl || '?').replace(/^https?:\/\//, '').replace(/\/$/, '')} · console`;
+  }
+}
+
+// ---------------------------------------------------------------- state
+
+let settings: Settings;
+const transfers = new Map<string, TransferStatus>();
+
+interface View {
+  info: SessionInfo;
+  profile: Profile;
+  tab: HTMLElement;
+  dot: HTMLElement;
+  view: HTMLElement;
+  term: HTMLElement;
+  input: HTMLTextAreaElement;
+  jump: HTMLElement;
+  sendbar: HTMLElement;
+  connectBtn: HTMLButtonElement;
+  state: 'connecting' | 'connected' | 'closed';
+  history: string[];
+  histPos: number;
+  stick: boolean;
+  lastSpan: HTMLElement | null;
+  lastKind: string;
+}
+const views = new Map<string, View>();
+let active: string | null = null;
+const MAX_NODES = 6000;
+
+// ---------------------------------------------------------------- sidebar
+
+function renderProfiles() {
+  const ul = $('#profiles');
+  ul.replaceChildren(...settings.profiles.map(p =>
+    h('li', { class: 'profile', title: p.kind === 'dxcluster' ? 'Open in its own window' : 'Open',
+      onclick: () => p.kind === 'dxcluster' ? void api.openCluster(p.id).catch(e => toast(String((e as Error).message ?? e), 'err')) : openSession(p.id) },
+      h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
+      h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
+      p.kind !== 'monitor' && p.kind !== 'dxcluster' ? h('button', {
+        class: 'icon-btn mail', title: 'Mail: read downloaded messages (no connection needed)',
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          const open = [...views.values()].find(v => v.info.profileId === p.id && v.state !== 'closed');
+          void openMail(api, open ? open.info.id : null, p, settings.mycall);
+        },
+      }, '✉') : null,
+      h('button', {
+        class: 'icon-btn edit', title: 'Edit',
+        onclick: (e: Event) => { e.stopPropagation(); editProfile(p); },
+      }, '✎'),
+    )));
+  const mc = $('#mycall');
+  mc.textContent = settings.mycall || 'SET CALL';
+  $('#auto7-badge').className = `badge ${settings.auto7plus ? 'on' : ''}`;
+  $('#auto7-badge').textContent = settings.auto7plus ? 'AUTO' : 'OFF';
+  document.documentElement.style.setProperty('--term-size', `${settings.fontSize}px`);
+}
+
+function renderTransfers() {
+  const ul = $('#transfers');
+  const list = [...transfers.values()].reverse();
+  $('#transfers-empty').style.display = list.length ? 'none' : '';
+  ul.replaceChildren(...list.map(t => {
+    const dots = h('div', { class: 'dots' });
+    if (t.parts <= 64) {
+      for (let i = 1; i <= t.parts; i++) {
+        const cls = t.have.includes(i) ? 'have' : t.current?.part === i ? 'cur' : '';
+        dots.append(h('i', { class: `dot ${cls}`, title: `part ${i}` }));
+      }
+    }
+    const pct = t.state === 'decoded' ? 100 : Math.round(((t.have.length + (t.current ? t.current.lines / Math.max(1, t.current.expected) : 0)) / t.parts) * 100);
+    const stateLabel = { receiving: 'receiving', waiting: 'waiting', decoded: 'done', error: 'needs parts' }[t.state];
+    return h('li', { class: 'transfer' },
+      h('div', { class: 'top' },
+        h('span', { class: 'fname', title: t.name }, t.name),
+        h('span', { class: `state ${t.state}` }, stateLabel),
+        h('button', {
+          class: 'icon-btn remove',
+          title: t.state === 'decoded' ? 'Remove from the list' : 'Remove from the list (parts received so far move to 7plus/incoming/removed)',
+          onclick: () => api.removeTransfer(t.key),
+        }, '✕')),
+      h('div', { class: 'msg' },
+        t.current && t.state === 'receiving'
+          ? `part ${t.current.part}/${t.parts} · line ${t.current.lines} of ${t.current.expected}`
+          : (t.message || `${t.size.toLocaleString()} bytes`)),
+      t.parts > 1 ? dots : null,
+      t.state !== 'decoded' ? h('div', { class: 'bar' }, h('i', { style: `width:${pct}%` })) : null,
+      t.savedPath ? h('button', { class: 'ghost', onclick: () => api.showFile(t.savedPath!) }, 'Show file') : null,
+      t.errPath && t.state === 'error' ? h('div', { class: 'row' },
+        h('button', { class: 'ghost', title: 'Send this 7PLUS error report to whoever sent the file; their correction file is applied automatically when it arrives', onclick: () => sendTextFileFromCard(t.errPath!) }, 'Send report…'),
+        h('button', { class: 'ghost', onclick: () => api.showFile(t.errPath!) }, 'Show report')) : null,
+    );
+  }));
+}
+
+// ---------------------------------------------------------------- sessions
+
+async function openSession(profileId: string) {
+  const info = await api.openSession(profileId);
+  ensureView(info);
+  activate(info.id);
+}
+
+/** Sessions are shared by every window and browser: make a tab for one if we don't have it yet. */
+function ensureView(info: SessionInfo, activateIt = false) {
+  if (!views.has(info.id)) {
+    const profile = settings.profiles.find(p => p.id === info.profileId)
+      ?? { id: info.profileId, name: info.title, kind: info.kind, eol: 'CR', charset: 'latin1' } as Profile;
+    createView(info, profile, activateIt);
+  }
+  return views.get(info.id)!;
+}
+
+function removeView(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  v.tab.remove();
+  v.view.remove();
+  views.delete(id);
+  if (active === id) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else if (ft8.open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
+}
+
+function createView(info: SessionInfo, profile: Profile, activateIt = true) {
+  const dot = h('span', { class: 'status-dot connecting' });
+  const tab = h('div', { class: 'tab', role: 'tab', onclick: () => activate(info.id) },
+    dot, h('span', {}, info.title),
+    h('button', { class: 'close', title: 'Close', onclick: (e: Event) => { e.stopPropagation(); closeView(info.id); } }, '×'));
+
+  const term = h('div', { class: 'term', tabindex: 0 });
+  const jump = h('button', { class: 'jump', onclick: () => { v.stick = true; term.scrollTop = term.scrollHeight; jump.classList.remove('show'); } }, '↓ New output');
+  const sendbar = h('div', { class: 'sendbar' });
+  const input = h('textarea', {
+    rows: 1, spellcheck: false,
+    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
+    disabled: info.kind === 'monitor',
+  }) as HTMLTextAreaElement;
+  const connectBtn = h('button', { onclick: () => toggleConnect(info.id) }, 'Disconnect') as HTMLButtonElement;
+
+  const view = h('section', { class: 'view' },
+    h('div', { class: 'toolbar' },
+      h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
+      info.kind !== 'monitor' ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
+      info.kind !== 'monitor' ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
+      h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
+      connectBtn),
+    h('div', { class: 'term-wrap' }, term, jump, sendbar),
+    h('div', { class: 'inputbar' }, input,
+      h('button', { class: 'primary', onclick: () => submit(info.id), disabled: info.kind === 'monitor' }, 'Send')),
+  );
+
+  const v: View = {
+    info, profile, tab, dot, view, term, input, jump, sendbar, connectBtn,
+    state: 'connecting', history: [], histPos: 0, stick: true, lastSpan: null, lastKind: '',
+  };
+  views.set(info.id, v);
+
+  term.addEventListener('scroll', () => {
+    v.stick = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
+    if (v.stick) jump.classList.remove('show');
+  });
+  input.addEventListener('keydown', e => onKey(v, e));
+  input.addEventListener('input', () => autosize(input));
+
+  $('#tabs').append(tab);
+  $('#views').append(view);
+  if (activateIt || !active) activate(info.id);
+  else $('#welcome').classList.add('hidden');
+}
+
+function autosize(t: HTMLTextAreaElement) {
+  t.style.height = '38px';
+  t.style.height = Math.min(160, t.scrollHeight + 2) + 'px';
+}
+
+function onKey(v: View, e: KeyboardEvent) {
+  const t = v.input;
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(v.info.id); return; }
+  if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); clearTerm(v.info.id); return; }
+  const single = !t.value.includes('\n');
+  if (e.key === 'ArrowUp' && single && v.history.length) {
+    e.preventDefault();
+    v.histPos = Math.max(0, v.histPos - 1);
+    t.value = v.history[v.histPos] ?? '';
+  } else if (e.key === 'ArrowDown' && single && v.history.length) {
+    e.preventDefault();
+    v.histPos = Math.min(v.history.length, v.histPos + 1);
+    t.value = v.history[v.histPos] ?? '';
+  }
+}
+
+function submit(id: string) {
+  const v = views.get(id);
+  if (!v || v.info.kind === 'monitor') return;
+  const text = v.input.value;
+  if (text.trim() && v.history[v.history.length - 1] !== text) v.history.push(text);
+  if (v.history.length > 200) v.history.shift();
+  v.histPos = v.history.length;
+  v.input.value = '';
+  autosize(v.input);
+  api.send(id, text);
+}
+
+function activate(id: string) {
+  active = id;
+  for (const [vid, v] of views) {
+    v.tab.classList.toggle('active', vid === id);
+    v.view.classList.toggle('active', vid === id);
+    if (vid === id) {
+      v.tab.querySelector('.unread')?.remove();
+      setTimeout(() => { v.input.focus(); if (v.stick) v.term.scrollTop = v.term.scrollHeight; }, 0);
+    }
+  }
+  if (ft8Screen) {
+    ft8Screen.tab.classList.toggle('active', id === FT8_ID);
+    ft8Screen.view.classList.toggle('active', id === FT8_ID);
+  }
+  if (rttyScreen) {
+    rttyScreen.tab.classList.toggle('active', id === RTTY_ID);
+    rttyScreen.view.classList.toggle('active', id === RTTY_ID);
+  }
+  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open || rttyOpen);
+}
+
+// ---------------------------------------------------------------- RTTY screen (one, shared)
+
+const RTTY_ID = 'rtty';
+let rttyScreen: ReturnType<typeof createRttyView> | null = null;
+let rttyOpen = false;
+
+function openRtty() {
+  rttyScreen ??= createRttyView(api, () => settings, closeRtty, () => activate(RTTY_ID));
+  if (!rttyOpen) {
+    $('#tabs').prepend(rttyScreen.tab);
+    $('#views').append(rttyScreen.view);
+    rttyOpen = true;
+  }
+  activate(RTTY_ID);
+  rttyScreen.shown();
+}
+
+/** Closing the tab only hides the screen; receiving keeps going until Stop. */
+function closeRtty() {
+  if (!rttyScreen || !rttyOpen) return;
+  rttyScreen.tab.remove();
+  rttyScreen.view.remove();
+  rttyOpen = false;
+  if (active === RTTY_ID) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else if (ft8Open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
+}
+
+// ---------------------------------------------------------------- FT8 / FT4 screen (one, shared)
+
+const FT8_ID = 'ft8';
+let ft8Screen: ReturnType<typeof createFt8View> | null = null;
+let ft8Open = false;
+/** truthy while the FT8 tab is showing */
+const ft8 = { get open() { return ft8Open; } };
+
+function openFt8() {
+  ft8Screen ??= createFt8View(api, () => settings.mycall, closeFt8, () => activate(FT8_ID));
+  if (!ft8Open) {
+    $('#tabs').prepend(ft8Screen.tab);
+    $('#views').append(ft8Screen.view);
+    ft8Open = true;
+  }
+  activate(FT8_ID);
+  ft8Screen.shown();
+}
+
+/** Closing the tab only hides the screen; decoding keeps running until Stop. */
+function closeFt8() {
+  if (!ft8Screen || !ft8Open) return;
+  ft8Screen.tab.remove();
+  ft8Screen.view.remove();
+  ft8Open = false;
+  if (active === FT8_ID) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
+}
+
+async function closeView(id: string) {
+  if (!views.has(id)) return;
+  await api.closeSession(id);
+  removeView(id); // other windows/browsers drop it on the 'closed' event
+}
+
+function toggleConnect(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  if (v.state === 'closed') api.reconnect(id);
+  else api.disconnect(id);
+}
+
+function clearTerm(id: string) {
+  const v = views.get(id);
+  if (!v) return;
+  v.term.replaceChildren();
+  v.lastSpan = null;
+  v.lastKind = '';
+}
+
+function append(v: View, kind: string, text: string, extra = '') {
+  const term = v.term;
+  if (kind === 'data' && v.lastKind === 'data' && v.lastSpan) {
+    v.lastSpan.append(text);
+  } else {
+    const span = h('span', { class: `${kind} ${extra}`.trim() });
+    span.append(text);
+    term.append(span);
+    v.lastSpan = span;
+    v.lastKind = kind;
+  }
+  // keep long sessions light
+  if (term.childNodes.length > MAX_NODES) {
+    for (let i = 0; i < 500; i++) term.firstChild?.remove();
+  }
+  if (v.stick) term.scrollTop = term.scrollHeight;
+  else v.jump.classList.add('show');
+  if (active !== v.info.id && !v.tab.querySelector('.unread')) v.tab.insertBefore(h('span', { class: 'unread' }), v.tab.lastChild);
+}
+
+/** Start system lines on their own line even if the remote left a prompt dangling. */
+function newlineIfNeeded(v: View) {
+  const last = v.term.lastChild?.textContent ?? '';
+  return last && !last.endsWith('\n') ? '\n' : '';
+}
+
+function onSessionEvent(e: SessionEvent) {
+  const v = views.get(e.id);
+  if (!v) return;
+  switch (e.type) {
+    case 'data':
+      append(v, 'data', e.text);
+      break;
+    case 'echo':
+      append(v, 'echo', newlineIfNeeded(v) + e.text);
+      break;
+    case 'system':
+      append(v, 'sys', newlineIfNeeded(v) + '— ' + e.text + '\n', e.level ?? '');
+      break;
+    case 'sevenplus': {
+      const pre = newlineIfNeeded(v);
+      if (pre) append(v, 'sys', pre);
+      append(v, 'sys', '');
+      const span = h('span', { class: `sevenplus ${e.state}` }, e.text);
+      v.term.append(span, '\n');
+      v.lastKind = 'sevenplus';
+      if (v.stick) v.term.scrollTop = v.term.scrollHeight;
+      break;
+    }
+    case 'state':
+      v.state = e.state;
+      v.dot.className = `status-dot ${e.state}`;
+      v.connectBtn.textContent = e.state === 'closed' ? 'Reconnect' : 'Disconnect';
+      v.connectBtn.classList.toggle('primary', e.state === 'closed');
+      break;
+    case 'sending': {
+      const bar = v.sendbar;
+      if (e.done >= e.total) { setTimeout(() => bar.classList.remove('show'), 800); }
+      else bar.classList.add('show');
+      bar.replaceChildren(
+        h('span', {}, `Sending ${e.label}`),
+        h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((e.done / e.total) * 100)}%` })),
+        h('button', { class: 'ghost', onclick: () => api.stopSending(v.info.id) }, 'Stop'),
+      );
+      break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function field(label: string, input: HTMLElement, cls = '', note?: string) {
+  return h('label', { class: cls }, label, input, note ? h('span', { class: 'note' }, note) : null);
+}
+
+async function editProfile(existing?: Profile) {
+  const dlg = $('#conn-dialog') as HTMLDialogElement;
+  const p: Profile = existing ? { ...existing } : {
+    id: crypto.randomUUID(), name: '', kind: 'telnet', host: '', port: 23, eol: 'CR', charset: 'latin1',
+  };
+  const inputs: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  const inp = (key: keyof Profile, attrs: Attrs = {}) => {
+    const el = h('input', { value: (p[key] as string | number | undefined) ?? '', ...attrs }) as HTMLInputElement;
+    inputs[key] = el;
+    return el;
+  };
+  const body = h('div', { class: 'body' });
+
+  const ports = await api.listSerialPorts();
+
+  const serialFields = (withFlow: boolean): HTMLElement[] => {
+    const sel = h('select', {}, ...ports.map(sp => h('option', { value: sp.path, selected: sp.path === p.serialPath },
+      `${sp.path}${sp.friendlyName || sp.manufacturer ? ' — ' + (sp.friendlyName || sp.manufacturer) : ''}`)),
+      h('option', { value: '', selected: !p.serialPath || !ports.some(sp => sp.path === p.serialPath) }, ports.length ? 'Other… (type below)' : 'No ports found'));
+    inputs['serialPathSel'] = sel as HTMLSelectElement;
+    const baud = h('select', {}, ...[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(b =>
+      h('option', { value: b, selected: (p.baud || 9600) === b }, String(b))));
+    inputs['baud'] = baud as HTMLSelectElement;
+    const out: HTMLElement[] = [
+      field('Serial port', sel),
+      field('Baud', baud),
+      field('Port path', inp('serialPath', { placeholder: 'COM3 or /dev/ttyUSB0' }), 'full', 'Used when “Other” is picked above'),
+    ];
+    if (withFlow) out.push(h('label', { class: 'check full' }, (inputs['rtscts'] = h('input', { type: 'checkbox', checked: !!p.rtscts }) as HTMLInputElement), 'RTS/CTS hardware flow control'));
+    return out;
+  };
+
+  /** Where the KISS TNC is: Direwolf/SoundModem over TCP, or a TNC on a serial port. */
+  const kissFields = (): HTMLElement[] => {
+    const link = h('div', { class: 'kinds two' }, ...(['tcp', 'serial'] as const).map(l => h('button', {
+      type: 'button', class: (p.kissLink ?? 'tcp') === l ? 'sel' : '',
+      onclick: () => { collect(); p.kissLink = l; draw(); },
+    }, l === 'tcp' ? 'TCP (Direwolf, SoundModem)' : 'Serial KISS TNC')));
+    const out: HTMLElement[] = [field('KISS TNC', link, 'full')];
+    if ((p.kissLink ?? 'tcp') === 'tcp') {
+      out.push(field('Host', inp('host', { placeholder: '127.0.0.1', required: true })),
+        field('KISS port', inp('port', { type: 'number', min: 1, max: 65535, placeholder: '8001' }), '', 'Direwolf: KISSPORT, default 8001'));
+    } else {
+      const initEl = inp('kissInit', { placeholder: 'e.g. INTFACE KISS / RESET (leave empty if already in KISS)' });
+      initEl.value = (p.kissInit ?? '').split('\n').join(' / ');
+      out.push(...serialFields(false),
+        field('Init commands', initEl, 'full',
+          'Sent once before KISS starts, for TNCs that power up in command mode; separate commands with “/”'));
+    }
+    out.push(field('Radio port', inp('kissPort', { type: 'number', min: 0, max: 15, placeholder: '0' }), '', 'KISS port number, 0 for single-port TNCs'));
+    return out;
+  };
+
+  const draw = () => {
+    for (const k of Object.keys(inputs)) delete inputs[k];
+    const kindBtns = h('div', { class: 'kinds six' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster'] as ConnKind[]).map(k =>
+      h('button', {
+        type: 'button', class: p.kind === k ? 'sel' : '',
+        onclick: () => {
+          collect();
+          const was = p.kind;
+          p.kind = k;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
+          if (!p.port || p.port === defPort(was)) p.port = defPort(k);
+          if (k !== 'telnet' && k !== 'serial' && k !== 'dxcluster') p.host ||= '127.0.0.1';
+          if (k === 'dxcluster') { p.clusterView ??= 'console'; p.loginUser ||= settings.mycall; }
+          draw();
+        },
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster' }[k])));
+    const kids: HTMLElement[] = [
+      field('Type', kindBtns, 'full', {
+        telnet: 'A BBS or node over the network.',
+        agw: 'AX.25 through an AGW engine: Direwolf, SoundModem, BPQ, AGW Packet Engine.',
+        kiss: 'AX.25 done by this app, through a KISS TNC or Direwolf/SoundModem\'s KISS port.',
+        serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
+        monitor: 'Watch everything heard on the radio port.',
+        dxcluster: 'Spots in a window of their own (put it on another monitor). Click a spot to tune the radio.',
+      }[p.kind]),
+      field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
+    ];
+    if (p.kind === 'monitor') {
+      const via = h('div', { class: 'kinds two' }, ...(['agw', 'kiss'] as const).map(m => h('button', {
+        type: 'button', class: (p.monitorVia ?? 'agw') === m ? 'sel' : '',
+        onclick: () => {
+          collect();
+          const was = p.monitorVia ?? 'agw';
+          p.monitorVia = m;
+          if (!p.port || p.port === (was === 'kiss' ? 8001 : 8000)) p.port = m === 'kiss' ? 8001 : 8000;
+          draw();
+        },
+      }, m === 'agw' ? 'AGW engine' : 'KISS TNC')));
+      kids.push(field('Monitor through', via, 'full'));
+    }
+    if (p.kind === 'kiss' || (p.kind === 'monitor' && p.monitorVia === 'kiss')) kids.push(...kissFields());
+    if (p.kind === 'telnet' || p.kind === 'agw' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
+      kids.push(
+        field(p.kind === 'telnet' ? 'Host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
+        field('Port', inp('port', { type: 'number', min: 1, max: 65535 })),
+      );
+    }
+    if (p.kind === 'kiss') {
+      kids.push(
+        field('Connect to', inp('target', { placeholder: 'W7XYZ-1', required: true })),
+        field('Via (digipeaters)', inp('via', { placeholder: 'e.g. N7ABC-7, up to 8' })),
+        field('Paclen', inp('paclen', { type: 'number', min: 32, max: 256, placeholder: '128' }), '', 'Bytes per frame'),
+        field('Maxframe', inp('maxframe', { type: 'number', min: 1, max: 7, placeholder: '4' }), '', 'Frames sent before waiting for an ack'),
+      );
+    }
+    if (p.kind === 'telnet') {
+      kids.push(
+        field('Login', inp('loginUser', { placeholder: 'callsign (optional)' }), '', 'Sent when the BBS asks for user/callsign'),
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'optional', value: '' }), '', 'Stored encrypted on this computer'),
+      );
+    }
+    if (p.kind === 'agw') {
+      kids.push(
+        field('Connect to', inp('target', { placeholder: 'W7XYZ-1', required: true })),
+        field('Radio port', inp('radioPort', { type: 'number', min: 0, max: 15 }), '', '0 = first port in Direwolf/AGW'),
+        field('Via (digipeaters)', inp('via', { placeholder: 'e.g. WIDE1-1 or N7ABC-7' }), 'full'),
+      );
+    }
+    if (p.kind === 'serial') kids.push(...serialFields(true));
+    if (p.kind === 'dxcluster') {
+      const view = p.clusterView ?? 'console';
+      const views = h('div', { class: 'kinds two' }, ...(['console', 'native'] as const).map(v => h('button', {
+        type: 'button', class: view === v ? 'sel' : '',
+        onclick: () => { collect(); p.clusterView = v; if (v === 'native' && !p.port) p.port = 7300; draw(); },
+      }, v === 'console' ? 'DXCluster-NG console' : 'Any cluster (telnet)')));
+      kids.push(field('Window', views, 'full', view === 'console'
+        ? 'The cluster\'s own web page (NA7KR and other DXCluster-NG nodes): same look, your watch list on the cluster.'
+        : 'DigiStation\'s own spot window for any cluster (DXSpider, AR-Cluster, CC Cluster, DXCluster-NG) over telnet.'));
+      if (view === 'native') {
+        kids.push(
+          field('Host', inp('host', { placeholder: 'dxc.na7kr.radio', required: true })),
+          field('Port', inp('port', { type: 'number', min: 1, max: 65535, placeholder: '7300' })));
+      }
+      kids.push(
+        field(view === 'console' ? 'Web address' : 'Web address (to share the watch list)', inp('webUrl', { placeholder: 'https://dxcluster.na7kr.radio/', required: view === 'console' }), 'full',
+          view === 'console' ? 'The DXCluster-NG web page' : 'Optional: a DXCluster-NG\'s web page. Your watch list here and there is kept the same, both ways.'),
+        field('Callsign', inp('loginUser', { placeholder: 'your call', style: 'text-transform:uppercase' })),
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'cluster web password', value: '' }), '', 'Your DXCluster-NG password, stored encrypted on this computer'));
+    }
+    if (p.kind !== 'monitor' && p.kind !== 'dxcluster') {
+      const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
+      const cs = h('select', {}, h('option', { value: 'latin1', selected: p.charset === 'latin1' }, 'Latin-1 / CP437 (classic BBS)'),
+        h('option', { value: 'utf8', selected: p.charset === 'utf8' }, 'UTF-8'));
+      inputs['eol'] = eol as HTMLSelectElement;
+      inputs['charset'] = cs as HTMLSelectElement;
+      kids.push(field('Line ending', eol), field('Character set', cs),
+        field('Delay between lines when sending files (ms)', inp('lineDelayMs', { type: 'number', min: 0, max: 5000, placeholder: p.kind === 'serial' ? '60' : '0' }), 'full'));
+    }
+    body.replaceChildren(...kids);
+  };
+
+  const collect = () => {
+    const val = (k: string) => (inputs[k] as HTMLInputElement | undefined)?.value?.trim();
+    const num = (k: string) => { const s = val(k); return s === undefined || s === '' ? undefined : Number(s); };
+    p.name = val('name') ?? p.name;
+    if (inputs.host) p.host = val('host');
+    if (inputs.port) p.port = num('port');
+    if (inputs.loginUser) p.loginUser = val('loginUser');
+    if (inputs.loginPassword && val('loginPassword')) p.loginPassword = val('loginPassword');
+    if (inputs.target) p.target = val('target')?.toUpperCase();
+    if (inputs.radioPort) p.radioPort = num('radioPort') ?? 0;
+    if (inputs.via) p.via = val('via');
+    if (inputs.serialPathSel) p.serialPath = val('serialPathSel') || val('serialPath');
+    if (inputs.baud) p.baud = num('baud');
+    if (inputs.rtscts) p.rtscts = (inputs.rtscts as HTMLInputElement).checked;
+    if (inputs.eol) p.eol = val('eol') as Profile['eol'];
+    if (inputs.charset) p.charset = val('charset') as Profile['charset'];
+    if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
+    if (inputs.kissPort) p.kissPort = num('kissPort') ?? 0;
+    if (inputs.kissInit) p.kissInit = (inputs.kissInit as HTMLInputElement).value.split('/').map(s => s.trim()).filter(Boolean).join('\n');
+    if (inputs.paclen) p.paclen = num('paclen');
+    if (inputs.maxframe) p.maxframe = num('maxframe');
+    if (inputs.webUrl) p.webUrl = val('webUrl');
+    if (p.kind === 'dxcluster' && p.loginUser) p.loginUser = p.loginUser.toUpperCase();
+  };
+
+  draw();
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, existing ? 'Edit connection' : 'New connection'),
+    body,
+    h('div', { class: 'actions' },
+      existing ? h('button', {
+        type: 'button', class: 'ghost danger left',
+        onclick: async () => {
+          settings.profiles = settings.profiles.filter(x => x.id !== p.id);
+          settings = await api.saveSettings(settings);
+          renderProfiles();
+          dlg.close();
+        },
+      }, 'Delete') : null,
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'primary', value: 'save' }, existing ? 'Save' : 'Add'),
+    ),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    collect();
+    if (!p.name) p.name = p.kind === 'agw' ? (p.target || 'AGW') : p.host || p.serialPath || 'Connection';
+    const i = settings.profiles.findIndex(x => x.id === p.id);
+    if (i >= 0) settings.profiles[i] = p; else settings.profiles.push(p);
+    settings = await api.saveSettings(settings);
+    renderProfiles();
+    dlg.close();
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- send 7PLUS
+
+const destLabel = (d: SendDestination) =>
+  d.type === 'custom' ? 'Settings template' : `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}`;
+
+/** A connected session to send on: the open tab if it's connected, else the first connected one. */
+function sendTarget(): string | null {
+  const a = active ? views.get(active) : undefined;
+  if (a && a.state === 'connected' && a.info.kind !== 'monitor') return a.info.id;
+  for (const v of views.values()) if (v.state === 'connected' && v.info.kind !== 'monitor') return v.info.id;
+  return null;
+}
+
+async function sendTextFileFromCard(p: string) {
+  const id = sendTarget();
+  if (!id) { toast('Connect to the BBS first, then send the report.', 'err'); return; }
+  const f = await api.fileInfo(p);
+  if (f) openSendDialog(id, f);
+}
+
+/** `rawFile`: send a text file (.err/.cor) as one message instead of encoding a file as 7PLUS. */
+async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
+  const v = views.get(sessionId);
+  if (!v) return;
+  if (v.state !== 'connected') { toast('Connect first, then send.', 'err'); return; }
+  const raw = !!rawFile;
+  const dlg = $('#send-dialog') as HTMLDialogElement;
+  const recents = settings.recentSends ?? [];
+  const d: SendDestination = { ...(recents.find(r => !raw || r.type === 'SP') ?? recents[0] ?? { type: 'SP', to: settings.mycall, at: '', title: '7+ %O %P/%Q', linesPerPart: 60 }) };
+  if (raw) { d.type = 'SP'; d.title = '%N'; }
+  let file: PickedFile | null = rawFile ?? null;
+
+  const fileLabel = h('span', { class: 'note' }, 'No file chosen');
+  const typeBox = h('div', { class: 'kinds three' });
+  const to = h('input', { placeholder: 'PIC or T2BOX', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const at = h('input', { placeholder: 'WW (optional)', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const title = h('input', {}) as HTMLInputElement;
+  const lpp = h('input', { type: 'number', min: 10, max: 512 }) as HTMLInputElement;
+  const preview = h('pre', { class: 'send-preview' });
+  const partsNote = h('span', { class: 'note' });
+  const sendBtn = h('button', { type: 'submit', class: 'primary' }, 'Send') as HTMLButtonElement;
+  const destFields = h('div', { class: 'dest full' },
+    field('To', to), field('@ BBS', at), field('Title', title, 'full', '%O file name · %P part · %Q of parts'));
+
+  const fill = () => {
+    to.value = d.to; at.value = d.at; title.value = d.title; lpp.value = String(d.linesPerPart);
+    typeBox.replaceChildren(...(['SB', 'SP', 'custom'] as const).map(t => h('button', {
+      type: 'button', class: d.type === t ? 'sel' : '',
+      onclick: () => { read(); d.type = t; fill(); },
+    }, { SB: 'Bulletin (SB)', SP: 'Personal (SP)', custom: 'Settings template' }[t])));
+    destFields.style.display = d.type === 'custom' ? 'none' : '';
+    update();
+  };
+  const read = () => {
+    d.to = to.value.trim().toUpperCase(); d.at = at.value.trim().toUpperCase();
+    d.title = title.value; d.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 60));
+  };
+  const parts = () => file ? Math.max(1, Math.ceil(file.size / (d.linesPerPart * 62))) : 0;
+  const headFoot = () => {
+    if (d.type === 'custom') return { head: settings.sevenPlusHead, foot: settings.sevenPlusFoot };
+    return { head: `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}\n${d.title}`, foot: '/EX' };
+  };
+  const update = () => {
+    read();
+    const n = raw ? 1 : parts();
+    partsNote.textContent = raw ? 'one message' : file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : '';
+    const { head, foot } = headFoot();
+    const name = file?.name ?? 'FILE.JPG';
+    const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: '1', Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
+    const body = raw ? `  … ${name} …` : `  … 7PLUS part 1 of ${n || '?'} …`;
+    preview.textContent = `${sub(head)}\n${body}\n${sub(foot)}`.replace(/^\n/, '');
+    sendBtn.disabled = !file || (d.type !== 'custom' && !d.to);
+  };
+  for (const el of [to, at, title, lpp]) el.addEventListener('input', update);
+
+  const pick = async () => {
+    const f = await api.pickFile('Send file as 7PLUS');
+    if (f) { file = f; fileLabel.textContent = `${f.name} · ${f.size.toLocaleString()} bytes`; update(); }
+  };
+
+  const recentRow = recents.length ? h('div', { class: 'recents full' },
+    h('span', { class: 'note' }, 'Recent:'),
+    ...recents.map(r => h('button', { type: 'button', class: 'chip', onclick: () => { Object.assign(d, r); if (raw) d.title = '%N'; fill(); } }, destLabel(r)))) : null;
+
+  if (file) fileLabel.textContent = `${file.name} · ${file.size.toLocaleString()} bytes`;
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, raw ? `Send ${file!.name}` : 'Send file as 7PLUS'),
+    h('div', { class: 'body' },
+      field('File', h('div', { class: 'row' }, raw ? null : h('button', { type: 'button', onclick: pick }, 'Choose file…'), fileLabel), 'full'),
+      raw ? h('div', { class: 'full note' }, file!.name.toLowerCase().endsWith('.err')
+        ? 'Send this to the station that sent the file. Their 7PLUS makes a correction (.cor) from it; when that arrives, it is applied automatically.'
+        : 'This correction file repairs the other station\'s copy. Send it to whoever sent you the error report.') : null,
+      recentRow,
+      field('Send as', typeBox, 'full'),
+      destFields,
+      raw ? null : field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
+      raw ? null : h('label', {}, 'Parts', partsNote),
+      field('Each part is sent as', preview, 'full'),
+    ),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      sendBtn),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    read();
+    if (!file) return;
+    const { head, foot } = headFoot();
+    dlg.close();
+    if (!raw) {
+      const dest: SendDestination = { ...d };
+      const key = (x: SendDestination) => `${x.type}|${x.to}|${x.at}`;
+      settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
+      settings = await api.saveSettings(settings);
+    }
+    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart, raw })
+      .catch(err => toast(`Send 7PLUS failed: ${err.message ?? err}`, 'err'));
+  });
+  dlg.replaceChildren(form);
+  fill();
+  dlg.showModal();
+  if (!raw) pick();
+}
+
+async function editSettings() {
+  const dlg = $('#settings-dialog') as HTMLDialogElement;
+  const s = { ...settings };
+  const info = await api.appInfo();
+  const version = (await api.updateInfo().catch(() => null))?.current || info.version;
+  const mycall = h('input', { value: s.mycall, placeholder: 'N0CALL', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const theme = h('select', {}, ...(['dark', 'light', 'system'] as const).map(t => h('option', { value: t, selected: s.theme === t }, t[0].toUpperCase() + t.slice(1)))) as HTMLSelectElement;
+  const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
+  const auto = h('input', { type: 'checkbox', checked: s.auto7plus }) as HTMLInputElement;
+  const logs = h('input', { type: 'checkbox', checked: s.logSessions }) as HTMLInputElement;
+  const updates = h('input', { type: 'checkbox', checked: s.updateCheck !== false }) as HTMLInputElement;
+  const lpp = h('input', { type: 'number', min: 10, max: 512, value: s.linesPerPart }) as HTMLInputElement;
+  const head = h('textarea', { placeholder: 'e.g.\nSB 7PLUS @ WW\n%O part %P of %Q' }, s.sevenPlusHead) as HTMLTextAreaElement;
+  const foot = h('textarea', { placeholder: 'e.g.\n/EX' }, s.sevenPlusFoot) as HTMLTextAreaElement;
+  const dataDir = h('input', { value: s.dataDir, readonly: true }) as HTMLInputElement;
+  const preset = h('select', {
+    onchange: () => {
+      const v = (preset as HTMLSelectElement).value;
+      if (v === 'raw') { head.value = ''; foot.value = ''; }
+      if (v === 'bull') { head.value = 'SB 7PLUS @ WW\n%O %P/%Q\n'; foot.value = '/EX\n'; }
+      if (v === 'pers') { head.value = 'SP CALL\n%O %P/%Q\n'; foot.value = '/EX\n'; }
+    },
+  }, h('option', { value: '' }, 'Templates…'), h('option', { value: 'raw' }, 'Raw — just the 7PLUS lines'),
+    h('option', { value: 'bull' }, 'BBS bulletin (SB … /EX)'), h('option', { value: 'pers' }, 'Personal message (SP … /EX)'));
+
+  // Digital modes
+  const f8 = s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
+  const audioIn = h('select', {}, h('option', { value: f8.inputLabel ?? '' }, f8.inputLabel || 'Default input')) as HTMLSelectElement;
+  api.audioDevices().then(d => {
+    const labels = d.inputs.map(i => i.label).filter(l => l && l !== 'Default');
+    const cur = f8.inputLabel ?? '';
+    audioIn.replaceChildren(h('option', { value: '' }, 'Default input'),
+      ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
+      ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
+  });
+  const jt9Path = h('input', { value: f8.jt9Path ?? '', placeholder: 'found automatically if WSJT-X is installed' }) as HTMLInputElement;
+  const depth = h('select', {}, ...[1, 2, 3].map(n => h('option', { value: n, selected: f8.depth === n }, ['Fast', 'Normal', 'Deep'][n - 1]))) as HTMLSelectElement;
+  const saveWav = h('input', { type: 'checkbox', checked: f8.saveWav }) as HTMLInputElement;
+  const myGrid = h('input', { value: f8.myGrid ?? '', placeholder: 'e.g. CN84kw', maxlength: 6, style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const audioOut = h('select', {}, h('option', { value: f8.outputLabel ?? '' }, f8.outputLabel || 'Default output')) as HTMLSelectElement;
+  api.audioDevices().then(d => {
+    const labels = d.outputs.map(i => i.label).filter(l => l && l !== 'Default');
+    const cur = f8.outputLabel ?? '';
+    audioOut.replaceChildren(h('option', { value: '' }, 'Default output'),
+      ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
+      ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
+  });
+  const txLevel = h('input', { type: 'range', min: 1, max: 100, value: Math.round((f8.txLevel ?? 0.3) * 100) }) as HTMLInputElement;
+  const watchdog = h('input', { type: 'number', min: 0, max: 60, value: f8.watchdogMin ?? 6 }) as HTMLInputElement;
+  const autoLog = h('input', { type: 'checkbox', checked: !!f8.autoLog }) as HTMLInputElement;
+  const wsprDbm = h('select', {}, ...[0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60].map(d =>
+    h('option', { value: d, selected: (f8.wsprDbm ?? 37) === d }, `${d} dBm (${(10 ** (d / 10) / 1000).toFixed(d < 30 ? 3 : 0)} W)`))) as HTMLSelectElement;
+  const wsprPct = h('input', { type: 'number', min: 0, max: 100, value: f8.wsprPct ?? 20 }) as HTMLInputElement;
+  const digiSection = [
+    h('div', { class: 'full section-title' }, 'FT8 / FT4'),
+    field('My grid', myGrid, '', 'Sent with CQ and when calling'),
+    field('Decode depth', depth),
+    field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
+    field('Radio audio output', audioOut, '', 'Transmit audio goes here'),
+    field('Transmit level', txLevel, '', 'Set it so ALC barely moves; use Tune on the FT8 screen'),
+    field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
+    field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
+    field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
+    field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
+    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking'),
+    h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
+  ];
+
+  // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio
+  const rs = { ...(s.rig ?? { kind: 'vox' as const }) };
+  const rigBox = h('div', { class: 'full rig-box' });
+  const rigIn: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  const rigInput = (k: string, attrs: Attrs, val: unknown) => {
+    const el = h('input', { ...attrs, value: val === undefined || val === null ? '' : String(val) }) as HTMLInputElement;
+    rigIn[k] = el;
+    return el;
+  };
+  const readRig = () => {
+    const v = (k: string) => rigIn[k]?.value.trim();
+    if (rigIn.host) rs.host = v('host') || undefined;
+    if (rigIn.port) rs.port = Number(v('port')) || undefined;
+    if (rigIn.model) rs.model = Number((v('model') ?? '').split(' ')[0]) || undefined;
+    if (rigIn.device) rs.device = v('device') || undefined;
+    if (rigIn.baud) rs.baud = Number(v('baud')) || undefined;
+    if (rigIn.pttType) rs.pttType = (v('pttType') as typeof rs.pttType) || 'CAT';
+    if (rigIn.pttDevice) rs.pttDevice = v('pttDevice') || undefined;
+    if (rigIn.rigctldPath) rs.rigctldPath = v('rigctldPath') || undefined;
+    if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
+  };
+  let models: { id: number; name: string }[] = [];
+  const serialPorts = api.listSerialPorts();
+  const drawRig = async () => {
+    for (const k of Object.keys(rigIn)) delete rigIn[k];
+    const kinds = h('div', { class: 'kinds three' }, ...(['vox', 'hrd', 'hamlib'] as const).map(k => h('button', {
+      type: 'button', class: rs.kind === k ? 'sel' : '',
+      onclick: () => { readRig(); rs.kind = k; rs.port = undefined; drawRig(); },
+    }, { vox: 'VOX (no CAT)', hrd: 'Ham Radio Deluxe', hamlib: 'Hamlib' }[k])));
+    const kids: (HTMLElement | null)[] = [field('Radio control', kinds, 'full')];
+    if (rs.kind === 'hrd') {
+      kids.push(field('HRD host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
+        field('Port', rigInput('port', { type: 'number', placeholder: '7809' }, rs.port), '', 'HRD Rig Control → Tools → Remote'));
+    }
+    if (rs.kind === 'hamlib') {
+      const start = h('input', { type: 'checkbox', checked: !!rs.hamlibStart }) as HTMLInputElement;
+      start.onchange = () => { readRig(); rs.hamlibStart = start.checked; drawRig(); };
+      kids.push(h('label', { class: 'check full' }, start, 'Start rigctld for my radio (otherwise connect to one already running)'));
+      if (rs.hamlibStart) {
+        if (!models.length) models = await api.hamlibModels();
+        const list = h('datalist', { id: 'hamlib-models' }, ...models.map(m => h('option', { value: `${m.id} ${m.name}` })));
+        const cur = models.find(m => m.id === rs.model);
+        const ports = await serialPorts;
+        const devList = h('datalist', { id: 'rig-ports' }, ...ports.map(p => h('option', { value: p.path }, p.friendlyName || p.manufacturer || '')));
+        const ptt = h('select', {}, ...(['CAT', 'RTS', 'DTR'] as const).map(p => h('option', { value: p, selected: (rs.pttType ?? 'CAT') === p }, p))) as HTMLSelectElement;
+        rigIn.pttType = ptt;
+        kids.push(
+          field('Radio model', rigInput('model', { list: 'hamlib-models', placeholder: models.length ? 'type to search, e.g. IC-7300' : 'rigctld not found' }, cur ? `${cur.id} ${cur.name}` : rs.model), 'full'),
+          list, devList,
+          field('CAT port', rigInput('device', { list: 'rig-ports', placeholder: 'COM4 or /dev/ttyUSB0' }, rs.device)),
+          field('Baud', rigInput('baud', { type: 'number', placeholder: '19200' }, rs.baud)),
+          field('PTT', ptt),
+          field('PTT port (RTS/DTR)', rigInput('pttDevice', { list: 'rig-ports', placeholder: 'same as CAT if empty' }, rs.pttDevice)),
+          field('rigctld', rigInput('rigctldPath', { placeholder: 'found automatically (WSJT-X or Hamlib)' }, rs.rigctldPath), 'full'));
+      } else {
+        kids.push(field('rigctld host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
+          field('Port', rigInput('port', { type: 'number', placeholder: '4532' }, rs.port)));
+      }
+    }
+    if (rs.kind !== 'vox') {
+      const qsy = h('input', { type: 'checkbox', checked: rs.qsy !== false }) as HTMLInputElement;
+      rigIn.qsy = qsy;
+      kids.push(h('label', { class: 'check full' }, qsy, 'Change the radio\'s frequency when I pick a band'));
+    } else {
+      kids.push(h('div', { class: 'full note' }, 'The radio transmits when it hears the audio. Frequency is not read or set.'));
+    }
+    rigBox.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
+  };
+  drawRig();
+  const rigSection = [h('div', { class: 'full section-title' }, 'Radio'), rigBox];
+
+  // Logging: ADIF file always; HRD Logbook via its QSO Forwarding (UDP Receive)
+  const lg = s.logging ?? { hrd: false, hrdHost: '127.0.0.1', hrdPort: 2333 };
+  const hrdOn = h('input', { type: 'checkbox', checked: lg.hrd }) as HTMLInputElement;
+  const hrdHost = h('input', { value: lg.hrdHost || '127.0.0.1', placeholder: '127.0.0.1' }) as HTMLInputElement;
+  const hrdPort = h('input', { type: 'number', min: 1, max: 65535, value: lg.hrdPort || 2333 }) as HTMLInputElement;
+  // World Radio League: its Developer API, with the key the user makes there
+  const wrlOn = h('input', { type: 'checkbox', checked: !!lg.wrl }) as HTMLInputElement;
+  const wrlKey = h('input', { type: 'password', autocomplete: 'off', placeholder: lg.hasWrlKey ? '•••••• (saved)' : 'wrl_live_…', value: '' }) as HTMLInputElement;
+  const wrlBook = h('input', { value: lg.wrlLogbookId ?? '', placeholder: 'default logbook', spellcheck: false }) as HTMLInputElement;
+  const wrlTestBtn = h('button', { type: 'button', onclick: async () => {
+    wrlTestBtn.textContent = 'Checking…';
+    try { toast(`World Radio League: ${await api.wrlTest(wrlKey.value.trim())}`, 'ok'); }
+    catch (e) { toast(`World Radio League: ${String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'err'); }
+    wrlTestBtn.textContent = 'Test';
+  } }, 'Test') as HTMLButtonElement;
+  const logSection = [
+    h('div', { class: 'full section-title' }, 'Logging'),
+    h('div', { class: 'full note' }, 'Every logged QSO goes to DigiStation/Logs/digistation.adi.'),
+    h('label', { class: 'check full' }, hrdOn, 'Also log to HRD Logbook'),
+    field('HRD Logbook computer', hrdHost, '', '127.0.0.1 if HRD runs on this computer'),
+    field('UDP port', hrdPort),
+    h('div', { class: 'full note' },
+      'In HRD Logbook: Tools → Configure → QSO Forwarding. Under UDP Receive, tick the boxes, set port 2333, pick your log as the Target Database and set My Station to Merged. ',
+      'Use only one route into HRD: if WSJT-X or JTAlert also forwards to it, you will get duplicates.'),
+    h('label', { class: 'check full' }, wrlOn, 'Also log to World Radio League'),
+    field('WRL API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'full', 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer.'),
+    field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
+  ];
+
+  // Web access (managed from the desktop app only)
+  const w = s.web ?? { enabled: false, port: 8073, bindAll: false, username: '' };
+  const webOn = h('input', { type: 'checkbox', checked: w.enabled }) as HTMLInputElement;
+  const webPort = h('input', { type: 'number', min: 1024, max: 65535, value: w.port }) as HTMLInputElement;
+  const webAll = h('input', { type: 'checkbox', checked: w.bindAll }) as HTMLInputElement;
+  const webUser = h('input', { value: w.username, placeholder: s.mycall || 'callsign', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const webPass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: w.hasPassword ? '•••••• (saved — type to change)' : 'required to turn it on' }) as HTMLInputElement;
+  const webCert = h('input', { value: w.certPath ?? '', placeholder: 'optional: certificate .pem' }) as HTMLInputElement;
+  const webKey = h('input', { value: w.keyPath ?? '', placeholder: 'optional: private key .pem' }) as HTMLInputElement;
+  const webStatus = info.webUrls.length
+    ? h('div', { class: 'full note web-urls' }, 'Running at ', ...info.webUrls.flatMap((u, i) => [i ? ' · ' : '', h('code', {}, u)]))
+    : info.webError ? h('div', { class: 'full note err-note' }, `Web interface not running: ${info.webError}`) : null;
+  const webSection = api.isWeb
+    ? [h('div', { class: 'full section-title' }, 'Web access'),
+      h('div', { class: 'full row' }, h('span', { class: 'note' }, 'You are using the web interface. It is set up in the desktop app.'),
+        h('button', { type: 'button', onclick: () => { location.href = '/logout'; } }, 'Sign out'))]
+    : [h('div', { class: 'full section-title' }, 'Web access'),
+      h('label', { class: 'check full' }, webOn, 'Use DigiStation from a web browser (phone, tablet, another PC)'),
+      field('Port', webPort),
+      h('label', { class: 'check' }, webAll, 'Listen on all network interfaces (otherwise this computer only)'),
+      field('Callsign to sign in with', webUser),
+      field('Password', webPass, '', 'Stored as a salted hash'),
+      field('HTTPS certificate', webCert, '', 'Leave both empty for plain HTTP (fine on your own LAN or VPN)'),
+      field('HTTPS key', webKey),
+      webStatus];
+
+  const form = h('form', { method: 'dialog' },
+    h('h2', {}, 'Settings'),
+    h('div', { class: 'body' },
+      field('My callsign', mycall, '', 'Used for AGW connections'),
+      field('Theme', theme),
+      field('Terminal font size', font),
+      field('7PLUS lines per part', lpp, '', '138 is the classic default (~10 KB)'),
+      h('label', { class: 'check full' }, auto, 'Decode 7PLUS automatically and hide its code lines in the terminal'),
+      h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
+      h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${version || 'DigiStation'}`),
+      field('Data folder', h('div', { class: 'row' }, dataDir,
+        api.isWeb ? null : h('button', { type: 'button', onclick: async () => { const d = await api.chooseDataDir(); if (d) dataDir.value = d; } }, 'Change…'),
+        h('button', { type: 'button', onclick: () => api.openFolder(api.isWeb ? 'downloads' : 'data') }, 'Open')), 'full',
+        'Downloads, 7PLUS incoming/outgoing parts and logs live here'),
+      field('Sending 7PLUS: text before each part', head, 'full', '%O file name · %N part file (NAME.P01) · %P part · %Q parts · %C my call'),
+      field('Text after each part', foot, 'full'),
+      field('Template', preset, 'full'),
+      ...digiSection,
+      ...rigSection,
+      ...logSection,
+      ...webSection,
+      h('div', { class: 'full note' }, api.isWeb ? 'DigiStation · web interface' : `DigiStation ${version} · ${info.platform}`),
+    ),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'primary' }, 'Save')),
+  );
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    s.mycall = mycall.value.trim().toUpperCase();
+    s.theme = theme.value as Settings['theme'];
+    s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
+    s.auto7plus = auto.checked;
+    s.logSessions = logs.checked;
+    s.updateCheck = updates.checked;
+    s.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 138));
+    s.sevenPlusHead = head.value;
+    s.sevenPlusFoot = foot.value;
+    s.dataDir = dataDir.value;
+    s.ft8 = {
+      ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
+      myGrid: myGrid.value.trim().toUpperCase() || undefined, outputLabel: audioOut.value || undefined,
+      txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
+      wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
+    };
+    readRig();
+    s.rig = { ...rs };
+    s.logging = {
+      hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
+      wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
+    };
+    if (!api.isWeb) {
+      if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); webPass.focus(); return; }
+      s.web = {
+        enabled: webOn.checked, port: Number(webPort.value) || 8073, bindAll: webAll.checked,
+        username: webUser.value.trim().toUpperCase(), newPassword: webPass.value || undefined,
+        hasPassword: w.hasPassword, certPath: webCert.value.trim() || undefined, keyPath: webKey.value.trim() || undefined,
+      };
+    }
+    settings = await api.saveSettings(s);
+    renderProfiles();
+    dlg.close();
+    toast('Settings saved', 'ok');
+    if (!api.isWeb && settings.web?.enabled) {
+      // the server restarts on save; report where it is (or why it isn't)
+      setTimeout(async () => {
+        const i = await api.appInfo();
+        if (i.webUrls.length) toast(`Web interface: ${i.webUrls[i.webUrls.length - 1]}`, 'ok');
+        else if (i.webError) toast(`Web interface not running: ${i.webError}`, 'err');
+      }, 600);
+    }
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  settings = await api.getSettings();
+  renderProfiles();
+  for (const t of await api.transfers()) transfers.set(t.key, t);
+  renderTransfers();
+
+  // Sessions already open (in this window before a reload, or in another window/browser).
+  for (const snap of await api.listSessions()) {
+    const v = ensureView(snap.info);
+    for (const e of snap.history) onSessionEvent(e);
+    onSessionEvent({ id: snap.info.id, type: 'state', state: snap.state });
+    v.tab.querySelector('.unread')?.remove();
+  }
+  api.onSessions(e => {
+    if (e.type === 'opened') ensureView(e.info);
+    else removeView(e.id);
+  });
+  if (api.isWeb) document.body.classList.add('web');
+  // Narrow screens: the sidebar is a slide-out menu.
+  const closeNav = () => document.body.classList.remove('nav-open');
+  $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
+  $('#scrim').onclick = closeNav;
+  $('#sidebar').addEventListener('click', e => {
+    if ((e.target as HTMLElement).closest('.profile, #decode-files, #encode-files, #open-settings, #open-downloads')) closeNav();
+  });
+
+  api.onSessionEvent(onSessionEvent);
+  api.onMail(mailEvent);
+  api.onTransfer(t => {
+    const prev = transfers.get(t.key);
+    transfers.delete(t.key);
+    if (t.removed) { renderTransfers(); return; }
+    transfers.set(t.key, t);
+    renderTransfers();
+    if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');
+  });
+
+  const showUpdate = async () => {
+    const u = await api.updateInfo().catch(() => null);
+    const a = $('#update-note') as HTMLAnchorElement;
+    a.classList.toggle('hidden', !u?.available);
+    if (!u?.available) return;
+    a.href = u.page;
+    a.title = 'Open the DigiStation page: release notes and downloads';
+    a.replaceChildren(h('b', {}, `DigiStation ${u.latest} is available`), h('br'), `You have ${u.current}. What's new and download ›`);
+  };
+  void showUpdate();
+  setInterval(() => void showUpdate(), 30 * 60_000);
+  setTimeout(() => void showUpdate(), 20_000);
+
+  $('#open-ft8').onclick = () => openFt8();
+  $('#open-rtty').onclick = () => openRtty();
+  api.onFt8(e => {
+    if (e.type !== 'status') return;
+    const s = e.status;
+    $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'WSJT-X modes';
+  });
+  $('#add-conn').onclick = () => editProfile();
+  $('#welcome-add').onclick = () => editProfile();
+  $('#welcome-settings').onclick = () => editSettings();
+  $('#open-settings').onclick = () => editSettings();
+  $('#mycall').onclick = () => editSettings();
+  $('#open-downloads').onclick = () => api.openFolder('downloads');
+  $('#decode-files').onclick = async () => {
+    try {
+      const made = (await api.decode7plusFiles()) ?? [];
+      for (const cor of made) {
+        toast(`Correction file ${cor.name} written to 7plus/outgoing`, 'ok');
+        const id = sendTarget();
+        if (id) openSendDialog(id, cor);
+      }
+    } catch (e) { toast(`Decode failed: ${(e as Error).message ?? e}`, 'err'); }
+  };
+  $('#encode-files').onclick = async () => {
+    try { const r = await api.encode7plusToFiles(); if (r) toast(r, 'ok'); }
+    catch (e) { toast(`Encode failed: ${(e as Error).message ?? e}`, 'err'); }
+  };
+  window.addEventListener('unhandledrejection', e => toast(String((e.reason as Error)?.message ?? e.reason), 'err'));
+
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.key === 'Tab' && views.size > 1) {
+      e.preventDefault();
+      const ids = [...views.keys()];
+      const i = ids.indexOf(active ?? '');
+      activate(ids[(i + (e.shiftKey ? ids.length - 1 : 1)) % ids.length]);
+    }
+  });
+
+  if (!settings.mycall) setTimeout(() => toast('Tip: set your callsign in Settings before using AGW connections.'), 600);
+}
+
+boot();

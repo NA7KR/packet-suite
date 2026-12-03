@@ -1,0 +1,102 @@
+# Release notes
+
+## 0.1.5 — 2026-12-02
+
+### New
+- **RTTY.** A new **RTTY** screen under *Digital*: receive and transmit through the sound card, 45.45, 50, 75 or
+  100 baud, 170, 200, 425 or 850 Hz shift, normal or reverse.
+  - Click the middle of a signal on the waterfall to put the tones on it; the meter shows how clear it is, and the
+    squelch keeps noise off the screen. Double-click a call in the text to put it in the QSO line.
+  - Type ahead: **TX** sends what you typed and keeps sending as you type; **RX** goes back to receive after it;
+    **Esc** stops at once. What you send shows in the text in another colour as it goes out.
+  - Eight macro keys (**F1–F8**: CQ, answer, QSO, 73, contest exchange …) with fields such as `<CALL>`, `<MYCALL>`,
+    `<RST>`, `<NAME>`, `<EXCH>`; edit them under **✎ Macros**.
+  - The radio is keyed through HRD or Hamlib (or VOX) and set to LSB (or USB / data) when RTTY starts. An RTTY spot
+    clicked in a DX cluster window tunes so the station lands on your tones.
+  - Copies to about -4 dB signal-to-noise (in 3 kHz); checked against minimodem, which decodes DigiStation's RTTY and
+    whose RTTY DigiStation decodes.
+- **Log QSOs to World Radio League.** Settings → Logging → *Also log to World Radio League*: paste the API key from
+  WRL (Integrations → Developer API) and press **Test**. Each logged QSO (RTTY and the WSJT-X modes) goes to your WRL
+  logbook as well as the ADIF file and HRD Logbook. A QSO WRL already has is not logged twice.
+- RTTY QSOs go to HRD Logbook (QSO Forwarding) like the others, with name, QTH and notes.
+
+### Fixed
+- Settings saved by Notepad (with a byte-order mark) are read instead of being ignored.
+
+## 0.1.4 — 2026-12-01
+
+### New
+- **DX cluster windows.** Add a connection of the new type **DX cluster** and it opens in a window of its own: put it on
+  another monitor, and it comes back there (same size, maximised or full screen) next time. It closes with DigiStation.
+  - **DXCluster-NG console**: the cluster's own web page (NA7KR's at https://dxcluster.na7kr.radio/ and any other
+    DXCluster-NG), signed in for you with your call and cluster password. Your watch list is the one on the cluster.
+  - **Any cluster (telnet)**: DigiStation's own spot window, made to look the same, for DXSpider, AR-Cluster, CC Cluster
+    or DXCluster-NG: live spots with country and flag, band and mode, filters, a watch list, a terminal for cluster
+    commands, and posting spots. Watched stations are marked ★ and pop up as a desktop notification.
+  - **Click a spot's frequency to tune the radio** (Settings → Radio: HRD or Hamlib) in either window: CW and SSB
+    spots tune there in CW, LSB or USB; an FT8 or FT4 spot tunes to that band's usual dial in data mode and switches the
+    digital window to it if it is running.
+  - **Watch list shared both ways**: give the telnet window a DXCluster-NG web address and your password, and the watch
+    list there and here stay the same: add, change or delete on either side. Export, CSV and Import use the same file
+    as DXCluster-NG's watch list page.
+
+### Fixed
+- Settings showed the wrong version number when run from source; it now always shows DigiStation's own.
+
+## 0.1.3 — 2026-12-01
+
+### New
+- **Tells you when a new version is out.** DigiStation looks at packet.na7kr.radio every 6 hours and shows a
+  notice in the sidebar with a link to the release notes and downloads. Nothing is downloaded or installed by
+  itself. Settings → *Tell me when a new version is out* turns it off.
+- **Read your mail offline.** Each connection in the sidebar has a ✉ button that opens its downloaded mail without
+  connecting. The reader has **‹ Prev** and **Next ›** (or the ← → keys) to go through every downloaded message in
+  the list's order, so you can read them all one after another.
+
+### Changed
+- **New 7PLUS code.** DigiStation's 7PLUS is now our own implementation of the format, shared with the NA7KR Packet
+  Suite, and contains no 7PLUS source code. Files, error reports and correction files are the same as before, and
+  the same as the original 7PLUS 2.25 makes: checked against the original program, and every file already received
+  on a test station decodes to the same bytes. Repair of a line with one wrong, missing or extra character is kept.
+- 8.3 names of files with spaces or odd characters follow 7PLUS exactly (`My Photo.jpg` → `MY_PHOTO.JPG`).
+- DigiStation is now free software under the GNU GPL, version 3 or later. `LICENSE` and `CREDITS.md` are installed
+  with it.
+
+## 0.1.2 — 2026-12-01
+
+### New
+- Each file in the 7PLUS list has a **✕** to take it off the list. The parts of an unfinished file are moved to
+  `7plus/incoming/removed`, not deleted.
+- A file still waiting for parts says which ones: *5 of 6 parts, missing 1*. Read those parts on the BBS again.
+
+### Fixed
+- A file that was already decoded and then sent again by the BBS (or read twice) no longer starts a new entry stuck
+  at *6 of 9*, and no longer saves a second copy as `name (2).jpg`. Delete the file from Downloads if you want it
+  decoded again.
+
+## 0.1.1 — 2026-11-23
+
+### New
+- **✉ Mail (mini BBS)** on BBS connections: keeps the BBS's message list between sessions and lists only what is
+  new. Personal mail for you always downloads; TO and subject rules and single picks download the rest. Compressed
+  on FBB-NG BBSs (FBB's LZHUF), plain reading on any other BBS. 7PLUS parts in downloaded mail are decoded into files.
+- *On connect*: list and download each time the connection is made.
+
+## 0.1.0 — 2026-11-18
+
+First version under the DigiStation name (it was *Packet Terminal* before; settings and files move over by
+themselves on first start).
+
+- Packet sessions over Telnet, AGW (Direwolf, SoundModem, BPQ), KISS (the app's own AX.25) and serial TNCs, plus a
+  Monitor tab.
+- Automatic 7PLUS: parts collected from the terminal and decoded when complete, error reports and correction files,
+  Send 7PLUS.
+- The WSJT-X modes: FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR (and FST4/FST4W receive) with a waterfall, rig
+  control through HRD, Hamlib or VOX, Auto CQ / Auto Call with WSJT-Z's options, ADIF log and HRD Logbook
+  forwarding. Decoding uses WSJT-X's own programs, so WSJT-X must be installed.
+- Optional web interface with login, sharing the app's sessions with a browser.
+
+### Known issues
+- The digital modes have been tested on the bench, not yet on the air.
+- The mail list understands BPQ and F6FBB listings but has only been tried against FBB-NG.
+- Windows builds are not code-signed yet, so SmartScreen may warn.

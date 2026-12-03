@@ -1,0 +1,42 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run DigiStation",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron",
+      "windows": { "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron.cmd" },
+      "args": ["."],
+      "preLaunchTask": "build",
+      "outputCapture": "std",
+      "sourceMaps": true,
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"]
+    },
+    {
+      "name": "Smoke test (fake BBS)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron",
+      "windows": { "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron.cmd" },
+      "args": ["scripts/smoke.js"],
+      "preLaunchTask": "build",
+      "outputCapture": "std"
+    },
+    {
+      "name": "Fake BBS server",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/fake-bbs.js",
+      "preLaunchTask": "build"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "App + Fake BBS",
+      "configurations": ["Fake BBS server", "Run DigiStation"]
+    }
+  ]
+}

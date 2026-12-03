@@ -1,0 +1,652 @@
+/**
+ * File Name core.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Everything the user interface can ask for, shared by the desktop window
+ * (over IPC) and the web interface (over a WebSocket). Both see the same
+ * sessions; recent output is kept per session so a client that joins later
+ * (or reloads) gets the screen back.
+ */
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ADIF_NAME } from './migrate';
+import { randomUUID } from 'node:crypto';
+import type {
+  AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
+  PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
+  RttyEvent, RttyQso, RttySettings, RttyStatus,
+} from '../shared/types';
+import { Ft8Engine, findJt9 } from './ft8';
+import { modeDef, DEFAULT_AUTO } from '../shared/modes';
+import { Ft8Tx, findFt8code } from './ft8tx';
+import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
+import { adifRecord, bandOf, sendAdifUdp } from './adif';
+import { getSettings, saveSettings, profileSecret, dirs, wrlSecret } from './settings';
+import { SevenPlusStore, uniquePath } from './collector';
+import { Session } from './session';
+import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
+import { serialModule } from './transports';
+import { MailStore, wantReason } from './maillist';
+import { MiniBbs } from './minibbs';
+import { UpdateChecker } from './update';
+import { tunePlan } from './tune';
+import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
+import { wrlLog, wrlWhoAmI } from './wrl';
+import type { MailEvent, MailRules, MailView } from '../shared/types';
+
+const HISTORY_EVENTS = 4000;
+const HISTORY_CHARS = 400_000;
+
+interface Entry { session: Session; info: SessionInfo; state: SessionSnapshot['state']; history: SessionEvent[]; chars: number }
+
+/** Audio capture lives in an Electron window; the core only needs these. */
+export interface AudioAdapter {
+  start(label?: string): void;
+  stop(): void;
+  devices(): Promise<AudioDevices>;
+  /** play to the output device `label`, starting at wall time startMs; resolves when done */
+  play(samples: Float32Array, rate: number, startMs: number, label?: string): Promise<void>;
+  stopPlay(): void;
+  /** queue audio straight after what is already queued (RTTY's continuous transmit) */
+  stream(samples: Float32Array, rate: number, label?: string): void;
+  streamStop(): void;
+}
+
+/**
+ * Events: 'session' (SessionEvent), 'transfer' (TransferStatus), 'sessions' (SessionsEvent),
+ * 'settings' (Settings), 'ft8' (Ft8Event).
+ */
+export class Core extends EventEmitter {
+  readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
+  readonly mail = new MailStore(dirs.mail);
+  readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
+  readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
+  private entries = new Map<string, Entry>();
+  readonly ft8: Ft8Engine;
+  audio: AudioAdapter | null = null;
+  readonly rtty: RttyEngine;
+
+  constructor() {
+    super();
+    this.setMaxListeners(100);
+    this.store.on('update', (t: TransferStatus) => this.emit('transfer', t));
+    this.mini.on('mail', (e: MailEvent) => this.emit('mail', e));
+    const f = () => getSettings().ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
+    this.ft8 = new Ft8Engine({
+      jt9: () => findJt9(f().jt9Path),
+      workDir: dirs.ft8Work,
+      depth: () => f().depth,
+      saveDir: () => (f().saveWav ? dirs.ft8() : null),
+    });
+    this.ft8.configure(f().mode, f().periods?.[f().mode], f().submodes?.[f().mode]);
+    this.ft8.dialHz = f().dialHz;
+    const ev = (e: Ft8Event) => this.emit('ft8', e);
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => { ev({ type: 'decodes', decodes }); this.logDecodes(decodes); });
+    this.ft8.on('spectrum', (row: Uint8Array) => ev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }));
+    this.ft8.on('level', (db: number) => { if (++this.levelN % 5 === 0) ev({ type: 'level', db }); });
+    this.ft8.on('status', (status: Ft8Status) => ev({ type: 'status', status }));
+
+    this.tx = new Ft8Tx({
+      me: () => getSettings().mycall,
+      myGrid: () => f().myGrid,
+      ft8code: () => findFt8code(findJt9(f().jt9Path)),
+      rig: () => this.rig,
+      rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
+      play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel) : Promise.reject(new Error('Audio is not available')),
+      stopPlay: () => this.audio?.stopPlay(),
+      level: () => f().txLevel ?? 0.3,
+      watchdogMin: () => f().watchdogMin ?? 6,
+      autoLog: () => !!f().autoLog,
+      dialHz: () => this.ft8.dialHz,
+      log: q => this.logQso(q),
+      auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
+      worked: (call, any) => this.workedBefore('call', call, any),
+      workedGrid: (grid, any) => this.workedBefore('grid', grid, any),
+      mode: () => this.ft8.mode,
+      period: () => this.ft8.period,
+      submode: () => this.ft8.submode,
+      jt9: () => findJt9(f().jt9Path),
+      wspr: () => ({ dbm: f().wsprDbm ?? 37, pct: f().wsprPct ?? 20 }),
+    });
+    this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigError: this.rigError, dialFromRig: this.rigDial } }));
+    this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
+    this.tx.on('logged', ({ qso, where }: { qso: Ft8Qso; where: string }) => ev({ type: 'logged', qso, where }));
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.tx.onDecodes(decodes));
+
+    // RTTY: the same sound card and radio, one screen at a time
+    const rs = () => ({ ...RTTY_DEFAULTS, ...getSettings().rtty });
+    this.rtty = new RttyEngine({
+      settings: rs,
+      audioStart: () => this.audio?.start(f().inputLabel),
+      audioStop: () => this.audio?.stop(),
+      stream: (w, rate) => this.audio?.stream(w, rate, f().outputLabel),
+      streamStop: () => this.audio?.streamStop(),
+      txLevel: () => f().txLevel ?? 0.3,
+      ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
+      setSideband: async () => {
+        await this.openRig(false);
+        const want = rs().sideband;
+        if (!this.rig || want === 'leave') return;
+        await this.rig.setMode(want === 'DATA' ? 'DATA' : want);
+      },
+    });
+    const rev = (e: RttyEvent) => this.emit('rtty', e);
+    let rx = '', rxTimer: NodeJS.Timeout | null = null;
+    this.rtty.on('rx', (ch: string) => {
+      // characters in small bunches, not one message each
+      rx += ch;
+      rxTimer ??= setTimeout(() => { rxTimer = null; const t = rx; rx = ''; rev({ type: 'rx', text: t }); }, 60);
+    });
+    this.rtty.on('sent', (text: string) => rev({ type: 'sent', text }));
+    this.rtty.on('tx-end', () => rev({ type: 'tx-end' }));
+    let rows = 0;
+    this.rtty.on('spectrum', (row: Uint8Array) => { if (++rows % 2 === 0) rev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }); });
+    this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial } }));
+  }
+
+  private levelN = 0;
+  readonly tx: Ft8Tx;
+  private rig: Rig | null = null;
+  private rigError?: string;
+  private rigDial?: number;
+  private rigPoll: NodeJS.Timeout | null = null;
+
+  private async openRig(dataMode = true) {
+    this.closeRig();
+    const rs = getSettings().rig ?? { kind: 'vox' as const };
+    const rig = makeRig(rs);
+    try {
+      await rig.open();
+      this.rig = rig;
+      this.rigError = undefined;
+      rig.on('close', (why?: string) => {
+        if (this.rig !== rig) return;
+        this.rig = null;
+        this.rigError = `Radio connection lost${why ? ': ' + why : ''}`;
+        this.tx.halt();
+      });
+      if (rs.kind !== 'vox') {
+        if (dataMode) await rig.setDataMode().catch(() => undefined);
+        const poll = async () => {
+          const hz = await rig.getFreq().catch(() => null);
+          if (hz && hz !== this.rigDial) { this.rigDial = hz; this.ft8.setDial(hz); this.tx.emit('state', this.tx.state()); }
+        };
+        await poll();
+        this.rigPoll = setInterval(poll, 3000);
+      }
+    } catch (e) {
+      rig.close();
+      this.rigError = `${rigLabel(rs)}: ${(e as Error).message}`;
+    }
+    this.tx.emit('state', this.tx.state());
+  }
+
+  private closeRig() {
+    if (this.rigPoll) clearInterval(this.rigPoll);
+    this.rigPoll = null;
+    if (this.rig) { const r = this.rig; this.rig = null; r.ptt(false).catch(() => undefined).finally(() => r.close()); }
+    this.rigDial = undefined;
+  }
+
+  /**
+   * Tune the radio to a DX spot (the DX cluster windows). Opens the radio when the digital window
+   * hasn't. A spot for FT8/FT4 on its usual dial also switches a running digital window to it.
+   */
+  async tune(req: { freqKHz: number; mode?: string; call?: string }): Promise<{ ok: boolean; error?: string; note?: string }> {
+    try {
+      const plan = tunePlan(Number(req.freqKHz), String(req.mode ?? ''));
+      const rs = getSettings().rig;
+      if (!rs || rs.kind === 'vox') return { ok: false, error: 'No radio control is set up: Settings → Radio (HRD or Hamlib).' };
+      if (this.tx.state().transmitting) return { ok: false, error: 'Transmitting: try again when the transmission ends.' };
+      if (!this.rig) await this.openRig();
+      const rig = this.rig as Rig | null;
+      if (!rig) return { ok: false, error: this.rigError ?? 'The radio did not answer.' };
+      if (plan.rtty) {
+        // AFSK: put the dial so the spot (the mark) lands on the RTTY screen's mark tone
+        const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
+        const usb = rs.sideband === 'USB' || rs.sideband === 'DATA';
+        const markAudio = usb ? rs.centerHz + rs.shift / 2 : rs.centerHz - rs.shift / 2;
+        plan.hz = usb ? Math.round(plan.hz - markAudio) : Math.round(plan.hz + markAudio);
+        plan.mode = usb ? (rs.sideband === 'DATA' ? 'DATA' : 'USB') : 'LSB';
+        if (rs.reverse !== usb) this.rttySet({ reverse: usb });
+        plan.note += ` (${plan.mode}, dial ${(plan.hz / 1000).toFixed(1)} kHz, mark at ${Math.round(markAudio)} Hz)`;
+      }
+      if (plan.digi && this.ft8.running) {
+        this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
+        if (!getSettings().rig?.qsy) await rig.setFreq(plan.hz);
+      } else {
+        await rig.setFreq(plan.hz);
+      }
+      if (plan.mode) await rig.setMode(plan.mode);
+      this.rigDial = plan.hz;
+      return { ok: true, note: `${plan.note}${req.call ? ' · ' + String(req.call).slice(0, 20) : ''}` };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
+  async hamlibModels() {
+    const r = findRigctld(getSettings().rig?.rigctldPath);
+    return r ? hamlibModels(r) : [];
+  }
+
+  ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
+
+  ft8Tx(c: Ft8TxCommand): Ft8TxState {
+    const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
+    if (starts && !modeDef(this.ft8.mode).tx && c.a !== 'tune') {
+      this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
+      return this.ft8TxState();
+    }
+    if (this.ft8.mode === 'WSPR' && (c.a === 'cq' || c.a === 'call' || (c.a === 'auto' && (c.cq || c.call)))) {
+      this.emit('ft8', { type: 'notice', text: 'WSPR is a beacon mode: use Enable TX to start beaconing', level: 'info' });
+      return this.ft8TxState();
+    }
+    if (this.ft8.mode === 'WSPR' && c.a === 'enable' && c.on && !getSettings().ft8?.myGrid) {
+      this.emit('ft8', { type: 'notice', text: 'Set your grid in Settings before beaconing on WSPR', level: 'error' });
+      return this.ft8TxState();
+    }
+    switch (c.a) {
+      case 'enable': this.tx.enable(c.on); break;
+      case 'halt': this.tx.halt(); break;
+      case 'tune': void this.tx.tune(c.on); break;
+      case 'cq': this.tx.callCq(); break;
+      case 'call': this.tx.callStation(c.decode); break;
+      case 'set': this.tx.set(c.p); break;
+      case 'log': void this.tx.logQso().catch(e => this.emit('ft8', { type: 'notice', text: `Log: ${(e as Error).message}`, level: 'error' })); break;
+      case 'dismissLog': this.tx.dismissLog(); break;
+      case 'reconnectRig': void this.openRig(); break;
+      case 'auto':
+        if ((c.cq || c.call) && !modeDef(this.ft8.mode).tx) {
+          this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
+          break;
+        }
+        this.tx.setAuto({ cq: c.cq, call: c.call });
+        break;
+      case 'unignore': this.tx.unignore(c.call); break;
+    }
+    return this.ft8TxState();
+  }
+
+  /** call|band and grid|band pairs from the ADIF log ('*' = any band), re-read when the file changes */
+  private worked = { mtime: -1, set: new Set<string>() };
+
+  workedBefore(kind: 'call' | 'grid', what: string, anyBand = false): boolean {
+    const file = path.join(dirs.logs(), ADIF_NAME);
+    try {
+      const m = fs.statSync(file).mtimeMs;
+      if (m !== this.worked.mtime) {
+        const set = new Set<string>();
+        for (const rec of fs.readFileSync(file, 'utf8').split(/<eor>/i)) {
+          const c = /<call:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase();
+          const g = /<gridsquare:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase().slice(0, 4);
+          const b = /<band:\d+>([^ <]+)/i.exec(rec)?.[1]?.toLowerCase();
+          for (const band of [b, '*']) {
+            if (!band) continue;
+            if (c) set.add(`call|${c}|${band}`);
+            if (g) set.add(`grid|${g}|${band}`);
+          }
+        }
+        this.worked = { mtime: m, set };
+      }
+    } catch { return false; }
+    const key = kind === 'grid' ? what.toUpperCase().slice(0, 4) : what.toUpperCase();
+    return this.worked.set.has(`${kind}|${key}|${anyBand ? '*' : bandOf(this.ft8.dialHz)}`);
+  }
+
+  /** Append the QSO to the ADIF log (DigiStation/Logs/digistation.adi). */
+  async logQso(q: Ft8Qso): Promise<string> {
+    const file = path.join(dirs.logs(), ADIF_NAME);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (!fs.existsSync(file)) fs.writeFileSync(file, 'DigiStation log\n<adif_ver:5>3.1.4 <programid:11>DigiStation <eoh>\n');
+    fs.appendFileSync(file, adifRecord(q) + '\n');
+    const where = ['ADIF file'];
+    const lg = getSettings().logging;
+    if (lg?.hrd) {
+      const host = lg.hrdHost || '127.0.0.1', port = lg.hrdPort || 2333;
+      try {
+        await sendAdifUdp(q, host, port);
+        where.push(`HRD Logbook (${host}:${port})`);
+      } catch (e) {
+        // The QSO is safe in the ADIF file either way; say what didn't arrive.
+        this.emit('ft8', { type: 'notice', text: `HRD Logbook: could not send ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
+      }
+    }
+    const key = lg?.wrl ? wrlSecret() : undefined;
+    if (lg?.wrl && !key) this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
+    if (key) {
+      try {
+        const r = await wrlLog(key, q, lg?.wrlLogbookId);
+        where.push(r === 'logged' ? 'World Radio League' : 'World Radio League (it was there already)');
+      } catch (e) {
+        this.emit(q.mode === 'RTTY' ? 'rtty' : 'ft8', { type: 'notice', text: `World Radio League: could not log ${q.call} (${(e as Error).message}); it is in the ADIF file`, level: 'error' });
+      }
+    }
+    return where.join(', ').replace(/, ([^,]*)$/, ' and $1');
+  }
+
+  // ------------------------------------------------------------ FT8 / FT4
+
+  ft8Status(): Ft8Status { return this.ft8.status(true); }
+
+  ft8Start(): Ft8Status {
+    if (!this.audio) throw new Error('Audio is not available');
+    if (this.rtty.running) this.rttyStop();
+    this.ft8.start();
+    this.audio.start(getSettings().ft8?.inputLabel);
+    this.tx.start();
+    void this.openRig();
+    return this.ft8.status();
+  }
+
+  ft8Stop(): Ft8Status {
+    this.tx.stop();
+    this.closeRig();
+    this.audio?.stop();
+    this.ft8.stop();
+    return this.ft8.status();
+  }
+
+  // ------------------------------------------------------------ RTTY
+
+  rttyStatus(): RttyStatus { return { ...this.rtty.status(), dialHz: this.rigDial }; }
+
+  async rttyStart(): Promise<RttyStatus> {
+    if (!this.audio) throw new Error('Audio is not available');
+    if (this.ft8.running) this.ft8Stop();
+    await this.rtty.start();
+    return this.rttyStatus();
+  }
+
+  rttyStop(): RttyStatus {
+    this.rtty.stop();
+    if (!this.ft8.running) this.closeRig();
+    return this.rttyStatus();
+  }
+
+  rttySet(p: Partial<RttySettings>): RttyStatus {
+    const s = getSettings();
+    const cur = { ...RTTY_DEFAULTS, ...s.rtty };
+    const next: RttySettings = { ...cur, ...p };
+    next.centerHz = Math.min(3000, Math.max(300, Math.round(Number(next.centerHz) || cur.centerHz)));
+    next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
+    next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
+    next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
+    saveSettings({ ...s, rtty: next });
+    this.rtty.applySettings();
+    return this.rttyStatus();
+  }
+
+  async rttySend(text: string) { await this.rtty.send(String(text).slice(0, 4000)); }
+  rttyRx() { this.rtty.rx(); }
+  rttyAbort() { this.rtty.abort(); }
+
+  /** Log an RTTY QSO: the dial plus the center frequency of the tones (as fldigi logs it). */
+  async rttyLog(q: RttyQso): Promise<string> {
+    const call = String(q.call ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9/]{3,}$/.test(call)) throw new Error('Type the other station\'s call');
+    const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
+    const dial = this.rigDial ?? getSettings().ft8?.dialHz ?? 14_080_000;
+    // LSB: the signal is below the dial; USB / data: above it
+    const freqHz = rs.sideband === 'LSB' ? dial - rs.centerHz : dial + rs.centerHz;
+    const qso: Ft8Qso = {
+      call, mode: 'RTTY', freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',
+      name: q.name?.trim() || undefined, qth: q.qth?.trim() || undefined, grid: q.grid?.trim().toUpperCase() || undefined,
+      notes: q.notes?.trim() || undefined, timeOn: q.timeOn || Date.now(), timeOff: Date.now(),
+      myCall: getSettings().mycall, myGrid: getSettings().ft8?.myGrid,
+    };
+    const where = await this.logQso(qso);
+    this.worked.set.add(`call|${call}|${bandOf(freqHz)}`); this.worked.set.add(`call|${call}|*`);
+    return where;
+  }
+
+  async wrlTest(key?: string): Promise<string> {
+    const k = (key || '').trim() || wrlSecret();
+    if (!k) throw new Error('Paste your WRL API key first');
+    return wrlWhoAmI(k, getSettings().logging?.wrlLogbookId);
+  }
+
+  ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Ft8Status {
+    const s = getSettings();
+    const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
+    if (p.mode || p.period || p.submode) {
+      const mode = p.mode ?? ft8.mode;
+      if (mode !== this.ft8.mode && !modeDef(mode).tx) this.tx.halt(); // can't transmit in that mode yet
+      ft8.mode = mode;
+      ft8.periods = { ...ft8.periods, ...(p.period ? { [mode]: p.period } : {}) };
+      ft8.submodes = { ...ft8.submodes, ...(p.submode ? { [mode]: p.submode } : {}) };
+      this.ft8.configure(mode, ft8.periods[mode], ft8.submodes[mode]);
+      this.tx.set({}); // Tx messages differ by mode (RRR in the JT modes)
+    }
+    if (p.dialHz) {
+      ft8.dialHz = p.dialHz;
+      this.ft8.setDial(p.dialHz);
+      // Move the radio too, if that's wanted and we're connected.
+      if (this.rig && s.rig?.qsy && s.rig.kind !== 'vox') {
+        this.rig.setFreq(p.dialHz).then(() => { this.rigDial = p.dialHz; })
+          .catch(e => this.emit('ft8', { type: 'notice', text: `Radio: ${(e as Error).message}`, level: 'error' }));
+      }
+    }
+    saveSettings({ ...s, ft8 });
+    return this.ft8.status();
+  }
+
+  async audioDevices(): Promise<AudioDevices> {
+    return this.audio ? this.audio.devices() : { inputs: [], outputs: [] };
+  }
+
+  /** ALL.TXT-style log of every decode, one file per UTC day. */
+  private logDecodes(decodes: Ft8Decode[]) {
+    if (!decodes.length) return;
+    try {
+      const dir = dirs.ft8();
+      fs.mkdirSync(dir, { recursive: true });
+      const day = new Date(decodes[0].slot).toISOString().slice(0, 10);
+      const mhz = (this.ft8.dialHz / 1e6).toFixed(3);
+      const lines = decodes.map(d =>
+        `${day} ${d.utc} ${mhz.padStart(8)} Rx ${d.mode} ${String(d.snr).padStart(4)} ${d.dt.toFixed(1).padStart(4)} ${String(d.freq).padStart(4)} ${d.msg}`);
+      fs.appendFileSync(path.join(dir, `ALL ${day}.TXT`), lines.join('\n') + '\n');
+    } catch { /* best effort */ }
+  }
+
+  rescan() { try { this.store.rescan(); } catch { /* ignore */ } }
+
+  // ------------------------------------------------------------ settings
+
+  getSettings(): Settings { return getSettings(); }
+
+  saveSettings(s: Settings): Settings {
+    const prev = getSettings();
+    const saved = saveSettings(s);
+    if (this.ft8.running && saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audio?.start(saved.ft8?.inputLabel);
+    if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
+    this.tx.set({}); // my call / grid may have changed: rebuild the messages
+    if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
+    this.emit('settings', saved);
+    return saved;
+  }
+
+  // ------------------------------------------------------------ mini BBS (mail list)
+
+  mailView(profileId: string): MailView {
+    const p = getSettings().profiles.find(x => x.id === profileId);
+    const st = this.mail.get(profileId, p?.name ?? '');
+    const mycall = getSettings().mycall;
+    const want: MailView['want'] = {};
+    for (const r of st.rows) { const w = wantReason(st, r, mycall); if (w) want[r.num] = w; }
+    const busy = [...this.entries.values()].some(e => e.session.profile.id === profileId && this.mini.isBusy(e.session.id));
+    return { ...st, want, busy };
+  }
+
+  async mailRun(sessionId: string) {
+    const s = this.need(sessionId);
+    if (!s.connected) { s.notice('Not connected — connect first.', 'warn'); return; }
+    await this.mini.run(s, 'user');
+  }
+
+  mailStop(sessionId: string) { this.mini.stop(sessionId); }
+  mailSetRules(profileId: string, rules: MailRules) { this.mail.setRules(profileId, rules); return this.mailView(profileId); }
+  mailPick(profileId: string, nums: number[], on: boolean) { this.mail.setPicks(profileId, nums, on); return this.mailView(profileId); }
+  mailRead(profileId: string, num: number) { return this.mail.readText(profileId, num); }
+  mailForget(profileId: string, nums: number[]) { this.mail.forget(profileId, nums); return this.mailView(profileId); }
+
+  mailSetAuto(profileId: string, on: boolean) {
+    const s = getSettings();
+    const p = s.profiles.find(x => x.id === profileId);
+    if (!p) throw new Error('Unknown connection');
+    p.mailAuto = on;
+    this.saveSettings(s);
+    for (const e of this.entries.values()) if (e.session.profile.id === profileId) e.session.profile.mailAuto = on;
+  }
+
+  async listSerialPorts() {
+    try {
+      const ports = await serialModule().list();
+      return ports.map(p => ({ path: p.path, manufacturer: p.manufacturer, friendlyName: (p as { friendlyName?: string }).friendlyName }));
+    } catch {
+      return [];
+    }
+  }
+
+  // ------------------------------------------------------------ sessions
+
+  private record(e: SessionEvent) {
+    const entry = this.entries.get(e.id);
+    if (entry) {
+      if (e.type === 'state') entry.state = e.state;
+      // mini BBS: list and download once the BBS prompt is there
+      if (e.type === 'state' && e.state === 'connected' && entry.session.profile.mailAuto) void this.mini.whenReady(entry.session);
+      if (e.type !== 'sending') {
+        entry.history.push(e);
+        entry.chars += 'text' in e ? e.text.length : 0;
+        while (entry.history.length > HISTORY_EVENTS || entry.chars > HISTORY_CHARS) {
+          const old = entry.history.shift()!;
+          entry.chars -= 'text' in old ? old.text.length : 0;
+        }
+      }
+    }
+    this.emit('session', e);
+  }
+
+  listSessions(): SessionSnapshot[] {
+    return [...this.entries.values()].map(e => ({ info: e.info, state: e.state, history: e.history }));
+  }
+
+  openSession(profileId: string): SessionInfo {
+    const profile = getSettings().profiles.find(p => p.id === profileId);
+    if (!profile) throw new Error('Unknown connection');
+    if (profile.kind === 'dxcluster') throw new Error('A DX cluster opens in its own window, in the DigiStation app.');
+    const id = randomUUID();
+    const info: SessionInfo = { id, profileId, title: profile.name, kind: profile.kind };
+    const session = new Session(id, profile, getSettings, this.store, e => this.record(e), () => profileSecret(profileId), dirs.logs);
+    this.entries.set(id, { session, info, state: 'connecting', history: [], chars: 0 });
+    this.emit('sessions', { type: 'opened', info } satisfies SessionsEvent);
+    setImmediate(() => session.start());
+    return info;
+  }
+
+  private need(id: string) {
+    const e = this.entries.get(id);
+    if (!e) throw new Error('No such session');
+    return e.session;
+  }
+
+  closeSession(id: string) {
+    const e = this.entries.get(id);
+    if (!e) return;
+    e.session.dispose();
+    this.entries.delete(id);
+    this.emit('sessions', { type: 'closed', id } satisfies SessionsEvent);
+  }
+
+  reconnect(id: string) {
+    const s = this.need(id);
+    if (s.connected) s.close();
+    setTimeout(() => s.start(), 300);
+  }
+
+  disconnect(id: string) { this.need(id).close(); }
+  stopSending(id: string) { this.need(id).stopSending(); }
+  send(id: string, text: string) { this.need(id).send(text); }
+
+  async send7plus(id: string, req: SendRequest) {
+    const s = this.need(id);
+    if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
+    try {
+      if (req.raw) await s.sendTextFile(req.path, req.head, req.foot);
+      else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart });
+    } catch (e) {
+      s.notice(`Send failed: ${(e as Error).message}`, 'error');
+    }
+  }
+
+  // ------------------------------------------------------------ files and 7PLUS
+
+  fileInfo(p: string): PickedFile | null {
+    try { return { path: p, name: path.basename(p), size: fs.statSync(p).size }; } catch { return null; }
+  }
+
+  transfers() { return this.store.list(); }
+  clearTransfers() { this.store.clearFinished(); }
+  removeTransfer(key: string) { this.store.remove(key); }
+  updateInfo() { return this.update.info(); }
+
+  /** Encode a file to 7PLUS part files in 7plus/outgoing. */
+  encodeToOutgoing(file: string, name = path.basename(file)): string {
+    const s = getSettings();
+    const enc = encode7plus(name, fs.readFileSync(file), s.linesPerPart, fs.statSync(file).mtime);
+    const out = dirs.outgoing();
+    fs.mkdirSync(out, { recursive: true });
+    for (const p of enc.parts) fs.writeFileSync(path.join(out, p.fileName), Buffer.from(p.lines.join('\n') + '\n', 'latin1'));
+    return `${enc.parts.length} file${enc.parts.length > 1 ? 's' : ''} written to ${out}`;
+  }
+
+  /**
+   * Take files the user opened: 7PLUS parts are stored and decoded, .cor files
+   * applied, and an .err report answered with a .cor made from the original
+   * (which `original` supplies). Returns the .cor files made.
+   */
+  async processFiles(files: string[], original: (r: ErrReport, errFile: string) => Promise<string | null>): Promise<PickedFile[]> {
+    const made: PickedFile[] = [];
+    for (const f of files) {
+      const text = fs.readFileSync(f).toString('latin1');
+      if (isCorrection(text)) { this.store.addCorrectionText(text); continue; }
+      const report = parseErrReport(text);
+      if (report) {
+        const orig = await original(report, f);
+        if (!orig) continue;
+        const cor = makeCorrection(report, fs.readFileSync(orig));
+        const out = dirs.outgoing();
+        fs.mkdirSync(out, { recursive: true });
+        const corPath = uniquePath(out, `${dosName(report.hdrName).base}.cor`);
+        fs.writeFileSync(corPath, cor, 'latin1');
+        made.push(this.fileInfo(corPath)!);
+        continue;
+      }
+      this.store.addPartText(text, f);
+    }
+    return made;
+  }
+
+  disposeAll() {
+    for (const e of this.entries.values()) e.session.dispose();
+    this.entries.clear();
+    this.ft8Stop();
+  }
+}

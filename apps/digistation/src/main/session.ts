@@ -1,0 +1,337 @@
+/**
+ * File Name session.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Profile, SessionEvent, Settings } from '../shared/types';
+import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
+import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
+import { encode7plus } from './sevenplus';
+import { KissTransport } from './kiss';
+
+const EOL = { CR: '\r', CRLF: '\r\n', LF: '\n' } as const;
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export class Session {
+  private transport: Transport | null = null;
+  private stream = new SevenPlusStream();
+  private idle: NodeJS.Timeout | null = null;
+  private tail = '';
+  private login = { user: false, pass: false };
+  private log: fs.WriteStream | null = null;
+  private sending = false;
+  private cancelSend = false;
+  connected = false;
+  /** the mini BBS takes the incoming bytes while it runs a command (not shown on screen) */
+  tap: ((d: Buffer) => void) | null = null;
+  /** when data last came in */
+  lastRx = 0;
+  /** the first few kB after connecting: the BBS's SID ([FBBNG-…]) is in here */
+  private greeting = '';
+
+  constructor(
+    readonly id: string,
+    readonly profile: Profile,
+    private settings: () => Settings,
+    private store: SevenPlusStore,
+    private emit: (e: SessionEvent) => void,
+    private secret: () => string | undefined,
+    private logDir: () => string,
+  ) {
+    this.stream.on('text', (t: string) => this.onText(t));
+    this.stream.on('start', (h: PartEvent['header']) =>
+      this.sys(`⇣ 7PLUS ${h.hdrName} part ${h.part} of ${h.parts} coming in…`));
+    this.stream.on('progress', (p: ProgressEvent) => this.store.progress(p));
+    this.stream.on('part', (p: PartEvent) => {
+      const [t] = this.store.addPartText(p.text);
+      if (!t) { this.sys('7PLUS part could not be read.', 'warn'); return; }
+      const msg = t.repeat
+        ? `7PLUS ${t.name} part ${p.header.part}: already decoded earlier, ignored`
+        : t.state === 'decoded'
+        ? `✔ 7PLUS decoded ${t.name} (${t.message}) → ${t.savedPath}`
+        : t.state === 'error'
+          ? `7PLUS ${t.name}: ${t.message}`
+          : `7PLUS ${t.name}: part ${p.header.part} stored, have ${t.have.length} of ${t.parts}`;
+      this.emit({ id: this.id, type: 'sevenplus', text: msg, state: t.state });
+      this.writeLog(`*** ${msg}\n`);
+    });
+    this.stream.on('correction', (text: string) => {
+      const t = this.store.addCorrectionText(text);
+      const msg = !t
+        ? '7PLUS correction file could not be read.'
+        : t.state === 'decoded'
+          ? `✔ 7PLUS correction applied: ${t.name} decoded (${t.message}) → ${t.savedPath}`
+          : `7PLUS correction for ${t.name} stored: ${t.message}`;
+      this.emit({ id: this.id, type: 'sevenplus', text: msg, state: t?.state ?? 'error' });
+      this.writeLog(`*** ${msg}\n`);
+    });
+  }
+
+  notice(text: string, level: 'info' | 'warn' | 'error' = 'info') { this.sys(text, level); }
+
+  private sys(text: string, level: 'info' | 'warn' | 'error' = 'info') {
+    this.emit({ id: this.id, type: 'system', text, level });
+    this.writeLog(`*** ${text}\n`);
+  }
+
+  private writeLog(text: string) {
+    if (!this.settings().logSessions) return;
+    try {
+      if (!this.log) {
+        fs.mkdirSync(this.logDir(), { recursive: true });
+        const n = new Date();
+        const day = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+        const safe = this.profile.name.replace(/[^\w.-]+/g, '_');
+        this.log = fs.createWriteStream(path.join(this.logDir(), `${day} ${safe}.log`), { flags: 'a' });
+      }
+      this.log.write(text);
+    } catch { /* logging is best effort */ }
+  }
+
+  private decodeText(latin1: string) {
+    let t = latin1;
+    if (this.profile.charset === 'utf8') t = Buffer.from(t, 'latin1').toString('utf8');
+    return t
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      .replace(/[\x00-\x06\x08\x0b-\x1f\x7f]/g, '');
+  }
+
+  private onText(latin1: string) {
+    const text = this.decodeText(latin1);
+    if (!text) return;
+    this.emit({ id: this.id, type: 'data', text });
+    this.writeLog(text);
+    this.recent = (this.recent + text).slice(-200);
+    if (this.greeting.length < 4000) this.greeting += text;
+    this.autoLogin(text);
+  }
+
+  greetingText() { return this.greeting; }
+  tailText() { return this.recent; }
+
+  /** A command from the mini BBS: sent without echo; the screen shows a short note instead. */
+  writeCmd(line: string) {
+    this.writeRaw(line + EOL[this.profile.eol]);
+    this.recent = '';
+  }
+
+  /** Last bit of what the remote sent; used to spot a password prompt. */
+  private recent = '';
+
+  private atPasswordPrompt() {
+    return /pass(word|wd)?\s*[:>?]\s*$/i.test(this.recent);
+  }
+
+  private autoLogin(text: string) {
+    const p = this.profile;
+    if (p.kind !== 'telnet' || !p.loginUser) return;
+    this.tail = (this.tail + text).slice(-200);
+    if (!this.login.user && /(user(name)?|call(sign)?|login)\s*[:>]\s*$/i.test(this.tail)) {
+      this.login.user = true;
+      this.tail = '';
+      this.writeRaw(p.loginUser + EOL[p.eol]);
+      this.emit({ id: this.id, type: 'echo', text: p.loginUser + '\n' });
+    } else if (this.login.user && !this.login.pass && /pass(word)?\s*[:>]\s*$/i.test(this.tail)) {
+      this.login.pass = true;
+      this.tail = '';
+      const s = this.secret();
+      if (s) {
+        this.writeRaw(s + EOL[p.eol]);
+        this.emit({ id: this.id, type: 'echo', text: '••••••\n' });
+      }
+    }
+  }
+
+  start() {
+    const p = this.profile;
+    const s = this.settings();
+    if (this.transport) {
+      const old = this.transport;
+      old.removeAllListeners();
+      old.on('error', () => {});
+      old.close();
+      this.transport = null;
+    }
+    this.login = { user: false, pass: false };
+    this.greeting = '';
+    this.tap = null;
+    this.stream.enabled = s.auto7plus;
+    let t: Transport;
+    switch (p.kind) {
+      case 'telnet':
+        t = new TelnetTransport(p.host || '127.0.0.1', p.port || 23);
+        break;
+      case 'serial':
+        t = new SerialTransport(p.serialPath || '', p.baud || 9600, !!p.rtscts);
+        break;
+      case 'kiss':
+        if (!s.mycall) {
+          this.sys('Set your callsign in Settings before connecting over KISS.', 'error');
+          this.emit({ id: this.id, type: 'state', state: 'closed' });
+          return;
+        }
+        t = this.kissTransport(false);
+        break;
+      case 'monitor':
+        if (p.monitorVia === 'kiss') { t = this.kissTransport(true); break; }
+      // falls through: monitor over AGW
+      case 'agw':
+        if (p.kind === 'agw' && !s.mycall) {
+          this.sys('Set your callsign in Settings before connecting over AGW.', 'error');
+          this.emit({ id: this.id, type: 'state', state: 'closed' });
+          return;
+        }
+        t = new AgwTransport({
+          host: p.host || '127.0.0.1', port: p.port || 8000, mycall: s.mycall,
+          radioPort: p.radioPort ?? 0, target: p.kind === 'agw' ? (p.target || '').toUpperCase() : undefined,
+          via: (p.via || '').split(/[\s,]+/).filter(Boolean), monitor: p.kind === 'monitor',
+        });
+        break;
+      default:
+        // a DX cluster opens in its own window (clusterwin.ts), never as a session
+        this.sys('This connection opens in its own window.', 'error');
+        this.emit({ id: this.id, type: 'state', state: 'closed' });
+        return;
+    }
+    this.transport = t;
+    this.emit({ id: this.id, type: 'state', state: 'connecting' });
+    t.on('system', (m: string) => this.sys(m));
+    t.on('open', () => { this.connected = true; this.emit({ id: this.id, type: 'state', state: 'connected' }); });
+    t.on('data', (d: Buffer) => {
+      this.lastRx = Date.now();
+      if (this.tap) { this.tap(d); return; }
+      this.stream.push(d);
+      if (this.idle) clearTimeout(this.idle);
+      this.idle = setTimeout(() => this.stream.flush(), 400);
+    });
+    t.on('close', () => {
+      this.stream.flush();
+      this.connected = false;
+      this.cancelSend = true;
+      this.transport = null;
+      this.sys('Connection closed.');
+      this.emit({ id: this.id, type: 'state', state: 'closed' });
+    });
+    t.open();
+  }
+
+  private kissTransport(monitor: boolean): Transport {
+    const p = this.profile;
+    return new KissTransport({
+      link: p.kissLink ?? 'tcp',
+      host: p.host || '127.0.0.1', port: p.port || 8001,
+      serialPath: p.serialPath, baud: p.baud || 9600, init: p.kissInit,
+      kissPort: p.kissPort ?? 0,
+      mycall: this.settings().mycall || 'N0CALL',
+      target: monitor ? undefined : p.target,
+      via: (p.via || '').split(/[\s,]+/).filter(Boolean),
+      paclen: p.paclen, window: p.maxframe, monitor,
+    });
+  }
+
+  private writeRaw(text: string) {
+    const enc = this.profile.charset === 'utf8' ? 'utf8' : 'latin1';
+    this.transport?.write(Buffer.from(text, enc));
+  }
+
+  send(text: string) {
+    if (!this.transport) { this.sys('Not connected — press Reconnect.', 'warn'); return; }
+    if (this.tap) { this.sys('The mail list is working on this connection — wait a moment, or press Stop in Mail.', 'warn'); return; }
+    const eol = EOL[this.profile.eol];
+    const lines = text.split(/\r\n|\r|\n/);
+    this.writeRaw(lines.join(eol) + eol);
+    // Never show or log what's typed at a password prompt.
+    const shown = this.atPasswordPrompt() ? ['••••••'] : lines;
+    this.recent = '';
+    this.emit({ id: this.id, type: 'echo', text: shown.join('\n') + '\n' });
+    this.writeLog(shown.map(l => '> ' + l).join('\n') + '\n');
+  }
+
+  /** Send long text line by line, keeping the link's queue short so Disconnect stays responsive. */
+  async sendBulk(lines: string[], label: string, latin1 = true) {
+    if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
+    if (this.sending) { this.sys('Already sending, wait for it to finish.', 'warn'); return; }
+    this.sending = true;
+    this.cancelSend = false;
+    const eol = EOL[this.profile.eol];
+    const delay = this.profile.lineDelayMs ?? (this.profile.kind === 'serial' ? 60 : 0);
+    try {
+      for (let i = 0; i < lines.length; i++) {
+        if (this.cancelSend || !this.transport) { this.sys(`Sending ${label} stopped.`, 'warn'); return; }
+        const buf = Buffer.from(lines[i] + eol, latin1 ? 'latin1' : this.profile.charset === 'utf8' ? 'utf8' : 'latin1');
+        this.transport.write(buf);
+        while (this.transport && this.transport.queued() > 2048 && !this.cancelSend) await sleep(150);
+        if (delay) await sleep(delay);
+        if (i % 10 === 0 || i === lines.length - 1) this.emit({ id: this.id, type: 'sending', done: i + 1, total: lines.length, label });
+      }
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  stopSending() { this.cancelSend = true; }
+
+  async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number } = {}) {
+    const s = this.settings();
+    const data = fs.readFileSync(filePath);
+    const stat = fs.statSync(filePath);
+    const enc = encode7plus(path.basename(filePath), data, opts.linesPerPart ?? s.linesPerPart, stat.mtime);
+    const name = path.basename(filePath);
+    this.sys(`⇡ Sending ${name} as 7PLUS: ${enc.parts.length} part${enc.parts.length > 1 ? 's' : ''}.`);
+    for (const part of enc.parts) {
+      const vars: Record<string, string> = {
+        O: name, N: part.fileName.toUpperCase(), P: String(part.part), Q: String(part.parts), C: s.mycall,
+      };
+      const fill = (tpl: string) => tpl ? tpl.replace(/%([ONPQC%])/g, (_, k) => (k === '%' ? '%' : vars[k])).split(/\r\n|\r|\n/) : [];
+      const head = fill(opts.head ?? s.sevenPlusHead);
+      const foot = fill(opts.foot ?? s.sevenPlusFoot);
+      if (head.length && head[head.length - 1] === '') head.pop();
+      if (foot.length && foot[foot.length - 1] === '') foot.pop();
+      await this.sendBulk([...head, ...part.lines, ...foot], `${name} part ${part.part}/${part.parts}`);
+      if (this.cancelSend || !this.transport) return;
+    }
+    this.sys(`✔ ${name} sent.`);
+  }
+
+  /** Send a text file (a 7PLUS .err or .cor) as one message, line by line. */
+  async sendTextFile(filePath: string, head: string, foot: string) {
+    const name = path.basename(filePath);
+    const vars: Record<string, string> = { O: name, N: name.toUpperCase(), P: '1', Q: '1', C: this.settings().mycall };
+    const fill = (tpl: string) => tpl ? tpl.replace(/%([ONPQC%])/g, (_, k) => (k === '%' ? '%' : vars[k])).split(/\r\n|\r|\n/) : [];
+    const body = fs.readFileSync(filePath).toString('latin1').split(/\r\n|\r|\n/);
+    while (body.length && body[body.length - 1] === '') body.pop();
+    const head2 = fill(head), foot2 = fill(foot);
+    if (head2.at(-1) === '') head2.pop();
+    if (foot2.at(-1) === '') foot2.pop();
+    this.sys(`⇡ Sending ${name}.`);
+    await this.sendBulk([...head2, ...body, ...foot2], name);
+    if (!this.cancelSend && this.transport) this.sys(`✔ ${name} sent.`);
+  }
+
+  close() {
+    this.cancelSend = true;
+    if (this.transport) this.transport.close();
+    else this.emit({ id: this.id, type: 'state', state: 'closed' });
+  }
+
+  dispose() {
+    this.close();
+    this.log?.end();
+    this.log = null;
+  }
+}

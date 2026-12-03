@@ -1,0 +1,159 @@
+/**
+ * File Name mail.test.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Mini BBS: list parsing, what to download, RC blocks, and a real run against FBB-NG
+ * (the sibling repo ../fbb-bbs, if built): personal mail always, TO and subject rules,
+ * picks, compressed download, 7PLUS from mail decoded, the plain R fallback.
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseListLine, parseListing, toDownload, MailStore } from '../main/maillist';
+import { parseRc, MiniBbs } from '../main/minibbs';
+import { lzhufEncode } from '../main/lzhuf';
+import { Session } from '../main/session';
+import { SevenPlusStore } from '../main/collector';
+import { encode7plus } from '../main/sevenplus';
+import type { MailState, Profile, Settings } from '../shared/types';
+
+test('list lines from FBB-NG, F6FBB and BPQ', () => {
+  assert.equal(parseListLine('Msg#   TSL   Size To     @BBS   From   Date   Subject'), null);
+  assert.equal(parseListLine('(123) NA7KR-1 BBS >'), null);
+  const a = parseListLine('1234   B$      812 WW     WW     K7EK   23-Nov AX25 news and  notes')!;
+  assert.deepEqual([a.num, a.ts, a.size, a.to, a.at, a.from, a.date, a.subject], [1234, 'B$', 812, 'WW', 'WW', 'K7EK', '23-Nov', 'AX25 news and  notes']);
+  const b = parseListLine('1235   PN      120 NA7KR         K7EK   23-Nov Sked tonight')!;
+  assert.deepEqual([b.ts, b.to, b.at, b.from, b.subject], ['PN', 'NA7KR', '', 'K7EK', 'Sked tonight']);
+  const c = parseListLine('  4711 23-Nov B$     1834 KEPS   @AMSAT G0ABC  Weekly keps')!;
+  assert.deepEqual([c.num, c.date, c.ts, c.size, c.to, c.at, c.from, c.subject], [4711, '23-Nov', 'B$', 1834, 'KEPS', 'AMSAT', 'G0ABC', 'Weekly keps']);
+  const d = parseListLine('77 BF 2048 ALL @WW W1AW 1123/1200 7P file.zip 1/3')!;
+  assert.deepEqual([d.to, d.at, d.from, d.subject], ['ALL', 'WW', 'W1AW', '7P file.zip 1/3']);
+  assert.equal(parseListing('junk\n1 PN 10 K7ME K7EK 23-Nov hi\nmore junk\n').length, 1);
+});
+
+test('what to download: my personal mail, TO and subject rules, picks; not what we have or what is gone', () => {
+  const rows = parseListing([
+    '1 PN 10 K7ME K7EK 23-Nov for me',
+    '2 PN 10 K7XX K7EK 23-Nov not for me',
+    '3 B$ 10 WW WW K7EK 23-Nov hello',
+    '4 B$ 10 ALL WW K7EK 23-Nov AX25 stuff',
+    '5 B$ 10 ALL WW K7EK 23-Nov other',
+    '6 BK 10 WW WW K7EK 23-Nov killed',
+    '7 B$ 10 ALL WW K7EK 23-Nov picked one',
+    '8 PY 10 K7ME-5 K7EK 23-Nov ssid too',
+  ].join('\n'));
+  const st: MailState = { profileId: 'x', title: '', lastNum: 0, rows, rules: { to: ['WW'], subjects: ['ax25'] }, picks: [7], got: { 3: { file: '', ts: 0, read: false, compressed: false } }, lastRefresh: 0, compressed: false };
+  assert.deepEqual(toDownload(st, 'K7ME'), [1, 4, 7, 8]);
+});
+
+test('RC output: lines and B1 blocks decode; NONE and END', () => {
+  const block = (title: string, text: string) => {
+    const comp = lzhufEncode(Buffer.from(text, 'latin1'), 1);
+    const parts: Buffer[] = [Buffer.from([1, title.length + 3]), Buffer.from(title, 'latin1'), Buffer.from([0, 0x30, 0])];
+    let sum = 0;
+    for (let i = 0; i < comp.length; i += 250) { const b = comp.subarray(i, i + 250); for (const x of b) sum = (sum + x) & 0xff; parts.push(Buffer.from([2, b.length & 0xff]), b); }
+    parts.push(Buffer.from([4, (-sum) & 0xff]));
+    return Buffer.concat(parts);
+  };
+  const raw = Buffer.concat([
+    Buffer.from('junk before\r#RC# 10 PN K7EK K7ME - 10_TEST 1795000000000 21\r', 'latin1'), block('Hi', 'R:261123/1200Z @:TEST\r\n\r\nHello \xff there\r\n'),
+    Buffer.from('#RC# 11 NONE\r#RC# END\r(11) TEST BBS >\r', 'latin1'),
+  ]);
+  const r = parseRc(raw);
+  assert.equal(r.end, true);
+  assert.deepEqual(r.none, [11]);
+  assert.equal(r.messages[0].title, 'Hi');
+  assert.equal(r.messages[0].at, '');
+  assert.match(r.messages[0].text, /Hello \xff there/);
+  const bad = Buffer.from(raw); bad[bad.indexOf(4, 60) + 1] ^= 1;
+  assert.throws(() => parseRc(bad), /checksum/);
+});
+
+// ------------------------------------------------------------------ against the real FBB-NG
+
+const fbbMain = path.resolve(__dirname, '../../../fbb-bbs/dist/main.js');
+const haveFbb = fs.existsSync(fbbMain);
+
+test('a real FBB-NG: list, rules, compressed download, 7PLUS from mail, then the plain R way', { skip: !haveFbb && 'FBB-NG not built in ../fbb-bbs' }, async () => {
+  process.env.FBB_QUIET = '1';
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-mail-'));
+  const bbsDir = path.join(tmp, 'bbs');
+  fs.mkdirSync(bbsDir);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { defaultConfig } = require(path.resolve(fbbMain, '../config.js'));
+  const c = defaultConfig();
+  c.bbs.call = 'TEST-1'; c.bbs.hierarchy = 'TEST.#TST.XX.USA.NOAM'; c.bbs.sysopCall = 'TEST';
+  c.telnet.port = 16398; c.telnet.bind = '127.0.0.1'; c.telnet.trustedHosts = ['127.0.0.1'];
+  c.web.enabled = false; c.agw = []; c.forwarding.partners = []; c.satellites.celestrakGroup = '';
+  fs.writeFileSync(path.join(bbsDir, 'fbb.json'), JSON.stringify(c));
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fbb = require(fbbMain).boot(bbsDir);
+  after(() => { fbb.forwarder.stop(); });
+  const post = (m: object) => fbb.bbs.post(m);
+
+  const mine = post({ type: 'P', from: 'K7EK', to: 'K7ME', subject: 'For you', body: 'Personal text, '.repeat(30) });
+  post({ type: 'B', from: 'K7EK', to: 'WW', at: 'WW', subject: 'AX25 tips', body: 'about AX.25 '.repeat(40) });
+  post({ type: 'B', from: 'K7EK', to: 'KEPS', at: 'WW', subject: 'Weekly keps', body: 'two-line sets' });
+  post({ type: 'B', from: 'K7EK', to: 'ALL', at: 'WW', subject: 'nothing wanted', body: 'x' });
+  const file = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 7) & 0xff));
+  const enc = encode7plus('mailtest.bin', file, 60, new Date(2026, 10, 23));
+  for (const p of enc.parts) post({ type: 'B', from: 'K7EK', to: 'ALL', at: 'WW', subject: `7P mailtest.bin ${p.part}/${p.parts}`, body: p.lines.join('\n') });
+
+  const settings = { mycall: 'K7ME', auto7plus: true, logSessions: false } as unknown as Settings;
+  const profile: Profile = { id: 'p1', name: 'TEST-1', kind: 'telnet', host: '127.0.0.1', port: 16398, loginUser: 'K7ME', eol: 'CR', charset: 'latin1' };
+  const dl = path.join(tmp, 'dl'), inc = path.join(tmp, 'in');
+  const sp = new SevenPlusStore(() => inc, () => dl);
+  const notes: string[] = [];
+  const s = new Session('s1', profile, () => settings, sp, e => { if (e.type === 'system') notes.push(e.text); }, () => undefined, () => tmp);
+  const store = new MailStore(() => path.join(tmp, 'Mail'));
+  store.setRules('p1', { to: ['KEPS'], subjects: ['AX25', '7P'] });
+  const mini = new MiniBbs(store, sp, () => 'K7ME');
+  s.start();
+  await mini.whenReady(s);
+
+  let st = store.get('p1');
+  assert.equal(st.compressed, true, 'FBB-NG answered RC; notes: ' + notes.join(' | '));
+  const subjects = Object.keys(st.got).map(n => st.rows.find(r => r.num === Number(n))!.subject).sort();
+  assert.deepEqual(subjects, ['7P mailtest.bin 1/1', 'AX25 tips', 'For you', 'Weekly keps'].sort());
+  assert.ok(!subjects.includes('nothing wanted'));
+  assert.match(store.readText('p1', mine.num)!, /^From: K7EK\nTo  : K7ME[\s\S]*Personal text, Personal text/);
+  assert.equal(fbb.bbs.store.getMessage(mine.num).status, 'Y', 'the BBS marked it read');
+  assert.ok(fs.existsSync(path.join(dl, 'mailtest.bin')), '7PLUS in mail decoded to Downloads');
+  assert.deepEqual(fs.readFileSync(path.join(dl, 'mailtest.bin')), file);
+  assert.ok(notes.some(n => /kB on the link for/.test(n)), notes.join(' | '));
+
+  // a pick, and only new messages listed the second time
+  const later = post({ type: 'B', from: 'K7EK', to: 'ALL', at: 'WW', subject: 'Pick me', body: 'picked' });
+  await mini.run(s);
+  st = store.get('p1');
+  assert.ok(st.rows.some(r => r.num === later.num) && !st.got[later.num]);
+  store.setPicks('p1', [later.num], true);
+  await mini.run(s);
+  assert.ok(store.get('p1').got[later.num]);
+
+  // the plain way, as on BPQ or JNOS: no RC, read with R
+  const plain = post({ type: 'P', from: 'K7EK', to: 'K7ME', subject: 'Plain read', body: 'read with R' });
+  (s as unknown as { greetingText: () => string }).greetingText = () => '';
+  await mini.run(s);
+  st = store.get('p1');
+  assert.ok(st.got[plain.num] && !st.got[plain.num].compressed);
+  assert.match(store.readText('p1', plain.num)!, /read with R/);
+  s.dispose();
+});

@@ -1,0 +1,68 @@
+/**
+ * File Name tune.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Click a DX spot, tune the radio: where to put the dial and which mode, from the spot's
+ * frequency and mode (as a DX cluster gives them: CW, SSB, FT8, FT4, RTTY, DIGI, FM, AM, or none).
+ */
+import type { RadioMode } from './rig';
+import type { DigiMode } from '../shared/types';
+import { modeDef } from '../shared/modes';
+
+export interface TunePlan {
+  /** dial frequency, Hz */
+  hz: number;
+  /** radio mode, or none to leave the radio's mode alone */
+  mode?: RadioMode;
+  /** a WSJT-X mode: DigiStation's digital window can switch to it at this dial */
+  digi?: DigiMode;
+  /** an RTTY spot (the mark frequency): the caller puts the dial so the mark lands on the RTTY tones */
+  rtty?: boolean;
+  /** what was done, for the user */
+  note: string;
+}
+
+/** 60 m channels are USB although they are below 10 MHz. */
+const sixtyMetres = (hz: number) => hz >= 5_250_000 && hz <= 5_450_000;
+
+export function tunePlan(freqKHz: number, spotMode: string): TunePlan {
+  const hz = Math.round(freqKHz * 1000);
+  if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error(`${freqKHz} kHz is not a frequency a radio can tune`);
+  const m = spotMode.trim().toUpperCase();
+  const khz = (x: number) => `${(x / 1000).toFixed(1)} kHz`;
+  switch (m) {
+    case 'CW': return { hz, mode: 'CW', note: `${khz(hz)} CW` };
+    case 'SSB': {
+      const sb: RadioMode = hz < 10_000_000 && !sixtyMetres(hz) ? 'LSB' : 'USB';
+      return { hz, mode: sb, note: `${khz(hz)} ${sb}` };
+    }
+    case 'FT8': case 'FT4': {
+      // The signal is somewhere in the band's FT8/FT4 window: put the dial where WSJT-X does.
+      const digi = m as DigiMode;
+      const bands = modeDef(digi).bands;
+      const best = bands.map(([, d]) => d).filter(d => hz >= d && hz <= d + 3_500)[0];
+      const dial = best ?? hz - 1_500;
+      return { hz: dial, mode: 'DATA', digi: best ? digi : undefined, note: `${khz(dial)} ${m} (data)` };
+    }
+    case 'RTTY': return { hz, mode: 'LSB', rtty: true, note: `${khz(hz)} RTTY` };
+    case 'DIGI': case 'PSK': case 'PSK31': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
+    case 'FM': return { hz, mode: 'FM', note: `${khz(hz)} FM` };
+    case 'AM': return { hz, mode: 'AM', note: `${khz(hz)} AM` };
+    default: return { hz, note: khz(hz) };
+  }
+}

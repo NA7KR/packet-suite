@@ -1,0 +1,324 @@
+/**
+ * File Name rig.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Rig control for transmitting, the way WSJT-X offers it:
+ *
+ *   HRD     Ham Radio Deluxe's rig control over TCP (default port 7809),
+ *           v5 binary framing, same commands WSJT-X's HRD driver sends.
+ *   Hamlib  a rigctld daemon (one this app starts for your radio model and
+ *           serial port, or one already running), text protocol.
+ *   VOX     no CAT: the radio keys itself from the transmit audio.
+ */
+import { EventEmitter } from 'node:events';
+import net from 'node:net';
+import { spawn, ChildProcess, execFile } from 'node:child_process';
+import fs from 'node:fs';
+import type { RigSettings } from '../shared/types';
+
+/** Radio modes a spot can ask for (DATA = USB-D / PKTUSB, for FT8 and other sound-card modes). */
+export type RadioMode = 'CW' | 'USB' | 'LSB' | 'DATA' | 'RTTY' | 'FM' | 'AM';
+
+export interface Rig extends EventEmitter {
+  readonly kind: string;
+  open(): Promise<void>;
+  close(): void;
+  getFreq(): Promise<number | null>;
+  setFreq(hz: number): Promise<void>;
+  /** USB / data-USB for FT8 */
+  setDataMode(): Promise<void>;
+  /** best match the radio offers; a radio without the mode is left as it is */
+  setMode(m: RadioMode): Promise<void>;
+  ptt(on: boolean): Promise<void>;
+}
+
+/** HRD mode drop-down entries for each mode, best first. */
+const HRD_MODES: Record<RadioMode, RegExp[]> = {
+  DATA: [/^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB|USB-DATA)$/i, /^(USB\(N\)|USB)$/i],
+  USB: [/^(USB|USB\(N\))$/i],
+  LSB: [/^(LSB|LSB\(N\))$/i],
+  CW: [/^(CW|CW-U|CW\(U\)|CW-USB|CWU)$/i, /^CW/i],
+  RTTY: [/^(RTTY|RTTY-L|FSK|RTTY\(L\))$/i, /^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB)$/i],
+  FM: [/^(FM|FM-N|NFM|FM\(N\))$/i, /^FM/i],
+  AM: [/^(AM|AM-N|AM\(N\))$/i, /^AM/i],
+};
+/** Hamlib mode names for each mode, best first. */
+const HAMLIB_MODES: Record<RadioMode, string[]> = {
+  DATA: ['PKTUSB', 'USB'], USB: ['USB'], LSB: ['LSB'], CW: ['CW'], RTTY: ['RTTY', 'PKTUSB'], FM: ['FM'], AM: ['AM'],
+};
+
+/** Serialises request/response exchanges on one socket. */
+class Queue {
+  private chain: Promise<unknown> = Promise.resolve();
+  run<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(f, f);
+    this.chain = p.catch(() => undefined);
+    return p;
+  }
+}
+
+function connect(host: string, port: number, timeoutMs = 4000): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const s = net.connect({ host, port });
+    const t = setTimeout(() => { s.destroy(); reject(new Error(`No answer from ${host}:${port}`)); }, timeoutMs);
+    s.once('connect', () => { clearTimeout(t); s.setNoDelay(true); resolve(s); });
+    s.once('error', e => { clearTimeout(t); reject(e); });
+  });
+}
+
+// ---------------------------------------------------------------- HRD
+
+const HRD_MAGIC1 = 0x1234abcd, HRD_MAGIC2 = 0xabcd1234;
+
+export function hrdFrame(text: string): Buffer {
+  const payload = Buffer.from(text + '\0', 'utf16le');
+  const h = Buffer.alloc(16);
+  h.writeUInt32LE(16 + payload.length, 0);
+  h.writeUInt32LE(HRD_MAGIC1, 4);
+  h.writeUInt32LE(HRD_MAGIC2, 8);
+  h.writeUInt32LE(0, 12);
+  return Buffer.concat([h, payload]);
+}
+
+/** Pulls complete replies out of the byte stream. */
+export function hrdUnframe(buf: Buffer): { text: string; rest: Buffer } | null {
+  if (buf.length < 16) return null;
+  const size = buf.readUInt32LE(0);
+  if (size < 16 || size > 1 << 20) throw new Error('HRD: bad reply');
+  if (buf.length < size) return null;
+  const text = buf.subarray(16, size).toString('utf16le').replace(/\0+$/, '').trim();
+  return { text, rest: buf.subarray(size) };
+}
+
+export class HrdRig extends EventEmitter implements Rig {
+  readonly kind = 'HRD';
+  private sock: net.Socket | null = null;
+  private rx: Buffer = Buffer.alloc(0);
+  private waiting: ((t: string) => void) | null = null;
+  private q = new Queue();
+  private ctx = '';
+  private txButton = 'TX';
+  private modeDropdown: string | null = null;
+  radioName = '';
+
+  constructor(private host: string, private port: number) { super(); }
+
+  async open() {
+    const s = await connect(this.host, this.port);
+    this.sock = s;
+    s.on('data', d => {
+      this.rx = Buffer.concat([this.rx, d]);
+      for (let m = hrdUnframe(this.rx); m; m = hrdUnframe(this.rx)) {
+        this.rx = m.rest;
+        const w = this.waiting; this.waiting = null;
+        w?.(m.text);
+      }
+    });
+    s.on('close', () => { this.sock = null; this.emit('close'); });
+    s.on('error', () => undefined);
+    const context = await this.cmd('get context', false);
+    this.ctx = `[${context}] `;
+    const radios = await this.cmd('get radios', false); // "1:IC-7300,2:FT-991A"
+    const current = await this.cmd('get radio');
+    this.radioName = current || radios.split(',')[0]?.split(':')[1] || 'radio';
+    const buttons = (await this.cmd('get buttons')).split(',').map(b => b.trim());
+    this.txButton = buttons.find(b => /^TX$/i.test(b)) ?? buttons.find(b => /^TX~(Alt|Data)$/i.test(b)) ?? 'TX';
+    const dds = (await this.cmd('get dropdowns')).split(',').map(b => b.trim());
+    this.modeDropdown = dds.find(d => /^(Main Mode|Mode|Mode A)$/i.test(d)) ?? null;
+  }
+
+  private cmd(text: string, withContext = true): Promise<string> {
+    return this.q.run(() => new Promise<string>((resolve, reject) => {
+      if (!this.sock) { reject(new Error('HRD not connected')); return; }
+      const t = setTimeout(() => { this.waiting = null; reject(new Error(`HRD did not answer "${text}"`)); }, 3000);
+      this.waiting = r => { clearTimeout(t); resolve(r); };
+      this.sock.write(hrdFrame(withContext ? this.ctx + text : text));
+    }));
+  }
+
+  private async simple(text: string) {
+    const r = await this.cmd(text);
+    if (r.toUpperCase() !== 'OK') throw new Error(`HRD: "${text}" → ${r || 'no reply'}`);
+  }
+
+  async getFreq() {
+    const n = parseInt(await this.cmd('get frequency'), 10);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  setFreq(hz: number) { return this.simple(`set frequency-hz ${Math.round(hz)}`); }
+
+  setDataMode() { return this.setMode('DATA'); }
+
+  async setMode(mode: RadioMode) {
+    if (!this.modeDropdown) return;
+    const list = (await this.cmd(`get dropdown-list {${this.modeDropdown}}`)).split(',').map(s => s.trim());
+    let i = -1;
+    for (const re of HRD_MODES[mode]) { i = list.findIndex(m => re.test(m)); if (i >= 0) break; }
+    if (i < 0) return;
+    await this.simple(`set dropdown ${this.modeDropdown.replace(/ /g, '~')} ${list[i].replace(/ /g, '~')} ${i}`);
+  }
+
+  ptt(on: boolean) { return this.simple(`set button-select ${this.txButton.replace(/ /g, '~')} ${on ? 1 : 0}`); }
+
+  close() { this.sock?.end(); this.sock = null; }
+}
+
+// ---------------------------------------------------------------- Hamlib rigctld
+
+export class HamlibRig extends EventEmitter implements Rig {
+  readonly kind = 'Hamlib';
+  private sock: net.Socket | null = null;
+  private rx = '';
+  private waiting: ((lines: string[]) => void) | null = null;
+  private q = new Queue();
+  private daemon: ChildProcess | null = null;
+
+  constructor(private o: { host: string; port: number; start?: { rigctld: string; model: number; device: string; baud: number; pttDevice?: string; pttType?: string } }) { super(); }
+
+  async open() {
+    if (this.o.start) {
+      const st = this.o.start;
+      const args = ['-m', String(st.model), '-r', st.device, '-s', String(st.baud), '-t', String(this.o.port), '-T', '127.0.0.1'];
+      if (st.pttType && st.pttType !== 'CAT') args.push('-P', st.pttType, ...(st.pttDevice ? ['-p', st.pttDevice] : []));
+      const d = spawn(st.rigctld, args, { windowsHide: true });
+      this.daemon = d;
+      let err = '';
+      d.stderr?.on('data', c => { err += c.toString(); });
+      d.on('exit', code => { if (this.daemon === d) { this.daemon = null; this.emit('close', `rigctld exited (${code}) ${err.trim().slice(-200)}`); } });
+      // rigctld needs a moment to open the radio
+      for (let i = 0; i < 25 && !this.sock; i++) {
+        await new Promise(r => setTimeout(r, 200));
+        if (!this.daemon) throw new Error(`rigctld stopped: ${err.trim().slice(-300) || 'check the model, port and baud rate'}`);
+        try { this.sock = await connect('127.0.0.1', this.o.port, 1000); } catch { /* not listening yet */ }
+      }
+      if (!this.sock) throw new Error('rigctld did not start listening');
+    } else {
+      this.sock = await connect(this.o.host, this.o.port);
+    }
+    const s = this.sock;
+    s.on('data', d => {
+      this.rx += d.toString('latin1');
+      // A reply ends with "RPRT n" or, for get commands, after its value lines.
+      const lines = this.rx.split('\n');
+      if (!this.rx.endsWith('\n')) return;
+      this.rx = '';
+      const w = this.waiting; this.waiting = null;
+      w?.(lines.filter(Boolean));
+    });
+    s.on('close', () => { this.sock = null; this.emit('close'); });
+    s.on('error', () => undefined);
+    await this.getFreq(); // proves the radio answers
+  }
+
+  private cmd(text: string): Promise<string[]> {
+    return this.q.run(() => new Promise<string[]>((resolve, reject) => {
+      if (!this.sock) { reject(new Error('rigctld not connected')); return; }
+      const t = setTimeout(() => { this.waiting = null; reject(new Error(`rigctld did not answer "${text}"`)); }, 3000);
+      this.waiting = lines => { clearTimeout(t); resolve(lines); };
+      this.sock.write(text + '\n');
+    }));
+  }
+
+  private async simple(text: string) {
+    const [r] = await this.cmd(text);
+    if (r !== 'RPRT 0') throw new Error(`Hamlib: "${text}" → ${r ?? 'no reply'}`);
+  }
+
+  async getFreq() {
+    const [r] = await this.cmd('f');
+    if (r?.startsWith('RPRT')) throw new Error(`Hamlib: radio not answering (${r})`);
+    const n = parseInt(r ?? '', 10);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  setFreq(hz: number) { return this.simple(`F ${Math.round(hz)}`); }
+
+  setDataMode() { return this.setMode('DATA'); }
+
+  async setMode(mode: RadioMode) {
+    for (const m of HAMLIB_MODES[mode]) {
+      try { await this.simple(`M ${m} 0`); return; } catch { /* the radio lacks it: try the next */ }
+    }
+  }
+
+  ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
+
+  close() {
+    this.sock?.end(); this.sock = null;
+    if (this.daemon) { const d = this.daemon; this.daemon = null; d.kill(); }
+  }
+}
+
+/** rigctld that comes with WSJT-X (Windows) or Hamlib (Linux). */
+export function findRigctld(configured?: string): string | null {
+  const cands = [configured, ...(process.platform === 'win32'
+    ? ['C:\\WSJT\\wsjtx\\bin\\rigctld-wsjtx.exe', 'C:\\Program Files\\hamlib\\bin\\rigctld.exe', 'C:\\Program Files (x86)\\hamlib\\bin\\rigctld.exe']
+    : ['/usr/bin/rigctld', '/usr/local/bin/rigctld'])].filter((p): p is string => !!p);
+  return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
+}
+
+let modelCache: { id: number; name: string }[] | null = null;
+
+/** Radio models Hamlib knows (`rigctld -l`). */
+export function hamlibModels(rigctld: string): Promise<{ id: number; name: string }[]> {
+  if (modelCache) return Promise.resolve(modelCache);
+  return new Promise(resolve => {
+    execFile(rigctld, ['-l'], { windowsHide: true, maxBuffer: 4 << 20 }, (_e, out) => {
+      const models: { id: number; name: string }[] = [];
+      for (const line of String(out ?? '').split(/\r?\n/)) {
+        // " 3073  Icom                   IC-7300                 20230327.0      Stable      RIG_MODEL_IC7300"
+        const m = /^\s*(\d+)\s+(.+?)\s{2,}(.+?)\s{2,}\S+\s+\S+/.exec(line);
+        if (m) models.push({ id: Number(m[1]), name: `${m[2].trim()} ${m[3].trim()}` });
+      }
+      if (models.length) modelCache = models;
+      resolve(models);
+    });
+  });
+}
+
+// ---------------------------------------------------------------- VOX
+
+export class VoxRig extends EventEmitter implements Rig {
+  readonly kind = 'VOX';
+  async open() { /* nothing to open */ }
+  close() { /* nothing */ }
+  async getFreq() { return null; }
+  async setFreq() { /* no CAT */ }
+  async setDataMode() { /* no CAT */ }
+  async setMode() { /* no CAT */ }
+  async ptt() { /* the radio keys on the audio */ }
+}
+
+export function makeRig(s: RigSettings): Rig {
+  switch (s.kind) {
+    case 'hrd': return new HrdRig(s.host || '127.0.0.1', s.port || 7809);
+    case 'hamlib': {
+      const start = s.hamlibStart && s.model && s.device
+        ? { rigctld: findRigctld(s.rigctldPath) ?? 'rigctld', model: s.model, device: s.device, baud: s.baud || 19200, pttType: s.pttType, pttDevice: s.pttDevice }
+        : undefined;
+      return new HamlibRig({ host: s.host || '127.0.0.1', port: s.port || 4532, start });
+    }
+    default: return new VoxRig();
+  }
+}
+
+export const rigLabel = (s: RigSettings) =>
+  s.kind === 'hrd' ? `HRD ${s.host || '127.0.0.1'}:${s.port || 7809}`
+    : s.kind === 'hamlib' ? (s.hamlibStart ? `Hamlib model ${s.model} on ${s.device}` : `rigctld ${s.host || '127.0.0.1'}:${s.port || 4532}`)
+      : 'VOX (no CAT)';
