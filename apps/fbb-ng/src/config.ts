@@ -119,7 +119,7 @@ export interface Config {
     /** count bulletin / unread-private lifetimes from arrival here (default) or from the original date (oldest R: line) */
     expireFrom?: 'received' | 'origin';
   };
-  limits: { maxMessageSize: number; idleTimeoutMin: number; maxChannels: number };
+  limits: { maxMessageSize: number; idleTimeoutMin: number; maxChannels: number; /** on stop, wait this long for users and forwarding to finish (default 5) */ shutdownWaitMin?: number };
   files: { enabled: boolean; root: string; uploads: boolean; maxUpload: number };
   wp: { enabled: boolean; sendUpdates: boolean; updateTo: string };
   sevenPlus: {

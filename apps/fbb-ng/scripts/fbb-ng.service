@@ -14,6 +14,8 @@ WorkingDirectory=/opt/fbb-ng
 ExecStart=/usr/bin/node /opt/fbb-ng/dist/main.js --data /var/lib/fbb-ng
 Restart=on-failure
 RestartSec=10
+# on stop the BBS waits up to 5 min (limits.shutdownWaitMin) for users and forwarding to finish
+TimeoutStopSec=6min
 Environment=NODE_ENV=production
 NoNewPrivileges=true
 ProtectSystem=strict

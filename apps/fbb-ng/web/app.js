@@ -1074,10 +1074,12 @@ VIEWS.terminal = async view => {
   const history = []; let hi = 0;
   const input = h('input', { class: 'term-input', placeholder: 'Type a BBS command (L, R 123, SP call, H for help) and press Enter', autocomplete: 'off', spellcheck: false,
     onkeydown: e => {
-      if (e.key === 'Enter') { const v = input.value; wsSend({ type: 'term', text: v }); if (v.trim()) { history.push(v); hi = history.length; } input.value = ''; }
+      if (e.key === 'Enter') { const v = input.value; wsSend({ type: 'term', text: v }); termEcho(v); if (v.trim()) { history.push(v); hi = history.length; } input.value = ''; }
       else if (e.key === 'ArrowUp' && hi > 0) { input.value = history[--hi]; e.preventDefault(); }
       else if (e.key === 'ArrowDown') { input.value = hi < history.length - 1 ? history[++hi] : ''; if (hi >= history.length - 1) hi = history.length; e.preventDefault(); }
     } });
+  // the BBS does not echo, so show the line after the prompt as a terminal would; never a password
+  const termEcho = v => { S.termBuf += (/pass(word|wd)?\s*[:>?]\s*$/i.test(S.termBuf.slice(-80)) ? (v ? '••••••' : '') : v) + '\n'; show(); };
   const open = () => { if (!S.termOpen) { S.termOpen = true; wsSend({ type: 'term-open' }); } };
   S.live.term = show;
   S.live['term-closed'] = () => { S.termOpen = false; S.termBuf += '\n*** session closed — press Reconnect\n'; show(); };

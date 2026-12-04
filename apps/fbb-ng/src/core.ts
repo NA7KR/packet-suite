@@ -96,6 +96,8 @@ export interface PostInput {
 
 export class Bbs {
   channels = new Set<Channel>();
+  /** shutting down: new connections are turned away while the open ones finish */
+  closing = false;
   engines: AgwEngine[] = [];
   /** set by Forwarder */
   forwardNow: (partner?: string) => void = () => {};

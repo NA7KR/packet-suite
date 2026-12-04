@@ -89,6 +89,8 @@ WantedBy=multi-user.target
 EOF
 }
 unit fbb-ng fbb "FBB-NG packet radio BBS" "telnet 6300, web 8088"
+# on stop the BBS waits up to 5 min (limits.shutdownWaitMin) for users and forwarding to finish
+sed -i '/^RestartSec=10$/a TimeoutStopSec=6min' "$root/lib/systemd/system/fbb-ng.service"
 unit uronode-ng uro "URONode-NG packet node" "telnet 3694, AXUDP udp 10093, web 8076"
 unit dxcluster-ng dxc "DXCluster-NG DX cluster node" "telnet 7300, web 8074"
 unit chat-ng chat "Chat-NG packet chat server" "telnet 3600, web 8078"

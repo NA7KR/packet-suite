@@ -135,7 +135,38 @@ export function boot(dataDir: string) {
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
     setTimeout(() => { stats.stop(); store.close(); resolve(); }, 1500);
   });
-  const shutdown = () => { void stop().then(() => process.exit(0)); };
+  /**
+   * Before stopping: turn new connections away and let the open ones finish (users sign off, forwarding
+   * sessions end), up to limits.shutdownWaitMin minutes. A second stop signal stops at once.
+   */
+  const busy = () => [...bbs.channels].filter(c => !c.closed);
+  let draining: Promise<void> | null = null;
+  const drain = () => draining ??= new Promise<void>(resolve => {
+    const waitMs = Math.max(0, conf.cfg.limits.shutdownWaitMin ?? 5) * 60_000;
+    if (!busy().length || !waitMs) { resolve(); return; }
+    bbs.closing = true;
+    forwarder.stop();
+    const names = () => busy().map(c => `${c.call || '?'} (${c.state || 'connecting'})`).join(', ');
+    bus.info('main', `shutdown: waiting up to ${waitMs / 60_000} min for ${names()} to finish; stop again to stop now`);
+    const mins = Math.round(waitMs / 60_000);
+    for (const ch of busy()) {
+      if (/^(forward|YAPP)/.test(ch.state)) continue; // mid-transfer: text would break it
+      ch.writeLine(`
+*** ${bbs.call} BBS will shut down when you sign off (in ${mins} minute${mins === 1 ? '' : 's'} at the latest).`);
+    }
+    const end = Date.now() + waitMs;
+    let shown = names();
+    const t = setInterval(() => {
+      if (!busy().length) { clearInterval(t); bus.info('main', 'shutdown: all connections finished'); resolve(); return; }
+      if (Date.now() >= end) { clearInterval(t); bus.warn('main', `shutdown: still connected after ${mins} min, stopping anyway: ${names()}`); resolve(); return; }
+      if (names() !== shown) { shown = names(); bus.info('main', `shutdown: still waiting for ${shown}`); }
+    }, 1000);
+  });
+  let signals = 0;
+  const shutdown = () => {
+    if (++signals > 1) bus.warn('main', 'shutdown: second stop signal, stopping now');
+    void (signals > 1 ? Promise.resolve() : drain()).then(() => stop()).then(() => process.exit(0));
+  };
   return { bbs, forwarder, web, shutdown, stop };
 }
 

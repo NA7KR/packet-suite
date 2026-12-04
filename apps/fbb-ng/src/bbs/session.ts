@@ -38,6 +38,11 @@ import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 const CTRL_Z = '\x1a';
 
 export async function runInbound(bbs: Bbs, ch: Channel) {
+  if (bbs.closing) {
+    ch.writeLine(`*** ${bbs.call} BBS is shutting down. Please try again in a few minutes. 73!`);
+    setTimeout(() => ch.disconnect(), 500);
+    return;
+  }
   bbs.addChannel(ch);
   const s = new Session(bbs, ch);
   try {
@@ -181,7 +186,9 @@ class Session {
 
   private async ask(q: string, timeout = 120_000) {
     this.ch.write(q);
-    if (this.ch.kind !== 'telnet') this.ch.write('\n');
+    // packet terminals send whole lines, so the question gets its own line there; telnet and the web Terminal page
+    // show the answer right after the question ("Subject : my title")
+    if (this.ch.kind === 'ax25') this.ch.write('\n');
     return this.ch.readLine(timeout);
   }
 
