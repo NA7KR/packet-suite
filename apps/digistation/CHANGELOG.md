@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.1.10 — 2026-12-04
+
+### Fixed
+- **Links on a computer with no web browser** (a bare Linux desktop, an xrdp session) did nothing: the
+  *new version is available* note, the link in **About** and links in the cluster windows. DigiStation now opens
+  the page in a window of its own when no browser is set up; downloads from it ask where to save.
+  With a browser, links open there as before.
+
+### Tested with
+- Windows 11: the new-version note opening the DigiStation page in its own window (no browser), all 91 tests.
+
 ## 0.1.9 — 2026-12-03
 
 ### New

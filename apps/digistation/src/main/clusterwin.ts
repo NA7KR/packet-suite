@@ -24,7 +24,8 @@
  *            Clicking a spot's frequency tunes the radio (window.digistation.tune from the preload).
  *   native   DigiStation's own cluster window, for any cluster's telnet port (nativecluster.ts).
  */
-import { app, BrowserWindow, ipcMain, screen, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, session } from 'electron';
+import { openLink } from './links';
 import path from 'node:path';
 import type { Profile, WindowBounds } from '../shared/types';
 import { getSettings, profileSecret, setWindowBounds } from './settings';
@@ -117,8 +118,8 @@ async function openConsole(p: Profile, key: string, w: BrowserWindow) {
   }
   // stay on the cluster; anything else opens in the browser
   const same = (u: string) => { try { return new URL(u).origin === origin.origin; } catch { return false; } };
-  w.webContents.on('will-navigate', (e, u) => { if (!same(u)) { e.preventDefault(); if (/^https?:/.test(u)) void shell.openExternal(u); } });
-  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  w.webContents.on('will-navigate', (e, u) => { if (!same(u)) { e.preventDefault(); void openLink(u); } });
+  w.webContents.setWindowOpenHandler(({ url }) => { void openLink(url); return { action: 'deny' }; });
   w.webContents.on('page-title-updated', (e, t) => { e.preventDefault(); w.setTitle(`${p.name} — ${t}`); });
   await w.loadURL(origin.href);
   void key;

@@ -27,6 +27,7 @@ import { Core } from './core';
 import { WebServer } from './web';
 import { migrateFromPacketTerminal } from './migrate';
 import { setupClusterWindows } from './clusterwin';
+import { openLink, closeInAppWindows } from './links';
 import { setupNativeClusters } from './nativecluster';
 
 migrateFromPacketTerminal();
@@ -146,11 +147,11 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(rendererDir, 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    void openLink(url);
     return { action: 'deny' };
   });
   // the cluster windows belong to DigiStation: they close with it
-  win.on('closed', () => { win = null; clusters.closeAll(); });
+  win.on('closed', () => { win = null; clusters.closeAll(); closeInAppWindows(); });
 }
 
 async function openOne(title: string, filters?: Electron.FileFilter[]) {
