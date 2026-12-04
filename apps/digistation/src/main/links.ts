@@ -18,26 +18,35 @@
  */
 /*
  * Web links (the new-version note, the About box, cluster pages): in the computer's own browser when it has one,
- * otherwise in a DigiStation window. A Linux desktop with no browser installed (a bare xrdp desktop, say) gives
- * xdg-open nothing to open, and the click did nothing.
+ * otherwise in a DigiStation window. On a Linux desktop with no browser installed (a bare xrdp desktop, say)
+ * xdg-open has nothing to open, and the click did nothing.
  */
 import { BrowserWindow, shell } from 'electron';
-import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const isWeb = (u: string) => /^https?:\/\//i.test(u);
 
-function ask(cmd: string, args: string[]): Promise<string> {
-  return new Promise(resolve => {
-    execFile(cmd, args, { timeout: 3000 }, (err, out) => resolve(err ? '' : String(out).trim()));
-  });
+// Linux browsers DigiStation can hand a link to. A desktop's "preferred browser" setting alone is not enough:
+// XFCE answers xfce4-web-browser.desktop even when no browser is installed, and the click then does nothing.
+const BROWSERS = ['x-www-browser', 'firefox', 'firefox-esr', 'chromium', 'chromium-browser', 'google-chrome',
+  'google-chrome-stable', 'brave-browser', 'microsoft-edge', 'microsoft-edge-stable', 'vivaldi', 'opera',
+  'epiphany', 'epiphany-browser', 'falkon', 'konqueror', 'midori', 'qutebrowser', 'librewolf', 'waterfox'];
+
+function onPath(name: string): boolean {
+  for (const dir of (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(path.delimiter)) {
+    if (!dir) continue;
+    try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); return true; } catch { /* not here */ }
+  }
+  return false;
 }
 
-/** Linux: is there a program for https links? (Windows and macOS always have one.) */
+/** Linux: is a web browser installed? (Windows and macOS always have one.) */
 export async function hasBrowser(): Promise<boolean> {
   if (process.env.DIGISTATION_NO_BROWSER === '1') return false;
   if (process.platform !== 'linux') return true;
-  if (await ask('xdg-settings', ['get', 'default-web-browser'])) return true;
-  return !!(await ask('xdg-mime', ['query', 'default', 'x-scheme-handler/https']));
+  if (process.env.BROWSER && onPath(process.env.BROWSER.split(/\s+/)[0])) return true;
+  return BROWSERS.some(onPath) || fs.existsSync('/snap/bin/firefox') || fs.existsSync('/var/lib/flatpak/exports/bin/org.mozilla.firefox');
 }
 
 const inApp = new Set<BrowserWindow>();
