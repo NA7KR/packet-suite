@@ -2,6 +2,33 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.20 — pre-release beta — 2026-12-04
+
+### Fixed
+- **FBB-NG web Terminal page:** what you typed did not show — the line was sent, but the page never put it on
+  the screen. Each line now appears after its prompt, as on telnet (`Subject : my title`); a password shows
+  as dots. Questions such as `Subject :` no longer get an extra line break on the web page.
+
+### Changed
+- **FBB-NG waits for connected users before stopping.** When the BBS is stopped or restarted (an update, a
+  reboot) while people are connected or a forwarding session is running, it turns new connections away
+  ("shutting down, please try again in a few minutes"), tells connected users it will stop when they sign
+  off, and waits for them, up to 5 minutes (`limits.shutdownWaitMin` in fbb.json; 0 = don't wait).
+  Forwarding and YAPP transfers are left to finish without a message. Stopping it a second time stops at
+  once. The systemd unit allows 6 minutes for this (`TimeoutStopSec=6min`).
+
+### New
+- `scripts/radio-pc/Setup-Radio-PC-for-Direwolf.ps1`: sets up Direwolf on a Windows PC for sound-card
+  packet with a radio's USB audio (KISS on port 8001 for URONode-NG).
+
+### Tested with
+- Linux test station: a message typed on the web Terminal page shows every line; a stop with a user
+  connected warned the user, turned a new connection away, and stopped as soon as the user signed off.
+- All FBB-NG tests.
+
+### Known issues
+- An update of the package restarts the BBS, so it can take up to 5 minutes while someone is connected.
+
 ## 0.1.19 — pre-release beta — 2026-12-03
 
 ### Fixed
