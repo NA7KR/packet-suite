@@ -1,5 +1,30 @@
 # Release notes
 
+## Unreleased
+
+### New
+- **Olivia.** A new **Olivia** entry under *Digital* opens the keyboard screen in Olivia MFSK, or pick **Olivia** from
+  the mode list at the top of the RTTY / PSK screen. Choose the speed (8/250, 8/500, 16/500, 16/1000 or 32/1000: tones
+  and bandwidth in Hz; both stations must use the same), click the middle of the signal on the waterfall (the two
+  lines show the band edges; within about ±6 Hz is enough).
+  - Type ahead, TX / RX / Esc, the F1–F8 macros, the squelch and the QSO line work as in PSK. Olivia sends lower case as typed.
+  - It is slow by design: 16/500 sends 4 characters every 2 seconds, and the first text appears about 4 seconds
+    after the other station starts (the receiver waits for three blocks before it trusts a lock).
+  - The radio goes to USB (or data, or is left alone) as for PSK; the PSK / Olivia radio-mode choice is shared.
+  - Logged as ADIF mode OLIVIA with the speed as submode (for example `OLIVIA 16/500`); World Radio League gets plain OLIVIA.
+  - A cluster spot with mode OLIVIA (or PSK63) now tunes the radio to data.
+
+### Known issues
+- **Olivia has not been checked against fldigi or any other Olivia program, or on the air.** The modem is written from
+  the published draft specification; the tests show only that DigiStation's transmitter and receiver agree, and that
+  16/500 copies to about −14 dB SNR (3 kHz) with the carrier within ±6 Hz and any start time. If a real Olivia
+  station prints garbage, the bit order or a constant differs: `src/main/olivia.ts` is the place to look.
+- Not tried against the real World Radio League API with an Olivia QSO.
+
+### Tested with
+- 85 tests pass (24 skipped without WSJT-X's `jt9`), including 17 new ones for Olivia: block coding, all five speeds,
+  noise, odd start times, a tuning error, a second transmission after a gap, noise alone, and a full send through the engine.
+
 ## 0.1.10 — 2026-12-04
 
 ### Fixed

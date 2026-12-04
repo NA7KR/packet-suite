@@ -37,9 +37,10 @@ function dateTime(ms: number) {
 }
 
 /** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it);
- * PSK31 / PSK63 are PSK with the speed as submode (ADIF 3). */
+ * PSK31 / PSK63 are PSK with the speed as submode (ADIF 3); "OLIVIA 16/500" is OLIVIA with that as its submode. */
 const modeFields = (m: string) => (m === 'FT4' ? field('mode', 'MFSK') + field('submode', 'FT4')
-  : /^PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m) : field('mode', m));
+  : /^PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m)
+    : /^OLIVIA \d+\/\d+$/.test(m) ? field('mode', 'OLIVIA') + field('submode', m) : field('mode', m));
 
 export function adifRecord(q: Ft8Qso): string {
   const on = dateTime(q.timeOn), off = dateTime(q.timeOff);

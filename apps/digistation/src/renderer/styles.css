@@ -584,3 +584,7 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view [hidden] { display: none !important; }
 .rtty-view.psk .wf-tone.mark { border-left-color: #60a5fa; }
 .rtty-view.psk .wf-tone.mark::after { content: 'PSK'; color: #60a5fa; }
+.profile .kind.olivia { color: #c084fc; background: color-mix(in srgb, #c084fc 13%, transparent); }
+.rtty-view.olivia .wf-tone.mark, .rtty-view.olivia .wf-tone.space { border-left: 2px solid #c084fc; }
+.rtty-view.olivia .wf-tone.mark::after { content: 'Olivia'; color: #c084fc; }
+.rtty-view.olivia .wf-tone.space::after { content: ''; }

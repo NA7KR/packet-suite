@@ -17,11 +17,16 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31, PSK63): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
  * fldigi does.
+ *
+ * Olivia sends whole blocks (64 symbols, one character per bit of a symbol: 4 for 16/500, about 2 s):
+ * two blocks of NULs first so the other receiver finds the block edges, then whatever is typed (a block
+ * with fewer characters is filled up with NULs), NUL blocks while waiting, and one NUL block and the
+ * faded tail at the end.
  *
  * Transmitting keeps about 0.8 s of audio queued ahead in the sound card: the typed text while there
  * is some, LTRS "diddles" while waiting for more, so the other station stays in step. "<RX>" in the
@@ -31,11 +36,12 @@
 import { EventEmitter } from 'node:events';
 import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
 import { PskDemodulator, PskModulator } from './psk';
+import { OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
-  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB',
+  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -72,6 +78,8 @@ export class RttyEngine extends EventEmitter {
   private demod: RttyDemodulator;
   private psk: PskDemodulator;
   private pskMod: PskModulator | null = null;
+  private olivia: OliviaDemodulator;
+  private oliviaMod: OliviaModulator | null = null;
   private sinceRow = 0;
   private ring = new Int16Array(4096);
   private total = 0;
@@ -90,11 +98,13 @@ export class RttyEngine extends EventEmitter {
     const s = { ...RTTY_DEFAULTS, ...d.settings() };
     this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
     this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
   }
 
   private mode(): KeyboardMode { return ({ ...RTTY_DEFAULTS, ...this.d.settings() }).mode ?? 'RTTY'; }
-  private isPsk() { return this.mode() !== 'RTTY'; }
-  private get quality() { return this.isPsk() ? this.psk.quality : this.demod.quality; }
+  private isPsk() { const m = this.mode(); return m === 'PSK31' || m === 'PSK63'; }
+  private isOlivia() { return this.mode() === 'OLIVIA'; }
+  private get quality() { return this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality; }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
 
@@ -142,6 +152,8 @@ export class RttyEngine extends EventEmitter {
     this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch });
     // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
     this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
+    this.olivia.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch });
+    this.oliviaMod?.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, level: this.d.txLevel() });
     this.changed();
   }
 
@@ -149,7 +161,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -189,6 +201,7 @@ export class RttyEngine extends EventEmitter {
     this.transmitting = false;
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
     this.pskMod = null;
+    this.oliviaMod = null;
   }
 
   private async keyUp() {
@@ -197,6 +210,9 @@ export class RttyEngine extends EventEmitter {
     this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse }, RATE_OUT, this.d.txLevel());
     this.pskMod = psk
       ? new PskModulator({ mode: s.mode === 'PSK63' ? 'PSK63' : 'PSK31', centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
+      : null;
+    this.oliviaMod = this.isOlivia()
+      ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())
       : null;
     this.figs = { figs: false };
     this.transmitting = true;
@@ -214,6 +230,10 @@ export class RttyEngine extends EventEmitter {
     if (this.pskMod) {
       // about a second of reversals, so the other side's receiver finds the timing before the text
       this.queueAudio(this.pskMod.idle(Math.round(this.pskMod.baud)), '');
+    } else if (this.oliviaMod) {
+      // two blocks of NULs, so the other side's receiver finds the block edges before the text
+      this.queueAudio(this.oliviaMod.block([]), '');
+      this.queueAudio(this.oliviaMod.block([]), '');
     } else {
       // a little steady mark and two LTRS, so the other side's receiver locks before the text
       this.queueAudio(this.mod.wave([], 150), '');
@@ -238,9 +258,26 @@ export class RttyEngine extends EventEmitter {
     if (!this.transmitting || !this.mod) return;
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     const pm = this.pskMod;
+    const om = this.oliviaMod;
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
     const charMs = pm ? (9 / pm.baud) * 1000 : (7.5 / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
+      if (om) {
+        if (this.queue) {
+          // one block: as many characters as the mode has bits per symbol, the rest of the block is NULs
+          const codes: number[] = [];
+          let used = 0;
+          while (used < this.queue.length && codes.length < om.bps) codes.push(...oliviaChars(this.queue[used++]));
+          const take = this.queue.slice(0, used);
+          this.queue = this.queue.slice(used);
+          this.queueAudio(om.block(codes), take);
+          this.changed();
+          continue;
+        }
+        if (this.endAfterQueue) { void this.finish(); return; }
+        this.queueAudio(om.block([]), '');                    // nothing typed: an idle block
+        continue;
+      }
       if (pm) {
         if (this.queue) {
           const n = Math.max(1, Math.floor(300 / charMs));
@@ -277,7 +314,11 @@ export class RttyEngine extends EventEmitter {
     this.finishing = true;
     if (this.pump) clearInterval(this.pump);
     this.pump = null;
-    if (this.pskMod) {
+    if (this.oliviaMod) {
+      // a NUL block, so the last text block is confirmed, and the faded end of the last symbol
+      this.queueAudio(this.oliviaMod.block([]), '');
+      this.queueAudio(this.oliviaMod.flush(), '');
+    } else if (this.pskMod) {
       // a few reversals to end the last character, then steady carrier fading out
       this.queueAudio(this.pskMod.idle(4), '');
       this.queueAudio(PskModulator.fadeOut(this.pskMod.carrier(Math.round(this.pskMod.baud / 2)), RATE_OUT), '');

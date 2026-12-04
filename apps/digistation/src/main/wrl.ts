@@ -71,7 +71,7 @@ export function wrlContact(q: Ft8Qso, logbookId?: string): Record<string, unknow
     timestamp: new Date(q.timeOn).toISOString().replace(/\.\d{3}Z$/, 'Z'),
     freq: Number((q.freqHz / 1e6).toFixed(6)),
     band,
-    mode: q.mode,                     // WRL keeps one field: FT4 as FT4, not MFSK + submode
+    mode: q.mode.startsWith('OLIVIA') ? 'OLIVIA' : q.mode,   // WRL keeps one field: FT4 as FT4, not MFSK + submode; Olivia without its speed
     stationCallsign: q.myCall || undefined,
     rstSent: q.rstSent || undefined,
     rstRcvd: q.rstRcvd || undefined,
