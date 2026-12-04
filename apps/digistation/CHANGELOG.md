@@ -5,11 +5,15 @@
 ### Fixed
 - **Links on a computer with no web browser** (a bare Linux desktop, an xrdp session) did nothing: the
   *new version is available* note, the link in **About** and links in the cluster windows. DigiStation now opens
-  the page in a window of its own when no browser is set up; downloads from it ask where to save.
+  the page in a window of its own when no browser is installed (a desktop that only names a preferred browser
+  does not count); downloads from it ask where to save.
   With a browser, links open there as before.
 
 ### Tested with
 - Windows 11: the new-version note opening the DigiStation page in its own window (no browser), all 91 tests.
+- Windows 11 Pro test VM: installed over 0.1.9 with the silent installer; starts, shows 0.1.10, About, Settings and PSK open.
+- Debian 13 test VM (under Xvfb): with no browser installed the note opens the DigiStation page in its own window;
+  with Chromium installed it opens in Chromium.
 
 ## 0.1.9 — 2026-12-03
 
