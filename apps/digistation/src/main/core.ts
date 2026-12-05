@@ -239,6 +239,8 @@ export class Core extends EventEmitter {
       case 'location':
         break; // nothing to clear here; DigiStation's grid comes from Settings
     }
+    // the client sees the result even when transmitting was refused (no callsign, no WSJT-X encoder)
+    this.udpStatus();
   }
 
   private levelN = 0;
