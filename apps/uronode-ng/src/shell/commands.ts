@@ -107,7 +107,8 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
 
   const name = args[0].toUpperCase();
   // one of this node's own application calls (C NA7KR-1 / C SALBBS from a partner BBS that came in to the node):
-  // straight to the program, logged in for them, bytes passed through unchanged (B1F)
+  // straight to the program, logged in for them, bytes passed through unchanged (B1F). The "*** Connected to" line
+  // is still sent first: a BPQ forward script waits for "Connected" after each C line before it sends its SID.
   const app = node.appAt(name);
   if (app) {
     const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
@@ -119,7 +120,7 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
         const r = await loginFor(ch, s.call);
         if (!r.ok && r.text.length) s.ch.writeBin(r.text);
       }
-      return runBridge(s, ch, `${app.alias}:${app.call}`, stay, undefined, true, true);
+      return runBridge(s, ch, `${app.alias}:${app.call}`, stay, undefined, false, true);
     } catch (e) {
       s.say(`${s.prefix}*** ${app.alias} is not available: ${(e as Error).message}`);
       return 'ok';

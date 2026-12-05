@@ -325,6 +325,9 @@ test('C <our own application call> from the node prompt goes straight to the pro
   await until(() => ch.out.includes('[FBBNG-0.1-B1FHM$]'), 8000, 'program SID');
   assert.equal(gotCall, 'PART-1');
   assert.ok(!ch.out.includes('Callsign :') && !ch.out.includes('not found'), 'no login prompt, no "not found"');
+  // a BPQ forward script waits for "Connected" before it sends its SID (EA4RKC sat idle without it)
+  const con = ch.out.indexOf('*** Connected to TSTBBS:TEST-4');
+  assert.ok(con >= 0 && con < ch.out.indexOf('[FBBNG-0.1-B1FHM$]'), '"Connected to" line before the program SID');
   ch.type('\x14'); ch.type('B');
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
