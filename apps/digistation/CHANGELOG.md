@@ -14,6 +14,9 @@
   - Logged as ADIF mode OLIVIA with the speed as submode (for example `OLIVIA 16/500`); World Radio League gets plain OLIVIA.
   - A cluster spot with mode OLIVIA (or PSK63) now tunes the radio to data.
 
+### Changed
+- Built on 0.1.11 (Reporting tab, Logging options). The Logging options for the WSJT-X modes leave Olivia alone, as RTTY and PSK.
+
 ### Known issues
 - **Olivia has not been checked against fldigi or any other Olivia program, or on the air.** The modem is written from
   the published draft specification; the tests show only that DigiStation's transmitter and receiver agree, and that
@@ -25,9 +28,9 @@
 - Windows 11: all 114 tests (1 skipped), including 17 for Olivia: block coding, all five speeds, noise, odd start
   times, a tuning error, a second transmission after a gap, noise alone, and a full send through the engine; and
   one that an Olivia QSO keeps its mode and comment with *Log the WSJT-X modes as RTTY* and *dB reports* on.
-
-### Changed
-- Built on 0.1.11 (Reporting tab, Logging options). The Logging options for the WSJT-X modes leave Olivia alone, as RTTY and PSK.
+- Windows 11 Pro test VM (T2BOX): installed over 0.1.11 with the silent installer; starts as 0.1.12, the Olivia screen
+  opens (16/500, USB), Settings has the Reporting tab (PSK Reporter, UDP server) and Logging's Op call. No sound
+  test there (the VM has no usable sound card).
 
 ## 0.1.11 — 2026-12-05
 
