@@ -104,6 +104,8 @@ export interface Settings {
   ft8?: Ft8Settings;
   rig?: RigSettings;
   logging?: LogSettings;
+  /** PSK Reporter and the WSJT-X UDP server (Settings → Reporting) */
+  reporting?: ReportSettings;
   rtty?: RttySettings;
   /** look for a new version on the DigiStation page (default on) */
   updateCheck?: boolean;
@@ -134,6 +136,37 @@ export interface LogSettings {
   hasWrlKey?: boolean;
   /** a WRL logbook id; empty = the account's default logbook */
   wrlLogbookId?: string;
+  /** operator's call when it isn't the station call (ADIF OPERATOR); empty = none */
+  operator?: string;
+  /** log FT8, FT4 and the other WSJT-X modes as RTTY (some contests want that) */
+  modeAsRtty?: boolean;
+  /** put the dB reports in the comment ("Sent: -10 Rcvd: -12") */
+  dbToComments?: boolean;
+  /** clear the DX call and grid after a QSO is logged */
+  clearAfterLog?: boolean;
+}
+
+/** Spotting and the WSJT-X UDP protocol (as WSJT-X's Settings → Reporting). */
+export interface ReportSettings {
+  /** send the stations decoded to PSK Reporter (pskreporter.info) */
+  pskReporter?: boolean;
+  /** use a TCP connection to PSK Reporter instead of UDP */
+  pskReporterTcp?: boolean;
+  /** send decodes, status and logged QSOs as WSJT-X does (JTAlert, GridTracker, HRD, N1MM …) */
+  udpServer?: boolean;
+  /** where: 224.0.0.1 (multicast, several programs can listen) or 127.0.0.1 (one program) */
+  udpHost?: string;
+  udpPort?: number;
+  /** multicast: network interfaces to send on, by name; empty = loopback only */
+  udpInterfaces?: string[];
+  /** multicast: time to live (1 = this network only) */
+  udpTtl?: number;
+  /** act on requests from those programs (reply to a station, halt TX, free text) */
+  udpAccept?: boolean;
+  /** show a note when a request is acted on */
+  udpNotify?: boolean;
+  /** bring the window forward when a request is acted on */
+  udpRestore?: boolean;
 }
 
 // ------------------------------------------------------------------ RTTY
@@ -313,6 +346,8 @@ export interface Ft8Qso {
   timeOff: number;
   myCall: string;
   myGrid?: string;
+  /** operator, when not the station call (ADIF OPERATOR) */
+  operator?: string;
 }
 
 /** The transmit side of the FT8 screen. */
@@ -542,6 +577,8 @@ export interface PacketApi {
   onRtty(cb: (e: RttyEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
+  /** IPv4 network interfaces (for the WSJT-X UDP server's multicast) */
+  netInterfaces(): Promise<{ name: string; address: string; loopback: boolean }[]>;
   /** radio models Hamlib's rigctld knows */
   hamlibModels(): Promise<{ id: number; name: string }[]>;
   // mini BBS (per connection profile)

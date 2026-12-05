@@ -64,6 +64,7 @@ const api: PacketApi = {
   rttyLog: q => ipcRenderer.invoke('rtty:log', q),
   onRtty: cb => { ipcRenderer.on('rtty', (_e, ev) => cb(ev)); },
   wrlTest: key => ipcRenderer.invoke('wrl:test', key),
+  netInterfaces: () => ipcRenderer.invoke('net:interfaces'),
   ft8Tx: c => ipcRenderer.invoke('ft8:tx', c),
   ft8TxState: () => ipcRenderer.invoke('ft8:txState'),
   hamlibModels: () => ipcRenderer.invoke('hamlib:models'),

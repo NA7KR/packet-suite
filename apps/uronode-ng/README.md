@@ -68,6 +68,11 @@ ENDPORT
 On this side: **Ports → udp → Add peer**, with their node call, host and UDP port, and *Send NODES* on. Both ends then
 learn each other from the NODES broadcasts. To see them at once, use Nodes → *Broadcast NODES now*.
 
+A BPQ BBS can forward to FBB-NG here either straight to the BBS's NET/ROM call (`C SALBBS`) or by connecting to
+the node first and then typing the BBS call (`C NA7KR-3`, then `C NA7KR-1`). In the second case the node answers
+`*** Connected to SALBBS:NA7KR-1` before the BBS's SID, because a BPQ forward script waits for "Connected" after
+each `C` line.
+
 ## VARA (HF and FM)
 
 URONode-NG drives the VARA program (by EA5HVK) over its TCP ports; VARA itself runs on a Windows PC with the radio's

@@ -277,6 +277,8 @@ export interface TxDeps {
   level(): number;
   watchdogMin(): number;
   autoLog(): boolean;
+  /** clear the DX call and grid after logging (Settings → Logging) */
+  clearAfterLog?(): boolean;
   dialHz(): number;
   log(q: Ft8Qso): Promise<string>;
   /** Auto CQ / Auto Call options */
@@ -563,6 +565,8 @@ export class Ft8Tx extends EventEmitter {
     const where = await this.d.log(q);
     if (this.st.pendingLog === q) this.st.pendingLog = undefined;
     this.emit('logged', { qso: q, where });
+    // Settings → Logging: clear the DX call and grid (only if still on this QSO)
+    if (this.d.clearAfterLog?.() && this.st.dxCall === q.call.toUpperCase()) { this.set({ dxCall: '', dxGrid: '' }); return; }
     this.changed();
   }
 

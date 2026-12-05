@@ -339,6 +339,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);
   font-size: 11px; font-weight: 650; letter-spacing: .9px; text-transform: uppercase; color: var(--muted);
 }
+.section-title-sub { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.if-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.modal .if-list label.check.inline { display: inline-flex; }
 .rig-box { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .web-urls code { font: 12px var(--mono); color: var(--accent); }
 .err-note { color: var(--err); }
