@@ -23,6 +23,8 @@
 - Windows 11: the UDP messages decoded field by field; a Reply from a test client made DigiStation call
   the station, and Halt TX turned transmit off; PSK Reporter packets checked against the templates
   WSJT-X sends, and sent to a local test receiver; the Logging options in the ADIF record; all 96 tests.
+- Windows 11 Pro test VM: installed over 0.1.10; starts, shows 0.1.11, Settings has the Reporting tab.
+- Debian 13 test VM: heartbeat and status arrive over UDP; a Reply makes DigiStation take the station as DX call.
 - Not tried yet: JTAlert, GridTracker or HRD with DigiStation on the air; spots arriving on pskreporter.info.
 
 ### Not included
