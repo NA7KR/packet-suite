@@ -2,6 +2,20 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.21 — pre-release beta — 2026-12-05
+
+### Fixed
+- **URONode-NG: BPQ BBSs that forward through the node sat idle.** A BPQ BBS that connects to the node and then
+  types the BBS's call (`C NA7KR-1`) was handed straight to FBB-NG without the `*** Connected to` line. A BPQ
+  forward script waits for "Connected" after each `C` line before it sends its SID, so it never started: the
+  session sat idle until the node's 10-minute timeout, and our own forwarding calls to that BBS meanwhile got
+  "Already Connected". The node now sends `*** Connected to SALBBS:NA7KR-1` first, as other nodes do.
+
+### Tested with
+- All URONode-NG tests (a new check that "Connected to" comes before the BBS's SID).
+- Linux test station: a BPQ-style login to the node, `C T1BOX-1`, wait for "Connected", BPQ SID → the BBS
+  took it as a partner and started a B1F session.
+
 ## 0.1.20 — pre-release beta — 2026-12-04
 
 ### Fixed
