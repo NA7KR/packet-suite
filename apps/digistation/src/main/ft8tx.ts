@@ -222,8 +222,15 @@ function erf(x: number): number {
 
 /** GFSK waveform for FT8 tones (6.25 baud, 6.25 Hz spacing), like WSJT-X gen_ft8wave. */
 export function ft8Wave(tones: number[], f0: number, rate = 48000, amplitude = 0.5): Float32Array {
+  return gfskWave(tones, f0, Math.round(rate * 0.16), rate, amplitude);
+}
+
+/**
+ * WSJT-X's GFSK (gen_ft8wave_samples): `nsps` samples a symbol, tone spacing = baud (h = 1),
+ * BT 2.0, tone 0 at `f0`, raised-cosine ramps of nsps/8 at both ends. Also used for JTTY.
+ */
+export function gfskWave(tones: number[], f0: number, nsps: number, rate = 48000, amplitude = 0.5): Float32Array {
   const nsym = tones.length;
-  const nsps = Math.round(rate * 0.16);
   const bt = 2.0;
   const c = Math.PI * Math.sqrt(2 / Math.log(2));
   const pulse = new Float64Array(3 * nsps);
