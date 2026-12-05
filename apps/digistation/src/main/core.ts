@@ -36,7 +36,7 @@ import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
-import { adifRecord, bandOf, sendAdifUdp } from './adif';
+import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs, wrlSecret } from './settings';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
@@ -49,6 +49,9 @@ import { tunePlan } from './tune';
 import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
+import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
+import { PskReporter } from './pskreporter';
+import { appVersion } from './update';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -113,6 +116,7 @@ export class Core extends EventEmitter {
       level: () => f().txLevel ?? 0.3,
       watchdogMin: () => f().watchdogMin ?? 6,
       autoLog: () => !!f().autoLog,
+      clearAfterLog: () => !!getSettings().logging?.clearAfterLog,
       dialHz: () => this.ft8.dialHz,
       log: q => this.logQso(q),
       auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
@@ -159,6 +163,82 @@ export class Core extends EventEmitter {
     let rows = 0;
     this.rtty.on('spectrum', (row: Uint8Array) => { if (++rows % 2 === 0) rev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }); });
     this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial } }));
+
+    // Reporting: PSK Reporter spots and the WSJT-X UDP server
+    this.udp = new WsjtxUdp(`DigiStation ${appVersion()}`);
+    this.udp.on('request', (r: UdpRequest) => this.onUdpRequest(r));
+    this.udp.on('error', (e: Error) => this.emit('ft8', { type: 'notice', text: `UDP server: ${e.message}`, level: 'error' }));
+    this.psk = new PskReporter(() => ({ call: getSettings().mycall || '', grid: f().myGrid || '', software: `DigiStation ${appVersion()}` }));
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
+      this.udp.decodes(decodes);
+      this.psk.add(decodes, this.ft8.dialHz);
+    });
+    this.ft8.on('status', () => this.udpStatus());
+    this.tx.on('state', () => this.udpStatus());
+    this.applyReporting();
+  }
+
+  readonly udp: WsjtxUdp;
+  readonly psk: PskReporter;
+
+  private applyReporting() {
+    const r = getSettings().reporting;
+    this.udp.apply(r);
+    this.psk.apply(!!r?.pskReporter, !!r?.pskReporterTcp);
+    this.udpStatus(true);
+  }
+
+  /** network interfaces for the UDP server's multicast choice */
+  netInterfaces() { return listInterfaces(); }
+
+  private udpStatus(force = false) {
+    if (!this.udp.running) return;
+    const tx = this.tx.state(), st = this.ft8.status();
+    const s: UdpStatus = {
+      dialHz: this.ft8.dialHz, mode: st.mode, dxCall: tx.dxCall, report: tx.dxCall ? fmtDb(tx.report) : '', txMode: st.mode,
+      txEnabled: tx.enabled, transmitting: tx.transmitting || tx.tuning, decoding: st.running, rxDf: tx.txFreq, txDf: tx.txFreq,
+      deCall: getSettings().mycall || '', deGrid: getSettings().ft8?.myGrid || '', dxGrid: tx.dxGrid, watchdog: false,
+      submode: st.submode ?? '', periodS: st.period, txMessage: tx.lastSent ?? '',
+    };
+    this.udp.status(s, force);
+  }
+
+  /** a request from JTAlert, GridTracker …, when "accept UDP requests" is on */
+  private onUdpRequest(r: UdpRequest) {
+    const rep = getSettings().reporting;
+    if (!rep?.udpAccept) return;
+    const who = r.from.replace(/:\d+$/, '');
+    const note = (text: string) => {
+      if (rep.udpNotify) this.emit('ft8', { type: 'notice', text: `UDP request from ${who}: ${text}`, level: 'info' });
+      if (rep.udpRestore) this.emit('restore-window');
+    };
+    switch (r.kind) {
+      case 'reply': {
+        const recent = this.ft8.status(true).recent ?? [];
+        const slot = slotFromTime(r.time);
+        const dec = recent.find(d => d.msg === r.message && Math.abs(d.slot - slot) < 1000)
+          ?? recent.find(d => d.msg === r.message)
+          ?? { slot, utc: '', snr: r.snr, dt: r.dt, freq: r.df, msg: r.message, mode: this.ft8.mode, doubtful: r.lowConfidence };
+        this.ft8Tx({ a: 'call', decode: dec });
+        note(`calling ${this.tx.state().dxCall || r.message}`);
+        break;
+      }
+      case 'halt':
+        if (r.autoOnly) this.ft8Tx({ a: 'enable', on: false }); else this.ft8Tx({ a: 'halt' });
+        note(r.autoOnly ? 'Enable TX off' : 'transmitting halted');
+        break;
+      case 'freeText':
+        this.ft8Tx({ a: 'set', p: { freeText: r.text.slice(0, 37) } });
+        if (r.send && r.text) this.ft8Tx({ a: 'enable', on: true });
+        note(r.text ? `free text "${r.text}"${r.send ? ', sending' : ''}` : 'free text cleared');
+        break;
+      case 'replay':
+        this.udp.decodes(this.ft8.status(true).recent ?? [], false);
+        break;
+      case 'clear':
+      case 'location':
+        break; // nothing to clear here; DigiStation's grid comes from Settings
+    }
   }
 
   private levelN = 0;
@@ -312,13 +392,15 @@ export class Core extends EventEmitter {
   }
 
   /** Append the QSO to the ADIF log (DigiStation/Logs/digistation.adi). */
-  async logQso(q: Ft8Qso): Promise<string> {
+  async logQso(q0: Ft8Qso): Promise<string> {
+    const lg = getSettings().logging;
+    const q = logForm(q0, lg);
     const file = path.join(dirs.logs(), ADIF_NAME);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!fs.existsSync(file)) fs.writeFileSync(file, 'DigiStation log\n<adif_ver:5>3.1.4 <programid:11>DigiStation <eoh>\n');
     fs.appendFileSync(file, adifRecord(q) + '\n');
     const where = ['ADIF file'];
-    const lg = getSettings().logging;
+    this.udp?.logged(q);
     if (lg?.hrd) {
       const host = lg.hrdHost || '127.0.0.1', port = lg.hrdPort || 2333;
       try {
@@ -490,6 +572,7 @@ export class Core extends EventEmitter {
     if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
+    this.applyReporting();
     this.emit('settings', saved);
     return saved;
   }
@@ -668,3 +751,5 @@ export class Core extends EventEmitter {
     this.ft8Stop();
   }
 }
+
+const fmtDb = (n: number) => (n >= 0 ? '+' : '-') + String(Math.abs(Math.round(n))).padStart(2, '0');

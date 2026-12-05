@@ -346,6 +346,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'rttyAbort': return c.rttyAbort();
       case 'rttyLog': return c.rttyLog((a[0] ?? {}) as Parameters<Core['rttyLog']>[0]);
       case 'wrlTest': return c.wrlTest(str(0));
+      case 'netInterfaces': return c.netInterfaces();
       case 'hamlibModels': return c.hamlibModels();
       case 'mailView': return c.mailView(str(0));
       case 'mailRun': return c.mailRun(str(0));

@@ -19,7 +19,7 @@
 // ADIF (Amateur Data Interchange Format) records for logged QSOs, and sending
 // them to a logbook (HRD Logbook's QSO Forwarding, N1MM, Log4OM …) over UDP.
 import dgram from 'node:dgram';
-import type { Ft8Qso } from '../shared/types';
+import type { Ft8Qso, LogSettings } from '../shared/types';
 
 const BANDS: [string, number, number][] = [
   ['2190m', 0.1357, 0.1378], ['630m', 0.472, 0.479], ['160m', 1.8, 2.0], ['80m', 3.5, 4.0], ['60m', 5.06, 5.45],
@@ -48,7 +48,7 @@ export function adifRecord(q: Ft8Qso): string {
     + field('qso_date', on.date) + field('time_on', on.time) + field('qso_date_off', off.date) + field('time_off', off.time)
     + field('band', bandOf(q.freqHz)) + field('freq', (q.freqHz / 1e6).toFixed(6))
     + field('name', q.name) + field('qth', q.qth) + field('comment', q.notes)
-    + field('station_callsign', q.myCall) + field('my_gridsquare', q.myGrid) + '<eor>';
+    + field('station_callsign', q.myCall) + field('operator', q.operator) + field('my_gridsquare', q.myGrid) + '<eor>';
 }
 
 /** The datagram WSJT-X's "logged contact ADIF broadcast" sends: an ADIF header and one record. */
@@ -65,4 +65,19 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
       if (err) reject(err); else resolve();
     });
   });
+}
+
+const KEYBOARD = new Set(['RTTY', 'PSK31', 'PSK63']);
+
+/** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
+export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {
+  const wsjt = !KEYBOARD.has(q.mode);
+  const out: Ft8Qso = { ...q };
+  const op = (lg?.operator ?? '').trim().toUpperCase();
+  if (op && op !== q.myCall.toUpperCase()) out.operator = op;
+  if (wsjt && lg?.dbToComments && (q.rstSent || q.rstRcvd)) {
+    out.notes = [q.notes, `Sent: ${q.rstSent ?? '?'} Rcvd: ${q.rstRcvd ?? '?'}`].filter(Boolean).join('  ');
+  }
+  if (wsjt && lg?.modeAsRtty) out.mode = 'RTTY';
+  return out;
 }

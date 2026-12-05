@@ -1,5 +1,33 @@
 # Release notes
 
+## 0.1.11 — 2026-12-05
+
+### New
+- **Settings → Reporting** (as WSJT-X's Reporting tab):
+  - **PSK Reporter:** the stations you decode go to pskreporter.info every 5 minutes, as WSJT-X sends
+    them (call, frequency, SNR, mode, grid). Over UDP, or over TCP if you tick it. Needs your call and grid.
+  - **UDP server (the WSJT-X protocol):** DigiStation sends heartbeat, status, decodes and logged QSOs the
+    way WSJT-X does, so JTAlert, GridTracker, HRD Logbook, N1MM and others can work with it. Multicast
+    224.0.0.1 or one address, port 2237, outgoing interfaces and TTL.
+  - **Accept UDP requests:** a program can answer a station for you (as a double-click), halt or disarm
+    transmitting, or set free text. Options to show a note and to bring the window forward when it does.
+- **Settings → Logging**, more of WSJT-X's options:
+  - **Op call:** the operator when it isn't the station call (club or contest station), logged as OPERATOR.
+  - **Log the WSJT-X modes as RTTY** (some contests ask for it).
+  - **dB reports in the comment** ("Sent: -10 Rcvd: -12").
+  - **Clear the DX call and grid after logging.**
+  - "Log completed QSOs without asking" moved here from Digital modes.
+  - The HRD Logbook option is the same as WSJT-X's "logged contact ADIF broadcast" and now says so.
+
+### Tested with
+- Windows 11: the UDP messages decoded field by field; a Reply from a test client made DigiStation call
+  the station, and Halt TX turned transmit off; PSK Reporter packets checked against the templates
+  WSJT-X sends, and sent to a local test receiver; the Logging options in the ADIF record; all 96 tests.
+- Not tried yet: JTAlert, GridTracker or HRD with DigiStation on the air; spots arriving on pskreporter.info.
+
+### Not included
+- WSJT-X's "PSK Reporter band activity feedback" and "decoded text highlight style".
+
 ## 0.1.10 — 2026-12-04
 
 ### Fixed

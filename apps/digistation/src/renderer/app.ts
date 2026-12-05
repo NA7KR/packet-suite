@@ -852,7 +852,6 @@ async function editSettings() {
     field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
     field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
-    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
   ];
 
@@ -942,18 +941,71 @@ async function editSettings() {
     catch (e) { toast(`World Radio League: ${String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'err'); }
     wrlTestBtn.textContent = 'Test';
   } }, 'Test') as HTMLButtonElement;
+  // the WSJT-X Logging options
+  const opCall = h('input', { value: lg.operator ?? '', placeholder: 'only if not the station call', style: 'text-transform:uppercase', spellcheck: false }) as HTMLInputElement;
+  const asRtty = h('input', { type: 'checkbox', checked: !!lg.modeAsRtty }) as HTMLInputElement;
+  const dbCmt = h('input', { type: 'checkbox', checked: !!lg.dbToComments }) as HTMLInputElement;
+  const clearDx = h('input', { type: 'checkbox', checked: !!lg.clearAfterLog }) as HTMLInputElement;
   const logSection = [
     h('div', { class: 'full section-title' }, 'Logging'),
     h('div', { class: 'full note' }, 'Every logged QSO goes to DigiStation/Logs/digistation.adi.'),
-    h('label', { class: 'check full' }, hrdOn, 'Also log to HRD Logbook'),
-    field('HRD Logbook computer', hrdHost, '', '127.0.0.1 if HRD runs on this computer'),
-    field('UDP port', hrdPort),
+    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking (off: DigiStation asks you to log each QSO)'),
+    field('Op call', opCall, '', 'The operator, when it isn\'t the station call (club or contest station); goes in the log as OPERATOR'),
+    h('div'),
+    h('label', { class: 'check full' }, asRtty, 'Log FT8, FT4 and the other WSJT-X modes as RTTY (some contests want this)'),
+    h('label', { class: 'check full' }, dbCmt, 'Put the dB reports in the comment ("Sent: -10 Rcvd: -12")'),
+    h('label', { class: 'check full' }, clearDx, 'Clear the DX call and grid after logging'),
+    h('div', { class: 'full section-title-sub' }, 'Logged contact ADIF broadcast'),
+    h('label', { class: 'check full' }, hrdOn, 'Send each logged QSO as ADIF over UDP (HRD Logbook, N1MM, Log4OM … — WSJT-X\'s "secondary UDP server")'),
+    field('Server name or IP address', hrdHost, '', '127.0.0.1 if the logbook runs on this computer'),
+    field('Server port number', hrdPort, '', 'HRD Logbook: 2333'),
     h('div', { class: 'full note' },
       'In HRD Logbook: Tools → Configure → QSO Forwarding. Under UDP Receive, tick the boxes, set port 2333, pick your log as the Target Database and set My Station to Merged. ',
       'Use only one route into HRD: if WSJT-X or JTAlert also forwards to it, you will get duplicates.'),
     h('label', { class: 'check full' }, wrlOn, 'Also log to World Radio League'),
     field('WRL API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'full', 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer.'),
     field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
+  ];
+
+  // Reporting: PSK Reporter and the WSJT-X UDP server (WSJT-X's Settings → Reporting)
+  const rp = s.reporting ?? {};
+  const pskOn = h('input', { type: 'checkbox', checked: !!rp.pskReporter }) as HTMLInputElement;
+  const pskTcp = h('input', { type: 'checkbox', checked: !!rp.pskReporterTcp }) as HTMLInputElement;
+  const udpOn = h('input', { type: 'checkbox', checked: !!rp.udpServer }) as HTMLInputElement;
+  const udpHost = h('input', { value: rp.udpHost ?? '224.0.0.1', placeholder: '224.0.0.1', spellcheck: false }) as HTMLInputElement;
+  const udpPort = h('input', { type: 'number', min: 1, max: 65535, value: rp.udpPort ?? 2237 }) as HTMLInputElement;
+  const udpTtl = h('input', { type: 'number', min: 0, max: 255, value: rp.udpTtl ?? 1 }) as HTMLInputElement;
+  const udpAccept = h('input', { type: 'checkbox', checked: rp.udpAccept ?? true }) as HTMLInputElement;
+  const udpNotify = h('input', { type: 'checkbox', checked: !!rp.udpNotify }) as HTMLInputElement;
+  const udpRestore = h('input', { type: 'checkbox', checked: !!rp.udpRestore }) as HTMLInputElement;
+  const ifBox = h('div', { class: 'full if-list' }, h('span', { class: 'note' }, 'Reading network interfaces…'));
+  const ifChecks = new Map<string, HTMLInputElement>();
+  void api.netInterfaces().then(list => {
+    const names = [...new Set(list.map(i => i.name))];
+    const chosen = new Set(rp.udpInterfaces ?? []);
+    ifBox.replaceChildren(h('span', { class: 'note' }, 'Outgoing interfaces (multicast): '), ...names.map(n => {
+      const cb = h('input', { type: 'checkbox', checked: chosen.has(n) }) as HTMLInputElement;
+      ifChecks.set(n, cb);
+      const a = list.filter(i => i.name === n).map(i => i.address).join(', ');
+      return h('label', { class: 'check inline' }, cb, `${n} (${a})`);
+    }), h('span', { class: 'note' }, ' — none ticked: this computer only (loopback).'));
+  }).catch(() => ifBox.replaceChildren(h('span', { class: 'note' }, 'Network interfaces could not be read.')));
+  const reportSection = [
+    h('div', { class: 'full section-title' }, 'Reporting'),
+    h('div', { class: 'full section-title-sub' }, 'Network services'),
+    h('label', { class: 'check full' }, pskOn, 'Send the stations I decode to PSK Reporter (pskreporter.info) — needs your call and grid'),
+    h('label', { class: 'check full' }, pskTcp, 'Use a TCP connection to PSK Reporter (instead of UDP)'),
+    h('div', { class: 'full section-title-sub' }, 'UDP server (WSJT-X protocol)'),
+    h('label', { class: 'check full' }, udpOn, 'Send decodes, status and logged QSOs as WSJT-X does (JTAlert, GridTracker, HRD Logbook, N1MM …)'),
+    field('UDP server', udpHost, '', '224.0.0.1 lets several programs listen; 127.0.0.1 for one program on this computer'),
+    field('UDP server port number', udpPort, '', '2237, as WSJT-X'),
+    field('Multicast TTL', udpTtl, '', '1 = this network only'),
+    h('div'),
+    ifBox,
+    h('label', { class: 'check full' }, udpAccept, 'Accept UDP requests (reply to a station, halt TX, free text)'),
+    h('label', { class: 'check full' }, udpNotify, 'Notify on accepted UDP request'),
+    h('label', { class: 'check full' }, udpRestore, 'Accepted UDP request restores window'),
+    h('div', { class: 'full note' }, 'Run only one program this way on the same port: if WSJT-X is open too, give one of them another port.'),
   ];
 
   // Web access (managed from the desktop app only)
@@ -1008,6 +1060,7 @@ async function editSettings() {
     ['digital', 'Digital modes', noTitle(digiSection)],
     ['radio', 'Radio', noTitle(rigSection)],
     ['logging', 'Logging', noTitle(logSection)],
+    ['reporting', 'Reporting', noTitle(reportSection)],
     ['web', 'Web access', noTitle(webSection)],
   ];
   const panes = new Map<string, HTMLElement>();
@@ -1063,7 +1116,16 @@ async function editSettings() {
     s.logging = {
       hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
       wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
+      operator: opCall.value.trim().toUpperCase() || undefined, modeAsRtty: asRtty.checked, dbToComments: dbCmt.checked, clearAfterLog: clearDx.checked,
     };
+    s.reporting = {
+      pskReporter: pskOn.checked, pskReporterTcp: pskTcp.checked,
+      udpServer: udpOn.checked, udpHost: udpHost.value.trim() || '224.0.0.1', udpPort: Number(udpPort.value) || 2237,
+      udpTtl: Math.max(0, Math.min(255, Number(udpTtl.value) || 0)),
+      udpInterfaces: ifChecks.size ? [...ifChecks].filter(([, c]) => c.checked).map(([n]) => n) : (rp.udpInterfaces ?? []),
+      udpAccept: udpAccept.checked, udpNotify: udpNotify.checked, udpRestore: udpRestore.checked,
+    };
+    if (pskOn.checked && !(s.ft8?.myGrid)) { toast('PSK Reporter needs your grid (Digital modes → My grid).', 'err'); showTabFor(myGrid); myGrid.focus(); return; }
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); showTabFor(webPass); webPass.focus(); return; }
       s.web = {

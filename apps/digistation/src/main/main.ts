@@ -46,6 +46,8 @@ core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
 core.on('rtty', e => toWindow('rtty', e));
 core.on('mail', e => toWindow('mail', e));
+// a WSJT-X UDP request was acted on and Settings → Reporting says to bring the window forward
+core.on('restore-window', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 
 // ---------------------------------------------------------------- audio capture window
 
@@ -248,6 +250,7 @@ ipcMain.handle('rtty:rx', () => core.rttyRx());
 ipcMain.handle('rtty:abort', () => core.rttyAbort());
 ipcMain.handle('rtty:log', (_e, q) => core.rttyLog(q));
 ipcMain.handle('wrl:test', (_e, key?: string) => core.wrlTest(key));
+ipcMain.handle('net:interfaces', () => core.netInterfaces());
 ipcMain.handle('hamlib:models', () => core.hamlibModels());
 ipcMain.handle('mail:view', (_e, p: string) => core.mailView(p));
 ipcMain.handle('mail:run', (_e, id: string) => core.mailRun(id));

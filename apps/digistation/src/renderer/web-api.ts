@@ -158,6 +158,7 @@ const api: PacketApi = {
   rttyLog: q => call('rttyLog', q),
   onRtty: cb => { listeners.rtty.push(cb as Listener); },
   wrlTest: key => call('wrlTest', key ?? ''),
+  netInterfaces: () => call('netInterfaces'),
   ft8Tx: c => call('ft8Tx', c),
   ft8TxState: () => call('ft8TxState'),
   hamlibModels: () => call('hamlibModels'),
