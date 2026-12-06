@@ -277,11 +277,20 @@ async function recvAscii(ch: Channel): Promise<{ title: string; text: string }> 
 export function buildCompressed(m: Pick<Message, 'subject' | 'headers' | 'body'>, mode: 'b1' | 'b', offset = 0): Buffer {
   const text = wireText(m).replace(/\n/g, '\r\n');
   const comp = lzhufEncode(Buffer.from(text, 'latin1'), mode === 'b1' ? 1 : 0);
-  const data = mode === 'b1' ? Buffer.concat([comp.subarray(0, 6), comp.subarray(6 + offset)]) : comp.subarray(offset);
+  // B1 restart (the partner answered !offset), as LinBPQ and LinFBB do it: the offset counts from the start of
+  // the compressed file, the 6-byte CRC + length header included; the header goes first in a block of its own
+  // (BPQ checks that block is exactly 6 bytes, else "*** Restart Header Missing."), then the data from the offset.
+  const restart = mode === 'b1' && offset > 0;
+  const data = restart ? comp.subarray(Math.max(offset, 6)) : comp.subarray(offset);
   const title = Buffer.from(m.subject.slice(0, 80) || '(no subject)', 'latin1');
   const off = Buffer.from(String(offset), 'latin1');
   const parts: Buffer[] = [Buffer.from([SOH, title.length + off.length + 2]), title, Buffer.from([0]), off, Buffer.from([0])];
   let sum = 0;
+  if (restart) {
+    const head = comp.subarray(0, 6);
+    for (const b of head) sum = (sum + b) & 0xff;
+    parts.push(Buffer.from([STX, 6]), head);
+  }
   for (let i = 0; i < data.length; i += 250) {
     const blk = data.subarray(i, i + 250);
     for (const b of blk) sum = (sum + b) & 0xff;

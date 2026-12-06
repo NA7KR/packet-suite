@@ -115,6 +115,29 @@ test('protocol helpers', () => {
   assert.equal(lzhufDecode(Buffer.concat(data), 1).toString('latin1'), 'R:251117/1200Z @:X\r\n\r\nline one\r\nline two\r\n');
 });
 
+test('B1 restart (!offset) is sent the way LinBPQ expects: 6-byte header block, then data from the offset', () => {
+  const m = { subject: 'Long one', headers: 'R:251205/1200Z @:X', body: Array.from({ length: 200 }, (_, i) => `line ${i} of a long bulletin ${'abc'.repeat(i % 7)}`).join('\n') };
+  const blocks = (blk: Buffer) => {
+    const out: Buffer[] = [];
+    let i = 2 + blk[1], sum = 0;
+    while (blk[i] === 2) { const n = blk[i + 1] || 256; const d = blk.subarray(i + 2, i + 2 + n); for (const b of d) sum = (sum + b) & 0xff; out.push(d); i += 2 + n; }
+    assert.equal(blk[i], 4, 'EOT');
+    assert.equal((sum + blk[i + 1]) & 0xff, 0, 'checksum over every data byte sent, the header block included');
+    return out;
+  };
+  const full = Buffer.concat(blocks(buildCompressed(m, 'b1')));
+  const offset = 300; // what the partner already has, counted from the start of the compressed file
+  const blk = buildCompressed(m, 'b1', offset);
+  assert.equal(blk.subarray(2, 2 + blk[1]).toString('latin1'), `Long one\x00${offset}\x00`);
+  const bs = blocks(blk);
+  assert.equal(bs[0].length, 6, 'first block is the 6-byte restart header alone');
+  assert.deepEqual(bs[0], full.subarray(0, 6));
+  // LinBPQ drops the header block and appends the rest to what it already has
+  const rebuilt = Buffer.concat([full.subarray(0, offset), ...bs.slice(1)]);
+  assert.deepEqual(rebuilt, full);
+  assert.match(lzhufDecode(rebuilt, 1).toString('latin1'), /line 199 of a long bulletin/);
+});
+
 test('telnet user logs in, sends private mail and a bulletin', async () => {
   const t = new Term(PORT_A);
   await t.waitFor('Callsign :');

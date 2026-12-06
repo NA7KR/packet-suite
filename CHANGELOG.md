@@ -9,6 +9,11 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   and the session works, it now logs `session done (MBL): N sent`, as B/B1/FBB sessions already did. Before,
   only failures were logged, so a partner like N2MH-2 looked as if every call failed. Messages the partner
   refuses with NO are now counted as rejected.
+- **FBB-NG: resuming a broken B1 transfer to a BPQ BBS failed.** When a forward session drops mid-message, BPQ
+  asks for the rest next time (`!offset`). FBB-NG put the 6-byte restart header inside the first data block and
+  skipped 6 bytes too many, so BPQ answered `*** Restart Header Missing.` and hung up, again on every call until it
+  gave up on the message (seen with AE7GE). FBB-NG now sends the header as its own 6-byte block, then the data from
+  the offset, as LinBPQ and LinFBB do.
 
 ## 0.1.21 — pre-release beta — 2026-12-05
 
