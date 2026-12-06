@@ -415,7 +415,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63' || q.mode.startsWith('OLIVIA');
+    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63' || q.mode.startsWith('OLIVIA') || q.mode === 'JTTY';
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -475,7 +475,10 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', 'PSK31', 'PSK63', 'OLIVIA'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', 'PSK31', 'PSK63', 'OLIVIA', 'JTTY'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
+    next.jttyHz = Math.min(3137, Math.max(263, Math.round(Number(next.jttyHz) || cur.jttyHz || 1500)));
+    if (!['unknown', 'field-day', 'rtty-roundup'].includes(next.jttyProfile ?? '')) next.jttyProfile = cur.jttyProfile ?? 'unknown';
     next.pskHz = Math.min(3000, Math.max(200, Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
     if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
     // the whole band has to fit between 200 and 3200 Hz
@@ -506,7 +509,7 @@ export class Core extends EventEmitter {
     const kmode = rs.mode ?? 'RTTY';
     const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode;     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"
     const psk = kmode !== 'RTTY';
-    const audio = kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const audio = kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',

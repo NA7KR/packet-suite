@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia, JTTY): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -28,6 +28,11 @@
  * with fewer characters is filled up with NULs), NUL blocks while waiting, and one NUL block and the
  * faded tail at the end.
  *
+ * JTTY sends whole lines: a line goes out once it is ended (Enter, the end of a macro line, or RX),
+ * packed into the fewest frames (1.9 s each, at most 16 = 80 characters); a longer line is split at
+ * spaces. Nothing is sent while a line is being typed, and the transmission ends when no ended line is
+ * waiting.
+ *
  * Transmitting keeps about 0.8 s of audio queued ahead in the sound card: the typed text while there
  * is some, LTRS "diddles" while waiting for more, so the other station stays in step. "<RX>" in the
  * text, or the RX button, ends the transmission once everything typed so far has gone out. Each
@@ -37,11 +42,12 @@ import { EventEmitter } from 'node:events';
 import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
 import { PskDemodulator, PskModulator } from './psk';
 import { OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
+import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, type ExchangeProfile } from './jtty';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
-  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500,
+  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -80,6 +86,8 @@ export class RttyEngine extends EventEmitter {
   private pskMod: PskModulator | null = null;
   private olivia: OliviaDemodulator;
   private oliviaMod: OliviaModulator | null = null;
+  private jtty: JttyDemodulator;
+  private jttyTx = false;
   private sinceRow = 0;
   private ring = new Int16Array(4096);
   private total = 0;
@@ -99,12 +107,21 @@ export class RttyEngine extends EventEmitter {
     this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
     this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.jtty = new JttyDemodulator({ centerHz: s.jttyHz ?? 1500 }, f => {
+      const q = this.jtty.quality;
+      for (const ch of f.text) this.emit('rx', ch, q);
+      if (f.eom) this.emit('rx', '\n', q);
+      this.changed();
+    });
   }
 
   private mode(): KeyboardMode { return ({ ...RTTY_DEFAULTS, ...this.d.settings() }).mode ?? 'RTTY'; }
   private isPsk() { const m = this.mode(); return m === 'PSK31' || m === 'PSK63'; }
   private isOlivia() { return this.mode() === 'OLIVIA'; }
-  private get quality() { return this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality; }
+  private isJtty() { return this.mode() === 'JTTY'; }
+  private get quality() {
+    return this.isJtty() ? this.jtty.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+  }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
 
@@ -113,6 +130,8 @@ export class RttyEngine extends EventEmitter {
     return {
       running: this.running, transmitting: this.transmitting, quality: this.quality, queued: this.queue.length, error: this.error, settings: s,
       afcHz: this.isPsk() ? Math.round(this.psk.offsetHz * 10) / 10 : undefined,
+      jttySnr: this.isJtty() && this.jtty.lastSnr > -99 ? this.jtty.lastSnr : undefined,
+      jttyHz: this.isJtty() && this.jtty.lastHz ? Math.round(this.jtty.lastHz) : undefined,
     };
   }
 
@@ -154,6 +173,7 @@ export class RttyEngine extends EventEmitter {
     this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
     this.olivia.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch });
     this.oliviaMod?.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, level: this.d.txLevel() });
+    this.jtty.set({ centerHz: s.jttyHz ?? 1500 });
     this.changed();
   }
 
@@ -161,7 +181,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isJtty() ? this.jtty : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -182,11 +202,39 @@ export class RttyEngine extends EventEmitter {
     this.queue += parts[0].replace(/<TX>/gi, '');
     if (parts.length > 1) this.endAfterQueue = true;
     this.changed();
-    if (!this.transmitting) await this.keyUp();
+    if (!this.transmitting && (!this.isJtty() || this.jttyLineReady())) await this.keyUp();
   }
 
   /** End the transmission once the text typed so far has gone out. */
-  rx() { if (this.transmitting) { this.endAfterQueue = true; this.changed(); } }
+  rx() {
+    if (this.transmitting) { this.endAfterQueue = true; this.changed(); return; }
+    // JTTY: RX sends the line typed so far
+    if (this.running && this.isJtty() && normalizeJtty(this.queue)) { this.endAfterQueue = true; this.changed(); void this.keyUp().catch(() => undefined); }
+  }
+
+  /** JTTY: an ended line is waiting (or RX asked for the rest) */
+  private jttyLineReady() { return this.queue.includes('\n') || (this.endAfterQueue && !!normalizeJtty(this.queue)); }
+
+  /** JTTY: the next line to send, cut to at most 80 characters at a space; null when none is ready */
+  private takeJttyLine(): string | null {
+    if (!this.jttyLineReady()) return null;
+    const nl = this.queue.indexOf('\n');
+    let line = nl >= 0 ? this.queue.slice(0, nl) : this.queue;
+    let rest = nl >= 0 ? this.queue.slice(nl + 1) : '';
+    // a normalised line longer than 80 characters goes out in pieces, split at spaces
+    let norm = normalizeJtty(line);
+    if (norm.length > 80) {
+      const words = line.trim().split(/\s+/);
+      let take = '';
+      while (words.length && normalizeJtty(take ? take + ' ' + words[0] : words[0]).length <= 80) take = take ? take + ' ' + words.shift() : words.shift()!;
+      if (!take) { take = words[0].slice(0, 80); words[0] = words[0].slice(80); }
+      rest = words.join(' ') + (nl >= 0 ? '\n' : '') + rest;
+      line = take;
+      norm = normalizeJtty(line);
+    }
+    this.queue = rest;
+    return norm;
+  }
 
   /** Stop at once: the rest of the text is dropped. */
   abort() {
@@ -202,6 +250,7 @@ export class RttyEngine extends EventEmitter {
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
     this.pskMod = null;
     this.oliviaMod = null;
+    this.jttyTx = false;
   }
 
   private async keyUp() {
@@ -214,6 +263,7 @@ export class RttyEngine extends EventEmitter {
     this.oliviaMod = this.isOlivia()
       ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())
       : null;
+    this.jttyTx = this.isJtty();
     this.figs = { figs: false };
     this.transmitting = true;
     this.finishing = false;
@@ -227,7 +277,9 @@ export class RttyEngine extends EventEmitter {
       throw e;
     }
     this.aheadUntil = this.now() + 150;
-    if (this.pskMod) {
+    if (this.jttyTx) {
+      // JTTY needs no preamble: every frame starts with its own sync
+    } else if (this.pskMod) {
       // about a second of reversals, so the other side's receiver finds the timing before the text
       this.queueAudio(this.pskMod.idle(Math.round(this.pskMod.baud)), '');
     } else if (this.oliviaMod) {
@@ -262,6 +314,21 @@ export class RttyEngine extends EventEmitter {
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
     const charMs = pm ? (9 / pm.baud) * 1000 : (7.5 / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
+      if (this.jttyTx) {
+        const line = this.takeJttyLine();
+        if (line === null) { void this.finish(); return; }
+        if (!line) continue;
+        const p = packText(line, (s.jttyProfile ?? 'unknown') as ExchangeProfile);
+        this.changed();
+        if (!p) continue;
+        const f0 = jttyF0(s.jttyHz ?? 1500);
+        // one frame at a time, so each is echoed when it goes out
+        p.frames.forEach((f, i) => {
+          const last = i === p.frames.length - 1;
+          this.queueAudio(jttyWave([f], f0, RATE_OUT, this.d.txLevel()), frameText(p.atoms[i], last) + (last ? '\n' : ''));
+        });
+        continue;
+      }
       if (om) {
         if (this.queue) {
           // one block: as many characters as the mode has bits per symbol, the rest of the block is NULs
@@ -314,7 +381,9 @@ export class RttyEngine extends EventEmitter {
     this.finishing = true;
     if (this.pump) clearInterval(this.pump);
     this.pump = null;
-    if (this.oliviaMod) {
+    if (this.jttyTx) {
+      // nothing to add: the last frame ends with its own ramp
+    } else if (this.oliviaMod) {
       // a NUL block, so the last text block is confirmed, and the faded end of the last symbol
       this.queueAudio(this.oliviaMod.block([]), '');
       this.queueAudio(this.oliviaMod.flush(), '');
@@ -337,6 +406,9 @@ export class RttyEngine extends EventEmitter {
     await this.d.ptt(false).catch(() => undefined);
     this.emit('tx-end');
     this.changed();
+    this.jttyTx = false;
+    // JTTY: a line ended while the last one was going out
+    if (this.running && this.isJtty() && this.jttyLineReady()) void this.keyUp().catch(() => undefined);
   }
 }
 

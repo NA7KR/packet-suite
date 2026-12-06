@@ -32,7 +32,7 @@ const WORDS: [RegExp, Mode][] = [
   [/\bCW\b/i, 'CW'],
   [/\b(SSB|USB|LSB)\b/i, 'SSB'],
   [/\b(RTTY|RY)\b/i, 'RTTY'],
-  [/\b(PSK\d*|JT65|JT9|JS8|Q65|MSK144|FST4W?|OLIVIA|MFSK\d*|VARA|DIGI|DATA|SSTV|PACTOR|WSPR|FT2)\b/i, 'DIGI'],
+  [/\b(PSK\d*|JT65|JT9|JS8|Q65|MSK144|FST4W?|OLIVIA|JTTY|MFSK\d*|VARA|DIGI|DATA|SSTV|PACTOR|WSPR|FT2)\b/i, 'DIGI'],
   [/\bFM\b/i, 'FM'],
   [/\bAM\b/i, 'AM'],
 ];
