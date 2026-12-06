@@ -26,7 +26,7 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 ### Tested with
 - All URONode-NG tests (a new check that "Connected to" comes before the BBS's SID).
-- Linux test station: a BPQ-style login to the node, `C T1BOX-1`, wait for "Connected", BPQ SID → the BBS
+- Linux test station: a BPQ-style login to the node, `C` to the BBS, wait for "Connected", BPQ SID → the BBS
   took it as a partner and started a B1F session.
 
 ## 0.1.20 — pre-release beta — 2026-12-04

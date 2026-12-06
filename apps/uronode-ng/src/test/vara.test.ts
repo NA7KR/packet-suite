@@ -64,7 +64,7 @@ const TPORT = 41250;
 const V = fakeVara(VPORT);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-vara-'));
 const c = defaultConfig();
-c.node.call = 'T1BOX-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'T1BOX';
+c.node.call = 'N0CALL-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'N0CALL';
 c.telnet.bind = '127.0.0.1'; c.telnet.port = TPORT; c.web.enabled = false;
 c.applications = [];
 c.ports = [{ name: 'vara', enabled: true, kind: 'vara', description: '2 m VARA FM', host: '127.0.0.1', tcpPort: VPORT, varaMode: 'fm',
@@ -76,7 +76,7 @@ after(async () => { await N.stop(); V.close(); fs.rmSync(dir, { recursive: true,
 
 test('the port sets VARA up: our call, listening', async () => {
   await V.until(() => V.f.cmds.includes('LISTEN ON'), 'LISTEN ON');
-  assert.ok(V.f.cmds.includes('MYCALL T1BOX-3'));
+  assert.ok(V.f.cmds.includes('MYCALL N0CALL-3'));
   await V.until(() => N.node.vara.get('vara')!.version === 'VARA FM v4.4.3', 'version');
   assert.equal(N.node.vara.get('vara')!.up, true);
 });
@@ -84,8 +84,8 @@ test('the port sets VARA up: our call, listening', async () => {
 test('a station calls the node over VARA and gets the prompt; disconnect from the far end', async () => {
   V.f.rx = '';
   V.say('PENDING');
-  V.say('CONNECTED K7EK-7 T1BOX-3 NARROW');
-  await V.until(() => /TSTND:T1BOX-3\} $/.test(V.f.rx) || /\} $/.test(V.f.rx), 'node prompt');
+  V.say('CONNECTED K7EK-7 N0CALL-3 NARROW');
+  await V.until(() => /TSTND:N0CALL-3\} $/.test(V.f.rx) || /\} $/.test(V.f.rx), 'node prompt');
   assert.equal([...N.node.sessions].some(s => s.call === 'K7EK-7'), true);
   V.f.data!.write('PORTS\r');
   await V.until(() => /vara\s+vara\s+yes/.test(V.f.rx), 'Ports listing');
@@ -93,8 +93,8 @@ test('a station calls the node over VARA and gets the prompt; disconnect from th
   await V.until(() => ![...N.node.sessions].some(s => s.call === 'K7EK-7'), 'session gone');
 });
 
-test('a user connects out over VARA ("C vara T2BOX-1"), data flows, and B hangs up back to the node', async () => {
-  V.f.onCmd = l => { if (l === 'CONNECT T1BOX-3 T2BOX-1') setTimeout(() => V.say('CONNECTED T1BOX-3 T2BOX-1 NARROW'), 200); };
+test('a user connects out over VARA ("C vara N1CALL-1"), data flows, and B hangs up back to the node', async () => {
+  V.f.onCmd = l => { if (l === 'CONNECT N0CALL-3 N1CALL-1') setTimeout(() => V.say('CONNECTED N0CALL-3 N1CALL-1 NARROW'), 200); };
   const s = net.connect(TPORT, '127.0.0.1');
   let out = '';
   s.on('data', d => { out += d.toString('latin1').replace(/\xff[\xfb-\xfe]./g, ''); });
@@ -102,28 +102,28 @@ test('a user connects out over VARA ("C vara T2BOX-1"), data flows, and B hangs 
   await wait(/login: $/, 'login'); s.write('USER-1\r\n');
   await wait(/Password: $/, 'password'); s.write('user-pass\r\n');
   await wait(/\} $/, 'prompt');
-  s.write('C vara T2BOX-1\r\n');
-  await wait(/Connected to T2BOX-1/, 'connected');
-  V.f.data!.write('[FBB-7.0-AB1FHMRX$]\rWelcome to T2BOX BBS>\r');
-  await wait(/Welcome to T2BOX BBS/, 'remote text at the user');
+  s.write('C vara N1CALL-1\r\n');
+  await wait(/Connected to N1CALL-1/, 'connected');
+  V.f.data!.write('[FBB-7.0-AB1FHMRX$]\rWelcome to N1CALL BBS>\r');
+  await wait(/Welcome to N1CALL BBS/, 'remote text at the user');
   s.write('L\r\n');
   await V.until(() => V.f.rx.includes('L\r'), 'user text over VARA');
   // the second user while the port is busy is told so
-  await assert.rejects(N.node.vara.get('vara')!.connect('T1BOX-3', 'W1AW'), /in use/);
+  await assert.rejects(N.node.vara.get('vara')!.connect('N0CALL-3', 'W1AW'), /in use/);
   V.say('DISCONNECTED');
-  await wait(/Reconnected to TSTND:T1BOX-3/, 'back at the node');
+  await wait(/Reconnected to TSTND:N0CALL-3/, 'back at the node');
   s.destroy();
 });
 
 test('no answer: the user is told and stays on the node', async () => {
   V.f.onCmd = l => { if (l.startsWith('CONNECT ')) setTimeout(() => { V.say('DISCONNECTED'); V.say('CANCELPENDING'); }, 200); };
-  await assert.rejects(N.node.vara.get('vara')!.connect('T1BOX-3', 'W1AW'), /no answer/);
-  await assert.rejects(N.node.vara.get('vara')!.connect('T1BOX-3', 'W1AW', ['A', 'B', 'C']), /at most two/);
+  await assert.rejects(N.node.vara.get('vara')!.connect('N0CALL-3', 'W1AW'), /no answer/);
+  await assert.rejects(N.node.vara.get('vara')!.connect('N0CALL-3', 'W1AW', ['A', 'B', 'C']), /at most two/);
 });
 
 test('node hangs up: DISCONNECT goes to VARA', async () => {
-  V.f.onCmd = l => { if (l.startsWith('CONNECT ')) setTimeout(() => V.say('CONNECTED T1BOX-3 W1AW NARROW'), 100); if (l === 'DISCONNECT') setTimeout(() => V.say('DISCONNECTED'), 100); };
-  const ch = await N.node.vara.get('vara')!.connect('T1BOX-3', 'W1AW');
+  V.f.onCmd = l => { if (l.startsWith('CONNECT ')) setTimeout(() => V.say('CONNECTED N0CALL-3 W1AW NARROW'), 100); if (l === 'DISCONNECT') setTimeout(() => V.say('DISCONNECTED'), 100); };
+  const ch = await N.node.vara.get('vara')!.connect('N0CALL-3', 'W1AW');
   let closed = false;
   ch.once('closed', () => { closed = true; });
   ch.disconnect();

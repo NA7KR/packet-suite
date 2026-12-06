@@ -97,10 +97,10 @@ const TPORT = 43150;
 const P = fakePk(PPORT);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-pk232-'));
 const c = defaultConfig();
-c.node.call = 'T1BOX-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'T1BOX';
+c.node.call = 'N0CALL-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'N0CALL';
 c.telnet.bind = '127.0.0.1'; c.telnet.port = TPORT; c.web.enabled = false;
 c.applications = [];
-c.ports = [{ name: 'pactor', enabled: true, kind: 'pk232', description: 'Pactor I', host: '127.0.0.1', tcpPort: PPORT, pactorCall: 'T1BOX',
+c.ports = [{ name: 'pactor', enabled: true, kind: 'pk232', description: 'Pactor I', host: '127.0.0.1', tcpPort: PPORT, pactorCall: 'N0CALL',
   paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }];
 fs.writeFileSync(path.join(dir, 'uronode.json'), JSON.stringify(c));
 const N = boot(dir, () => {});
@@ -111,9 +111,9 @@ const pk = () => N.node.vara.get('pactor')!;
 test('the port gets the PK-232 out of host mode, sets it up, and goes into Pactor standby', async () => {
   await until(() => pk().up, 'port up', 15000);
   assert.ok(P.f.cmds.includes('OHON'), 'HOST N sent to leave host mode');
-  for (const l of ['HPOLL ON', 'CONMODE TRANS', 'PTOVER $1A', 'MYCALL T1BOX', 'HOST Y']) assert.ok(P.f.lines.includes(l), l);
+  for (const l of ['HPOLL ON', 'CONMODE TRANS', 'PTOVER $1A', 'MYCALL N0CALL', 'HOST Y']) assert.ok(P.f.lines.includes(l), l);
   await until(() => P.f.cmds.includes('OPt'), 'Pactor standby');
-  assert.ok(P.f.cmds.includes('OMfT1BOX'));
+  assert.ok(P.f.cmds.includes('OMfN0CALL'));
 });
 
 test('a station calls in: it gets the prompt after a changeover, uses a command, then disconnects', async () => {
@@ -152,16 +152,16 @@ test('a user calls out ("C pactor W1AW"), text both ways, far end hangs up', asy
   s.write('FF\r\n');
   await until(() => P.f.rx.includes('FF\r'), 'user text over Pactor');
   P.f.pending.push(Buffer.from('\x50DISCONNECTED: W1AW\r', 'latin1'));
-  await wait(/Reconnected to TSTND:T1BOX-3/, 'back at the node');
+  await wait(/Reconnected to TSTND:N0CALL-3/, 'back at the node');
   s.destroy();
 });
 
 test('a call nobody answers: "no answer", and the node hangs up with ODI', async () => {
   P.f.onCmd = cmd => { if (cmd.startsWith('@PG')) setTimeout(() => P.f.pending.push(Buffer.from('\x50DISCONNECTED: Timeout\r', 'latin1')), 200); };
-  await assert.rejects(pk().connect('T1BOX-3', 'W1AW'), /no answer/);
+  await assert.rejects(pk().connect('N0CALL-3', 'W1AW'), /no answer/);
   assert.equal(pk().active, false);
   P.f.onCmd = cmd => { if (cmd.startsWith('@PG')) setTimeout(() => P.f.pending.push(Buffer.from('\x50CONNECTED to W1AW\r', 'latin1')), 100); };
-  const ch = await pk().connect('T1BOX-3', 'W1AW');
+  const ch = await pk().connect('N0CALL-3', 'W1AW');
   let closed = false; ch.once('closed', () => { closed = true; });
   ch.disconnect();
   await until(() => closed, 'closed after ODI');

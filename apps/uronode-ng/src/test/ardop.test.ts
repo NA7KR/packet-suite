@@ -86,7 +86,7 @@ const A = fakeModem(APORT, true, 'ardopcf_1.0.4.1.3');
 const V = fakeModem(VPORT, false, 'VARA HF v4.8.9');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-ardop-'));
 const c = defaultConfig();
-c.node.call = 'T1BOX-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'T1BOX';
+c.node.call = 'N0CALL-3'; c.node.alias = 'TSTND'; c.node.sysopCall = 'N0CALL';
 c.telnet.bind = '127.0.0.1'; c.telnet.port = TPORT; c.web.enabled = false;
 c.applications = [];
 const common = { paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0, radio: 'ftdx10' };
@@ -104,18 +104,18 @@ const vara = () => N.node.vara.get('hf')!;
 test('the port sets ardopcf up: INITIALIZE first, our call, ARQ, 500 Hz, listening', async () => {
   await until(() => A.f.cmds.includes('LISTEN TRUE'), 'LISTEN TRUE');
   assert.equal(A.f.cmds[0], 'INITIALIZE');
-  for (const x of ['MYCALL T1BOX-3', 'PROTOCOLMODE ARQ', 'ARQBW 500MAX']) assert.ok(A.f.cmds.includes(x), x);
+  for (const x of ['MYCALL N0CALL-3', 'PROTOCOLMODE ARQ', 'ARQBW 500MAX']) assert.ok(A.f.cmds.includes(x), x);
   await until(() => ardop().version === 'ardopcf_1.0.4.1.3', 'version');
   await until(() => V.f.cmds.includes('LISTEN ON'), 'VARA listening too');
 });
 
 test('a station calls in over ARDOP; VARA on the same radio stops listening until it is over', async () => {
   A.f.rx = '';
-  A.say('PENDING'); A.say('TARGET T1BOX-3'); A.say('NEWSTATE IRS '); A.say('CONNECTED K7EK 500');
+  A.say('PENDING'); A.say('TARGET N0CALL-3'); A.say('NEWSTATE IRS '); A.say('CONNECTED K7EK 500');
   await until(() => /\} $/.test(A.f.rx), 'node prompt');
   assert.ok([...N.node.sessions].some(s => s.call === 'K7EK'));
   await until(() => V.f.cmds.includes('LISTEN OFF'), 'VARA held');
-  await assert.rejects(vara().connect('T1BOX-3', 'W1AW'), /radio is in use by port ardop/);
+  await assert.rejects(vara().connect('N0CALL-3', 'W1AW'), /radio is in use by port ardop/);
   A.send('ARQ', 'PORTS\r');
   await until(() => /ardop\s+ardop\s+yes/.test(A.f.rx), 'Ports listing over ARDOP');
   const lo = V.f.cmds.length;
@@ -144,21 +144,21 @@ test('a user calls out over ARDOP ("C ardop W1AW"), data both ways, far end hang
   s.write('FF\r\n');
   await until(() => A.f.rx.includes('FF\r'), 'user text framed to ardopcf');
   A.say('DISCONNECTED');
-  await wait(/Reconnected to TSTND:T1BOX-3/, 'back at the node');
+  await wait(/Reconnected to TSTND:N0CALL-3/, 'back at the node');
   s.destroy();
 });
 
 test('a call nobody answers: ardopcf gives up and the caller hears "no answer"', async () => {
   A.f.onCmd = l => { if (l.startsWith('ARQCALL ')) setTimeout(() => A.say('STATUS CONNECT TO W1AW FAILED!'), 100); };
-  await assert.rejects(ardop().connect('T1BOX-3', 'W1AW'), /no answer/);
+  await assert.rejects(ardop().connect('N0CALL-3', 'W1AW'), /no answer/);
   assert.equal(ardop().active, false);
 });
 
 test('VARA has the radio: ARDOP stops listening and refuses calls; an ID frame heard shows in the activity', async () => {
   const lo = A.f.cmds.length;
-  V.say('CONNECTED K7EK T1BOX-3 2300');
+  V.say('CONNECTED K7EK N0CALL-3 2300');
   await until(() => A.f.cmds.slice(lo).includes('LISTEN FALSE'), 'ARDOP held');
-  await assert.rejects(ardop().connect('T1BOX-3', 'W1AW'), /radio is in use by port hf/);
+  await assert.rejects(ardop().connect('N0CALL-3', 'W1AW'), /radio is in use by port hf/);
   assert.match(ardop().status().detail, /radio in use by hf/);
   V.say('DISCONNECTED');
   await until(() => A.f.cmds.slice(lo).includes('LISTEN TRUE'), 'ARDOP listening again');
