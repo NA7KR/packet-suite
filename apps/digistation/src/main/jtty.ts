@@ -754,3 +754,292 @@ export const jttyNsps = (rate: number) => Math.round((384 * rate) / 12000);
 export function jttyWave(frames: ArrayLike<number>[], f0: number, rate = 48000, amplitude = 0.5): Float32Array {
   return gfskWave(frameTones(frames), f0, jttyNsps(rate), rate, amplitude);
 }
+
+/** Tone 0 for a signal whose middle is at `centerHz` (the four tones sit at ±15.6 and ±46.9 Hz) */
+export const jttyF0 = (centerHz: number) => centerHz - 1.5 * JTTY_BAUD;
+
+// ------------------------------------------------------------------ receive
+
+/** radix-2 complex FFT in place (forward, no scaling) */
+function fft(re: Float64Array, im: Float64Array) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (-2 * Math.PI) / len;
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi;
+        re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+
+export interface JttyDemodOptions {
+  /** the middle of the signal (Hz): where the operator clicked */
+  centerHz: number;
+  /** how far from centerHz (Hz) a signal is looked for */
+  tolHz?: number;
+  /** least sync SNR (dB, in the 31.25 Hz tone bandwidth) for a frame to be tried */
+  minSnr?: number;
+  /** least correct sync tones (of 13) for a frame to be tried */
+  minSync?: number;
+  /** most data tones (of 46) a decode may disagree with */
+  maxHardErrors?: number;
+  /** branch metric from a symbol's tone power over the mean: amplitude (default), power or log */
+  metric?: 'amp' | 'pow' | 'log';
+}
+
+export interface JttyFrameInfo {
+  text: string;
+  eom: boolean;
+  /** SNR in a 2500 Hz bandwidth (as WSJT-X reports), dB */
+  snr: number;
+  /** where the signal's middle was found, Hz */
+  hz: number;
+  /** correct sync tones of 13 */
+  sync: number;
+  atom: Atom;
+}
+
+const FS = 1000;                 // baseband rate
+const NSS = 32;                  // samples a symbol at FS
+const DEC = 12;                  // 12 kHz / FS
+const STEP = 4;                  // sync search step: 1/8 symbol
+const NSYNC = 13 * NSS;          // 416
+const NFRAME = JTTY_FRAME_SYMBOLS * NSS;  // 1888
+const NFFT = 1024;               // ~0.98 Hz bins
+const TAPS = 121;
+
+/**
+ * JTTY receiver: 12 kHz sound card samples in, decoded frames out. Looks for frames whose middle
+ * is within tolHz of centerHz, any time (no slots), one signal at a time.
+ */
+export class JttyDemodulator {
+  private o: Required<JttyDemodOptions>;
+  private lp = new Float64Array(TAPS);
+  private inRing = new Float64Array(TAPS);
+  private inPos = 0;
+  private decim = 0;
+  private ph = 0;
+  private dph = 0;
+  private bre: Float64Array;
+  private bim: Float64Array;
+  private n = 0;                 // baseband samples so far (absolute index of the next one)
+  // absolute index of the next sync offset to look at: a symbol before the first sample (the ring
+  // holds zeros there), so a frame that starts with the audio, as in a WSJT-X .wav, is still a peak
+  private next = -NSS;
+  private syncRe = new Float64Array(NSYNC);
+  private syncIm = new Float64Array(NSYNC);
+  private toneRe: Float64Array[] = [];
+  private toneIm: Float64Array[] = [];
+  private fr = new Float64Array(NFFT);
+  private fi = new Float64Array(NFFT);
+  private hist: { t: number; m: number; f: number }[] = [];
+  private eomPending = false;
+  quality = 0;
+  /** why tried frames were dropped (for tests and tuning) */
+  stats = { gate: 0, fec: 0, hard: 0, grammar: 0, ok: 0 };
+  lastSnr = -99;
+  lastHz = 0;
+
+  constructor(o: JttyDemodOptions, private onFrame: (f: JttyFrameInfo) => void, private rate = 12000) {
+    this.o = { tolHz: 60, minSnr: -3, minSync: 7, maxHardErrors: 26, metric: 'amp', ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as Required<JttyDemodOptions>;
+    const len = 4 * NFRAME;
+    this.bre = new Float64Array(len);
+    this.bim = new Float64Array(len);
+    // low-pass for the 12 kHz -> 1 kHz step: windowed sinc, cut-off 220 Hz
+    const fc = 220 / rate;
+    let sum = 0;
+    for (let i = 0; i < TAPS; i++) {
+      const k = i - (TAPS - 1) / 2;
+      const w = 0.42 - 0.5 * Math.cos((2 * Math.PI * i) / (TAPS - 1)) + 0.08 * Math.cos((4 * Math.PI * i) / (TAPS - 1));
+      this.lp[i] = (k === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * k) / (Math.PI * k)) * w;
+      sum += this.lp[i];
+    }
+    for (let i = 0; i < TAPS; i++) this.lp[i] /= sum;
+    // the sync waveform and the four tones at baseband (tone k at (k - 1.5) * baud)
+    let phi = 0;
+    for (let j = 0; j < 13; j++) {
+      const d = (2 * Math.PI * (JTTY_SYNC[j] - 1.5) * JTTY_BAUD) / FS;
+      for (let i = 0; i < NSS; i++) { this.syncRe[j * NSS + i] = Math.cos(phi); this.syncIm[j * NSS + i] = Math.sin(phi); phi += d; }
+    }
+    for (let k = 0; k < 4; k++) {
+      const re = new Float64Array(NSS), im = new Float64Array(NSS);
+      const d = (2 * Math.PI * (k - 1.5) * JTTY_BAUD) / FS;
+      for (let i = 0; i < NSS; i++) { re[i] = Math.cos(d * i); im[i] = Math.sin(d * i); }
+      this.toneRe.push(re); this.toneIm.push(im);
+    }
+    this.setMixer();
+  }
+
+  get params(): Required<JttyDemodOptions> { return { ...this.o }; }
+
+  set(o: Partial<JttyDemodOptions>) {
+    const before = this.o.centerHz;
+    this.o = { ...this.o, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) };
+    if (this.o.centerHz !== before) { this.setMixer(); this.reset(); }
+  }
+
+  reset() { this.hist = []; this.next = this.n; this.eomPending = false; this.quality = 0; }
+
+  private metric(v: number): number {
+    if (this.o.metric === 'pow') return v;
+    if (this.o.metric === 'log') return Math.log(1 + v);
+    return Math.sqrt(v);
+  }
+
+  private setMixer() { this.dph = (-2 * Math.PI * this.o.centerHz) / this.rate; }
+
+  push(samples: ArrayLike<number>, scale = 1 / 32768) {
+    for (let i = 0; i < samples.length; i++) {
+      this.inRing[this.inPos] = samples[i] * scale;
+      this.inPos = (this.inPos + 1) % TAPS;
+      if (++this.decim < DEC) continue;
+      this.decim = 0;
+      // mix only the samples the filter needs: y = sum lp[k] * x[n-k] * e^{-j w (n-k)}
+      let re = 0, im = 0;
+      let p = this.ph - this.dph * (TAPS - 1);
+      for (let k = 0; k < TAPS; k++) {
+        const x = this.inRing[(this.inPos + k) % TAPS] * this.lp[TAPS - 1 - k];
+        re += x * Math.cos(p); im += x * Math.sin(p);
+        p += this.dph;
+      }
+      const len = this.bre.length;
+      this.bre[this.n % len] = re;
+      this.bim[this.n % len] = im;
+      this.n++;
+      this.ph = (this.ph + DEC * this.dph) % (2 * Math.PI);
+      while (this.next + NFRAME <= this.n) this.search();
+    }
+  }
+
+  private at(i: number) { const len = this.bre.length; return (i % len + len) % len; }
+
+  /** Coherent sync at offset t over the frequency window: best smoothed power, its offset in Hz */
+  private syncAt(t: number): { m: number; f: number } {
+    const { fr, fi } = this;
+    fr.fill(0); fi.fill(0);
+    for (let i = 0; i < NSYNC; i++) {
+      const j = this.at(t + i);
+      const xr = this.bre[j], xi = this.bim[j];
+      const sr = this.syncRe[i], si = -this.syncIm[i];
+      fr[i] = xr * sr - xi * si; fi[i] = xr * si + xi * sr;
+    }
+    fft(fr, fi);
+    const df = FS / NFFT;
+    const kb = Math.min(NFFT / 2 - 3, Math.ceil(this.o.tolHz / df));
+    const p = (k: number) => { const j = (k + NFFT) % NFFT; return fr[j] * fr[j] + fi[j] * fi[j]; };
+    let best = -1, bestK = 0;
+    for (let k = -kb; k <= kb; k++) {
+      const sm = p(k - 2) + 2 * p(k - 1) + 3 * p(k) + 2 * p(k + 1) + p(k + 2);
+      if (sm > best) { best = sm; bestK = k; }
+    }
+    // parabolic peak on the raw bins
+    const a = p(bestK - 1), b = p(bestK), c = p(bestK + 1);
+    const den = a - 2 * b + c;
+    const frac = den < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / den)) : 0;
+    return { m: best, f: (bestK + frac) * df };
+  }
+
+  /** Tone powers of `count` symbols from t, with the signal shifted by -f Hz */
+  private tones(t: number, f: number, count: number): number[][] {
+    const out: number[][] = [];
+    const d = (-2 * Math.PI * f) / FS;
+    for (let s = 0; s < count; s++) {
+      const row = [0, 0, 0, 0];
+      const base = t + s * NSS;
+      for (let k = 0; k < 4; k++) {
+        let zr = 0, zi = 0;
+        const tr = this.toneRe[k], ti = this.toneIm[k];
+        for (let i = 0; i < NSS; i++) {
+          const j = this.at(base + i);
+          const ang = d * (base + i - t);
+          const cr = Math.cos(ang), ci = Math.sin(ang);
+          const xr = this.bre[j] * cr - this.bim[j] * ci, xi = this.bre[j] * ci + this.bim[j] * cr;
+          zr += xr * tr[i] + xi * ti[i];
+          zi += xi * tr[i] - xr * ti[i];
+        }
+        row[k] = zr * zr + zi * zi;
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  private search() {
+    const t = this.next;
+    this.next += STEP;
+    const s = this.syncAt(t);
+    this.hist.push({ t, ...s });
+    // a peak is the best within half a symbol either side; decide once the later half is in
+    const W = NSS / 2 / STEP;
+    if (this.hist.length > 2 * W + 1) this.hist.shift();
+    if (this.hist.length < 2 * W + 1) return;
+    const mid = this.hist[W];
+    if (!this.hist.every(h => h.m <= mid.m)) return;
+    this.tryFrame(mid.t, mid.f);
+  }
+
+  private tryFrame(t0: number, f: number) {
+    const tries = [0, -2, 2, -1, 1];
+    for (const dt of tries) {
+      const t = t0 + dt;
+      const sync = this.tones(t, f, 13);
+      let pt = 0, pa = 0, nsync = 0;
+      for (let j = 0; j < 13; j++) {
+        const row = sync[j];
+        let mx = 0;
+        for (let k = 1; k < 4; k++) if (row[k] > row[mx]) mx = k;
+        if (mx === JTTY_SYNC[j]) nsync++;
+        pt += row[JTTY_SYNC[j]];
+        pa += row[0] + row[1] + row[2] + row[3];
+      }
+      const pn = (pa - pt) / 3;
+      const snr = pn > 0 ? 10 * Math.log10(pt / pn) : -99;
+      if (dt === 0) this.quality = Math.max(0, Math.min(1, (snr + 3) / 15));
+      if (nsync < this.o.minSync || snr < this.o.minSnr) { this.stats.gate++; continue; }
+      const data = this.tones(t + NSYNC, f, JTTY_DATA_SYMBOLS);
+      let mean = 0;
+      for (const r of data) mean += r[0] + r[1] + r[2] + r[3];
+      mean /= 4 * JTTY_DATA_SYMBOLS;
+      const e = data.map(r => r.map(v => this.metric(v / (mean || 1))));
+      const payload = tbccDecode(e);
+      if (!payload) { this.stats.fec++; continue; }
+      // a wrong path that happens to pass the CRC disagrees with about 3/4 of the hard tone decisions
+      const tones = tbccEncode(payload);
+      let hard = 0;
+      for (let s = 0; s < JTTY_DATA_SYMBOLS; s++) {
+        const r = data[s];
+        let mx = 0;
+        for (let k = 1; k < 4; k++) if (r[k] > r[mx]) mx = k;
+        if (mx !== tones[s]) hard++;
+      }
+      if (hard > this.o.maxHardErrors) { this.stats.hard++; continue; }
+      const d = unpackAtom(payload);
+      if (!d) { this.stats.grammar++; continue; }
+      this.stats.ok++;
+      // SNR in 2500 Hz: per-symbol sync SNR is in the 31.25 Hz tone bandwidth
+      const snr2500 = Math.round(snr - 10 * Math.log10(2500 / JTTY_BAUD));
+      const hz = this.o.centerHz + f;
+      this.lastSnr = snr2500; this.lastHz = hz;
+      this.quality = Math.max(this.quality, 0.5);
+      this.onFrame({ text: frameText(d.atom, d.eom), eom: d.eom, snr: snr2500, hz, sync: nsync, atom: d.atom });
+      // the next frame cannot start before this one ends; look again a symbol early, so its peak has
+      // a full half symbol of offsets either side
+      this.next = Math.max(this.next, t + NFRAME - 2 * NSS);
+      this.hist = [];
+      return;
+    }
+  }
+}

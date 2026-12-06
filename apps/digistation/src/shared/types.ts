@@ -141,7 +141,7 @@ export interface LogSettings {
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'OLIVIA';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'OLIVIA' | 'JTTY';
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
@@ -154,6 +154,10 @@ export interface RttySettings {
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
   oliviaHz?: number;
+  /** JTTY: audio frequency of the middle of the signal (its four tones span 125 Hz), Hz */
+  jttyHz?: number;
+  /** JTTY: how contest exchanges are packed: as plain text, or ARRL Field Day / RTTY Roundup (default unknown) */
+  jttyProfile?: 'unknown' | 'field-day' | 'rtty-roundup';
   /** audio frequency halfway between mark and space, Hz */
   centerHz: number;
   shift: number;
@@ -184,6 +188,10 @@ export interface RttyStatus {
   settings: RttySettings;
   /** PSK: how far the AFC has pulled the carrier from pskHz, Hz */
   afcHz?: number;
+  /** JTTY: signal-to-noise of the last frame decoded (2500 Hz), dB */
+  jttySnr?: number;
+  /** JTTY: audio frequency of the last frame decoded, Hz */
+  jttyHz?: number;
   /** radio dial, Hz, when the radio says */
   dialHz?: number;
 }

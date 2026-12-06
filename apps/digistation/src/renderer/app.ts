@@ -1196,6 +1196,7 @@ async function boot() {
   $('#open-rtty').onclick = () => openRtty('RTTY');
   $('#open-psk').onclick = () => openRtty((settings.rtty?.mode ?? 'RTTY') === 'PSK63' ? 'PSK63' : 'PSK31');
   $('#open-olivia').onclick = () => openRtty('OLIVIA');
+  $('#open-jtty').onclick = () => openRtty('JTTY');
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;

@@ -172,3 +172,115 @@ test('frame tones: 13 sync tones then 46 data tones per frame', () => {
   assert.deepEqual(t.slice(0, 13), JTTY_SYNC);
   assert.deepEqual(t.slice(59, 72), JTTY_SYNC);
 });
+
+// ------------------------------------------------------------------ receive
+
+import { JttyDemodulator, jttyF0, jttyWave, type JttyFrameInfo } from '../main/jtty';
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+
+/** 12 kHz audio: lead silence/noise, the transmission, a tail; SNR in 2500 Hz as WSJT-X counts it */
+function air(text: string, o: { hz?: number; snrDb?: number; lead?: number; seed?: number; trail?: number; profile?: 'unknown' } = {}) {
+  const p = packText(text, o.profile ?? 'unknown')!;
+  const amp = 0.3;
+  const w = jttyWave(p.frames, jttyF0(o.hz ?? 1500), 12000, amp);
+  const lead = Math.round((o.lead ?? 0.7) * 12000), trail = Math.round((o.trail ?? 0.5) * 12000);
+  const out = new Float32Array(lead + w.length + trail);
+  out.set(w, lead);
+  if (o.snrDb !== undefined) {
+    const sigma = Math.sqrt((amp * amp) / 2 / (10 ** (o.snrDb / 10)) * (6000 / 2500));
+    const r = rng(o.seed ?? 1);
+    for (let i = 0; i < out.length; i++) out[i] += sigma * gauss(r);
+  }
+  // scaled so the loudest sample (noise, at low SNR) fits 16 bits without clipping
+  let peak = 0;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  const g = Math.min(32767, 30000 / peak);
+  const pcm = new Int16Array(out.length);
+  for (let i = 0; i < out.length; i++) pcm[i] = Math.round(out[i] * g);
+  return { pcm, packed: p };
+}
+
+function listen(pcm: Int16Array, centerHz = 1500, chunk = 1200) {
+  const got: JttyFrameInfo[] = [];
+  const d = new JttyDemodulator({ centerHz }, f => got.push(f));
+  for (let i = 0; i < pcm.length; i += chunk) d.push(pcm.subarray(i, i + chunk));
+  return { got, text: got.map(f => f.text).join('') };
+}
+
+for (const [msg, lead] of [['CQ NA7KR CQ', 0.33], ['WB9XYZ 599 123', 1.0137], ['TU NOW JA6DEF 599 102', 0.5]] as [string, number][]) {
+  test(`receive: "${msg}" decodes, any start time`, () => {
+    const { pcm, packed } = air(msg, { lead });
+    const { got, text } = listen(pcm);
+    assert.equal(got.length, packed.frames.length);
+    assert.equal(text, packed.text);
+    assert.ok(got[got.length - 1].eom);
+  });
+}
+
+test('receive: a long text message (many frames) comes through whole', () => {
+  const msg = 'NAME KEVIN QTH SALEM OREGON RIG IS A HOME BREW 100W TNX FER QSO 73';
+  const { pcm, packed } = air(msg, { snrDb: 0 });
+  assert.equal(listen(pcm).text, packed.text);
+});
+
+test('receive: the signal 40 Hz off where we listen is still found and its frequency reported', () => {
+  const { pcm, packed } = air('CQ NA7KR CQ', { hz: 1540 });
+  const { got, text } = listen(pcm, 1500);
+  assert.equal(text, packed.text);
+  assert.ok(Math.abs(got[0].hz - 1540) < 2, `hz ${got[0].hz}`);
+});
+
+test('receive: copies at -14 dB SNR (2500 Hz) over several noise runs', () => {
+  let ok = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const { pcm, packed } = air('WB9XYZ 599 123', { snrDb: -14, seed, lead: 0.4 + seed * 0.13 });
+    if (listen(pcm).text === packed.text) ok++;
+  }
+  assert.ok(ok >= 5, `${ok}/6`);
+});
+
+test('receive: noise alone prints nothing', () => {
+  const r = rng(99);
+  const pcm = new Int16Array(12000 * 30);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(3000 * gauss(r));
+  assert.equal(listen(pcm).got.length, 0);
+});
+
+test('keyboard engine: JTTY sends ended lines as frames that decode back, then unkeys', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'JTTY' as const, jttyHz: 1400 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  // a line being typed does not key the radio
+  await eng.start();
+  await eng.send('CQ NA7');
+  assert.equal(eng.transmitting, false);
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.send('KR CQ\nWB9XYZ 599 123\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(echo, 'CQ NA7KR CQ\nWB9XYZ 599 123\n');
+  // what went to the sound card (48 kHz) decodes back at 12 kHz
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  // the first frame starts with the very first sample, as in a WSJT-X .wav
+  const pcm = new Int16Array(Math.floor(all.length / 4) + 12000);
+  for (let i = 0; i < all.length / 4 - 1; i++) pcm[i] = Math.round(((all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4) * 30000);
+  const got: JttyFrameInfo[] = [];
+  const d = new JttyDemodulator({ centerHz: 1400 }, f => got.push(f));
+  for (let i = 0; i < pcm.length; i += 1200) d.push(pcm.subarray(i, i + 1200));
+  assert.equal(got.map(f => f.text + (f.eom ? '\n' : '')).join(''), 'CQ NA7KR CQ\nWB9XYZ 599 123\n');
+  eng.stop();
+});
