@@ -1,9 +1,11 @@
 # Release notes
 
-## Unreleased
+## 0.1.14 — 2026-12-06
 
 ### Added
 - Settings → Reporting → **Decoded text highlight style** (as in WSJT-Z): CQs and calls to you can stand out in the decode list by text colour (as before), background, underline or bold.
+
+No other changes from 0.1.13.
 
 ## 0.1.13 — 2026-12-06
 
