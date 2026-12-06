@@ -1,8 +1,21 @@
 # Release notes
 
-## 0.1.12 — unreleased
+## 0.1.12 — 2026-12-06
 
 ### New
+- **JTTY**, WSJT-X's new keyboard chat mode (from WSJT-X 3.3.0-beta11). A new **JTTY** entry under *Digital* opens
+  the keyboard screen in JTTY, or pick **JTTY** from the mode list. Click the middle of the signal on the waterfall
+  (the two lines show its edges, 125 Hz apart); the receiver looks 60 Hz either side, and the toolbar shows the
+  strength and frequency of the last frame it decoded, for example *last −8 dB at 1520 Hz*.
+  - JTTY sends **whole lines**: type a line and press **Enter** (or TX). A line goes out in 1.9-second frames,
+    about 5 characters a frame, up to 80 characters; a longer line is split at spaces. RX sends what is typed and
+    goes back to receive; the macros work as usual (each macro line is a JTTY line).
+  - Only frames that pass their checks (CRC, grammar and a re-encode check) are printed, so there is no squelch, and
+    noise prints nothing. It copies down to about −14 dB SNR (2500 Hz), as WSJT-X counts it.
+  - Exchange packing: **plain** (default), **Field Day** or **RTTY Roundup**. Both stations should use the same; plain
+    text always works, the contest choices send those exchanges in fewer frames.
+  - Upper case only, like WSJT-X. Logged as ADIF mode MFSK, submode JTTY (as WSJT-X logs it), on the signal's frequency.
+  - The radio goes to USB (or data, or is left alone), as for PSK and Olivia. A cluster spot with mode JTTY tunes to data.
 - **Olivia.** A new **Olivia** entry under *Digital* opens the keyboard screen in Olivia MFSK, or pick **Olivia** from
   the mode list at the top of the RTTY / PSK screen. Choose the speed (8/250, 8/500, 16/500, 16/1000 or 32/1000: tones
   and bandwidth in Hz; both stations must use the same), click the middle of the signal on the waterfall (the two
@@ -15,22 +28,32 @@
   - A cluster spot with mode OLIVIA (or PSK63) now tunes the radio to data.
 
 ### Changed
-- Built on 0.1.11 (Reporting tab, Logging options). The Logging options for the WSJT-X modes leave Olivia alone, as RTTY and PSK.
+- Built on 0.1.11 (Reporting tab, Logging options). The Logging options for the WSJT-X modes leave Olivia and JTTY
+  alone, as RTTY and PSK.
 
 ### Known issues
-- **Olivia has not been checked against fldigi or any other Olivia program, or on the air.** The modem is written from
-  the published draft specification; the tests show only that DigiStation's transmitter and receiver agree, and that
-  16/500 copies to about −14 dB SNR (3 kHz) with the carrier within ±6 Hz and any start time. If a real Olivia
-  station prints garbage, the bit order or a constant differs: `src/main/olivia.ts` is the place to look.
-- Not tried against the real World Radio League API with an Olivia QSO.
+- **Neither Olivia nor JTTY has been used on the air yet.**
+- **JTTY** was checked against WSJT-X's own JTTY tools, not against the WSJT-X program on the air: WSJT-X 3.3.0-beta11
+  decodes DigiStation's recordings and DigiStation decodes WSJT-X's (see below). JTTY is a beta in WSJT-X and may still
+  change between betas.
+- **Olivia has not been checked against fldigi or any other Olivia program.** The modem is written from the published
+  draft specification; the tests show only that DigiStation's transmitter and receiver agree, and that 16/500 copies to
+  about −14 dB SNR (3 kHz) with the carrier within ±6 Hz and any start time. If a real Olivia station prints garbage,
+  the bit order or a constant differs: `src/main/olivia.ts` is the place to look.
+- Not tried against the real World Radio League API with an Olivia or JTTY QSO.
+- On a computer with no usable sound card, pressing Start on the RTTY / PSK / Olivia / JTTY screen can freeze the
+  window instead of saying so (0.1.10 and 0.1.11 do the same).
 
 ### Tested with
-- Windows 11: all 114 tests (1 skipped), including 17 for Olivia: block coding, all five speeds, noise, odd start
-  times, a tuning error, a second transmission after a gap, noise alone, and a full send through the engine; and
-  one that an Olivia QSO keeps its mode and comment with *Log the WSJT-X modes as RTTY* and *dB reports* on.
-- Windows 11 Pro test VM (T2BOX): installed over 0.1.11 with the silent installer; starts as 0.1.12, the Olivia screen
-  opens (16/500, USB), Settings has the Reporting tab (PSK Reporter, UDP server) and Logging's Op call. No sound
-  test there (the VM has no usable sound card).
+- Windows 11: all 161 tests (24 skipped as before), including 47 for JTTY: the specification's test words, text
+  packing frame for frame as WSJT-X, the error-correcting code with wrong tones, receiving at −14 dB, 40 Hz off and at
+  any start time, noise alone, and a send through the engine that decodes back.
+- WSJT-X 3.3.0-beta11's own tools, built from its source: its encoder gives the same tones as DigiStation's for every
+  test message; its JTTY decoder (rjtty) reads DigiStation's recordings clean, at −10 dB and at −14 dB; DigiStation reads
+  all 45 recordings from its simulator (sjtty) at the same levels.
+- The real program on Windows 11 with a recording played into it (no radio): JTTY and Olivia 16/500 each decoded a CQ,
+  answered with F2 (PTT on, then off after RX), logged to ADIF, HRD Logbook (test listener) and World Radio League
+  (test server), and switched back to RTTY; RTTY and PSK31 still pass the same test.
 
 ## 0.1.11 — 2026-12-05
 
