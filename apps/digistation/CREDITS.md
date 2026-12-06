@@ -22,6 +22,9 @@ any later version (see `LICENSE`). It builds on the work below.
 
 ## Formats and protocols
 
+- **Olivia MFSK** by Pawel Jalocha SP9VRC (modem design and the draft specification of the Olivia HF transmission
+  system). `src/main/olivia.ts` is our own implementation written from that description; it contains no Olivia or fldigi
+  source code.
 - **7PLUS** file format by Axel Bauda, DG1BBQ. DigiStation's 7PLUS code (`src/main/codec7plus.ts`,
   `src/main/sevenplus.ts`) is our own implementation, written from the format description in
   `docs/7plus-format.md`; it contains no 7PLUS source code.

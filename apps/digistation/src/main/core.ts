@@ -47,6 +47,7 @@ import { MiniBbs } from './minibbs';
 import { UpdateChecker } from './update';
 import { tunePlan } from './tune';
 import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
+import { OLIVIA_DEFAULT, OLIVIA_PRESETS, oliviaShape, type OliviaPreset } from './olivia';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
@@ -414,7 +415,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63';
+    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63' || q.mode.startsWith('OLIVIA');
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -474,9 +475,14 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', 'PSK31', 'PSK63'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', 'PSK31', 'PSK63', 'OLIVIA'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     next.pskHz = Math.min(3000, Math.max(200, Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
-    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY');
+    if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
+    // the whole band has to fit between 200 and 3200 Hz
+    const half = oliviaShape(next.oliviaPreset ?? OLIVIA_DEFAULT).bw / 2;
+    next.oliviaHz = Math.min(3200 - half, Math.max(200 + half, Math.round(Number(next.oliviaHz) || cur.oliviaHz || 1500)));
+    // another mode, or another Olivia speed, while sending: stop sending first, it would change the signal mid-way
+    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset);
     // another mode while sending: stop sending first, it would change the signal mid-way
     if (modeChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
@@ -497,9 +503,10 @@ export class Core extends EventEmitter {
     const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
     const dial = this.rigDial ?? getSettings().ft8?.dialHz ?? 14_080_000;
     // LSB: the signal is below the dial; USB / data: above it. PSK is on USB.
-    const mode = rs.mode ?? 'RTTY';
-    const psk = mode !== 'RTTY';
-    const audio = psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const kmode = rs.mode ?? 'RTTY';
+    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode;     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"
+    const psk = kmode !== 'RTTY';
+    const audio = kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',

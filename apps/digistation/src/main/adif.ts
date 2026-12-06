@@ -37,9 +37,10 @@ function dateTime(ms: number) {
 }
 
 /** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it);
- * PSK31 / PSK63 are PSK with the speed as submode (ADIF 3). */
+ * PSK31 / PSK63 are PSK with the speed as submode (ADIF 3); "OLIVIA 16/500" is OLIVIA with that as its submode. */
 const modeFields = (m: string) => (m === 'FT4' ? field('mode', 'MFSK') + field('submode', 'FT4')
-  : /^PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m) : field('mode', m));
+  : /^PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m)
+    : /^OLIVIA \d+\/\d+$/.test(m) ? field('mode', 'OLIVIA') + field('submode', m) : field('mode', m));
 
 export function adifRecord(q: Ft8Qso): string {
   const on = dateTime(q.timeOn), off = dateTime(q.timeOff);
@@ -67,11 +68,12 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
   });
 }
 
-const KEYBOARD = new Set(['RTTY', 'PSK31', 'PSK63']);
+/** the keyboard screen's modes (Olivia is logged as "OLIVIA 16/500"): not WSJT-X modes */
+const isKeyboard = (m: string) => m === 'RTTY' || m === 'PSK31' || m === 'PSK63' || /^OLIVIA/.test(m);
 
 /** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
 export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {
-  const wsjt = !KEYBOARD.has(q.mode);
+  const wsjt = !isKeyboard(q.mode);
   const out: Ft8Qso = { ...q };
   const op = (lg?.operator ?? '').trim().toUpperCase();
   if (op && op !== q.myCall.toUpperCase()) out.operator = op;

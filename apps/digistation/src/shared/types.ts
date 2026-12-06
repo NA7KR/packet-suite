@@ -174,15 +174,19 @@ export interface ReportSettings {
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'OLIVIA';
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
   mode?: KeyboardMode;
   /** PSK: audio frequency of the carrier, Hz */
   pskHz?: number;
-  /** PSK: radio mode to set when PSK starts (PSK is sent on USB) */
+  /** PSK and Olivia: radio mode to set when they start (both are sent on USB) */
   pskSideband?: 'USB' | 'DATA' | 'leave';
+  /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
+  oliviaPreset?: string;
+  /** Olivia: audio frequency of the middle of the band, Hz */
+  oliviaHz?: number;
   /** audio frequency halfway between mark and space, Hz */
   centerHz: number;
   shift: number;
@@ -334,7 +338,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}`;
   name?: string;
   qth?: string;
   notes?: string;

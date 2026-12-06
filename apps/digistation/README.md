@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 and PSK63, and an optional **web interface**. More modes (JTTY, Olivia, THOR, Hell, CW) are
+HRD logging, RTTY, PSK31, PSK63 and Olivia, and an optional **web interface**. More modes (JTTY, THOR, Hell, CW) are
 planned.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -42,6 +42,22 @@ waterfall click-to-tune with AFC (±25 Hz), squelch, the same macros and logging
 filter, symbol timing from the amplitude dips, differential phase decisions, a squared-phase AFC and a spectral
 search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests.
 `npx electron scripts/psk-test.js` drives the real screen end to end. Not yet checked against fldigi or on the air.
+
+## Olivia
+
+**Olivia** (under *Digital*) opens the keyboard screen in Olivia MFSK: 8/250, 8/500, 16/500, 16/1000 or 32/1000
+(tones / bandwidth in Hz; pick the same as the other station). Click the middle of the signal on the waterfall,
+within about ±6 Hz; the two lines show the band edges. Typing ahead, TX / RX / Esc, the macros, the squelch and
+logging (ADIF mode OLIVIA, submode `OLIVIA 16/500`) work as for PSK. Olivia is slow: a block of 4 characters
+(16/500) takes 2 seconds, and the first text comes about 4 seconds after the other station starts, because the
+receiver waits for three blocks before it trusts a lock.
+`src/main/olivia.ts` is the modem, written from the published draft specification: 64-symbol blocks, each
+character a 64-element Walsh vector scrambled with the 64-bit code and interleaved over the symbols, Gray-coded
+tones with Hann-shaped, half-overlapping symbols; on receive a correlation against every tone four times per symbol,
+soft bits, a fast Hadamard transform, and a search over the block edges. In the tests 16/500 copies down to about
+-14 dB SNR in 3 kHz (8/250 a little better). **Not yet checked against fldigi or any other Olivia program, or on the
+air**: the bit orders and constants follow the draft, and the tests only show that this transmitter and receiver
+agree with each other. If a real Olivia station prints garbage, that is the first thing to look at.
 
 ## Logging
 

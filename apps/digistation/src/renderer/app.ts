@@ -277,7 +277,7 @@ const RTTY_ID = 'rtty';
 let rttyScreen: ReturnType<typeof createRttyView> | null = null;
 let rttyOpen = false;
 
-/** The keyboard screen (RTTY, PSK31, PSK63); `mode` switches it, as the sidebar entries do. */
+/** The keyboard screen (RTTY, PSK31, PSK63, Olivia); `mode` switches it, as the sidebar entries do. */
 function openRtty(mode?: KeyboardMode) {
   rttyScreen ??= createRttyView(api, () => settings, closeRtty, () => activate(RTTY_ID));
   if (mode) void rttyScreen.setMode(mode);
@@ -1174,7 +1174,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY and PSK31 · PSK63.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 · PSK63 and Olivia.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
@@ -1257,6 +1257,7 @@ async function boot() {
   $('#open-ft8').onclick = () => openFt8();
   $('#open-rtty').onclick = () => openRtty('RTTY');
   $('#open-psk').onclick = () => openRtty((settings.rtty?.mode ?? 'RTTY') === 'PSK63' ? 'PSK63' : 'PSK31');
+  $('#open-olivia').onclick = () => openRtty('OLIVIA');
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;
