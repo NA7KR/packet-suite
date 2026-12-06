@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.22 — pre-release beta — 2026-12-06
 
 ### Fixed
 - **FBB-NG: a working MBL forward session wasn't logged.** When FBB-NG calls a JNOS (or other MBL/RLI) partner
