@@ -49,6 +49,8 @@ export interface Neighbour {
   queue: Buffer[];
   lastUsed: number;
   lastHeard: number;
+  /** the last link to this neighbour ended normally (DISC, idle close): its next "up" isn't logged */
+  quietReopen?: boolean;
 }
 
 export interface Route { nb: string; quality: number; obs: number; locked: boolean }
@@ -503,10 +505,17 @@ export class NetRom extends EventEmitter {
     const onData = (pid: number, d: Buffer) => { if (pid === PID_NETROM) this.l3Received(nb, d); };
     this.linkHandlers.set(link, onData);
     link.on('data', onData);
-    link.once('closed', () => { this.linkHandlers.delete(link); if (nb.link === link) nb.link = null; });
+    link.once('closed', (reason?: string) => {
+      this.linkHandlers.delete(link);
+      if (nb.link !== link) return;
+      nb.link = null;
+      // links close when idle and open again when needed, many times a day: only a real loss is news
+      nb.quietReopen = !linkLost(reason);
+      if (!nb.quietReopen) bus.warn('netrom', `link to neighbour ${nb.call} on ${nb.port} lost: ${reason}`);
+    });
     const q = nb.queue; nb.queue = [];
     for (const p of q) link.send(p, PID_NETROM);
-    bus.info('netrom', `link to neighbour ${nb.call} on ${nb.port} is up`);
+    if (!nb.quietReopen) bus.info('netrom', `link to neighbour ${nb.call} on ${nb.port} is up`);
   }
 
   /**
@@ -655,3 +664,8 @@ export class NetRom extends EventEmitter {
 }
 
 export type { Addr };
+
+/** an AX.25 link that ended without a normal disconnect: no answer, retries used up, busy, FRMR */
+export function linkLost(reason = ''): boolean {
+  return /no answer from|retry count exceeded|busy \(DM\)|FRMR/.test(reason);
+}

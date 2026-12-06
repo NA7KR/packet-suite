@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Changed
+- **URONode-NG: quieter neighbour link log.** A NET/ROM link closes when it has been idle and opens again when
+  there is traffic, so the log said "link to neighbour … is up" dozens of times a day (about 85 a day for one
+  neighbour). The node now logs "is up" only the first time and after a link was really lost, and logs the loss
+  itself as a warning ("link to neighbour … lost: no answer from …"); a normal close and reopen is not logged.
+
 ## 0.1.22 — pre-release beta — 2026-12-06
 
 ### Fixed
