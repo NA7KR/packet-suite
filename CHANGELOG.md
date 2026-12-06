@@ -15,6 +15,13 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   gave up on the message (seen with AE7GE). FBB-NG now sends the header as its own 6-byte block, then the data from
   the offset, as LinBPQ and LinFBB do.
 
+### Tested with
+- All suite tests: FBB-NG 61 (a new one rebuilds a B1 restart the way LinBPQ does and decodes it; every forward
+  protocol is checked for its "session done" line), URONode-NG 47, DXCluster-NG 20, Chat-NG 4, setup 9.
+- Installed over 0.1.21 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent): all
+  apps start and answer on their ports.
+- Not tried against a live BPQ restart (that needs a transfer to break partway).
+
 ## 0.1.21 — pre-release beta — 2026-12-05
 
 ### Fixed
