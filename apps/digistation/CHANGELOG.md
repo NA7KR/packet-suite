@@ -54,6 +54,10 @@
 - The real program on Windows 11 with a recording played into it (no radio): JTTY and Olivia 16/500 each decoded a CQ,
   answered with F2 (PTT on, then off after RX), logged to ADIF, HRD Logbook (test listener) and World Radio League
   (test server), and switched back to RTTY; RTTY and PSK31 still pass the same test.
+- Windows 11 Pro test VM (T2BOX): installed with the silent installer over an earlier 0.1.12 test build; the installed
+  program shows the Olivia and JTTY screens and, with a JTTY recording as its microphone, decodes the CQ at 1520 Hz.
+- Debian 13 test VM (T1BOX): upgraded from 0.1.11 with `apt`; under Xvfb with a JTTY recording as the microphone it
+  shows the Olivia and JTTY screens and decodes the CQ. All 161 tests (24 skipped) also pass on Debian 13.
 
 ## 0.1.11 — 2026-12-05
 
