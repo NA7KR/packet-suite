@@ -89,7 +89,7 @@ order, over different sessions, or across restarts; two files with the same 7PLU
 - Still missing lines? The transfer card offers **Send report…**, which sends the 7PLUS error report (`.err`) to the
   sender. Their correction file (`.cor`) is applied automatically when it arrives.
 - Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
-- **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP T2BOX`), title, part size,
+- **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP W1AW`), title, part size,
   with recent destinations one click away.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
 

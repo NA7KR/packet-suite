@@ -697,7 +697,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
 
   const fileLabel = h('span', { class: 'note' }, 'No file chosen');
   const typeBox = h('div', { class: 'kinds three' });
-  const to = h('input', { placeholder: 'PIC or T2BOX', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const to = h('input', { placeholder: 'PIC or W1AW', style: 'text-transform:uppercase' }) as HTMLInputElement;
   const at = h('input', { placeholder: 'WW (optional)', style: 'text-transform:uppercase' }) as HTMLInputElement;
   const title = h('input', {}) as HTMLInputElement;
   const lpp = h('input', { type: 'number', min: 10, max: 512 }) as HTMLInputElement;
