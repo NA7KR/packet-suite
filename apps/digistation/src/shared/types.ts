@@ -167,7 +167,11 @@ export interface ReportSettings {
   udpNotify?: boolean;
   /** bring the window forward when a request is acted on */
   udpRestore?: boolean;
+  /** how the decode list marks CQs and calls to me (WSJT-Z's "Decoded text highlight style"); default 'color' */
+  highlightStyle?: HighlightStyle;
 }
+
+export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 
 // ------------------------------------------------------------------ RTTY
 

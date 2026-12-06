@@ -408,6 +408,15 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .ft8-row:hover { background: var(--panel-2); }
 .ft8-row.cq { color: #4ade80; }
 .ft8-row.me { color: #fca5a5; background: color-mix(in srgb, var(--err) 14%, transparent); }
+/* Settings → Reporting → Decoded text highlight style (default: text colour, above) */
+body.hl-background .ft8-row.cq { color: inherit; background: color-mix(in srgb, #4ade80 22%, transparent); }
+body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, var(--err) 30%, transparent); }
+body.hl-underline .ft8-row.cq span:last-child,
+body.hl-underline .ft8-row.me span:last-child { text-decoration: underline 2px; text-underline-offset: 3px; }
+body.hl-underline .ft8-row.cq span:last-child { text-decoration-color: #4ade80; }
+body.hl-underline .ft8-row.me span:last-child { text-decoration-color: var(--err); }
+body.hl-underline .ft8-row.cq, body.hl-underline .ft8-row.me { color: inherit; background: none; }
+body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .ft8-row.doubtful { opacity: .6; font-style: italic; }
 .ft8-row.sel { outline: 1px solid var(--accent); outline-offset: -1px; }
 .ft8-list.cq-only .ft8-row:not(.cq):not(.me) { display: none; }

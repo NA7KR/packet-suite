@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle } from '../shared/types';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -100,6 +100,10 @@ function renderProfiles() {
   $('#auto7-badge').className = `badge ${settings.auto7plus ? 'on' : ''}`;
   $('#auto7-badge').textContent = settings.auto7plus ? 'AUTO' : 'OFF';
   document.documentElement.style.setProperty('--term-size', `${settings.fontSize}px`);
+  // WSJT-Z's "Decoded text highlight style": how CQs and calls to me stand out in the decode list
+  const hl = settings.reporting?.highlightStyle ?? 'color';
+  for (const c of [...document.body.classList]) if (c.startsWith('hl-')) document.body.classList.remove(c);
+  document.body.classList.add(`hl-${hl}`);
 }
 
 function renderTransfers() {
@@ -978,6 +982,9 @@ async function editSettings() {
   const udpAccept = h('input', { type: 'checkbox', checked: rp.udpAccept ?? true }) as HTMLInputElement;
   const udpNotify = h('input', { type: 'checkbox', checked: !!rp.udpNotify }) as HTMLInputElement;
   const udpRestore = h('input', { type: 'checkbox', checked: !!rp.udpRestore }) as HTMLInputElement;
+  const hlStyle = h('select', {},
+    ...([['color', 'Text colour'], ['background', 'Background'], ['underline', 'Underline'], ['bold', 'Bold']] as const)
+      .map(([v, t]) => h('option', { value: v, selected: (rp.highlightStyle ?? 'color') === v }, t))) as HTMLSelectElement;
   const ifBox = h('div', { class: 'full if-list' }, h('span', { class: 'note' }, 'Reading network interfaces…'));
   const ifChecks = new Map<string, HTMLInputElement>();
   void api.netInterfaces().then(list => {
@@ -995,6 +1002,8 @@ async function editSettings() {
     h('div', { class: 'full section-title-sub' }, 'Network services'),
     h('label', { class: 'check full' }, pskOn, 'Send the stations I decode to PSK Reporter (pskreporter.info) — needs your call and grid'),
     h('label', { class: 'check full' }, pskTcp, 'Use a TCP connection to PSK Reporter (instead of UDP)'),
+    field('Decoded text highlight style', hlStyle, '', 'How CQs and calls to you stand out in the decode list'),
+    h('div'),
     h('div', { class: 'full section-title-sub' }, 'UDP server (WSJT-X protocol)'),
     h('label', { class: 'check full' }, udpOn, 'Send decodes, status and logged QSOs as WSJT-X does (JTAlert, GridTracker, HRD Logbook, N1MM …)'),
     field('UDP server', udpHost, '', '224.0.0.1 lets several programs listen; 127.0.0.1 for one program on this computer'),
@@ -1124,6 +1133,7 @@ async function editSettings() {
       udpTtl: Math.max(0, Math.min(255, Number(udpTtl.value) || 0)),
       udpInterfaces: ifChecks.size ? [...ifChecks].filter(([, c]) => c.checked).map(([n]) => n) : (rp.udpInterfaces ?? []),
       udpAccept: udpAccept.checked, udpNotify: udpNotify.checked, udpRestore: udpRestore.checked,
+      highlightStyle: hlStyle.value as HighlightStyle,
     };
     if (pskOn.checked && !(s.ft8?.myGrid)) { toast('PSK Reporter needs your grid (Digital modes → My grid).', 'err'); showTabFor(myGrid); myGrid.focus(); return; }
     if (!api.isWeb) {
