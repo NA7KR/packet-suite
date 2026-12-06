@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.13 — 2026-12-06
+
+### Changed
+- The 7PLUS send form's example address is now `PIC or W1AW`. 0.1.12 showed a real station's call there.
+
+No other changes from 0.1.12.
+
 ## 0.1.12 — 2026-12-06
 
 ### New
