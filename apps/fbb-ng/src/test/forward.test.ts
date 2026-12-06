@@ -31,6 +31,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { buildCompressed, parseFS, parseProposal } from '../forward/fbb';
 import { lzhufDecode } from '../lzhuf';
+import { bus, LogEntry } from '../bus';
 
 process.env.FBB_QUIET = '1';
 
@@ -198,9 +199,16 @@ for (const proto of ['b', 'fbb', 'mbl'] as const) {
     p.protocol = proto;
     const body = `Protocol ${proto} test\nwith two lines and some text ${'x'.repeat(300)}`;
     const msg = A.bbs.post({ type: 'P', from: 'KC1USR', to: 'KC3ABC', at: 'BB1BBB', subject: `via ${proto}`, body });
+    const logs: LogEntry[] = [];
+    const onLog = (e: LogEntry) => logs.push(e);
+    bus.on('log', onLog);
     const st = await A.forwarder.run(p);
+    bus.off('log', onLog);
     assert.equal(st!.error, undefined, `error: ${st!.error}`);
     assert.equal(st!.sent, 1);
+    // every protocol logs a successful outbound session (MBL used to log only its failures)
+    assert.ok(logs.some(e => e.cat === 'forward' && /^BB1BBB session done.*: 1 sent/.test(e.text)),
+      `session done logged: ${JSON.stringify(logs.map(e => e.text))}`);
     await sleep(300);
     const got = B.bbs.store.getByBid(msg.bid);
     assert.ok(got, 'arrived');

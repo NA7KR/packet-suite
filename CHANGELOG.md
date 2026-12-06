@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **FBB-NG: a working MBL forward session wasn't logged.** When FBB-NG calls a JNOS (or other MBL/RLI) partner
+  and the session works, it now logs `session done (MBL): N sent`, as B/B1/FBB sessions already did. Before,
+  only failures were logged, so a partner like N2MH-2 looked as if every call failed. Messages the partner
+  refuses with NO are now counted as rejected.
+
 ## 0.1.21 — pre-release beta — 2026-12-05
 
 ### Fixed

@@ -360,6 +360,7 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
         if (/^(OK|NO)/i.test(l.trim())) { answer = l.trim().toUpperCase(); break; }
       }
       if (answer.startsWith('NO')) {
+        stats.rejected++;
         bbs.store.setFwd(m.num, pc, 'sent');
         continue;
       }
@@ -380,7 +381,9 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
     stats.error = (e as Error).message;
     bus.warn('forward', `${pc} (MBL): ${stats.error}`);
   } finally {
+    // logged both ways, so a working MBL session (JNOS, BPQ in MBL mode) shows in the log, not only the failures
     if (reverse) bus.info('forward', `${pc} reverse forward (MBL, F>): ${stats.sent} sent${stats.error ? ` (${stats.error})` : ''}`);
+    else bus.info('forward', `${pc} session done (MBL): ${stats.sent} sent${stats.rejected ? `, ${stats.rejected} rejected` : ''}${stats.error ? ` (${stats.error})` : ''}`);
     setTimeout(() => { if (!ch.closed) ch.disconnect(); }, 3000);
   }
   return stats;
