@@ -4,6 +4,11 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 ## Unreleased
 
+### Fixed
+- **URONode-NG: "NODES broadcast" log line for a port that doesn't broadcast.** When a port came up the log said
+  "NODES broadcast on fm991 (port up)" even with NODES broadcast off for that port, though nothing was sent. The
+  line now names the ports the broadcast really went out on, and isn't written when there were none.
+
 ### Changed
 - **URONode-NG: quieter neighbour link log.** A NET/ROM link closes when it has been idle and opens again when
   there is traffic, so the log said "link to neighbour … is up" dozens of times a day (about 85 a day for one

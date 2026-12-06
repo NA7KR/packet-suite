@@ -31,6 +31,7 @@ import { boot } from '../main';
 import { defaultConfig, Config } from '../config';
 import { Channel } from '../channel';
 import { Ax25Channel } from '../channels';
+import { bus } from '../bus';
 
 process.env.URO_QUIET = '1';
 
@@ -80,6 +81,24 @@ test('NODES broadcasts fill both routing tables', async () => {
   await until(() => !!A.node.netrom.findDest('BBB') && !!B.node.netrom.findDest('AAA'), 5000, 'routes');
   assert.equal(A.node.netrom.findDest('BBB')!.call, 'TEST-2');
   assert.equal(A.node.netrom.findDest('BBB')!.routes[0].quality, 192);
+});
+
+test('NODES broadcast is logged only for ports it went out on (none when the port has it off)', () => {
+  const port = A.node.stack.ports.get('udp')!;
+  const lines: string[] = [];
+  const onLog = (e: { cat: string; text: string }) => { if (e.cat === 'netrom') lines.push(e.text); };
+  bus.on('log', onLog);
+  try {
+    assert.deepEqual(A.node.netrom.broadcast(), ['udp']);
+    assert.ok(lines.some(l => /^NODES broadcast on udp: \d+ destination/.test(l)), JSON.stringify(lines));
+    lines.length = 0;
+    port.cfg.nodesBroadcast = false;
+    assert.deepEqual(A.node.netrom.broadcast(port), []);
+    assert.ok(!lines.some(l => l.startsWith('NODES broadcast')), JSON.stringify(lines));
+  } finally {
+    port.cfg.nodesBroadcast = true;
+    bus.off('log', onLog);
+  }
 });
 
 test('an AX.25 user connects into node A over AXUDP and uses commands', async () => {

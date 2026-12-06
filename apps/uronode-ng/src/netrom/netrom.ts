@@ -403,8 +403,9 @@ export class NetRom extends EventEmitter {
     this.broadcast(port);
   }
 
-  broadcast(only?: Port) {
-    if (!this.cfg.netrom.enabled) return;
+  /** NODES on every port that broadcasts (or only on one); returns the ports it went out on */
+  broadcast(only?: Port): string[] {
+    if (!this.cfg.netrom.enabled) return [];
     const entries: Buffer[] = [];
     // our application calls first: "reach SALCHT:NA7KR-4 through me"
     const me = parseCall(this.myCall);
@@ -432,6 +433,7 @@ export class NetRom extends EventEmitter {
       entries.push(e);
     }
     const head = Buffer.concat([Buffer.from([0xff]), Buffer.from(this.cfg.node.alias.padEnd(6, ' ').slice(0, 6), 'latin1')]);
+    const sent: string[] = [];
     for (const port of this.stack.ports.values()) {
       if (only && port !== only) continue;
       if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
@@ -442,8 +444,11 @@ export class NetRom extends EventEmitter {
       for (let i = 0; i < mine.length; i += 11) chunks.push(mine.slice(i, i + 11));
       if (!chunks.length) chunks.push([]);
       for (const c of chunks) this.stack.sendUI(port, this.myCall, 'NODES', PID_NETROM, Buffer.concat([head, ...c]));
+      sent.push(port.name);
     }
-    bus.info('netrom', `NODES broadcast${only ? ` on ${only.name} (port up)` : ''}: ${entries.length} destination(s)`);
+    // only what really went out: a port with NODES broadcast off (fm991) logged "NODES broadcast on fm991" before
+    if (sent.length) bus.info('netrom', `NODES broadcast on ${sent.join(', ')}${only ? ' (port up)' : ''}: ${entries.length} destination(s)`);
+    return sent;
   }
 
   // ---------------------------------------------------------------- lookups
