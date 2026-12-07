@@ -1,12 +1,14 @@
 # Release notes
 
-## Unreleased
+## 0.1.15 — 2026-12-07
 
 ### Added
 - Settings → Reporting → **Enable PSK Reporter band activity feedback** (as in WSJT-Z), on by default: every station decoded is sent to PSK Reporter, as DigiStation already did. Turn it off to send only CQs and messages that carry a grid, as WSJT-X does.
 
 ### Fixed
 - Decodes the decoder marks as doubtful are no longer sent to PSK Reporter (WSJT-X leaves them out too).
+
+No other changes from 0.1.14.
 
 ## 0.1.14 — 2026-12-06
 
