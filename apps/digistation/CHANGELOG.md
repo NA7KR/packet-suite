@@ -11,6 +11,7 @@
 
 ### Changed
 - The country file that comes with DigiStation is now the 2026-11-30 edition (it was from February 2023).
+- Settings tabs now show the headings further down a tab (Digital modes: *Decode list*, *Country file and LoTW user list*); only a tab's first heading, which is the tab's name, is left out.
 
 No other changes from 0.1.16.
 
