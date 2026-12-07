@@ -46,8 +46,17 @@ const MAX_UPLOAD = 25 * 1024 * 1024;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
 };
+
+/** Files an installed phone app (PWA) fetches before signing in: icons, manifest, service worker. */
+const PUBLIC_FILES = new Set(['/styles.css', '/icon.png', '/icon-192.png', '/icon-maskable.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/sw.js']);
+
+/** Head tags that let Android and iPhone install the web interface as an app. */
+const PWA_HEAD = '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b1120">'
+  + '<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">'
+  + '<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiStation">'
+  + '<meta name="apple-mobile-web-app-status-bar-style" content="black">';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
@@ -148,7 +157,7 @@ export class WebServer {
   private loginPage(res: http.ServerResponse, msg = '', status = 200) {
     res.writeHead(status, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DigiStation — sign in</title><link rel="stylesheet" href="/styles.css"></head>
+<title>DigiStation — sign in</title><link rel="stylesheet" href="/styles.css">${PWA_HEAD}</head>
 <body class="login-page"><form class="login-card" method="post" action="/login">
 <div class="brand"><div class="brand-name"><span class="diamond">◆</span> Digi<span class="ng">Station</span></div></div>
 ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
@@ -188,8 +197,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       const url = new URL(req.url ?? '/', 'http://x');
       const p = url.pathname;
       if (req.method === 'POST' && !this.sameOrigin(req)) { res.writeHead(403); res.end(); return; }
-      // The sign-in page needs its stylesheet and icon before login.
-      if (p === '/styles.css' || p === '/icon.png') return this.static(res, p.slice(1));
+      // The sign-in page needs its stylesheet and icon before login; an installed app its manifest, icons and service worker.
+      if (PUBLIC_FILES.has(p)) return this.static(res, p.slice(1));
       if (p === '/login') return req.method === 'POST' ? this.login(req, res) : this.loginPage(res);
       if (p === '/logout') {
         const t = this.cookie(req, 'pt_session');
@@ -228,7 +237,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     const host = (req.headers.host ?? '').replace(/[^\w.:[\]-]/g, '');
     html = html
       .replace("default-src 'self';", `default-src 'self'; connect-src 'self' ${this.secure ? 'wss' : 'ws'}://${host};`)
-      .replace('<script type="module" src="app.js"></script>', '<script type="module" src="web-api.js"></script>\n  <script type="module" src="app.js"></script>');
+      .replace('<script type="module" src="app.js"></script>', '<script type="module" src="web-api.js"></script>\n  <script type="module" src="app.js"></script>')
+      .replace('</head>', `  ${PWA_HEAD}\n</head>`);
     res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(html);
   }

@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **The web interface installs as a phone app** (PWA). On Android, Chrome's *Install app* or *Add to Home screen*; on iPhone and iPad, Safari → Share → *Add to Home Screen*. DigiStation then has its own icon and opens full screen. No app store is involved, and it updates whenever DigiStation does. When DigiStation can't be reached (computer off, phone away from home without the VPN), the app says so instead of showing the browser's error. Android installs it only over HTTPS (Settings → Web access: certificate and key); the iPhone also adds it over plain HTTP, but the "can't be reached" page needs HTTPS there too.
+
 ## 0.1.15 — 2026-12-07
 
 ### Added

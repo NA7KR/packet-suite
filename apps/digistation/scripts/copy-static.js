@@ -25,7 +25,7 @@ const src = path.join(__dirname, '..', 'src', 'renderer');
 const dst = path.join(__dirname, '..', 'dist', 'web', 'renderer');
 fs.mkdirSync(dst, { recursive: true });
 for (const f of fs.readdirSync(src)) {
-  if (/\.(html|css|svg|png|ico)$/i.test(f) || /\.worklet\.js$/i.test(f)) {
+  if (/\.(html|css|svg|png|ico|webmanifest)$/i.test(f) || /\.worklet\.js$/i.test(f) || f === 'sw.js') {
     fs.copyFileSync(path.join(src, f), path.join(dst, f));
   }
 }
