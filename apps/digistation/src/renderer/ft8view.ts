@@ -375,9 +375,10 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       h('span', {}, `${d.utc.slice(0, 2)}${d.utc.slice(2, 4)}${d.utc.slice(4, 6)}`),
       h('span', {}, String(d.snr)), h('span', {}, d.dt.toFixed(1)), h('span', {}, String(d.freq)),
       h('span', { class: 'msg' }, d.msg),
-      h('span', { class: 'ctry', title: [d.country, d.dist, DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
+      h('span', { class: 'ctry', title: [d.country, d.state, d.dist, DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
         d.flag && /^[a-z]{2}(-[a-z]{2,3})?$/.test(d.flag) ? h('img', { class: 'flag', src: `flags/${d.flag}.svg`, alt: '', loading: 'lazy' }) : null,
         h('span', { class: 'name' }, d.country ?? ''),
+        d.state ? h('span', { class: 'state' }, ` [${d.state}]`) : null,
         d.dist ? h('span', { class: 'dist' }, ` [${d.dist.replace(' ', '')}]`) : null));
       list.append(row);
     }

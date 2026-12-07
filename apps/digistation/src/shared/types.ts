@@ -424,6 +424,8 @@ export interface Ft8Decode {
   dx?: DxStatus;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
   dist?: string;
+  /** US state(s) from the station's grid square, as WSJT-X ("IL", or "PA-NJ-NY" on a state line) */
+  state?: string;
 }
 
 export type DxStatus = 'new-country' | 'new-country-band' | 'worked';

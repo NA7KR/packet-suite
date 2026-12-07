@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **US state on FT8 / FT4 / WSPR decodes**, as in WSJT-X and WSJT-Z: when a US station's message gives its grid, the Country column adds the state, for example `United States [IL] [1724mi]`. A grid square on a state line shows every state it touches (`[PA-NJ-NY]`). The states come from WSJT-X's grid.dat (by NJ0A), so they match WSJT-X. A KL7 or KP4 call sending a grid in the lower 48 now shows as United States.
+
 ## 0.1.16 — 2026-12-07
 
 ### Added

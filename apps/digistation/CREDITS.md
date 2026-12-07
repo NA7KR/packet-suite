@@ -15,6 +15,7 @@ any later version (see `LICENSE`). It builds on the work below.
   Jean-Paul Roubelat F6FBB (1990).
 
 - **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's country lookup.
+- **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).
 - **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
   (`src/renderer/flags/LICENSE`).
 - The DX cluster window's country, band and mode lookup and its look come from the NA7KR Packet Suite's DXCluster-NG
