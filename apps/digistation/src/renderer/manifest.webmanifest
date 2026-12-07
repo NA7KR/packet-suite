@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "DigiStation",
+  "short_name": "DigiStation",
+  "description": "DigiStation's web interface: packet, 7PLUS and the digital modes from a phone or tablet.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

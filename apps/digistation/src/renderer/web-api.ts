@@ -175,3 +175,9 @@ const api: PacketApi = {
 
 (window as unknown as { packet: PacketApi }).packet = api;
 connect();
+
+// Installed as a phone app (PWA): the service worker only shows a "can't be reached" page when
+// DigiStation is off or out of reach. Browsers allow it on HTTPS and on localhost.
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* not available here: the page works without it */ });
+}
