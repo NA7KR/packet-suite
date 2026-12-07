@@ -331,6 +331,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'removeTransfer': return c.removeTransfer(str(0));
       case 'updateInfo': return c.updateInfo();
       case 'dataFiles': return c.dataFiles();
+      case 'clockStatus': return c.clockStatus();
+      case 'clockCheck': return c.clockCheck(a[0] === undefined ? undefined : str(0));
+      case 'clockApply': throw new Error('Set up the system clock from the DigiStation app on the station computer (it asks for the administrator there).');
       case 'updateDataFile': return c.updateDataFile(str(0) as 'cty' | 'lotw');
       case 'listSessions': return c.listSessions();
       case 'encodeToOutgoing': {
