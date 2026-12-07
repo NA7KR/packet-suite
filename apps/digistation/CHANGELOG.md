@@ -1,10 +1,12 @@
 # Release notes
 
-## Next
+## 0.1.18 — 2026-12-07
 
 ### Changed
 - **One US state per station**: a grid square on a state line now shows one state, the main one listed for that square (for example `[OR]` for CN85), instead of every state it touches (`[OR-WA]`).
 - **The state and distance show on every line from a station** once it has sent its grid (in a CQ or first call), not only on that line: its reports, RR73 and 73 now show them too.
+
+No other changes from 0.1.17.
 
 ## 0.1.17 — 2026-12-07
 
