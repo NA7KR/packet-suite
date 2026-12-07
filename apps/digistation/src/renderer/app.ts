@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle } from '../shared/types';
+import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind } from '../shared/types';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -104,6 +104,10 @@ function renderProfiles() {
   const hl = settings.reporting?.highlightStyle ?? 'color';
   for (const c of [...document.body.classList]) if (c.startsWith('hl-')) document.body.classList.remove(c);
   document.body.classList.add(`hl-${hl}`);
+  // stations worked before on this band: their own colour, or dimmed
+  const b4 = settings.ft8?.b4Color;
+  document.body.classList.toggle('b4-dim', b4 === '');
+  document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) ? b4 : '#f59e0b');
 }
 
 function renderTransfers() {
@@ -846,6 +850,32 @@ async function editSettings() {
   const wsprDbm = h('select', {}, ...[0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60].map(d =>
     h('option', { value: d, selected: (f8.wsprDbm ?? 37) === d }, `${d} dBm (${(10 ** (d / 10) / 1000).toFixed(d < 30 ? 3 : 0)} W)`))) as HTMLSelectElement;
   const wsprPct = h('input', { type: 'number', min: 0, max: 100, value: f8.wsprPct ?? 20 }) as HTMLInputElement;
+  // Decode list: worked-before colour, LoTW users, and the files kept up to date from the internet
+  const b4Dim = h('input', { type: 'checkbox', checked: f8.b4Color === '' }) as HTMLInputElement;
+  const b4Color = h('input', { type: 'color', value: f8.b4Color || '#f59e0b', disabled: f8.b4Color === '' }) as HTMLInputElement;
+  b4Dim.addEventListener('change', () => { b4Color.disabled = b4Dim.checked; });
+  const lotwOn = h('input', { type: 'checkbox', checked: f8.lotw !== false }) as HTMLInputElement;
+  const lotwDays = h('input', { type: 'number', min: 1, max: 3650, value: f8.lotwDays ?? 365 }) as HTMLInputElement;
+  const dataAuto = h('input', { type: 'checkbox', checked: f8.dataAuto !== false }) as HTMLInputElement;
+  const ctyLine = h('div', { class: 'hint' }), lotwLine = h('div', { class: 'hint' });
+  const when = (t?: number) => t ? new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+  const showFiles = (st: DataFilesStatus) => {
+    ctyLine.textContent = st.cty.busy ? 'Downloading…' : [
+      `${st.cty.version ? 'Version ' + st.cty.version : 'Loaded'}, ${st.cty.entities} countries`,
+      st.cty.downloaded ? `downloaded ${when(st.cty.downloaded)}` : 'the copy that came with DigiStation', st.cty.result].filter(Boolean).join(' · ');
+    lotwLine.textContent = st.lotw.busy ? 'Downloading…' : [
+      st.lotw.downloaded ? `${st.lotw.users.toLocaleString()} users, downloaded ${when(st.lotw.downloaded)}` : 'Not downloaded yet', st.lotw.result].filter(Boolean).join(' · ');
+  };
+  const dlButton = (which: DataFileKind) => {
+    const b = h('button', { type: 'button', class: 'ghost' }, 'Download now') as HTMLButtonElement;
+    b.addEventListener('click', async () => {
+      b.disabled = true; (which === 'cty' ? ctyLine : lotwLine).textContent = 'Downloading…';
+      try { showFiles(await api.updateDataFile(which)); } catch (e) { (which === 'cty' ? ctyLine : lotwLine).textContent = (e as Error).message; }
+      b.disabled = false;
+    });
+    return b;
+  };
+  api.dataFiles().then(showFiles).catch(() => {});
   const digiSection = [
     h('div', { class: 'full section-title' }, 'FT8 / FT4'),
     field('My grid', myGrid, '', 'Sent with CQ and when calling'),
@@ -859,6 +889,15 @@ async function editSettings() {
     field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
+    h('div', { class: 'full section-title' }, 'Decode list'),
+    field('Worked before on this band', b4Color, '', 'Colour for stations already in your log on this band'),
+    h('label', { class: 'check' }, b4Dim, 'Dim them instead of a colour'),
+    h('label', { class: 'check' }, lotwOn, 'Mark LoTW users (LoTW tag)'),
+    field('LoTW: uploaded in the last (days)', lotwDays, '', 'As WSJT-X: only users who uploaded to LoTW this recently'),
+    h('div', { class: 'full section-title' }, 'Country file and LoTW user list'),
+    h('label', { class: 'check full' }, dataAuto, 'Download them again every month (country-files.com and lotw.arrl.org)'),
+    h('div', { class: 'full data-file' }, h('b', {}, 'Country file (cty.dat) '), dlButton('cty'), ctyLine),
+    h('div', { class: 'full data-file' }, h('b', {}, 'LoTW users '), dlButton('lotw'), lotwLine),
   ];
 
   // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio
@@ -1123,6 +1162,8 @@ async function editSettings() {
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
+      b4Color: b4Dim.checked ? '' : b4Color.value, lotw: lotwOn.checked,
+      lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,
     };
     readRig();
     s.rig = { ...rs };

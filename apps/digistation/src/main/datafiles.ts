@@ -1,0 +1,149 @@
+/**
+ * File Name datafiles.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Files DigiStation keeps up to date from the internet, as WSJT-X does: AD1C's country file (cty.dat,
+ * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv). Downloaded copies live
+ * in the data folder (Data/), are checked before they replace the old one, and are fetched again
+ * once a month when automatic updates are on (default), or at once with "Download now".
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { CountryFile, cty } from './dxc/prefix';
+import { reloadCty, useCtyFile } from './dxc/spots';
+import type { DataFileKind, DataFilesStatus } from '../shared/types';
+
+export const CTY_URL = 'https://www.country-files.com/bigcty/cty.dat';
+export const LOTW_URL = 'https://lotw.arrl.org/lotw-user-activity.csv';
+const MONTH = 30 * 86400_000;
+const RETRY = 6 * 3600_000;   // after a failed download, try again in 6 hours
+const TICK = 3600_000;
+
+/** LoTW users: call → day of last upload (days since 1970). */
+export function parseLotw(text: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const line of text.split(/\r?\n/)) {
+    const r = /^([A-Z0-9/]+),(\d{4})-(\d{2})-(\d{2})/i.exec(line);
+    if (r) m.set(r[1].toUpperCase(), Math.floor(Date.UTC(+r[2], +r[3] - 1, +r[4]) / 86400_000));
+  }
+  return m;
+}
+
+/** The home call of a portable one: "W1AW/P" → W1AW, "DL/G4ABC" → G4ABC (the longer part with a digit). */
+export function homeCall(call: string): string {
+  const parts = call.toUpperCase().split('/').filter(p => /\d/.test(p) && /[A-Z]/.test(p));
+  return parts.sort((a, b) => b.length - a.length)[0] ?? call.toUpperCase();
+}
+
+export class DataFiles {
+  private lotw: Map<string, number> | null = null;
+  private fail: Record<DataFileKind, number> = { cty: 0, lotw: 0 };
+  private result: Record<DataFileKind, string> = { cty: '', lotw: '' };
+  private busy = new Set<DataFileKind>();
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(private dir: () => string, private auto: () => boolean, private changed: (k: DataFileKind) => void = () => {},
+              private version = 'DigiStation') {}
+
+  file(k: DataFileKind) { return path.join(this.dir(), k === 'cty' ? 'cty.dat' : 'lotw-user-activity.csv'); }
+
+  private mtime(k: DataFileKind) { try { return fs.statSync(this.file(k)).mtimeMs; } catch { return 0; } }
+
+  /** Use a downloaded cty.dat if there is one (else the one that came with DigiStation), and check hourly. */
+  start() {
+    useCtyFile(fs.existsSync(this.file('cty')) ? this.file('cty') : undefined);
+    reloadCty();
+    this.timer = setInterval(() => { void this.tick(); }, TICK);
+    setTimeout(() => { void this.tick(); }, 30_000);
+  }
+
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+
+  async tick() {
+    if (!this.auto()) return;
+    for (const k of ['cty', 'lotw'] as DataFileKind[]) {
+      if (Date.now() - this.mtime(k) < MONTH || Date.now() - this.fail[k] < RETRY) continue;
+      await this.update(k);
+    }
+  }
+
+  /** Was this call (or its home call) uploading to LoTW within the last `days` days? */
+  isLotw(call: string, days = 365): boolean {
+    if (!this.lotw) {
+      try { this.lotw = parseLotw(fs.readFileSync(this.file('lotw'), 'latin1')); } catch { this.lotw = new Map(); }
+    }
+    const d = this.lotw.get(call.toUpperCase()) ?? this.lotw.get(homeCall(call));
+    return d !== undefined && Math.floor(Date.now() / 86400_000) - d <= days;
+  }
+
+  status(): DataFilesStatus {
+    const lotwDate = this.mtime('lotw'), ctyDate = this.mtime('cty');
+    if (lotwDate && !this.lotw) this.isLotw('');
+    return {
+      auto: this.auto(),
+      cty: { version: cty.version, entities: cty.entities.length, downloaded: ctyDate || undefined, result: this.result.cty, busy: this.busy.has('cty') },
+      lotw: { users: this.lotw?.size ?? 0, downloaded: lotwDate || undefined, result: this.result.lotw, busy: this.busy.has('lotw') },
+    };
+  }
+
+  /** Download one file, check it, and put it in place. Returns what happened, in words. */
+  async update(k: DataFileKind): Promise<string> {
+    if (this.busy.has(k)) return 'A download is already running.';
+    this.busy.add(k);
+    const what = k === 'cty' ? 'Country file' : 'LoTW user list';
+    let msg: string;
+    try {
+      const url = k === 'cty' ? CTY_URL : LOTW_URL;
+      const r = await fetch(url, { headers: { 'User-Agent': this.version }, signal: AbortSignal.timeout(120_000) });
+      if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status} ${r.statusText}`);
+      const text = Buffer.from(await r.arrayBuffer()).toString('latin1');
+      if (k === 'cty') {
+        const test = new CountryFile();
+        test.parse(text);
+        if (test.entities.length < 300) throw new Error(`that does not look like cty.dat (${test.entities.length} countries)`);
+        const old = cty.version;
+        this.save(k, text);
+        useCtyFile(this.file('cty'));
+        reloadCty();
+        msg = old && old === cty.version ? `${what} is up to date (${cty.version}).` : `${what} updated to ${cty.version || 'the latest'} (${cty.entities.length} countries).`;
+      } else {
+        const m = parseLotw(text);
+        if (m.size < 10_000) throw new Error(`that does not look like the LoTW user list (${m.size} calls)`);
+        this.save(k, text);
+        this.lotw = m;
+        msg = `${what} updated (${m.size.toLocaleString('en-US')} users).`;
+      }
+      this.fail[k] = 0;
+      this.changed(k);
+    } catch (e) {
+      this.fail[k] = Date.now();
+      msg = `${what}: download failed (${(e as Error).message}).`;
+    } finally {
+      this.busy.delete(k);
+    }
+    this.result[k] = msg;
+    return msg;
+  }
+
+  private save(k: DataFileKind, text: string) {
+    const f = this.file(k);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f + '.tmp', text, 'latin1');
+    fs.renameSync(f + '.tmp', f);
+  }
+}

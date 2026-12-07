@@ -179,6 +179,8 @@ ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
 ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
 ipcMain.handle('app:update', () => core.updateInfo());
+ipcMain.handle('data:files', () => core.dataFiles());
+ipcMain.handle('data:update', (_e, which: 'cty' | 'lotw') => core.updateDataFile(which));
 
 // DX cluster windows (each on a monitor of its own)
 const clusters = setupClusterWindows({
@@ -271,6 +273,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((wc, permission) => allowAudio(wc, permission));
   core.rescan();
   core.update.start();
+  core.files.start();
   createWindow();
   await web.apply().catch(() => { /* reported in appInfo */ });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });

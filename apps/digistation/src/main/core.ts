@@ -54,6 +54,7 @@ import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus
 import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
 import { addCountries, countryOf } from './country';
+import { DataFiles } from './datafiles';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -81,6 +82,9 @@ export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
   readonly mail = new MailStore(dirs.mail);
   readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
+  /** country file and LoTW user list, downloaded monthly (Settings → Digital modes) */
+  readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
+    k => { if (k === 'cty') this.worked = { mtime: -1, set: new Set() }; }, `DigiStation/${appVersion()}`);
   readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
   private entries = new Map<string, Entry>();
   readonly ft8: Ft8Engine;
@@ -106,6 +110,7 @@ export class Core extends EventEmitter {
       addCountries(decodes, {
         worked: (kind, key, any) => this.workedBefore(kind, key, any),
         myGrid: f().myGrid, miles: f().distKm !== true,
+        lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
       });
       ev({ type: 'decodes', decodes });
       this.logDecodes(decodes);
@@ -729,6 +734,12 @@ export class Core extends EventEmitter {
   clearTransfers() { this.store.clearFinished(); }
   removeTransfer(key: string) { this.store.remove(key); }
   updateInfo() { return this.update.info(); }
+  dataFiles() { return this.files.status(); }
+  async updateDataFile(which: 'cty' | 'lotw') {
+    if (which !== 'cty' && which !== 'lotw') throw new Error('Unknown file');
+    await this.files.update(which);
+    return this.files.status();
+  }
 
   /** Encode a file to 7PLUS part files in 7plus/outgoing. */
   encodeToOutgoing(file: string, name = path.basename(file)): string {

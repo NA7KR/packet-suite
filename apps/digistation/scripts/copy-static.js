@@ -39,3 +39,5 @@ for (const f of fs.readdirSync(flagsSrc)) fs.copyFileSync(path.join(flagsSrc, f)
 const ctyDst = path.join(__dirname, '..', 'dist', 'main', 'dxc');
 fs.mkdirSync(ctyDst, { recursive: true });
 fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'dxc', 'cty.dat'), path.join(ctyDst, 'cty.dat'));
+// WSJT-X's grid.dat (NJ0A, GPL-3): grid square to US state for the FT8 decode list.
+fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'dxc', 'grid.dat'), path.join(ctyDst, 'grid.dat'));

@@ -420,7 +420,15 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 .ft8-row.dx-new-country .ctry { color: #f0abfc; font-weight: 700; }
 .ft8-row.dx-new-country-band:not(.me) { background: color-mix(in srgb, #a78bfa 15%, transparent); }
 .ft8-row.dx-new-country-band .ctry { color: #c4b5fd; }
-.ft8-row.dx-worked:not(.me) .msg, .ft8-row.dx-worked:not(.me) .ctry { opacity: .55; }
+/* worked before on this band (B4): its own colour (Settings → Digital modes), or dimmed */
+.ft8-row.dx-worked:not(.me) { background: color-mix(in srgb, var(--b4, #f59e0b) 14%, transparent); }
+.ft8-row.dx-worked:not(.me) .msg, .ft8-row.dx-worked:not(.me) .ctry { color: var(--b4, #f59e0b); }
+body.b4-dim .ft8-row.dx-worked:not(.me) { background: none; }
+body.b4-dim .ft8-row.dx-worked:not(.me) .msg, body.b4-dim .ft8-row.dx-worked:not(.me) .ctry { color: inherit; opacity: .55; }
+/* LoTW user tag in the Country column */
+.ft8-row .ctry .lotw { margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: .8em; font-weight: 700; color: #fff; background: #2563eb; vertical-align: 1px; }
+.data-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.data-file .hint { flex-basis: 100%; }
 @media (prefers-color-scheme: light) {
   .ft8-row.dx-new-country .ctry { color: #a21caf; }
   .ft8-row.dx-new-country-band .ctry { color: #6d28d9; }

@@ -33,10 +33,24 @@ import { spotMode, MODES } from './mode';
 import { flagOf } from './flags';
 
 let ctyLoaded = false;
-export function loadCty(file = path.join(__dirname, 'cty.dat')) {
+/** a downloaded cty.dat (Data folder) to use in place of the one that came with DigiStation */
+let ctyOverride: string | undefined;
+export function useCtyFile(file: string | undefined) { ctyOverride = file; }
+
+export function loadCty(file?: string) {
   if (ctyLoaded) return;
-  cty.load(file);
+  const f = file ?? ctyOverride ?? path.join(__dirname, 'cty.dat');
+  try { cty.load(f); } catch (e) {
+    if (file || !ctyOverride) throw e;
+    cty.load(path.join(__dirname, 'cty.dat')); // downloaded copy unreadable: fall back to ours
+  }
   ctyLoaded = true;
+}
+
+/** Load the country file again (after a download). */
+export function reloadCty() {
+  ctyLoaded = false;
+  try { loadCty(); } catch { /* no country file at all: lookups stay empty */ }
 }
 
 export interface RawSpot { time: number; freq: number; call: string; comment: string; spotter: string }

@@ -27,7 +27,7 @@ import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
 /** what the decode list's colours mean (from the log), shown on hover */
-const DX_TIP: Record<string, string> = { 'new-country': 'New country', 'new-country-band': 'New country on this band', worked: 'Worked before on this band' };
+const DX_TIP: Record<string, string> = { 'new-country': 'New country', 'new-country-band': 'New country on this band', worked: 'Worked before on this band (B4)' };
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
 /** dark blue → cyan → yellow → red */
@@ -375,10 +375,12 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       h('span', {}, `${d.utc.slice(0, 2)}${d.utc.slice(2, 4)}${d.utc.slice(4, 6)}`),
       h('span', {}, String(d.snr)), h('span', {}, d.dt.toFixed(1)), h('span', {}, String(d.freq)),
       h('span', { class: 'msg' }, d.msg),
-      h('span', { class: 'ctry', title: [d.country, d.dist, DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
+      h('span', { class: 'ctry', title: [d.country, d.state, d.dist, d.lotw ? 'LoTW user' : '', DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
         d.flag && /^[a-z]{2}(-[a-z]{2,3})?$/.test(d.flag) ? h('img', { class: 'flag', src: `flags/${d.flag}.svg`, alt: '', loading: 'lazy' }) : null,
         h('span', { class: 'name' }, d.country ?? ''),
-        d.dist ? h('span', { class: 'dist' }, ` [${d.dist.replace(' ', '')}]`) : null));
+        d.state ? h('span', { class: 'state' }, ` [${d.state}]`) : null,
+        d.dist ? h('span', { class: 'dist' }, ` [${d.dist.replace(' ', '')}]`) : null,
+        d.lotw ? h('span', { class: 'lotw' }, 'LoTW') : null));
       list.append(row);
     }
     while (list.childElementCount > 2500) list.firstElementChild?.remove();

@@ -26,6 +26,41 @@ import { flagOf } from './dxc/flags';
 import { senderOf } from './pskreporter';
 import { gridKm } from '../shared/modes';
 import type { DxStatus, Ft8Decode } from '../shared/types';
+import fs from 'fs';
+import path from 'path';
+
+/*
+ * US state from a 4-character grid square: WSJT-X's grid.dat (NJ0A, GPL-3), one entry per square,
+ * squares on a state line listing every state they touch ("PA-NJ-NY"). Shown, as WSJT-X does, for
+ * calls of the US family of entities whose message gives a grid.
+ */
+let states: Map<string, string> | null = null;
+
+/** Read grid.dat ("FN<\n\t42:CT-RI-MA-NH,\n...>" blocks). */
+export function parseGridDat(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const b of text.matchAll(/([A-R]{2})<([^>]*)>/g)) {
+    for (const e of b[2].matchAll(/(\d\d):([A-Z]{2}(?:-[A-Z]{2})*)/g)) m.set(b[1] + e[1], e[2]);
+  }
+  return m;
+}
+
+export function loadStates(file = path.join(__dirname, 'dxc', 'grid.dat')) {
+  if (states) return states;
+  try { states = parseGridDat(fs.readFileSync(file, 'latin1')); } catch { states = new Map(); }
+  return states;
+}
+
+/** The state(s) for a grid ("EN52" → "IL"), or undefined outside the US / unknown square. */
+export function stateOf(grid: string | undefined, file?: string): string | undefined {
+  if (!grid || grid.length < 4) return undefined;
+  return loadStates(file).get(grid.slice(0, 4).toUpperCase());
+}
+
+/** Entities licensed from the US call blocks whose stations can be operating from a state (WSJT-X's list). */
+const US_FAMILY = new Set(['K', 'KL', 'KH6', 'KH0', 'KH2', 'KH8', 'KP2', 'KP4', 'KG4']);
+/** Alaska and Hawaii are "states" in grid.dat: a KL / KH6 call there is at home. */
+const HOME_STATE: Record<string, string> = { KL: 'AK', KH6: 'HI' };
 
 /** A call's DXCC country name, or undefined (no country file, or a call it doesn't know). */
 export function countryOf(call: string, ctyFile?: string): string | undefined {
@@ -52,6 +87,10 @@ export interface CountryOptions {
   /** distance in miles (default) or km */
   miles?: boolean;
   ctyFile?: string;
+  /** is this call a LoTW user? (Settings → Digital modes) */
+  lotw?: (call: string) => boolean;
+  /** WSJT-X's grid.dat, for the US state (default: next to cty.dat) */
+  gridFile?: string;
 }
 
 /** "1724 mi" / "2774 km" from my grid to theirs, or undefined */
@@ -76,8 +115,15 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
     const e = cty.lookup(s.call);
     if (!e) continue;
     d.country = e.name;
-    const flag = flagOf(e.prefix);
+    let flag = flagOf(e.prefix);
+    const state = US_FAMILY.has(e.prefix) ? stateOf(s.grid, o.gridFile) : undefined;
+    if (state) {
+      d.state = state;
+      // a KL7 or KP4 call sending a grid in the lower 48 is operating from there: show United States
+      if (state !== HOME_STATE[e.prefix]) { d.country = 'United States'; flag = flagOf('K'); }
+    }
     if (flag) d.flag = flag;
+    if (o.lotw?.(s.call)) d.lotw = true;
     if (o.worked) { const st = dxStatus(s.call, e.name, o.worked); if (st) d.dx = st; }
   }
 }

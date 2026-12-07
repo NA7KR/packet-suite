@@ -1,5 +1,16 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **US state on FT8 / FT4 / WSPR decodes**, as in WSJT-X and WSJT-Z: when a US station's message gives its grid, the Country column adds the state, for example `United States [IL] [1724mi]`. A grid square on a state line shows every state it touches (`[PA-NJ-NY]`). The states come from WSJT-X's grid.dat (by NJ0A), so they match WSJT-X. A KL7 or KP4 call sending a grid in the lower 48 now shows as United States.
+- **LoTW users** are marked with a *LoTW* tag in the decode list, as in WSJT-X: calls that uploaded to ARRL's Logbook of The World in the last 365 days (Settings → Digital modes → *Decode list*, days adjustable).
+- **Worked before (B4) has its own colour**: a station already in your log on this band is now amber instead of dimmed. Pick the colour in Settings → Digital modes, or tick *Dim them instead* for the old look.
+- **The country file and LoTW user list update themselves**: DigiStation downloads AD1C's cty.dat (country-files.com) and ARRL's LoTW user list (lotw.arrl.org) once a month, and Settings → Digital modes has a *Download now* button for each, with the version and date in use. A download that isn't a proper file is refused and the old one kept. Untick the option to stop the monthly downloads.
+
+### Changed
+- The country file that comes with DigiStation is now the 2026-11-30 edition (it was from February 2023).
+
 ## 0.1.16 — 2026-12-07
 
 ### Added
