@@ -1,11 +1,13 @@
 # Release notes
 
-## Unreleased
+## 0.1.16 — 2026-12-07
 
 ### Added
 - **Country, flag and distance on FT8 / FT4 / WSPR decodes**: a new *Country* column shows the sending station's country (cty.dat, as the DX cluster windows) with its flag. When the message gives the station's grid, the distance from your grid follows, in miles, or km with the new option in Settings → Digital modes.
 - **Colours from your log** (as WSJT-X's New DXCC): a country you have never worked is magenta, one not yet worked on this band violet, and a station already worked on this band is dimmed. A call to you keeps its own colour.
 - **The web interface installs as a phone app** (PWA). On Android, Chrome's *Install app* or *Add to Home screen*; on iPhone and iPad, Safari → Share → *Add to Home Screen*. DigiStation then has its own icon and opens full screen. No app store is involved, and it updates whenever DigiStation does. When DigiStation can't be reached (computer off, phone away from home without the VPN), the app says so instead of showing the browser's error. Android installs it only over HTTPS (Settings → Web access: certificate and key); the iPhone also adds it over plain HTTP, but the "can't be reached" page needs HTTPS there too.
+
+No other changes from 0.1.15.
 
 ## 0.1.15 — 2026-12-07
 
