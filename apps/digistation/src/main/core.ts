@@ -53,6 +53,7 @@ import type { MailEvent, MailRules, MailView } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
+import { addCountries, countryOf } from './country';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -101,7 +102,14 @@ export class Core extends EventEmitter {
     this.ft8.configure(f().mode, f().periods?.[f().mode], f().submodes?.[f().mode]);
     this.ft8.dialHz = f().dialHz;
     const ev = (e: Ft8Event) => this.emit('ft8', e);
-    this.ft8.on('decodes', (decodes: Ft8Decode[]) => { ev({ type: 'decodes', decodes }); this.logDecodes(decodes); });
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
+      addCountries(decodes, {
+        worked: (kind, key, any) => this.workedBefore(kind, key, any),
+        myGrid: f().myGrid, miles: f().distKm !== true,
+      });
+      ev({ type: 'decodes', decodes });
+      this.logDecodes(decodes);
+    });
     this.ft8.on('spectrum', (row: Uint8Array) => ev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }));
     this.ft8.on('level', (db: number) => { if (++this.levelN % 5 === 0) ev({ type: 'level', db }); });
     this.ft8.on('status', (status: Ft8Status) => ev({ type: 'status', status }));
@@ -368,10 +376,10 @@ export class Core extends EventEmitter {
     return this.ft8TxState();
   }
 
-  /** call|band and grid|band pairs from the ADIF log ('*' = any band), re-read when the file changes */
+  /** call|band, grid|band and country|band from the ADIF log ('*' = any band), re-read when the file changes */
   private worked = { mtime: -1, set: new Set<string>() };
 
-  workedBefore(kind: 'call' | 'grid', what: string, anyBand = false): boolean {
+  workedBefore(kind: 'call' | 'grid' | 'ctry', what: string, anyBand = false): boolean {
     const file = path.join(dirs.logs(), ADIF_NAME);
     try {
       const m = fs.statSync(file).mtimeMs;
@@ -381,10 +389,12 @@ export class Core extends EventEmitter {
           const c = /<call:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase();
           const g = /<gridsquare:\d+>([^ <]+)/i.exec(rec)?.[1]?.toUpperCase().slice(0, 4);
           const b = /<band:\d+>([^ <]+)/i.exec(rec)?.[1]?.toLowerCase();
+          const ct = c ? countryOf(c)?.toUpperCase() : undefined;
           for (const band of [b, '*']) {
             if (!band) continue;
             if (c) set.add(`call|${c}|${band}`);
             if (g) set.add(`grid|${g}|${band}`);
+            if (ct) set.add(`ctry|${ct}|${band}`);
           }
         }
         this.worked = { mtime: m, set };

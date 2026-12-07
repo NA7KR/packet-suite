@@ -273,6 +273,8 @@ export interface Ft8Settings {
   saveWav: boolean;
   /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */
   myGrid?: string;
+  /** decode list distances in km instead of miles */
+  distKm?: boolean;
   /** audio output to the radio, by label */
   outputLabel?: string;
   /** transmit audio level 0–1 */
@@ -414,7 +416,17 @@ export interface Ft8Decode {
   doubtful: boolean;
   /** WSPR/FST4W: frequency drift, Hz */
   drift?: number;
+  /** the sending station's DXCC country (cty.dat), when the call is in the message */
+  country?: string;
+  /** its flag (flags/<code>.svg), when there is one */
+  flag?: string;
+  /** from the log: a country never worked, one not yet worked on this band, or this call worked on this band */
+  dx?: DxStatus;
+  /** distance from my grid, when the message gives the station's grid ("1724 mi") */
+  dist?: string;
 }
+
+export type DxStatus = 'new-country' | 'new-country-band' | 'worked';
 
 export interface Ft8Status {
   running: boolean;

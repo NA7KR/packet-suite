@@ -397,7 +397,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .wf-axis span { position: absolute; top: 3px; transform: translateX(-50%); }
 .wf-axis span:first-child { transform: none; padding-left: 4px; }
 .ft8-head, .ft8-row {
-  display: grid; grid-template-columns: 64px 40px 40px 48px 1fr; gap: 6px; padding: 2px 14px;
+  display: grid; grid-template-columns: 64px 40px 40px 48px minmax(0, 1fr) minmax(0, 240px); gap: 6px; padding: 2px 14px;
   font: var(--term-size)/1.45 var(--mono);
 }
 .ft8-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding-top: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
@@ -411,10 +411,24 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 /* Settings → Reporting → Decoded text highlight style (default: text colour, above) */
 body.hl-background .ft8-row.cq { color: inherit; background: color-mix(in srgb, #4ade80 22%, transparent); }
 body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, var(--err) 30%, transparent); }
-body.hl-underline .ft8-row.cq span:last-child,
-body.hl-underline .ft8-row.me span:last-child { text-decoration: underline 2px; text-underline-offset: 3px; }
-body.hl-underline .ft8-row.cq span:last-child { text-decoration-color: #4ade80; }
-body.hl-underline .ft8-row.me span:last-child { text-decoration-color: var(--err); }
+/* sender's country, with its flag */
+.ft8-row .ctry { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-family: var(--sans, inherit); font-size: .9em; }
+.ft8-row .ctry img.flag { width: 18px; height: 13px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(127,127,127,.35); object-fit: cover; }
+.ft8-row .ctry .dist { color: var(--faint); }
+/* colours from the log (as WSJT-X's New DXCC / New DXCC on band): a call to me keeps its own colour */
+.ft8-row.dx-new-country:not(.me) { background: color-mix(in srgb, #e879f9 24%, transparent); }
+.ft8-row.dx-new-country .ctry { color: #f0abfc; font-weight: 700; }
+.ft8-row.dx-new-country-band:not(.me) { background: color-mix(in srgb, #a78bfa 15%, transparent); }
+.ft8-row.dx-new-country-band .ctry { color: #c4b5fd; }
+.ft8-row.dx-worked:not(.me) .msg, .ft8-row.dx-worked:not(.me) .ctry { opacity: .55; }
+@media (prefers-color-scheme: light) {
+  .ft8-row.dx-new-country .ctry { color: #a21caf; }
+  .ft8-row.dx-new-country-band .ctry { color: #6d28d9; }
+}
+body.hl-underline .ft8-row.cq .msg,
+body.hl-underline .ft8-row.me .msg { text-decoration: underline 2px; text-underline-offset: 3px; }
+body.hl-underline .ft8-row.cq .msg { text-decoration-color: #4ade80; }
+body.hl-underline .ft8-row.me .msg { text-decoration-color: var(--err); }
 body.hl-underline .ft8-row.cq, body.hl-underline .ft8-row.me { color: inherit; background: none; }
 body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .ft8-row.doubtful { opacity: .6; font-style: italic; }
@@ -504,7 +518,8 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
   .ft8-row.me { color: #b91c1c; }
 }
 @media (max-width: 720px) {
-  .ft8-head, .ft8-row { grid-template-columns: 50px 30px 32px 40px 1fr; gap: 4px; padding: 2px 8px; font-size: 12px; }
+  .ft8-head, .ft8-row { grid-template-columns: 50px 30px 32px 40px minmax(0, 1fr) 24px; gap: 4px; padding: 2px 8px; font-size: 12px; }
+  .ft8-row .ctry .name, .ft8-head .ctry { font-size: 0; } /* narrow: the flag only (name on hover) */
   .level { display: none; }
   .wf { height: 120px; }
 }
