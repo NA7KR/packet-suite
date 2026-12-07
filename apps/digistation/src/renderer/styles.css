@@ -426,7 +426,7 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 body.b4-dim .ft8-row.dx-worked:not(.me) { background: none; }
 body.b4-dim .ft8-row.dx-worked:not(.me) .msg, body.b4-dim .ft8-row.dx-worked:not(.me) .ctry { color: inherit; opacity: .55; }
 /* LoTW user tag in the Country column */
-.ft8-row .ctry .lotw { margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: .8em; font-weight: 700; color: #fff; background: #2563eb; vertical-align: 1px; }
+.ft8-row .ctry .lotw { margin-right: 6px; padding: 0 4px; border-radius: 3px; font-size: .8em; font-weight: 700; color: #fff; background: #2563eb; vertical-align: 1px; }
 .data-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .data-file .hint { flex-basis: 100%; }
 @media (prefers-color-scheme: light) {
@@ -602,8 +602,8 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-reader pre { margin: 0; white-space: pre-wrap; font: 13px/1.45 var(--mono); }
 
 /* Settings tabs */
-#settings-dialog { width: min(680px, 94vw); }
-.tabs-bar { display: flex; gap: 2px; padding: 4px 16px 0; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
+#settings-dialog { width: min(820px, 96vw); }
+.tabs-bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 16px 0; border-bottom: 1px solid var(--border); flex: none; }
 .tab-btn {
   background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px;
   color: var(--muted); font-weight: 550; white-space: nowrap; margin-bottom: -1px;
