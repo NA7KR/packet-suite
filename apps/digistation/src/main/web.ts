@@ -208,6 +208,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       if (p.startsWith('/files/')) return this.listing(res, p.slice(7));
       if (/^\/[\w.-]+\.(js|css|png|svg|map)$/.test(p)) return this.static(res, p.slice(1));
       if (/^\/shared\/[\w.-]+\.(js|map)$/.test(p)) return this.static(res, p.slice(1), path.join(this.rendererDir, '..', 'shared'));
+      if (/^\/flags\/[a-z-]+\.svg$/.test(p)) return this.static(res, p.slice(7), path.join(this.rendererDir, 'flags'));
       res.writeHead(404); res.end('Not found');
     } catch (e) {
       if (!res.headersSent) res.writeHead(500);

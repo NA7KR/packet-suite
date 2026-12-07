@@ -831,6 +831,7 @@ async function editSettings() {
   const depth = h('select', {}, ...[1, 2, 3].map(n => h('option', { value: n, selected: f8.depth === n }, ['Fast', 'Normal', 'Deep'][n - 1]))) as HTMLSelectElement;
   const saveWav = h('input', { type: 'checkbox', checked: f8.saveWav }) as HTMLInputElement;
   const myGrid = h('input', { value: f8.myGrid ?? '', placeholder: 'e.g. CN84kw', maxlength: 6, style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const distKm = h('input', { type: 'checkbox', checked: !!f8.distKm }) as HTMLInputElement;
   const audioOut = h('select', {}, h('option', { value: f8.outputLabel ?? '' }, f8.outputLabel || 'Default output')) as HTMLSelectElement;
   api.audioDevices().then(d => {
     const labels = d.outputs.map(i => i.label).filter(l => l && l !== 'Default');
@@ -851,6 +852,7 @@ async function editSettings() {
     field('Decode depth', depth),
     field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
     field('Radio audio output', audioOut, '', 'Transmit audio goes here'),
+    h('label', { class: 'check full' }, distKm, 'Show distances in km (off: miles). The decode list shows the distance when a message gives the station\'s grid.'),
     field('Transmit level', txLevel, '', 'Set it so ALC barely moves; use Tune on the FT8 screen'),
     field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
     field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
@@ -1118,7 +1120,7 @@ async function editSettings() {
     s.dataDir = dataDir.value;
     s.ft8 = {
       ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
-      myGrid: myGrid.value.trim().toUpperCase() || undefined, outputLabel: audioOut.value || undefined,
+      myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
     };

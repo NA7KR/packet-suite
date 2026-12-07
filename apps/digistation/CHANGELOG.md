@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Country, flag and distance on FT8 / FT4 / WSPR decodes**: a new *Country* column shows the sending station's country (cty.dat, as the DX cluster windows) with its flag. When the message gives the station's grid, the distance from your grid follows, in miles, or km with the new option in Settings → Digital modes.
+- **Colours from your log** (as WSJT-X's New DXCC): a country you have never worked is magenta, one not yet worked on this band violet, and a station already worked on this band is dimmed. A call to you keeps its own colour.
+
 ## 0.1.15 — 2026-12-07
 
 ### Added

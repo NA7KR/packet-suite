@@ -1,0 +1,83 @@
+/**
+ * File Name country.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * The sending station's country for each WSJT-X-mode decode, from cty.dat (AD1C's country file,
+ * the same lookup the DX cluster windows use) and its flag.
+ */
+import { cty } from './dxc/prefix';
+import { loadCty } from './dxc/spots';
+import { flagOf } from './dxc/flags';
+import { senderOf } from './pskreporter';
+import { gridKm } from '../shared/modes';
+import type { DxStatus, Ft8Decode } from '../shared/types';
+
+/** A call's DXCC country name, or undefined (no country file, or a call it doesn't know). */
+export function countryOf(call: string, ctyFile?: string): string | undefined {
+  try { loadCty(ctyFile); } catch { return undefined; }
+  return cty.lookup(call)?.name;
+}
+
+/** Whether we have worked this call / country: on the current band, or (anyBand) on any band. */
+export type WorkedFn = (kind: 'call' | 'ctry', key: string, anyBand: boolean) => boolean;
+
+/** How the decode list colours a station, from the log: as WSJT-X's New DXCC / New DXCC on band / worked before. */
+export function dxStatus(call: string, country: string | undefined, worked: WorkedFn): DxStatus | undefined {
+  if (country && !worked('ctry', country, true)) return 'new-country';
+  if (country && !worked('ctry', country, false)) return 'new-country-band';
+  if (worked('call', call, false)) return 'worked';
+  return undefined;
+}
+
+export interface CountryOptions {
+  /** the log, to colour new countries and stations worked before */
+  worked?: WorkedFn;
+  /** my grid, for the distance to a station whose message gives its grid */
+  myGrid?: string;
+  /** distance in miles (default) or km */
+  miles?: boolean;
+  ctyFile?: string;
+}
+
+/** "1724 mi" / "2774 km" from my grid to theirs, or undefined */
+export function distanceText(myGrid: string | undefined, grid: string | undefined, miles = true): string | undefined {
+  if (!myGrid || !grid) return undefined;
+  const km = gridKm(myGrid, grid);
+  if (km === null) return undefined;
+  return miles ? `${Math.round(km * 0.621371)} mi` : `${Math.round(km)} km`;
+}
+
+/**
+ * Add country and flag to each decode whose message carries the sender's call; with the log, how to
+ * colour it; with my grid, the distance when the message gives the station's grid.
+ */
+export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
+  try { loadCty(o.ctyFile); } catch { return; } // no country file: the decodes go out as they are
+  for (const d of decodes) {
+    const s = senderOf(d.msg, d.mode);
+    if (!s) continue;
+    const dist = distanceText(o.myGrid, s.grid, o.miles ?? true);
+    if (dist) d.dist = dist;
+    const e = cty.lookup(s.call);
+    if (!e) continue;
+    d.country = e.name;
+    const flag = flagOf(e.prefix);
+    if (flag) d.flag = flag;
+    if (o.worked) { const st = dxStatus(s.call, e.name, o.worked); if (st) d.dx = st; }
+  }
+}
