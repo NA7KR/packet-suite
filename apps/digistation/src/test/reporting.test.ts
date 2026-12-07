@@ -110,6 +110,34 @@ test('PSK Reporter: decodes collected and sent over UDP, each station once per b
   assert.match(got[0].toString('latin1'), /W9XYZ/);
 });
 
+test('PSK Reporter: band activity feedback on sends every station; off only CQs and grids; doubtful never', async () => {
+  const srv = dgram.createSocket('udp4');
+  await new Promise<void>(r => srv.bind(0, '127.0.0.1', () => r()));
+  const got: Buffer[] = [];
+  srv.on('message', m => got.push(m));
+  const port = (srv.address() as { port: number }).port;
+  const heard = () => [dec('W1AW N1CALL -08'), dec('CQ K1ABC FN42'), dec('K1ABC W9XYZ EN37'), dec('W9XYZ K2DEF R-12'), { ...dec('CQ K3GHI FN20'), doubtful: true }];
+  const run = async (all: boolean) => {
+    const psk = new PskReporter(() => ({ call: 'NA7KR', grid: 'CN84', software: 'test' }), '127.0.0.1', port, 3600_000);
+    psk.apply(true, false);
+    psk.add(heard(), 14_074_000, all);
+    const n = await psk.flush();
+    psk.close();
+    await new Promise(r => setTimeout(r, 150));
+    return { n, text: got.splice(0).map(b => b.toString('latin1')).join('') };
+  };
+  const on = await run(true);
+  assert.equal(on.n, 4); // N1CALL, K1ABC, W9XYZ, K2DEF
+  for (const c of ['N1CALL', 'K1ABC', 'W9XYZ', 'K2DEF']) assert.match(on.text, new RegExp(c));
+  assert.doesNotMatch(on.text, /K3GHI/, 'a doubtful decode is not spotted');
+  const off = await run(false);
+  assert.equal(off.n, 2); // the CQ and the message with a grid
+  assert.match(off.text, /K1ABC/);
+  assert.match(off.text, /W9XYZ/);
+  assert.doesNotMatch(off.text, /N1CALL|K2DEF|K3GHI/);
+  srv.close();
+});
+
 test('WSJT-X UDP: heartbeat, status, decode and logged QSO, and requests coming back', async () => {
   const client = dgram.createSocket('udp4');
   await new Promise<void>(r => client.bind(0, '127.0.0.1', () => r()));

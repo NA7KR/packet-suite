@@ -172,7 +172,7 @@ export class Core extends EventEmitter {
     this.psk = new PskReporter(() => ({ call: getSettings().mycall || '', grid: f().myGrid || '', software: `DigiStation ${appVersion()}` }));
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
       this.udp.decodes(decodes);
-      this.psk.add(decodes, this.ft8.dialHz);
+      this.psk.add(decodes, this.ft8.dialHz, getSettings().reporting?.pskAllStations ?? true);
     });
     this.ft8.on('status', () => this.udpStatus());
     this.tx.on('state', () => this.udpStatus());
