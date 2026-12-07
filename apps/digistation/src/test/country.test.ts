@@ -58,7 +58,9 @@ test('FT8 decodes: colours from the log, and distance from my grid', () => {
 test('FT8 decodes: US state from the grid square, as WSJT-X (grid.dat)', () => {
   assert.equal(stateOf('CN87'), 'WA');
   assert.equal(stateOf('cn87us'), 'WA');           // 6-character grid, lower case
-  assert.equal(stateOf('FN20'), 'PA-NJ-NY');       // on a state line: every state it touches
+  assert.equal(stateOf('FN20'), 'PA');             // on a state line (PA-NJ-NY): one state, the first
+  assert.equal(stateOf('CN85'), 'OR');
+  assert.equal(stateOf('CN86'), 'WA');
   assert.equal(stateOf('IO91'), undefined);        // not in the US
   assert.equal(stateOf('FN'), undefined);
   const g = parseGridDat('AA<\n\t00:XX,\n\t01:YY-ZZ>\n\nAB<\n\t05:QQ>\n');
@@ -73,4 +75,12 @@ test('FT8 decodes: US state from the grid square, as WSJT-X (grid.dat)', () => {
   assert.equal(d[4].state, undefined);             // not a US call: no state, even in a US square
   assert.equal(d[5].state, undefined);             // no grid in the message
   assert.equal(d[6].state, undefined); assert.equal(d[6].country, 'Puerto Rico');
+
+  // a grid heard once is remembered: the station's report and 73 lines show its state and distance too
+  const grids = new Map<string, string>();
+  const q = [dec('CQ N1CALL FN20'), dec('W1AW N1CALL -08'), dec('W1AW N1CALL RR73'), dec('W1AW N0CALL -10')];
+  addCountries(q, { grids, myGrid: 'CN87' });
+  assert.deepEqual(q.map(x => x.state), ['PA', 'PA', 'PA', undefined]);
+  assert.equal(q[1].dist, q[0].dist);
+  assert.equal(grids.get('N1CALL'), 'FN20');
 });

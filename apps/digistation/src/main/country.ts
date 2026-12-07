@@ -31,7 +31,7 @@ import path from 'path';
 
 /*
  * US state from a 4-character grid square: WSJT-X's grid.dat (NJ0A, GPL-3), one entry per square,
- * squares on a state line listing every state they touch ("PA-NJ-NY"). Shown, as WSJT-X does, for
+ * squares on a state line listing every state they touch ("PA-NJ-NY"); only the first, the main one, is shown. For
  * calls of the US family of entities whose message gives a grid.
  */
 let states: Map<string, string> | null = null;
@@ -51,10 +51,10 @@ export function loadStates(file = path.join(__dirname, 'dxc', 'grid.dat')) {
   return states;
 }
 
-/** The state(s) for a grid ("EN52" → "IL"), or undefined outside the US / unknown square. */
+/** The state for a grid ("EN52" → "IL"; a square on a state line gives its first, main state), or undefined outside the US / unknown square. */
 export function stateOf(grid: string | undefined, file?: string): string | undefined {
   if (!grid || grid.length < 4) return undefined;
-  return loadStates(file).get(grid.slice(0, 4).toUpperCase());
+  return loadStates(file).get(grid.slice(0, 4).toUpperCase())?.split('-')[0];
 }
 
 /** Entities licensed from the US call blocks whose stations can be operating from a state (WSJT-X's list). */
@@ -91,7 +91,15 @@ export interface CountryOptions {
   lotw?: (call: string) => boolean;
   /** WSJT-X's grid.dat, for the US state (default: next to cty.dat) */
   gridFile?: string;
+  /**
+   * Grids heard so far, by call: filled from messages that give one (CQ, a first call), so the
+   * station's later lines (reports, RR73, 73) also show its state and distance.
+   */
+  grids?: Map<string, string>;
 }
+
+/** How many calls' grids to remember (the oldest are dropped). */
+const MAX_GRIDS = 20000;
 
 /** "1724 mi" / "2774 km" from my grid to theirs, or undefined */
 export function distanceText(myGrid: string | undefined, grid: string | undefined, miles = true): string | undefined {
@@ -110,13 +118,21 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
   for (const d of decodes) {
     const s = senderOf(d.msg, d.mode);
     if (!s) continue;
-    const dist = distanceText(o.myGrid, s.grid, o.miles ?? true);
+    let grid: string | undefined = s.grid;
+    if (o.grids) {
+      if (grid) {
+        o.grids.delete(s.call);                 // re-insert: newest last
+        o.grids.set(s.call, grid);
+        if (o.grids.size > MAX_GRIDS) o.grids.delete(o.grids.keys().next().value as string);
+      } else grid = o.grids.get(s.call);
+    }
+    const dist = distanceText(o.myGrid, grid, o.miles ?? true);
     if (dist) d.dist = dist;
     const e = cty.lookup(s.call);
     if (!e) continue;
     d.country = e.name;
     let flag = flagOf(e.prefix);
-    const state = US_FAMILY.has(e.prefix) ? stateOf(s.grid, o.gridFile) : undefined;
+    const state = US_FAMILY.has(e.prefix) ? stateOf(grid, o.gridFile) : undefined;
     if (state) {
       d.state = state;
       // a KL7 or KP4 call sending a grid in the lower 48 is operating from there: show United States

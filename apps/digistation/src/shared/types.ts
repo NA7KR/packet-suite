@@ -436,7 +436,7 @@ export interface Ft8Decode {
   dist?: string;
   /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
   lotw?: boolean;
-  /** US state(s) from the station's grid square, as WSJT-X ("IL", or "PA-NJ-NY" on a state line) */
+  /** US state from the station's grid square, as WSJT-X ("IL"; one state, the main one, on a state line) */
   state?: string;
 }
 
