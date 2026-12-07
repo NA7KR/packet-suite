@@ -1141,8 +1141,8 @@ async function editSettings() {
     applyMsg,
   ];
 
-  // Settings in tabs; each section's own heading becomes the tab name.
-  const noTitle = (els: (Node | null)[]) => els.filter(e => !(e instanceof HTMLElement && e.classList.contains('section-title')));
+  // Settings in tabs; each section's first heading becomes the tab name (headings further down stay).
+  const noTitle = (els: (Node | null)[]) => els.filter((e, i) => !(i === 0 && e instanceof HTMLElement && e.classList.contains('section-title')));
   const tabDefs: [string, string, (Node | null)[]][] = [
     ['general', 'General', [
       field('My callsign', mycall, '', 'Used for AGW and KISS connections, 7PLUS and the digital modes'),

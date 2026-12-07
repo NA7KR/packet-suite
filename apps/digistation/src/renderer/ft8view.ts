@@ -377,10 +377,10 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       h('span', { class: 'msg' }, d.msg),
       h('span', { class: 'ctry', title: [d.country, d.state, d.dist, d.lotw ? 'LoTW user' : '', DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
         d.flag && /^[a-z]{2}(-[a-z]{2,3})?$/.test(d.flag) ? h('img', { class: 'flag', src: `flags/${d.flag}.svg`, alt: '', loading: 'lazy' }) : null,
+        d.lotw ? h('span', { class: 'lotw' }, 'LoTW') : null,
         h('span', { class: 'name' }, d.country ?? ''),
         d.state ? h('span', { class: 'state' }, ` [${d.state}]`) : null,
-        d.dist ? h('span', { class: 'dist' }, ` [${d.dist.replace(' ', '')}]`) : null,
-        d.lotw ? h('span', { class: 'lotw' }, 'LoTW') : null));
+        d.dist ? h('span', { class: 'dist' }, ` [${d.dist.replace(' ', '')}]`) : null));
       list.append(row);
     }
     while (list.childElementCount > 2500) list.firstElementChild?.remove();
