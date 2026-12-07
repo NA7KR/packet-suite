@@ -14,7 +14,8 @@ any later version (see `LICENSE`). It builds on the work below.
   Haruyasu Yoshizaki (1988), with comments translated by Haruhiko Okumura (1989), and adapted for FBB by
   Jean-Paul Roubelat F6FBB (1990).
 
-- **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's country lookup.
+- **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's and decode list's country lookup; DigiStation downloads the latest monthly.
+- **LoTW user list** (`lotw-user-activity.csv`) from ARRL's Logbook of The World, downloaded monthly to mark LoTW users, as WSJT-X does.
 - **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).
 - **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
   (`src/renderer/flags/LICENSE`).

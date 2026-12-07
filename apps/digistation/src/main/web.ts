@@ -330,6 +330,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'clearTransfers': return c.clearTransfers();
       case 'removeTransfer': return c.removeTransfer(str(0));
       case 'updateInfo': return c.updateInfo();
+      case 'dataFiles': return c.dataFiles();
+      case 'updateDataFile': return c.updateDataFile(str(0) as 'cty' | 'lotw');
       case 'listSessions': return c.listSessions();
       case 'encodeToOutgoing': {
         const f = insideData(str(0));

@@ -87,6 +87,8 @@ export interface CountryOptions {
   /** distance in miles (default) or km */
   miles?: boolean;
   ctyFile?: string;
+  /** is this call a LoTW user? (Settings → Digital modes) */
+  lotw?: (call: string) => boolean;
   /** WSJT-X's grid.dat, for the US state (default: next to cty.dat) */
   gridFile?: string;
 }
@@ -121,6 +123,7 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
       if (state !== HOME_STATE[e.prefix]) { d.country = 'United States'; flag = flagOf('K'); }
     }
     if (flag) d.flag = flag;
+    if (o.lotw?.(s.call)) d.lotw = true;
     if (o.worked) { const st = dxStatus(s.call, e.name, o.worked); if (st) d.dx = st; }
   }
 }

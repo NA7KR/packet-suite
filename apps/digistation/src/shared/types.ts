@@ -275,6 +275,14 @@ export interface Ft8Settings {
   myGrid?: string;
   /** decode list distances in km instead of miles */
   distKm?: boolean;
+  /** download the country file and LoTW user list again every month (default on) */
+  dataAuto?: boolean;
+  /** mark LoTW users in the decode list (default on) */
+  lotw?: boolean;
+  /** … who uploaded to LoTW within this many days (default 365) */
+  lotwDays?: number;
+  /** colour for stations already worked on this band (default amber); '' = dim them instead */
+  b4Color?: string;
   /** audio output to the radio, by label */
   outputLabel?: string;
   /** transmit audio level 0–1 */
@@ -424,11 +432,22 @@ export interface Ft8Decode {
   dx?: DxStatus;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
   dist?: string;
+  /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
+  lotw?: boolean;
   /** US state(s) from the station's grid square, as WSJT-X ("IL", or "PA-NJ-NY" on a state line) */
   state?: string;
 }
 
 export type DxStatus = 'new-country' | 'new-country-band' | 'worked';
+
+export type DataFileKind = 'cty' | 'lotw';
+
+/** The country file and LoTW user list: what is loaded and when it was last downloaded. */
+export interface DataFilesStatus {
+  auto: boolean;
+  cty: { version: string; entities: number; downloaded?: number; result: string; busy: boolean };
+  lotw: { users: number; downloaded?: number; result: string; busy: boolean };
+}
 
 export interface Ft8Status {
   running: boolean;
@@ -571,6 +590,10 @@ export interface PacketApi {
   /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
   removeTransfer(key: string): Promise<void>;
   updateInfo(): Promise<UpdateInfo>;
+  /** the country file and LoTW user list */
+  dataFiles(): Promise<DataFilesStatus>;
+  /** download one of them now; resolves with the new status when done */
+  updateDataFile(which: DataFileKind): Promise<DataFilesStatus>;
   /** open a DX cluster connection's window (desktop app only) */
   openCluster(profileId: string): Promise<void>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
