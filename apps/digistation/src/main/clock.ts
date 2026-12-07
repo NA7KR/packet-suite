@@ -168,8 +168,12 @@ export class Clock {
     const service = this.service();
     let system = '';
     if (service === 'w32time') {
-      const r = await run('w32tm', ['/query', '/source']);
-      system = r.code === 0 ? `Windows Time: ${r.out.split(/\r?\n/)[0]}` : 'Windows Time is not running';
+      // w32tm /query needs the administrator; the service state and its server can be read without
+      const sc = await run('sc', ['query', 'w32time']);
+      const reg = await run('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters', '/v', 'NtpServer']);
+      const peer = /NtpServer\s+REG_\w+\s+(\S+)/.exec(reg.out)?.[1]?.split(/[\s,]/)[0];
+      const running = /STATE\s+:\s+4\s+RUNNING/i.test(sc.out);
+      system = `Windows Time: ${running ? 'running' : 'not running'}${peer ? ` · server ${peer}` : ''}`;
     } else if (service === 'timesyncd') {
       const r = await run('timedatectl', ['show', '-p', 'NTP', '-p', 'NTPSynchronized']);
       const conf = safeRead('/etc/systemd/timesyncd.conf.d/digistation.conf');
