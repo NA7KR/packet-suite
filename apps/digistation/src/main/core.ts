@@ -55,6 +55,7 @@ import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
 import { addCountries, countryOf } from './country';
 import { DataFiles } from './datafiles';
+import { Clock } from './clock';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -85,6 +86,10 @@ export class Core extends EventEmitter {
   /** country file and LoTW user list, downloaded monthly (Settings → Digital modes) */
   readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
     k => { if (k === 'cty') this.worked = { mtime: -1, set: new Set() }; }, `DigiStation/${appVersion()}`);
+  /** Settings → Clock: NTP check; warns on the FT8 screen when the clock is over a second off */
+  readonly clock = new Clock(() => getSettings().clock ?? {}, ms => {
+    if (Math.abs(ms) >= 1000) this.emit('ft8', { type: 'notice', text: `The clock is ${(Math.abs(ms) / 1000).toFixed(1)} s ${ms > 0 ? 'slow' : 'fast'}: FT8 needs it within a second. Settings → Clock`, level: 'error' });
+  });
   readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
   private entries = new Map<string, Entry>();
   readonly ft8: Ft8Engine;
@@ -599,6 +604,7 @@ export class Core extends EventEmitter {
     if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
+    if (JSON.stringify(saved.clock ?? {}) !== JSON.stringify(prev.clock ?? {})) { this.clock.schedule(); void this.clock.check(); }
     this.applyReporting();
     this.emit('settings', saved);
     return saved;
@@ -735,6 +741,9 @@ export class Core extends EventEmitter {
   removeTransfer(key: string) { this.store.remove(key); }
   updateInfo() { return this.update.info(); }
   dataFiles() { return this.files.status(); }
+  clockStatus() { return this.clock.status(); }
+  clockCheck(server?: string) { return this.clock.check(server || undefined); }
+  clockApply() { return this.clock.apply(); }
   async updateDataFile(which: 'cty' | 'lotw') {
     if (which !== 'cty' && which !== 'lotw') throw new Error('Unknown file');
     await this.files.update(which);

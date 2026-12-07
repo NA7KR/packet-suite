@@ -106,6 +106,8 @@ export interface Settings {
   logging?: LogSettings;
   /** PSK Reporter and the WSJT-X UDP server (Settings → Reporting) */
   reporting?: ReportSettings;
+  /** Settings → Clock: NTP check and the system time service */
+  clock?: ClockSettings;
   rtty?: RttySettings;
   /** look for a new version on the DigiStation page (default on) */
   updateCheck?: boolean;
@@ -442,6 +444,33 @@ export type DxStatus = 'new-country' | 'new-country-band' | 'worked';
 
 export type DataFileKind = 'cty' | 'lotw';
 
+/** Settings → Clock */
+export interface ClockSettings {
+  /** check the clock against the NTP server on a schedule (default on) */
+  enabled?: boolean;
+  /** NTP server (default pool.ntp.org) */
+  server?: string;
+  /** how often to check, and how often the system time service syncs once set up, minutes (default 60) */
+  everyMin?: number;
+}
+
+export interface ClockStatus {
+  /** how far this computer's clock is from the server, ms (positive: the clock is behind) */
+  offsetMs?: number;
+  delayMs?: number;
+  server?: string;
+  checked?: number;
+  error?: string;
+  /** the system's time service */
+  service: 'w32time' | 'timesyncd' | 'chrony' | 'container' | 'none';
+  /** what it is doing, in words */
+  system: string;
+  /** set up by DigiStation this session: "pool.ntp.org, every 1 h" */
+  applied?: string;
+  /** DigiStation can set it up from here (Windows, or Linux with pkexec) */
+  canApply: boolean;
+}
+
 /** The country file and LoTW user list: what is loaded and when it was last downloaded. */
 export interface DataFilesStatus {
   auto: boolean;
@@ -590,6 +619,11 @@ export interface PacketApi {
   /** take one transfer off the list (unfinished parts move to 7plus/incoming/removed) */
   removeTransfer(key: string): Promise<void>;
   updateInfo(): Promise<UpdateInfo>;
+  clockStatus(): Promise<ClockStatus>;
+  /** ask the NTP server now (server: try another before saving) */
+  clockCheck(server?: string): Promise<ClockStatus>;
+  /** set up the system time service with the saved server and interval, and set the clock (asks for the administrator) */
+  clockApply(): Promise<ClockStatus>;
   /** the country file and LoTW user list */
   dataFiles(): Promise<DataFilesStatus>;
   /** download one of them now; resolves with the new status when done */

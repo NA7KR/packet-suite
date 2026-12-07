@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind } from '../shared/types';
+import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -1086,6 +1086,61 @@ async function editSettings() {
       field('HTTPS key', webKey),
       webStatus];
 
+  // Clock: NTP check, and the system time service set up from here
+  const ck = s.clock ?? {};
+  const clockOn = h('input', { type: 'checkbox', checked: ck.enabled !== false }) as HTMLInputElement;
+  const ntpServer = h('input', { value: ck.server ?? 'pool.ntp.org', list: 'ntp-servers', spellcheck: false, autocapitalize: 'off' }) as HTMLInputElement;
+  const ntpList = h('datalist', { id: 'ntp-servers' }, ...['pool.ntp.org', 'north-america.pool.ntp.org', 'europe.pool.ntp.org', 'time.nist.gov', 'time.google.com', 'time.cloudflare.com', 'time.windows.com']
+    .map(v => h('option', { value: v })));
+  const everyMin = h('select', {}, ...[[15, 'Every 15 minutes'], [60, 'Every hour'], [360, 'Every 6 hours'], [1440, 'Once a day']]
+    .map(([v, l]) => h('option', { value: v, selected: (ck.everyMin ?? 60) === v }, String(l)))) as HTMLSelectElement;
+  const clockLine = h('div', { class: 'full clock-line' }, 'Checking…');
+  const sysLine = h('div', { class: 'full note' });
+  const applyMsg = h('pre', { class: 'full note clock-msg', hidden: true });
+  const showClock = (c: ClockStatus) => {
+    if (c.error) { clockLine.className = 'full clock-line bad'; clockLine.textContent = `${c.server}: ${c.error}`; }
+    else if (c.offsetMs !== undefined) {
+      const off = Math.abs(c.offsetMs), ok = off < 500;
+      clockLine.className = `full clock-line ${ok ? 'ok' : off < 1000 ? 'warn' : 'bad'}`;
+      clockLine.textContent = `This computer's clock is ${off < 10 ? 'right' : `${(off / 1000).toFixed(off < 1000 ? 3 : 1)} s ${c.offsetMs > 0 ? 'slow' : 'fast'}`} (${c.server}, round trip ${c.delayMs} ms, ${new Date(c.checked ?? Date.now()).toLocaleTimeString()})${ok ? '' : off < 1000 ? ' — close to the 1 s FT8 limit' : ' — too far off for FT8'}`;
+    }
+    sysLine.textContent = c.system + (c.applied ? ` · set up by DigiStation: ${c.applied}` : '');
+    applyBtn.hidden = api.isWeb || c.service === 'container' || c.service === 'none';
+  };
+  const checkBtn = h('button', { type: 'button', class: 'ghost' }, 'Check now') as HTMLButtonElement;
+  checkBtn.addEventListener('click', async () => {
+    checkBtn.disabled = true; clockLine.textContent = 'Checking…';
+    try { showClock(await api.clockCheck(ntpServer.value.trim())); } catch (e) { clockLine.textContent = (e as Error).message; }
+    checkBtn.disabled = false;
+  });
+  const applyBtn = h('button', { type: 'button' }, 'Set the system clock and keep it synced') as HTMLButtonElement;
+  applyBtn.addEventListener('click', async () => {
+    applyBtn.disabled = true; applyMsg.hidden = false;
+    applyMsg.textContent = 'Saving, then setting up the system time service — allow it when the computer asks for the administrator…';
+    try {
+      saveClock(); await api.saveSettings(s);
+      const c = await api.clockApply();
+      showClock(c);
+      applyMsg.textContent = `Done: the system now syncs with ${ntpServer.value.trim()} ${everyMin.selectedOptions[0].textContent!.toLowerCase()}, even with DigiStation closed.`;
+    } catch (e) { applyMsg.textContent = (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+    applyBtn.disabled = false;
+  });
+  const saveClock = () => { s.clock = { enabled: clockOn.checked, server: ntpServer.value.trim() || 'pool.ntp.org', everyMin: Number(everyMin.value) || 60 }; };
+  api.clockStatus().then(c => { showClock(c); if (c.offsetMs === undefined && !c.error) checkBtn.click(); }).catch(() => {});
+  const clockSection = [
+    h('div', { class: 'full note' }, "FT8 and the other WSJT-X modes need this computer's clock within about one second of the stations you work."),
+    clockLine,
+    field('NTP server', h('div', { class: 'row' }, ntpServer, ntpList, checkBtn), '', 'pool.ntp.org picks servers near you'),
+    field('How often', everyMin, '', 'How often DigiStation checks, and how often the system syncs once set up'),
+    h('label', { class: 'check full' }, clockOn, 'Check the clock on this schedule and warn on the FT8 screen when it is a second or more off'),
+    h('div', { class: 'full section-title-sub' }, 'System time service'),
+    h('div', { class: 'full note' }, api.isWeb ? 'Set up from the DigiStation app on the station computer.'
+      : "Sets up the computer's own time service (Windows Time, or systemd-timesyncd / chrony on Linux) with this server and interval, and sets the clock now. It keeps the clock right even with DigiStation closed. The computer asks for the administrator once."),
+    sysLine,
+    h('div', { class: 'full' }, applyBtn),
+    applyMsg,
+  ];
+
   // Settings in tabs; each section's own heading becomes the tab name.
   const noTitle = (els: (Node | null)[]) => els.filter(e => !(e instanceof HTMLElement && e.classList.contains('section-title')));
   const tabDefs: [string, string, (Node | null)[]][] = [
@@ -1113,6 +1168,7 @@ async function editSettings() {
     ['radio', 'Radio', noTitle(rigSection)],
     ['logging', 'Logging', noTitle(logSection)],
     ['reporting', 'Reporting', noTitle(reportSection)],
+    ['clock', 'Clock', clockSection],
     ['web', 'Web access', noTitle(webSection)],
   ];
   const panes = new Map<string, HTMLElement>();
@@ -1165,6 +1221,7 @@ async function editSettings() {
       b4Color: b4Dim.checked ? '' : b4Color.value, lotw: lotwOn.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,
     };
+    saveClock();
     readRig();
     s.rig = { ...rs };
     s.logging = {
