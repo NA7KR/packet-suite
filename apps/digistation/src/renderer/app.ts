@@ -975,6 +975,7 @@ async function editSettings() {
   const rp = s.reporting ?? {};
   const pskOn = h('input', { type: 'checkbox', checked: !!rp.pskReporter }) as HTMLInputElement;
   const pskTcp = h('input', { type: 'checkbox', checked: !!rp.pskReporterTcp }) as HTMLInputElement;
+  const pskAll = h('input', { type: 'checkbox', checked: rp.pskAllStations ?? true }) as HTMLInputElement;
   const udpOn = h('input', { type: 'checkbox', checked: !!rp.udpServer }) as HTMLInputElement;
   const udpHost = h('input', { value: rp.udpHost ?? '224.0.0.1', placeholder: '224.0.0.1', spellcheck: false }) as HTMLInputElement;
   const udpPort = h('input', { type: 'number', min: 1, max: 65535, value: rp.udpPort ?? 2237 }) as HTMLInputElement;
@@ -1002,6 +1003,7 @@ async function editSettings() {
     h('div', { class: 'full section-title-sub' }, 'Network services'),
     h('label', { class: 'check full' }, pskOn, 'Send the stations I decode to PSK Reporter (pskreporter.info) — needs your call and grid'),
     h('label', { class: 'check full' }, pskTcp, 'Use a TCP connection to PSK Reporter (instead of UDP)'),
+    h('label', { class: 'check full' }, pskAll, 'Enable PSK Reporter band activity feedback: send every station I decode (off: only CQs and messages with a grid, as WSJT-X)'),
     field('Decoded text highlight style', hlStyle, '', 'How CQs and calls to you stand out in the decode list'),
     h('div'),
     h('div', { class: 'full section-title-sub' }, 'UDP server (WSJT-X protocol)'),
@@ -1128,7 +1130,7 @@ async function editSettings() {
       operator: opCall.value.trim().toUpperCase() || undefined, modeAsRtty: asRtty.checked, dbToComments: dbCmt.checked, clearAfterLog: clearDx.checked,
     };
     s.reporting = {
-      pskReporter: pskOn.checked, pskReporterTcp: pskTcp.checked,
+      pskReporter: pskOn.checked, pskReporterTcp: pskTcp.checked, pskAllStations: pskAll.checked,
       udpServer: udpOn.checked, udpHost: udpHost.value.trim() || '224.0.0.1', udpPort: Number(udpPort.value) || 2237,
       udpTtl: Math.max(0, Math.min(255, Number(udpTtl.value) || 0)),
       udpInterfaces: ifChecks.size ? [...ifChecks].filter(([, c]) => c.checked).map(([n]) => n) : (rp.udpInterfaces ?? []),

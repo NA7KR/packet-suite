@@ -133,13 +133,19 @@ export class PskReporter {
 
   get enabled() { return this.on; }
 
-  /** collect the senders of these decodes (dial frequency + audio offset) */
-  add(decodes: Ft8Decode[], dialHz: number) {
+  /**
+   * Collect the senders of these decodes (dial frequency + audio offset). Doubtful decodes are never spotted.
+   * all = true: every station decoded (WSJT-Z's "band activity feedback"); false: as WSJT-X, only CQs and
+   * messages that carry a grid.
+   */
+  add(decodes: Ft8Decode[], dialHz: number, all = true) {
     if (!this.on) return;
     const me = this.rx().call.toUpperCase();
     for (const d of decodes) {
+      if (d.doubtful) continue;
       const s = senderOf(d.msg, d.mode);
       if (!s || s.call === me) continue;
+      if (!all && !s.grid && !/^CQs/i.test(d.msg.trim())) continue;
       const freqHz = d.mode === 'WSPR' || d.mode === 'FST4W' ? d.freq : dialHz + d.freq;
       const key = `${s.call}|${bandOf(freqHz)}`;
       const old = this.spots.get(key);

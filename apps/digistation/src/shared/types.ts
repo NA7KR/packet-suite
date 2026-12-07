@@ -150,6 +150,8 @@ export interface LogSettings {
 export interface ReportSettings {
   /** send the stations decoded to PSK Reporter (pskreporter.info) */
   pskReporter?: boolean;
+  /** spot every station decoded (WSJT-Z's "band activity feedback"); off: only CQs and messages with a grid, as WSJT-X. Default on */
+  pskAllStations?: boolean;
   /** use a TCP connection to PSK Reporter instead of UDP */
   pskReporterTcp?: boolean;
   /** send decodes, status and logged QSOs as WSJT-X does (JTAlert, GridTracker, HRD, N1MM …) */
