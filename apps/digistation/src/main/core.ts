@@ -92,6 +92,8 @@ export class Core extends EventEmitter {
   });
   readonly mini = new MiniBbs(this.mail, this.store, () => getSettings().mycall);
   private entries = new Map<string, Entry>();
+  /** grids heard in the digital modes, by call, so a station's report and 73 lines show its state too */
+  private readonly grids = new Map<string, string>();
   readonly ft8: Ft8Engine;
   audio: AudioAdapter | null = null;
   readonly rtty: RttyEngine;
@@ -116,6 +118,7 @@ export class Core extends EventEmitter {
         worked: (kind, key, any) => this.workedBefore(kind, key, any),
         myGrid: f().myGrid, miles: f().distKm !== true,
         lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
+        grids: this.grids,
       });
       ev({ type: 'decodes', decodes });
       this.logDecodes(decodes);
