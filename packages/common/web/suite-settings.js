@@ -108,14 +108,14 @@ VIEWS.settings = async view => {
   const draw = () => {
     drawBar();
     const a = apps[suiteTab];
-    actions(
+    actions(...[
       a && a.running && a.cfg ? h('button', { class: 'btn', onclick: () => suiteRaw(a, draw) }, '{ } Raw JSON') : null,
       a && a.running && a.key !== 'bbs' ? h('button', { class: 'btn', onclick: guard(async () => {
         if (!confirm(`Restart the ${SUITE_WHAT[a.key]} now? Users and links come back after it starts again.`)) return;
         await a.A.api('POST', '/api/restart', {}); toast('Restarting…');
       }) }, `Restart ${SUITE_WHAT[a.key]}`) : null,
-      h('button', { class: 'btn primary', onclick: save }, 'Save'));
-    body.replaceChildren(...(suiteTab === 'station' ? suiteStation(d, st, apps, draw) : suiteAppTab(d, st, apps, a, draw, solo)));
+      h('button', { class: 'btn primary', onclick: save }, 'Save')].filter(Boolean));
+    body.replaceChildren(...[suiteTab === 'station' ? suiteStation(d, st, apps, draw) : suiteAppTab(d, st, apps, a, draw, solo)].flat(9).filter(n => n != null && n !== false));
   };
 
   const save = guard(async () => {
@@ -150,9 +150,9 @@ VIEWS.settings = async view => {
     render();
   });
 
-  view.replaceChildren(
+  view.replaceChildren(...[
     d.hasKey || solo ? null : h('div', { class: 'page-alert' }, 'This computer has no suite key yet, so the other apps’ settings can’t be reached from here. Reinstall the suite, or run: sudo packet-suite-setup --apply'),
-    bar, body);
+    bar, body].filter(Boolean));
   draw();
 };
 
