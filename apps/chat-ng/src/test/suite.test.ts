@@ -49,19 +49,19 @@ const key = crypto.randomBytes(32).toString('hex');
 fs.writeFileSync(path.join(root, 'packet-suite', 'suite.key'), key);
 const station = {
   call: 'N0CALL', name: 'Pat', qth: 'Testville', locator: 'CN84lv', zip: '', hierarchy: 'N0CALL.#XX.OR.USA.NOAM',
-  apps: ['node', 'chat'], ssid: { bbs: 1, cluster: 2, node: 3, chat: 4 }, nodeAlias: 'TSTND', bbsAlias: 'TSTBBS', clusterAlias: 'TSTDX', chatAlias: 'TSTCHT',
+  apps: ['node', 'chat'], ssid: { bbs: 1, cluster: 2, node: 3, chat: 4 }, nodeAlias: 'LOCND', bbsAlias: 'LOCBBS', clusterAlias: 'LOCDX', chatAlias: 'LOCCHT',
   hostName: 'localhost', webOnLan: false, accountsFile: '',
   ports: { bbs: 6300, bbsWeb: 8088, node: P.node, nodeWeb: P.nodeWeb, axudp: P.axudp, cluster: 7300, clusterWeb: 8074, chat: P.chat, chatWeb: P.chatWeb },
 };
 fs.writeFileSync(path.join(root, 'packet-suite', 'setup.json'), JSON.stringify({ ...station, applied: station }));
 
 const c: any = defaultConfig();
-c.chat.call = 'N0CALL-4'; c.chat.alias = 'TSTCHT'; c.chat.sysopCall = 'N0CALL';
+c.chat.call = 'N0CALL-4'; c.chat.alias = 'LOCCHT'; c.chat.sysopCall = 'N0CALL';
 c.telnet.port = P.chat; c.telnet.bind = '127.0.0.1';
 c.web = { enabled: true, bind: '127.0.0.1', port: P.chatWeb, trustProxy: [] };
 fs.writeFileSync(path.join(root, 'chat-ng', 'chat.json'), JSON.stringify(c, null, 2));
 const n: any = uroCfg.defaultConfig();
-n.node.call = 'N0CALL-3'; n.node.alias = 'TSTND'; n.node.sysopCall = 'N0CALL';
+n.node.call = 'N0CALL-3'; n.node.alias = 'LOCND'; n.node.sysopCall = 'N0CALL';
 n.telnet.port = P.node; n.telnet.bind = '127.0.0.1';
 n.web = { enabled: true, bind: '127.0.0.1', port: P.nodeWeb, trustProxy: [] };
 n.ports = []; n.applications = [];

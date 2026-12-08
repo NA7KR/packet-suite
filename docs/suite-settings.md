@@ -67,7 +67,7 @@ switch off the app whose console you are in, the screen says so and offers anoth
   it calls `services.ps1 sync`.
 - **Landing page / switcher** list only the apps that are on.
 
-## Upgrades from 0.1.23 and older
+## Upgrades from 0.1.24 and older
 
 - Stations set up with `packet-suite-setup` already have `setup.json`; on upgrade the installer runs
   `apply.js --migrate`, which **backs up** `setup.json` and all four app files into
