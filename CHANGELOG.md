@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.23 — pre-release beta — 2026-12-08
 
 ### Fixed
 - **Web consoles: pasting several lines sent them as one long line.** The Terminal input is one line, so the
