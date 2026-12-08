@@ -157,6 +157,17 @@ export function countries(): { prefix: string; name: string; cont: string }[] {
   return cty.entities.filter(e => !e.waeOnly).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Every country a spot can show, for the Spots view's spotter / DX country filters: the names
+ * enrich() gives, so the WAE-only ones (Sicily, European Turkey …) too, as their calls look up to them.
+ */
+export function spotCountries(): { prefix: string; name: string; cont: string }[] {
+  loadCty();
+  const seen = new Set<string>();
+  return cty.entities.filter(e => !seen.has(e.name) && seen.add(e.name)).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Cleaned watch fields from a form, a file or DXCluster-NG; or why not. */
 export function cleanWatch(b: Record<string, unknown>): Omit<Watch, 'id' | 'changed'> | { error: string } {
   loadCty();
