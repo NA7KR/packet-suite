@@ -136,6 +136,22 @@ function field(obj, path, label, kind = 'text', options = null, cls = '') {
 
 // ------------------------------------------------------------------ websocket
 
+// A one-line input turns pasted newlines into spaces, so pasted text (a message body, a list of commands) arrived as one long line.
+// Paste with line breaks: send each full line on its own, as Enter would, in order; blank lines are kept
+// (paragraph breaks). Whatever follows the last line break stays in the box to finish and send with Enter.
+function pasteLines(e, input, sendLine, { skipBlank = false } = {}) {
+  const t = e.clipboardData?.getData('text') ?? '';
+  if (!/[\r\n]/.test(t)) return;
+  e.preventDefault();
+  const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
+  const parts = (input.value.slice(0, a) + t + input.value.slice(b)).split(/\r\n|\r|\n/);
+  const rest = parts.pop();
+  const lines = skipBlank ? parts.filter(l => l.trim()) : parts;
+  if (lines.length > 200 && !confirm(`Send ${lines.length} lines now?`)) return;
+  for (const l of lines) sendLine(l);
+  input.value = rest; input.setSelectionRange(rest.length, rest.length);
+}
+
 function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 
 function connectWs() {
@@ -318,10 +334,12 @@ VIEWS.chat = async view => {
   let hi = 0;
   const input = h('input', { class: 'chat-input', placeholder: 'Message · /h for commands · /s CALL text for a private message', autocomplete: 'off', spellcheck: true, maxlength: 2000,
     onkeydown: e => {
-      if (e.key === 'Enter') { const v = input.value; if (!v.trim()) return; send(v); history.push(v); hi = history.length; input.value = ''; }
+      if (e.key === 'Enter') { const v = input.value; if (!v.trim()) return; sendLine(v); input.value = ''; }
       else if (e.key === 'ArrowUp' && hi > 0) { input.value = history[--hi]; e.preventDefault(); }
       else if (e.key === 'ArrowDown') { input.value = hi < history.length - 1 ? history[++hi] : ''; if (hi >= history.length - 1) hi = history.length; e.preventDefault(); }
     } });
+  const sendLine = v => { send(v); history.push(v); hi = history.length; };
+  input.addEventListener('paste', e => pasteLines(e, input, sendLine, { skipBlank: true }));
   S.live.chat = () => draw();
   S.live.redraw = () => draw();
   S.live['chat-joined'] = () => { draw(); drawSide(S.status); };

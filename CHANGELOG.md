@@ -2,9 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.23 — pre-release beta — 2026-12-08
 
 ### Fixed
+- **Web consoles: pasting several lines sent them as one long line.** The Terminal input is one line, so the
+  browser turned pasted line breaks into spaces: a bulletin pasted after SP/SB in the FBB-NG Terminal was stored
+  as one wall of text. Pasting text with line breaks now sends each line on its own, in order, as if Enter was
+  pressed after each one; blank lines are kept (paragraph breaks). Text after the last line break stays in the box
+  to finish and send with Enter. More than 200 lines asks first. Same for the URONode-NG Terminal, the
+  DXCluster-NG Console and Chat-NG (where blank lines are skipped).
 - **URONode-NG: "NODES broadcast" log line for a port that doesn't broadcast.** When a port came up the log said
   "NODES broadcast on fm991 (port up)" even with NODES broadcast off for that port, though nothing was sent. The
   line now names the ports the broadcast really went out on, and isn't written when there were none.
@@ -14,6 +20,13 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   there is traffic, so the log said "link to neighbour … is up" dozens of times a day (about 85 a day for one
   neighbour). The node now logs "is up" only the first time and after a link was really lost, and logs the loss
   itself as a warning ("link to neighbour … lost: no answer from …"); a normal close and reopen is not logged.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 50, DXCluster-NG 20, Chat-NG 4, setup 9.
+- Debian 13 test VM, in a browser: FBB-NG Terminal `SP`, then one paste of subject, body with a blank line and
+  `/EX`; the message was stored with its line breaks. URONode-NG Terminal: one paste of `N`, `MH`, `P` ran N and MH
+  in order and left `P` in the box.
+- Installed over 0.1.22 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent).
 
 ## 0.1.22 — pre-release beta — 2026-12-06
 
