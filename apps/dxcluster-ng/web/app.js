@@ -178,10 +178,10 @@ function setStatus(s) {
 // ------------------------------------------------------------------ router
 
 const VIEWS = {};
-const TITLES = { dashboard: 'Dashboard', spots: 'Spots', map: 'World map', console: 'Console', network: 'Network', users: 'Users',
+const TITLES = { dashboard: 'Dashboard', spots: 'Spots', map: 'World map', terminal: 'Terminal', network: 'Network', users: 'Users',
   propagation: 'WWV, WCY & announcements', monitor: 'PC protocol monitor', log: 'Log', settings: 'Settings', account: 'My account', watch: 'Watch list', stats: 'Stats' };
 /** what a signed-in user who is not the sysop sees */
-const USER_VIEWS = new Set(['spots', 'map', 'watch', 'stats', 'console', 'propagation', 'account']);
+const USER_VIEWS = new Set(['spots', 'map', 'watch', 'stats', 'terminal', 'propagation', 'account']);
 const isSysop = () => (S.me?.priv ?? 0) >= 5;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -189,14 +189,12 @@ function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else 
 /** Show only the pages this user may use. */
 function applyRole() {
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
-  const c = document.querySelector('#nav a[data-view="console"]');
-  if (c) c.lastChild.textContent = isSysop() ? 'Console' : 'Terminal';
-  TITLES.console = isSysop() ? 'Console' : 'Terminal';
 }
 
 async function render() {
   const home = isSysop() ? 'dashboard' : 'spots';
-  const v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
+  let v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
+  if (v === 'console') v = 'terminal'; // the page used to be called Console; old bookmarks still work
   S.view = VIEWS[v] && (isSysop() || USER_VIEWS.has(v)) ? v : home;
   S.live = {};
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.view === S.view);
@@ -647,7 +645,7 @@ VIEWS.watch = async view => {
 
 // ------------------------------------------------------------------ console
 
-VIEWS.console = async view => {
+VIEWS.terminal = async view => {
   const term = h('pre', { class: 'term' });
   term.textContent = S.consoleBuf;
   const history = [];
@@ -658,7 +656,12 @@ VIEWS.console = async view => {
       else if (e.key === 'ArrowUp' && hi > 0) { input.value = history[--hi]; e.preventDefault(); }
       else if (e.key === 'ArrowDown') { input.value = hi < history.length - 1 ? history[++hi] : ''; if (hi >= history.length - 1) hi = history.length; e.preventDefault(); }
     } });
-  const sendLine = v => { wsSend({ type: 'console', text: v }); if (v.trim()) { history.push(v); hi = history.length; } };
+  const sendLine = v => {
+    wsSend({ type: 'console', text: v });
+    S.consoleBuf += v + '\n'; // the cluster does not echo; show what was typed, like the other Terminals
+    show();
+    if (v.trim()) { history.push(v); hi = history.length; }
+  };
   input.addEventListener('paste', e => pasteLines(e, input, sendLine));
   const show = () => { term.textContent = S.consoleBuf; term.scrollTop = term.scrollHeight; };
   S.live.console = show;
