@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.25 — pre-release beta — 2026-12-08
 
 ### New
 - **One Settings screen for the whole station, the same in all four consoles.** Settings now has tabs: **Station**,
@@ -37,6 +37,14 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   Windows), then makes or completes the station file from what the apps' files hold now. No app's settings
   change until you change something and Save. Stations set up by hand (without `packet-suite-setup`) get a
   station file the same way.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 50, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Upgraded from 0.1.24 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent): the
+  apps' settings files unchanged, the station file completed, a backup of every settings file made.
+- On both: each app switched off and on (alone and together, including the app whose console was in use and the
+  node), the node's connections changed from the Node tab and from each app's tab, station values (QTH, locator)
+  written only where they changed; services, Windows tasks and firewall rules followed.
 
 ## 0.1.24 — pre-release beta — 2026-12-08
 
