@@ -39,7 +39,7 @@ Applications and aliases the sysop added that point anywhere else are left alone
 The switch on Station writes the station file; then the **apply** step (below) starts and enables the app
 (`systemctl enable --now`, or registers its Windows scheduled task and firewall rules), or stops and disables it.
 Its data and settings stay, so switching it back on brings it back as it was. At least one app stays on. If you
-switch off the app whose console you are in, the screen says so and offers another console.
+switch off the app whose console you are in, Save asks first; use another app's console afterwards.
 
 ## How it works
 
@@ -63,8 +63,9 @@ switch off the app whose console you are in, the screen says so and offers anoth
   2. starts/enables apps switched on, stops/disables apps switched off;
   3. restarts the apps whose files it changed; writes `apply-result.json`, which the screen shows.
   On Linux the consoles (not root) ask for it by writing `apply.request`; a systemd path unit
-  (`packet-suite-apply.path`) runs it. On Windows the console starts it directly (it already runs as SYSTEM) and
-  it calls `services.ps1 sync`.
+  (`packet-suite-apply.path`) runs it. On Windows the console runs the SYSTEM scheduled task
+  `\PacketSuite\packet-suite-apply` (its own process, so stopping the app that asked does not stop it), which
+  calls `services.ps1 sync`.
 - **Landing page / switcher** list only the apps that are on.
 
 ## Upgrades from 0.1.24 and older
