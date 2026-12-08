@@ -5,6 +5,12 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 ## Unreleased
 
 ### Fixed
+- **Web consoles: pasting several lines sent them as one long line.** The Terminal input is one line, so the
+  browser turned pasted line breaks into spaces: a bulletin pasted after SP/SB in the FBB-NG Terminal was stored
+  as one wall of text. Pasting text with line breaks now sends each line on its own, in order, as if Enter was
+  pressed after each one; blank lines are kept (paragraph breaks). Text after the last line break stays in the box
+  to finish and send with Enter. More than 200 lines asks first. Same for the URONode-NG Terminal, the
+  DXCluster-NG Console and Chat-NG (where blank lines are skipped).
 - **URONode-NG: "NODES broadcast" log line for a port that doesn't broadcast.** When a port came up the log said
   "NODES broadcast on fm991 (port up)" even with NODES broadcast off for that port, though nothing was sent. The
   line now names the ports the broadcast really went out on, and isn't written when there were none.
