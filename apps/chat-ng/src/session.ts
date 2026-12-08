@@ -115,7 +115,16 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
     }
     if (u.mustChange) ch.writeLine('*** The sysop set a temporary password: choose your own on the web page (My account).');
   }
-  u = server.store.ensureUser(base);
+  await runMember(server, ch, base, `${trusted ? 'node' : 'telnet'} ${ip}`);
+}
+
+/**
+ * A user's chat session once we know who they are: telnet after the login above, or the web console's Terminal
+ * (signed in already). Same welcome, commands and text as telnet.
+ */
+export async function runMember(server: ChatServer, ch: Channel, base: string, from: string): Promise<void> {
+  const call = ch.call || base;
+  const u = server.store.ensureUser(base);
   if (!u.name) {
     ch.write('Please enter your Name\n>\n');
     const name = await ch.readLine(180_000);
@@ -123,7 +132,7 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
     server.store.updateUser(base, { name: fromWire(name).trim().split(/\s+/)[0]?.slice(0, 17) || base });
   }
 
-  const m = new TelnetMember(server, ch, base, `${trusted ? 'node' : 'telnet'} ${ip}`);
+  const m = new TelnetMember(server, ch, base, from);
   ch.setState('chat');
   for (const l of server.welcome(base).split('\n')) m.deliver({ type: 'info', ts: Date.now(), text: l });
   const ok = server.join(m);

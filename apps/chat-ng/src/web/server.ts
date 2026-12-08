@@ -31,6 +31,8 @@ import { Store, User } from '../store';
 import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
 import { SharedAccounts } from '../accounts';
 import { runCommand, helpText } from '../commands';
+import { Channel } from '../channel';
+import { runMember } from '../session';
 import { normLink, type Config } from '../config';
 import { bus } from '../bus';
 
@@ -58,6 +60,15 @@ class WebMember implements Member {
     this.server.leave(this);
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'chat-closed' }));
   }
+}
+
+/** A chat session whose terminal is a browser tab (the Terminal page): the same session as telnet. */
+class WebChannel extends Channel {
+  constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  queued() { return 0; }
+  disconnect() { this.ended('closed'); }
 }
 
 export class WebConsole {
@@ -112,6 +123,7 @@ export class WebConsole {
     this.wsSess.set(ws, sess);
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, sysop: sess.sysop, build: BUILD, status: sess.mustChange ? null : this.chatView(sess) } }));
     let member: WebMember | null = null;
+    let term: WebChannel | null = null;
     ws.on('message', raw => {
       let m: { type: string; text?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
@@ -130,8 +142,19 @@ export class WebConsole {
           ws.send(JSON.stringify({ type: 'chat-joined', data: { topic: member?.user?.topic ?? null } }));
         } else this.chat.say(member, text);
       } else if (m.type === 'chat-leave' && member) { this.chat.leave(member); member = null; ws.send(JSON.stringify({ type: 'chat-closed' })); }
+      // the Terminal page: a telnet-style session as this user (joining from it moves them out of the Chat page)
+      else if (m.type === 'term-open' && !term) {
+        if (member) { this.chat.leave(member); member = null; ws.send(JSON.stringify({ type: 'chat-closed' })); }
+        const t = new WebChannel(sess.call, text => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'term', data: text })); });
+        term = t;
+        void runMember(this.chat, t, Store.base(sess.call), `web ${ip}`).finally(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'term-closed' }));
+          if (term === t) term = null;
+        });
+      } else if (m.type === 'term' && term) term.input(String(m.text ?? ''));
+      else if (m.type === 'term-close' && term) term.disconnect();
     });
-    ws.on('close', () => { if (member) this.chat.leave(member); member = null; });
+    ws.on('close', () => { if (member) this.chat.leave(member); member = null; term?.disconnect(); });
   }
 
   // ------------------------------------------------------------ views

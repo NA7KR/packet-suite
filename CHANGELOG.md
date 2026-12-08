@@ -15,6 +15,16 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   web settings, so it follows you to any browser. The spots API takes it too: `/api/spots?spotterDxcc=K&dxcc=3D2`
   (cty.dat primary prefixes). On telnet the same is `ACCEPT/SPOTS by_dxcc K and call_dxcc 3D2`, which now also
   understands skimmer spotters.
+- **Chat-NG: Terminal page.** Your own chat session in the browser, the same as telnet: type to chat, `/`
+  commands, the welcome and user list as telnet shows them. You are in the chat from either the Terminal or the
+  Chat page, not both: opening one closes the other.
+
+### Changed
+- **All four web consoles: the side menus look alike.** Each has a Terminal, the home page (Dashboard, or Chat in
+  Chat-NG) is first, My account is last, and everything in between is in A–Z order. Before, Terminal was near the
+  top in URONode-NG and near the bottom in FBB-NG. FBB-NG's Stats and Files icons now match the other apps.
+- **DXCluster-NG: "Console" is now "Terminal"** for everyone (it was already your own cluster session, as on
+  telnet), and it shows what you typed like the other Terminals do. Old `#/console` links still open it.
 
 ## 0.1.23 — pre-release beta — 2026-12-08
 

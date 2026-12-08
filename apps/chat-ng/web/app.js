@@ -90,7 +90,7 @@ const pill = (ok, yes, no, warn = true) => h('span', { class: 'pill ' + (ok ? 'o
 
 // ------------------------------------------------------------------ state
 
-const S = { me: null, status: null, view: 'chat', live: {}, logs: [], ws: null, chat: { joined: false, topic: null, lines: [], unread: 0 } };
+const S = { me: null, status: null, view: 'chat', live: {}, logs: [], ws: null, termBuf: '', termOpen: false, chat: { joined: false, topic: null, lines: [], unread: 0 } };
 
 function showLogin() {
   $('#app').classList.add('hidden');
@@ -160,7 +160,8 @@ function connectWs() {
   ws.onopen = () => {
     $('#conn-state').classList.add('up');
     // back after a drop: rejoin the chat if we were in it
-    if (S.chat.joined || S.view === 'chat') { S.chat.joined = false; joinChat(); }
+    if (S.termOpen) { S.termOpen = false; S.live.reopenTerm?.(); }
+    else if (S.chat.joined || S.view === 'chat') { S.chat.joined = false; joinChat(); }
   };
   ws.onclose = () => {
     $('#conn-state').classList.remove('up');
@@ -182,6 +183,8 @@ function connectWs() {
         if (data.topic && data.topic !== S.chat.topic) { S.chat.topic = data.topic; void loadHistory(); }
         break;
       case 'chat-closed': S.chat.joined = false; break;
+      case 'term': S.termBuf = (S.termBuf + data).slice(-200000); break;
+      case 'term-closed': S.termOpen = false; break;
     }
     S.live[type]?.(data);
   };
@@ -223,8 +226,8 @@ async function loadHistory() {
 // ------------------------------------------------------------------ router
 
 const VIEWS = {};
-const TITLES = { chat: 'Chat', links: 'Links & nodes', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats' };
-const USER_VIEWS = new Set(['chat', 'stats', 'account']);
+const TITLES = { chat: 'Chat', links: 'Links & nodes', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', terminal: 'Terminal' };
+const USER_VIEWS = new Set(['chat', 'stats', 'terminal', 'account']);
 const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -365,6 +368,42 @@ VIEWS.chat = async view => {
 // ------------------------------------------------------------------ links & nodes (sysop)
 
 const LINK_STATE = { up: ['ok', 'up'], setup: ['warn', 'connecting'], failed: ['warn', 'failed'], idle: ['', 'idle'] };
+
+// ------------------------------------------------------------------ terminal
+
+/** The same chat session as telnet, in the browser: /commands, text, the lot. */
+VIEWS.terminal = async view => {
+  const term = h('pre', { class: 'term' });
+  const history = [];
+  let hi = 0;
+  const input = h('input', { class: 'term-input', placeholder: 'Type to chat, or a /command (/h for the list) and press Enter', autocomplete: 'off', spellcheck: false,
+    onkeydown: e => {
+      if (e.key === 'Enter') { sendLine(input.value); input.value = ''; }
+      else if (e.key === 'ArrowUp' && hi > 0) { input.value = history[--hi]; e.preventDefault(); }
+      else if (e.key === 'ArrowDown') { input.value = hi < history.length - 1 ? history[++hi] : ''; if (hi >= history.length - 1) hi = history.length; e.preventDefault(); }
+    } });
+  const sendLine = v => {
+    wsSend({ type: 'term', text: v });
+    S.termBuf += v + '\n'; // the chat server does not echo; show what was typed
+    show();
+    if (v.trim()) { history.push(v); hi = history.length; }
+  };
+  input.addEventListener('paste', e => pasteLines(e, input, sendLine, { skipBlank: true }));
+  const show = () => { term.textContent = S.termBuf.replace(/\r/g, ''); term.scrollTop = term.scrollHeight; };
+  S.live.term = show;
+  const open = () => { if (!S.termOpen) { S.termOpen = true; S.chat.joined = false; wsSend({ type: 'term-open' }); } };
+  S.live.reopenTerm = open;
+  S.live['term-closed'] = () => { S.termBuf += '\n*** session closed — press Reconnect\n'; show(); };
+  actions(
+    h('button', { class: 'btn', onclick: () => { S.termBuf = ''; show(); } }, 'Clear'),
+    h('button', { class: 'btn', onclick: () => { wsSend({ type: 'term-close' }); S.termOpen = false; setTimeout(open, 300); } }, 'Reconnect'));
+  view.replaceChildren(h('div', { class: 'card console' }, term, input),
+    h('div', { class: 'muted', style: { marginTop: '8px' } },
+      `Your own chat session as ${S.me.call}, the same as telnet. You are in the chat from here or from the Chat page, not both: opening one closes the other.`));
+  open();
+  show();
+  input.focus();
+};
 
 VIEWS.links = async view => {
   const draw = async () => {
