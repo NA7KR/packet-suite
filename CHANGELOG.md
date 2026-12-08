@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.24 — pre-release beta — 2026-12-08
 
 ### New
 - **DXCluster-NG: spotter country and DX country filters.** The Spots page and the World map have two searchable
@@ -25,6 +25,13 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   top in URONode-NG and near the bottom in FBB-NG. FBB-NG's Stats and Files icons now match the other apps.
 - **DXCluster-NG: "Console" is now "Terminal"** for everyone (it was already your own cluster session, as on
   telnet), and it shows what you typed like the other Terminals do. Old `#/console` links still open it.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 50, DXCluster-NG 26, Chat-NG 5, setup 14.
+- Debian 13 test VM, in a browser: Spotter country USA and DX country Fiji showed only US-spotted Fiji spots, kept
+  after a reload and on the World map; live telnet spots were shown or hidden by the same filters. Chat-NG Terminal
+  (`/u`) and DXCluster-NG Terminal (`SH/DX`) answered; all four side menus checked.
+- Installed over 0.1.23 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent).
 
 ## 0.1.23 — pre-release beta — 2026-12-08
 
