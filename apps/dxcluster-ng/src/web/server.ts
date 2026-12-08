@@ -42,6 +42,7 @@ import type { RbnFeed } from '../rbn';
 import type { WatchService } from '../watch';
 import { spotMode, MODES } from '../mode';
 import { flagOf } from '../flags';
+import { spotCountries, cleanCountries, countryMatch, countryList } from '../countries';
 import { PUSH_SECRETS, PushPrefs } from '../notify';
 import { MysqlArchive } from '../archive';
 import { Stats, RANGES, Range } from '../stats';
@@ -124,12 +125,11 @@ export class WebConsole {
   }
 
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
-    const e = cty.lookup(s.call);
-    // skimmer spotters look like "DK9IP-#": drop the suffix before the lookup
-    const se = s.spotter ? cty.lookup(s.spotter.replace(/-[#\d]+$/, '')) : null;
+    // the same lookup decides the flags and the country filters (countries.ts); it drops a skimmer's "-#"
+    const { dx: e, spotter: se } = spotCountries(s);
     const r2 = (v: number) => Math.round(v * 100) / 100;
     return { ...s, band: bandOf(s.freq), mode: spotMode(s.freq, s.comment), country: e?.name ?? '', cont: e?.cont ?? '', pfx: e?.prefix ?? '',
-      flag: flagOf(e?.prefix), spotterCountry: se?.name ?? '', spotterFlag: flagOf(se?.prefix),
+      flag: flagOf(e?.prefix), spotterCountry: se?.name ?? '', spotterFlag: flagOf(se?.prefix), spotterPfx: se?.prefix ?? '',
       lat: e ? r2(e.lat) : null, lon: e ? r2(e.lon) : null };
   }
 
@@ -424,9 +424,22 @@ export class WebConsole {
       if (text) { where.push('(comment LIKE ? OR spotter LIKE ?)'); params.push(`%${text}%`, `%${text.toUpperCase()}%`); }
       const limit = Math.min(1000, Number(q.get('limit') ?? 200));
       const modes = (q.get('modes') ?? '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
-      // the mode comes from the comment or band plan, so it is filtered after the query
-      let rows = st.spots(where.join(' AND '), params, modes.length ? limit * 10 : limit).map(r => this.spotOut(r));
-      if (modes.length) rows = rows.filter(r => modes.includes(r.mode)).slice(0, limit);
+      // dxcc=3D2,K  spotterDxcc=K,VE  (cty.dat primary prefixes; empty = any)
+      const cf = { dx: cleanCountries(q.get('dxcc') ?? ''), spotter: cleanCountries(q.get('spotterDxcc') ?? '') };
+      const after = modes.length > 0 || cf.dx.length > 0 || cf.spotter.length > 0;
+      if (!after) return this.json(res, 200, st.spots(where.join(' AND '), params, limit).map(r => this.spotOut(r)));
+      // the mode and the countries are not columns, so filter after the query, newest first, a page at a time
+      // (a rare country can be far back); stop at the limit or after 50,000 spots looked at
+      const rows: ReturnType<WebConsole['spotOut']>[] = [];
+      for (let off = 0; rows.length < limit && off < 50_000; off += 5000) {
+        const page = st.spots(where.join(' AND '), params, 5000, off);
+        for (const r of page) {
+          const o = this.spotOut(r);
+          if ((!modes.length || modes.includes(o.mode)) && countryMatch(cf, o)) rows.push(o);
+          if (rows.length >= limit) break;
+        }
+        if (page.length < 5000) break;
+      }
       return this.json(res, 200, rows);
     }
 
@@ -437,6 +450,8 @@ export class WebConsole {
         const b = await this.body(req);
         if (Array.isArray(b.bands)) cur.bands = b.bands.map(String).slice(0, 30);
         if (Array.isArray(b.modes)) cur.modes = b.modes.map((x: unknown) => String(x).toUpperCase()).filter((x: string) => (MODES as readonly string[]).includes(x));
+        if (Array.isArray(b.dxcc)) cur.dxcc = cleanCountries(b.dxcc);
+        if (Array.isArray(b.spotterDxcc)) cur.spotterDxcc = cleanCountries(b.spotterDxcc);
         if (b.push && typeof b.push === 'object') {
           const types = ['none', 'ntfy', 'pushover', 'telegram', 'discord', 'webhook'];
           const type = types.includes(b.push.type) ? b.push.type : 'none';
@@ -458,7 +473,7 @@ export class WebConsole {
       // secrets go back masked: the page only needs to know they are set
       const push: Record<string, unknown> = { ...(cur.push ?? { type: 'none' }) };
       for (const k of PUSH_SECRETS) if (push[k]) push[k] = '••••' + String(push[k]).slice(-4);
-      return this.json(res, 200, { bands: cur.bands, modes: cur.modes, push, ntfyServer: n.cfg.alerts.ntfyServer, email: st.getUser(sess.call)?.email ?? '',
+      return this.json(res, 200, { bands: cur.bands, modes: cur.modes, dxcc: cur.dxcc ?? [], spotterDxcc: cur.spotterDxcc ?? [], push, ntfyServer: n.cfg.alerts.ntfyServer, email: st.getUser(sess.call)?.email ?? '',
         alertsOn: n.cfg.alerts.enabled, webhooksAllowed: sess.priv >= SYSOP || n.cfg.alerts.userWebhooks, modesAll: MODES });
     }
     if (p === '/api/stats') {
@@ -475,6 +490,8 @@ export class WebConsole {
       if (c.password === MASK) c.password = n.cfg.mysql.password;
       return this.json(res, 200, { result: await MysqlArchive.test(c) });
     }
+    // ?all=1: every cty.dat entity with its flag, WAE-only ones too (the spot country filters)
+    if (p === '/api/countries' && url.searchParams.get('all')) return this.json(res, 200, countryList());
     if (p === '/api/countries') return this.json(res, 200, cty.entities.filter(e => !e.waeOnly).map(e => ({ prefix: e.prefix, name: e.name, cont: e.cont })).sort((a, b) => a.name.localeCompare(b.name)));
     if (seg[0] === 'watch') {
       if (seg[1] === 'test' && m === 'POST') return this.json(res, 200, await this.extra.watch.test(sess.call));

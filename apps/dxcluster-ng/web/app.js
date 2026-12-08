@@ -360,22 +360,108 @@ function chips(options, selected, onChange, allLabel = 'All') {
   return bar;
 }
 
+/** Every cty.dat entity (WAE-only ones too) for the country filters; fetched once per page load. */
+let CTY_ALL = null;
+const countriesAll = async () => CTY_ALL || (CTY_ALL = await get('/api/countries?all=1'));
+
+/**
+ * A searchable multi-select of countries (~340, so a search box, not chips). `selected` and what onChange gets are
+ * cty.dat primary prefixes; nothing chosen = every country. The chosen ones also show as chips with a × each.
+ */
+function countryPicker(label, list, selected, onChange) {
+  const sel = new Set(selected.map(p => p.toUpperCase()));
+  const byP = new Map(list.map(c => [c.prefix.toUpperCase(), c]));
+  const name = p => byP.get(p)?.name ?? p;
+  const wrap = h('div', { class: 'cpick' });
+  const changed = () => { paintBtn(); paintList(); onChange([...sel]); };
+  const btn = h('button', { class: 'btn small cpick-btn', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+    onclick: () => (pop.classList.contains('hidden') ? open() : close()) });
+  const chipsEl = h('span', { class: 'cpick-chips' });
+  const search = h('input', { type: 'search', placeholder: 'Search country or prefix…', 'aria-label': `${label}: search`,
+    oninput: () => paintList(),
+    onkeydown: e => {
+      if (e.key === 'Escape') { close(); btn.focus(); }
+      // Enter takes the first match, so typing "fiji⏎" is enough
+      if (e.key === 'Enter') { e.preventDefault(); const first = listEl.querySelector('input'); if (first) first.click(); }
+    } });
+  const listEl = h('div', { class: 'cpick-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': label });
+  const pop = h('div', { class: 'cpick-pop hidden' },
+    h('div', { class: 'cpick-head' }, search,
+      h('button', { class: 'btn small ghost', type: 'button', onclick: () => { sel.clear(); changed(); search.focus(); } }, 'Clear')),
+    listEl);
+  const outside = e => { if (!wrap.contains(e.target)) close(); };
+  function open() {
+    pop.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true');
+    search.value = ''; paintList(); search.focus();
+    setTimeout(() => document.addEventListener('mousedown', outside), 0);
+  }
+  function close() {
+    pop.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', outside);
+  }
+  function paintBtn() {
+    const n = sel.size, first = [...sel][0];
+    const what = n === 0 ? ['All'] : n === 1 ? [flagImg(byP.get(first)?.flag, name(first)), name(first)] : [`${n} countries`];
+    btn.replaceChildren(h('span', { class: 'muted' }, label + ': '), ...what.filter(Boolean), ' ▾');
+    chipsEl.replaceChildren(...[...sel].map(p => h('span', { class: 'cpick-chip', title: `${name(p)} (${p})` },
+      flagImg(byP.get(p)?.flag, ''), name(p),
+      h('button', { type: 'button', 'aria-label': `Remove ${name(p)}`, onclick: () => { sel.delete(p); changed(); } }, '×'))));
+  }
+  function paintList() {
+    const q = search.value.trim().toLowerCase();
+    const hit = c => !q || c.name.toLowerCase().includes(q) || c.prefix.toLowerCase().startsWith(q);
+    // chosen ones first, then the rest by name
+    const rows = [...list.filter(c => sel.has(c.prefix.toUpperCase()) && hit(c)), ...list.filter(c => !sel.has(c.prefix.toUpperCase()) && hit(c))];
+    listEl.replaceChildren(...(rows.length ? rows.map(c => {
+      const p = c.prefix.toUpperCase();
+      return h('label', { class: 'cpick-row' + (sel.has(p) ? ' on' : ''), role: 'option', 'aria-selected': String(sel.has(p)) },
+        h('input', { type: 'checkbox', checked: sel.has(p), onchange: e => { if (e.target.checked) sel.add(p); else sel.delete(p); changed(); } }),
+        flagImg(c.flag, '') || h('span', { class: 'flag' }), h('span', { class: 'cpick-name' }, c.name),
+        c.wae ? h('span', { class: 'pill', title: 'In cty.dat for WAE only: not a DXCC entity of its own' }, 'WAE') : null,
+        h('span', { class: 'muted mono' }, c.prefix));
+    }) : [h('div', { class: 'empty' }, 'No country matches.')]));
+  }
+  paintBtn();
+  wrap.append(btn, pop, chipsEl);
+  return wrap;
+}
+
+/** Spotter and DX country filters for a spot view; both empty = no filter. Same fields as the API (pfx, spotterPfx). */
+const countryPass = (st, sp) => (!st.dxcc.length || st.dxcc.includes((sp.pfx || '').toUpperCase()))
+  && (!st.spotterDxcc.length || st.spotterDxcc.includes((sp.spotterPfx || '').toUpperCase()));
+const countryQs = (st, qs) => {
+  if (st.dxcc.length) qs.set('dxcc', st.dxcc.join(','));
+  if (st.spotterDxcc.length) qs.set('spotterDxcc', st.spotterDxcc.join(','));
+};
+function countryBar(list, st, save, load) {
+  return h('div', { class: 'filters cpick-bar' },
+    countryPicker('Spotter country', list, st.spotterDxcc, v => { st.spotterDxcc = v; save(); load(); }),
+    countryPicker('DX country', list, st.dxcc, v => { st.dxcc = v; save(); load(); }));
+}
+
 VIEWS.spots = async view => {
-  const prefs = await get('/api/prefs');
-  const st = { bands: prefs.bands || [], modes: prefs.modes || [], call: '', q: '' };
+  const [prefs, ctyList] = await Promise.all([get('/api/prefs'), countriesAll()]);
+  const st = { bands: prefs.bands || [], modes: prefs.modes || [], dxcc: prefs.dxcc || [], spotterDxcc: prefs.spotterDxcc || [], call: '', q: '' };
   const box = h('div');
-  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes }).catch(() => {});
+  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes, dxcc: st.dxcc, spotterDxcc: st.spotterDxcc }).catch(() => {});
+  let seq = 0;
   const load = async () => {
+    const my = ++seq;
     const qs = new URLSearchParams({ limit: '300' });
     if (st.bands.length) qs.set('bands', st.bands.join(','));
     if (st.modes.length) qs.set('modes', st.modes.join(','));
+    countryQs(st, qs);
     if (st.call) qs.set('call', st.call);
     if (st.q) qs.set('q', st.q);
-    const t = spotsTable(await get('/api/spots?' + qs));
-    box.replaceChildren(t);
+    const rows = await get('/api/spots?' + qs);
+    if (my !== seq) return;   // a newer choice was made while this one loaded
+    const t = spotsTable(rows);
+    box.replaceChildren(rows.length ? t : h('div', { class: 'empty' }, 'No spots match these filters yet. New ones appear here as they come in.'));
     S.live.spot = sp => {
       if (st.bands.length && !st.bands.includes(sp.band)) return;
       if (st.modes.length && !st.modes.includes(sp.mode)) return;
+      if (!countryPass(st, sp)) return;
+      if (!box.contains(t)) box.replaceChildren(t);
       if (st.call && !sp.call.startsWith(st.call.toUpperCase().replace(/\*/g, ''))) return;
       if (st.q && !(`${sp.comment} ${sp.spotter}`.toLowerCase().includes(st.q.toLowerCase()))) return;
       t.prepend1(sp);
@@ -400,8 +486,8 @@ VIEWS.spots = async view => {
 
   view.replaceChildren(
     card('Post a spot', form),
-    card('Spots', h('div', {}, bandBar, modeBar, h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px' } }, callIn, textIn), box),
-      h('span', { class: 'muted' }, 'live · your band and mode choice is remembered')));
+    card('Spots', h('div', {}, bandBar, modeBar, countryBar(ctyList, st, save, load), h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px' } }, callIn, textIn), box),
+      h('span', { class: 'muted' }, 'live · your band, mode and country choice is remembered')));
   await load();
 };
 
@@ -834,14 +920,14 @@ function drawWorld(pr, home) {
 }
 
 VIEWS.map = async view => {
-  const [prefs, home] = await Promise.all([get('/api/prefs'), get('/api/home')]);
+  const [prefs, home, ctyList] = await Promise.all([get('/api/prefs'), get('/api/home'), countriesAll()]);
   if (!WORLD) WORLD = await get('/world.json');
   const keep = k => { try { return localStorage.getItem('dxc.map.' + k); } catch { return null; } };
   const remember = (k, v) => { try { localStorage.setItem('dxc.map.' + k, v); } catch { /* private window */ } };
-  const st = { bands: prefs.bands || [], modes: prefs.modes || [], minutes: Number(keep('minutes')) || 60, proj: keep('proj') || 'home', sort: keep('sort') || 'new', sel: null };
+  const st = { bands: prefs.bands || [], modes: prefs.modes || [], dxcc: prefs.dxcc || [], spotterDxcc: prefs.spotterDxcc || [], minutes: Number(keep('minutes')) || 60, proj: keep('proj') || 'home', sort: keep('sort') || 'new', sel: null };
   let spots = [];
   const mapBox = h('div', { class: 'map-wrap' }), info = h('div'), listBox = h('div'), legend = h('div', { class: 'map-legend' });
-  const pass = sp => (!st.bands.length || st.bands.includes(sp.band)) && (!st.modes.length || st.modes.includes(sp.mode));
+  const pass = sp => (!st.bands.length || st.bands.includes(sp.band)) && (!st.modes.length || st.modes.includes(sp.mode)) && countryPass(st, sp);
 
   /** latest spot per call and band inside the window, with distance from home */
   const current = () => {
@@ -927,6 +1013,7 @@ VIEWS.map = async view => {
     const qs = new URLSearchParams({ minutes: String(st.minutes), limit: '1000' });
     if (st.bands.length) qs.set('bands', st.bands.join(','));
     if (st.modes.length) qs.set('modes', st.modes.join(','));
+    countryQs(st, qs);
     spots = await get('/api/spots?' + qs);
     draw();
   });
@@ -944,7 +1031,7 @@ VIEWS.map = async view => {
     paint();
     return bar;
   };
-  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes }).catch(() => {});
+  const save = () => api('POST', '/api/prefs', { bands: st.bands, modes: st.modes, dxcc: st.dxcc, spotterDxcc: st.spotterDxcc }).catch(() => {});
   const controls = h('div', { class: 'map-controls' },
     pick([['home', 'Centred on me'], ['flat', 'Flat world']], () => st.proj, v => { st.proj = v; remember('proj', v); draw(); }),
     pick([[15, '15 min'], [30, '30 min'], [60, '1 hour'], [180, '3 hours'], [720, '12 hours']], () => st.minutes, v => { st.minutes = v; remember('minutes', v); load(); }),
@@ -957,6 +1044,7 @@ VIEWS.map = async view => {
     card('World map', h('div', { class: 'card-body' }, controls,
       chips(ALL_BANDS, st.bands, v => { st.bands = v; save(); load(); }, 'All bands'),
       chips(ALL_MODES, st.modes, v => { st.modes = v; save(); load(); }, 'All modes'),
+      countryBar(ctyList, st, save, load),
       mapBox, legend, note)),
     info, listBox);
   await load();

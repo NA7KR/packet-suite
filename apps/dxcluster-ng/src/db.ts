@@ -92,8 +92,8 @@ export interface Watch {
   email: number; push: number; active: number; created: number; hits: number; last_hit: number;
 }
 
-/** Per-user web settings (band/mode chips, how they get alerts), kept as JSON in kv under prefs:<call>. */
-export interface Prefs { bands?: string[]; modes?: string[]; push?: import('./notify').PushPrefs }
+/** Per-user web settings (band/mode chips, DX and spotter country filters as cty.dat primary prefixes, how they get alerts), kept as JSON in kv under prefs:<call>. */
+export interface Prefs { bands?: string[]; modes?: string[]; dxcc?: string[]; spotterDxcc?: string[]; push?: import('./notify').PushPrefs }
 
 export interface Wwv { id: number; time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }
 export interface Wcy { id: number; time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }

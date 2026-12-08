@@ -2,6 +2,20 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### New
+- **DXCluster-NG: spotter country and DX country filters.** The Spots page and the World map have two searchable
+  drop-downs: *Spotter country* shows only spots posted by stations in the chosen countries (e.g. only from the
+  USA), *DX country* only spots of stations in the chosen countries (e.g. only Fiji). Pick one or more in each;
+  both together narrow further (USA spotters AND Fiji DX); none chosen = no filter. The list is every entity in
+  the node's cty.dat, with its flag, so it follows country file updates; WAE-only entries (Sicily, Shetland …) are
+  marked WAE. The spotter's country comes from the same lookup as the spotter's flag, so the filter always agrees
+  with the flag shown (a skimmer spotter like `DK9IP-#` counts as Germany). Your choice is kept with your other
+  web settings, so it follows you to any browser. The spots API takes it too: `/api/spots?spotterDxcc=K&dxcc=3D2`
+  (cty.dat primary prefixes). On telnet the same is `ACCEPT/SPOTS by_dxcc K and call_dxcc 3D2`, which now also
+  understands skimmer spotters.
+
 ## 0.1.23 — pre-release beta — 2026-12-08
 
 ### Fixed

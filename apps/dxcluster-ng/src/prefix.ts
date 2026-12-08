@@ -99,7 +99,7 @@ export class CountryFile {
 
   /** Which part of a call decides its country: "DL/G4ABC" → DL, "G4ABC/P" → G4ABC, "G4ABC/DL" → DL. */
   static countryPart(call: string): string {
-    let c = call.toUpperCase().replace(/-\d+$/, '');
+    let c = call.toUpperCase().replace(/-(\d+|#)$/, '');
     const parts = c.split('/');
     if (parts.length === 1) return c;
     const drop = new Set(['P', 'M', 'QRP', 'QRPP', 'A', 'B', 'LH', 'AM', 'MM', 'J', 'R', 'BCN']);
@@ -116,7 +116,7 @@ export class CountryFile {
   }
 
   lookup(call: string): Lookup | null {
-    const full = call.toUpperCase().replace(/-\d+$/, '');
+    const full = call.toUpperCase().replace(/-(\d+|#)$/, '');
     const ex = this.exact.get(full) ?? this.exact.get(full.split('/')[0]);
     if (ex && !full.includes('/')) return this.result(ex, full);
     const part = CountryFile.countryPart(full);
