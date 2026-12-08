@@ -168,7 +168,9 @@ export class SuiteHub {
     const out = { ...next, applied };
     fs.mkdirSync(this.dir, { recursive: true });
     const file = path.join(this.dir, 'setup.json');
-    if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');
+    // not copyFileSync: the .bak may belong to another app's user (whoever saved last), and copying the mode onto it
+    // fails (EPERM); a new file renamed over it works for any app in group packet
+    if (fs.existsSync(file)) writeShared(file + '.bak', fs.readFileSync(file, 'utf8'));
     writeShared(file, JSON.stringify(out, null, 2) + '\n');
     this.runApply(h.call);
     return [200, { ok: true, applying: true }];

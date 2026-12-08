@@ -234,7 +234,7 @@ function suiteAppTab(d, st, apps, a, draw, solo) {
   }
   if (!st.apps.includes(a.key)) {
     return [h('div', { class: 'card card-body suite-offcard' },
-      h('p', {}, `The ${name} (${a.label}) is off on this station. Its settings and data are kept.`),
+      h('p', {}, `The ${a.label} is switched off on this station. Its settings and data are kept.`),
       h('button', { class: 'btn primary', onclick: () => { st.apps = [...new Set([...st.apps, a.key])]; suiteTab = 'station'; draw(); } }, `Switch the ${name} on`),
       h('span', { class: 'muted', style: { marginLeft: '10px' } }, 'then Save.')),
     suiteConnections(st, apps, a.key === 'node' ? SUITE_LINKED : [a.key], a.key, draw)];
