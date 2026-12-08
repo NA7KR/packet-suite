@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Country filters in the DX cluster window's Spots view**: *Spotter in* shows only spots posted from the countries you pick (for example only spots from the United States), and *DX in* only spots of stations in the countries you pick (for example only Fiji). Each is a dropdown with a search box (type a country name or a prefix such as `3D2`); tick one or more countries, with the number of spots each has now beside it. The two work together and with the band, mode and call filters; nothing ticked means every country. The countries come from the country file (cty.dat) in use, so the list follows its monthly updates, and the spotter's country is the same one its flag shows. The choice is kept for each cluster connection.
+
 ## 0.1.18 — 2026-12-07
 
 ### Changed

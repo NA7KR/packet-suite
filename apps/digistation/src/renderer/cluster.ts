@@ -21,6 +21,7 @@
  * console on purpose (same stylesheet, same pages): Spots, Watch list, Terminal. A spot's frequency
  * tunes the radio. The data comes from the main process (nativecluster.ts) through window.dxc.
  */
+import { countryFilterOk, cleanCountryList, countryFilterLabel, searchCountries } from '../shared/countryfilter.js';
 
 interface Spot {
   time: number; freq: number; call: string; comment: string; spotter: string;
@@ -37,7 +38,7 @@ type Ev =
   | { type: 'respot' };
 
 interface DxcApi {
-  hello(): Promise<{ name: string; host: string; webUrl: string; state: string; detail: string; spots: Spot[]; text: string; watches: Watch[]; sync?: SyncState; countries: Country[] }>;
+  hello(): Promise<{ name: string; host: string; webUrl: string; state: string; detail: string; spots: Spot[]; text: string; watches: Watch[]; sync?: SyncState; countries: Country[]; spotCountries?: Country[] }>;
   send(line: string): Promise<void>;
   reconnect(): Promise<void>;
   tune(s: { freqKHz: number; mode?: string; call?: string }): Promise<{ ok: boolean; error?: string; note?: string }>;
@@ -106,11 +107,65 @@ function chips(options: string[], selected: string[], onChange: (v: string[]) =>
   return bar;
 }
 
+/**
+ * A searchable one-or-more-select country dropdown (about 340 countries in cty.dat): a button that says
+ * what is chosen, and a panel with a search box (name or prefix) and a tick list, chosen ones first,
+ * each with how many of the spots now in the list it has. Nothing ticked = every country.
+ */
+function countryPicker(title: string, what: string, chosen: string[], count: (name: string) => number, onChange: (v: string[]) => void) {
+  const sel = new Set(chosen);
+  const btn = h('button', { class: 'btn small cpick-btn', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' });
+  const search = h('input', { type: 'search', placeholder: 'Type a country or prefix…', 'aria-label': `Search ${title.toLowerCase()}` }) as HTMLInputElement;
+  const list = h('div', { class: 'cpick-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': title });
+  const clear = h('button', { class: 'btn small ghost', type: 'button', title: `Show spots ${what} every country` }, 'All');
+  const pop = h('div', { class: 'cpick-pop', hidden: true }, h('div', { class: 'cpick-top' }, search, clear), list);
+  const wrap = h('div', { class: 'cpick' }, h('span', { class: 'cpick-title' }, title), btn, pop);
+  const changed = () => { drawBtn(); onChange([...sel]); };
+  const drawBtn = () => {
+    btn.textContent = countryFilterLabel([...sel]) + ' ▾';
+    btn.classList.toggle('sel', sel.size > 0);
+    btn.title = sel.size ? `Only spots ${what}: ${[...sel].join(', ')}` : `Spots ${what} every country`;
+  };
+  const drawList = () => {
+    // a chosen name the country file no longer has (renamed in an update) still shows, so it can be unticked
+    const known = new Set(S.spotCountries.map(c => c.name));
+    const all = [...[...sel].filter(n => !known.has(n)).map(name => ({ name, prefix: '', cont: '' })), ...S.spotCountries];
+    const rows = searchCountries(all, search.value, [...sel]);
+    list.replaceChildren(...rows.map(c => {
+      const n = count(c.name);
+      const box = h('input', { type: 'checkbox', checked: sel.has(c.name), tabindex: '-1' }) as HTMLInputElement;
+      return h('label', { class: 'cpick-row' + (sel.has(c.name) ? ' on' : ''), role: 'option', 'aria-selected': String(sel.has(c.name)),
+        onclick: (e: Event) => {
+          e.preventDefault();
+          if (sel.has(c.name)) sel.delete(c.name); else sel.add(c.name);
+          changed(); drawList();
+        } },
+        box, h('span', { class: 'cpick-name' }, c.name), c.prefix ? h('span', { class: 'muted mono' }, c.prefix) : null,
+        h('span', { class: 'cpick-n muted' }, n ? String(n) : ''));
+    }));
+    if (!rows.length) list.append(h('div', { class: 'muted cpick-none' }, 'No country matches.'));
+  };
+  const open = (yes: boolean) => {
+    pop.hidden = !yes; btn.setAttribute('aria-expanded', String(yes));
+    if (yes) { search.value = ''; drawList(); search.focus(); }
+  };
+  btn.addEventListener('click', () => open(pop.hidden));
+  search.addEventListener('input', drawList);
+  search.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { open(false); btn.focus(); }
+    if (e.key === 'Enter') { e.preventDefault(); (list.querySelector('.cpick-row') as HTMLElement | null)?.click(); search.select(); }
+  });
+  clear.addEventListener('click', () => { sel.clear(); changed(); drawList(); search.focus(); });
+  document.addEventListener('mousedown', e => { if (!pop.hidden && !wrap.contains(e.target as Node)) open(false); });
+  drawBtn();
+  return wrap;
+}
+
 // ---------------------------------------------------------------- state
 
 const S = {
   name: '', host: '', webUrl: '', state: 'connecting', detail: '',
-  spots: [] as Spot[], text: '', watches: [] as Watch[], sync: undefined as SyncState | undefined, countries: [] as Country[],
+  spots: [] as Spot[], text: '', watches: [] as Watch[], sync: undefined as SyncState | undefined, countries: [] as Country[], spotCountries: [] as Country[],
   view: 'spots',
   live: {} as { spot?: (s: Spot) => void; text?: (t: string) => void; redraw?: () => void },
 };
@@ -148,10 +203,11 @@ function spotRow(s: Spot, isNew = false) {
 }
 
 function viewSpots(view: HTMLElement) {
-  const st = { bands: (store('bands') as string[]) ?? [], modes: (store('modes') as string[]) ?? [], call: '', q: '', hitsOnly: !!store('hits') };
+  const st = { bands: (store('bands') as string[]) ?? [], modes: (store('modes') as string[]) ?? [], call: '', q: '', hitsOnly: !!store('hits'),
+    spotter: cleanCountryList(store('spotter-countries')), dx: cleanCountryList(store('dx-countries')) };
   const ok = (s: Spot) => (!st.bands.length || st.bands.includes(s.band)) && (!st.modes.length || st.modes.includes(s.mode))
     && (!st.call || s.call.startsWith(st.call.toUpperCase().replace(/\*/g, ''))) && (!st.q || `${s.comment} ${s.spotter} ${s.country}`.toLowerCase().includes(st.q.toLowerCase()))
-    && (!st.hitsOnly || s.hits.length > 0);
+    && (!st.hitsOnly || s.hits.length > 0) && countryFilterOk(st, s);
   const tbody = h('tbody');
   const COLS = ['Time', 'kHz', 'Band', 'Mode', 'DX', 'Country', 'Comment', 'Spotter'];
   const table = h('div', { class: 'table-wrap' }, h('table', { class: 'spots' },
@@ -179,6 +235,11 @@ function viewSpots(view: HTMLElement) {
     st.hitsOnly = !!store('hits', !st.hitsOnly); (e.target as HTMLElement).classList.toggle('sel', st.hitsOnly); draw();
   } }, '★ only');
 
+  const spotterPick = countryPicker('Spotter in', 'posted from', st.spotter, n => S.spots.filter(s => s.spotterCountry === n).length,
+    v => { st.spotter = store('spotter-countries', v) as string[]; draw(); });
+  const dxPick = countryPicker('DX in', 'of stations in', st.dx, n => S.spots.filter(s => s.country === n).length,
+    v => { st.dx = store('dx-countries', v) as string[]; draw(); });
+
   const f = { freq: '', call: '', comment: '' };
   const form = h('form', { class: 'spot-form', onsubmit: guard(async (e: Event) => {
     e.preventDefault();
@@ -196,7 +257,8 @@ function viewSpots(view: HTMLElement) {
   view.replaceChildren(
     card('Post a spot', form),
     card('Spots', h('div', {}, bandBar, modeBar,
-      h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px', alignItems: 'center' } }, callIn, textIn, hitsBtn), table, empty),
+      h('div', { class: 'toolbar', style: { padding: '0 12px 10px', display: 'flex', gap: '8px', alignItems: 'center' } }, callIn, textIn, hitsBtn),
+      h('div', { class: 'toolbar cpick-bar' }, spotterPick, dxPick), table, empty),
       h('span', { class: 'muted' }, 'live · click a frequency to tune the radio')));
   draw();
 }
@@ -374,7 +436,7 @@ async function boot() {
   for (const a of Array.from(document.querySelectorAll('#nav a'))) a.addEventListener('click', () => go((a as HTMLElement).dataset.view!));
 
   const st = await dxc.hello();
-  Object.assign(S, { name: st.name, host: st.host, webUrl: st.webUrl, state: st.state, detail: st.detail, spots: st.spots, text: st.text, watches: st.watches, sync: st.sync, countries: st.countries });
+  Object.assign(S, { name: st.name, host: st.host, webUrl: st.webUrl, state: st.state, detail: st.detail, spots: st.spots, text: st.text, watches: st.watches, sync: st.sync, countries: st.countries, spotCountries: st.spotCountries ?? st.countries });
   document.title = `${st.name} · DX cluster`;
   $('#node-id').textContent = st.name;
   dxc.onEvent(e => {
@@ -390,7 +452,7 @@ async function boot() {
       }
       case 'text': S.text = (S.text + e.text).slice(-200_000); S.live.text?.(e.text); break;
       case 'watch': S.watches = e.watches; S.sync = e.sync; drawConn(); if (S.view === 'watch') render(); break;
-      case 'respot': void dxc.hello().then(x => { S.spots = x.spots; if (S.view === 'spots') S.live.redraw?.(); }); break;
+      case 'respot': void dxc.hello().then(x => { S.spots = x.spots; S.spotCountries = x.spotCountries ?? S.spotCountries; if (S.view === 'spots') S.live.redraw?.(); }); break;
     }
   });
   drawConn();

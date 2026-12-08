@@ -35,7 +35,7 @@ import { app, ipcMain, Notification } from 'electron';
 import type { Profile } from '../shared/types';
 import { getSettings, profileSecret, dirs } from './settings';
 import { clusterOrigin, clusterSignIn } from './clusterwin';
-import { parseSpotLine, enrich, countries, cleanWatch, Spot, Watch } from './dxc/spots';
+import { parseSpotLine, enrich, countries, spotCountries, cleanWatch, Spot, Watch } from './dxc/spots';
 
 const MAX_SPOTS = 1000;
 const MAX_TEXT = 200_000;
@@ -384,7 +384,7 @@ export function setupNativeClusters(wins: NativeWindows, tune: (req: { freqKHz: 
     return {
       name: p?.name ?? 'DX cluster', host: `${p?.host}:${p?.port || 7300}`, webUrl: clusterOrigin(p?.webUrl)?.href ?? '',
       state: c.state, detail: c.detail, spots: c.spots, text: c.text, watches: c.store.list, sync: c.store.data.lastSync,
-      countries: countries(),
+      countries: countries(), spotCountries: spotCountries(),
     };
   });
   ipcMain.handle('dxn:send', (e, line: string) => linkFor(e).send(String(line).slice(0, 250)));
