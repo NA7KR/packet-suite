@@ -528,37 +528,7 @@ VIEWS.log = async view => {
   view.replaceChildren(card('Log', log));
 };
 
-// ------------------------------------------------------------------ settings (sysop)
-
-const restartChat = guard(async () => {
-  if (!confirm('Restart the chat server now? Everyone on it is disconnected; links come back when someone joins.')) return;
-  await api('POST', '/api/restart', {});
-  toast('Restarting…');
-});
-
-VIEWS.settings = async view => {
-  const cfg = await get('/api/config');
-  const sec = (title, ...kids) => card(title, h('div', { class: 'card-body form-grid' }, ...kids));
-  const save = guard(async () => {
-    const r = await api('POST', '/api/config', cfg);
-    toast(r.needRestart ? 'Saved. Restart for callsign, telnet or web changes.' : 'Saved.');
-  });
-  actions(h('button', { class: 'btn', onclick: restartChat }, 'Restart'), h('button', { class: 'btn', onclick: () => rawConfig(cfg) }, 'Raw JSON'), h('button', { class: 'btn primary', onclick: save }, 'Save'));
-  view.replaceChildren(
-    sec('Chat server', field(cfg, 'chat.call', 'Callsign (e.g. NA7KR-4)'), field(cfg, 'chat.alias', 'Alias (up to 6, e.g. SALCHT)'),
-      field(cfg, 'chat.sysopCall', 'Sysop callsign'), field(cfg, 'chat.sysopName', 'Sysop name'),
-      field(cfg, 'chat.qth', 'QTH'), field(cfg, 'chat.hostName', 'Host name'),
-      field(cfg, 'chat.welcome', 'Welcome text ($A alias, $C call, $U user, $W new line)', 'textarea', null, 'full'),
-      field(cfg, 'chat.signoff', 'Said on /B and /QUIT'),
-      field(cfg, 'chat.idleMin', 'Disconnect users idle for (min, 0 = never)', 'number'),
-      field(cfg, 'chat.historyHours', 'Keep messages for /HISTORY (hours)', 'number')),
-    sec('Telnet', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.bind', 'Listen on (0.0.0.0 = everywhere)'), field(cfg, 'telnet.port', 'Port', 'number'),
-      field(cfg, 'telnet.trustedHosts', 'Packet nodes that log users in by callsign only (their IPs, e.g. 127.0.0.1 for URONode-NG’s CHAT alias)', 'list', null, 'full')),
-    sec('Web page', field(cfg, 'web.bind', 'Listen on (127.0.0.1 = this computer only)'), field(cfg, 'web.port', 'Port', 'number'),
-      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs)', 'list', null, 'full'),
-      field(cfg, 'accounts.file', 'Shared accounts file (one password for the BBS, cluster, node and chat on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')),
-    mysqlArchiveCard(cfg, 'logins, messages and link sessions'));
-};
+// ------------------------------------------------------------------ settings: the whole station on one screen (suite-settings.js)
 
 // ------------------------------------------------------------------ stats (stats.js draws the page)
 
@@ -587,12 +557,6 @@ VIEWS.stats = view => statsPage(view, (s, per) => {
       statsUsersCard(s)),
     statsSource(s, 'logins, messages and link sessions')];
 });
-
-function rawConfig(cfg) {
-  const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });
-  openDrawer(drawerHead('Raw configuration (chat.json)'), ta, h('div', { class: 'actions' },
-    h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', '/api/config', JSON.parse(ta.value)); toast('Saved'); closeDrawer(); render(); }) }, 'Save')));
-}
 
 // ------------------------------------------------------------------ my account
 

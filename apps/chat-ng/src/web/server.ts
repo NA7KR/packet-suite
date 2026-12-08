@@ -30,6 +30,7 @@ import { ChatServer, ChatEvent, Member, ChatUser, SOFTWARE, VERSION } from '../c
 import { Store, User } from '../store';
 import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
 import { SharedAccounts } from '../accounts';
+import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { runCommand, helpText } from '../commands';
 import { Channel } from '../channel';
 import { runMember } from '../session';
@@ -46,7 +47,7 @@ const HEADER = 'x-chat';
 const MASK = '••••••••';
 const BUILD = String(Date.now());
 
-interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean }
+interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean }
 
 /** A web page in the chat. */
 class WebMember implements Member {
@@ -73,6 +74,9 @@ class WebChannel extends Channel {
 
 export class WebConsole {
   private sessions = new Map<string, Sess>();
+  /** the Settings screen for the whole station (packages/common suitehub.ts) */
+  private suiteHub: SuiteHub | null = null;
+  private get suite() { return (this.suiteHub ??= new SuiteHub(this.dataDir, 'chat')); }
   private wss: WebSocketServer;
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
@@ -205,6 +209,14 @@ export class WebConsole {
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  /** Another app's Settings screen on this computer, for a sysop of this chat (packet-suite/suite.key). */
+  private suiteSess(req: http.IncomingMessage): Sess | null {
+    const call = suiteCaller(req, this.dataDir);
+    if (!call) return null;
+    const u = this.chat.store.getUser(call);
+    return (u?.sysop && !u.lockout) || call === Store.base(this.chat.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, COOKIE);
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -289,7 +301,7 @@ export class WebConsole {
         { 'set-cookie': `${COOKIE}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
-    const sess = this.auth(req);
+    const sess = this.auth(req) ?? this.suiteSess(req);
     if (!sess) return this.json(res, 401, { error: 'not signed in' });
     if (m !== 'GET' && (req.headers[HEADER] !== '1' || !this.sameOrigin(req))) return this.json(res, 403, { error: 'missing header' });
     const seg = p.split('/').filter(Boolean).slice(1);
@@ -353,6 +365,11 @@ export class WebConsole {
     }
 
     if (!sess.sysop) return this.json(res, 403, { error: 'sysop only' });
+    // ---------------- Settings for the whole station (every app's console shows the same screen)
+    if (seg[0] === 'suite') {
+      if (sess.viaSuite) return this.json(res, 403, { error: 'not from another app' });
+      return this.suite.handle({ call: sess.call, method: m, rest: p.slice('/api/suite'.length), query: url.search, req, res });
+    }
 
     if (p === '/api/mysql/status' && c.stats) return this.json(res, 200, await c.stats.archive.status());
     if (p === '/api/mysql/test' && m === 'POST') {

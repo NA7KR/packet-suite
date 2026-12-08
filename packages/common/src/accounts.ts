@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { enabledApps } from './suite';
 
 export type AppName = 'bbs' | 'cluster' | 'node' | 'chat';
 export const APP_NAMES: AppName[] = ['bbs', 'cluster', 'node', 'chat'];
@@ -113,12 +114,16 @@ export class SharedAccounts {
     if (!shared) return { code: 200, body: { enabled: false, current: app, apps: [] } };
     const links = shared.links();
     const acct = shared.get(call);
+    // apps switched off in Settings (packet-suite/setup.json next to the accounts folder) are not offered
+    const on = enabledApps(path.join(path.dirname(path.dirname(path.resolve(shared.file))), 'packet-suite'));
+    const offered = APP_NAMES.filter(a => a === app || !on || on.includes(a));
     if (method === 'GET') {
-      return { code: 200, body: { enabled: true, current: app, apps: APP_NAMES.map(a => ({ app: a, label: APP_LABELS[a], url: links[a], allowed: !!acct?.apps.includes(a) })) } };
+      return { code: 200, body: { enabled: true, current: app, apps: offered.map(a => ({ app: a, label: APP_LABELS[a], url: links[a], allowed: !!acct?.apps.includes(a) })) } };
     }
     if (method === 'POST' && seg[1] === 'go') {
       const to = String(body?.to) as AppName;
       if (!APP_NAMES.includes(to) || to === app) return { code: 400, body: { error: 'No such app.' } };
+      if (!offered.includes(to)) return { code: 400, body: { error: `The ${APP_LABELS[to]} is switched off on this station (Settings → Station).` } };
       if (!acct?.apps.includes(to)) return { code: 403, body: { error: `Your account does not include the ${APP_LABELS[to]}.` } };
       if (!links[to]) return { code: 400, body: { error: `The ${APP_LABELS[to]}'s address is not set (Users → Shared accounts).` } };
       return { code: 200, body: { url: `${links[to]}/#handoff=${shared.createHandoff(call, to)}` } };

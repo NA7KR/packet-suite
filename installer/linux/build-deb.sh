@@ -79,7 +79,8 @@ SyslogIdentifier=$1
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/$1 /var/lib/packet-accounts
+# packet-suite: the station file the Settings screen saves (all apps on this computer share it)
+ReadWritePaths=/var/lib/$1 /var/lib/packet-accounts -/var/lib/packet-suite
 SupplementaryGroups=packet
 UMask=0007
 PrivateTmp=true
@@ -103,6 +104,8 @@ After=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
+# reads /var/lib/packet-suite/setup.json (root:packet 2770)
+SupplementaryGroups=packet
 ExecStart=/usr/bin/node /opt/packet-suite/packages/setup/dist/portal.js --data-root /var/lib --port 8070
 Restart=always
 RestartSec=10
@@ -115,6 +118,31 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF2
+# Settings screen → apply: the consoles (not root) leave /var/lib/packet-suite/apply.request; this writes the
+# station into the apps' files and switches apps on/off as root (packages/setup apply.js)
+cat > "$root/lib/systemd/system/packet-suite-apply.path" <<'EOF3'
+# Runs packet-suite-apply.service when a console's Settings asks for it. Installed by the packet-suite package.
+[Unit]
+Description=Packet suite: apply Settings when asked
+
+[Path]
+PathExists=/var/lib/packet-suite/apply.request
+Unit=packet-suite-apply.service
+
+[Install]
+WantedBy=multi-user.target
+EOF3
+cat > "$root/lib/systemd/system/packet-suite-apply.service" <<'EOF3'
+# Writes the station (Settings → Station) into the apps' settings and starts / stops / restarts the apps.
+[Unit]
+Description=Packet suite: apply Settings
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/packet-suite/packages/setup/dist/apply.js --data-root /var/lib
+TimeoutStartSec=15min
+SyslogIdentifier=packet-suite-apply
+EOF3
 cat > "$root/usr/bin/packet-suite-setup" <<'EOF'
 #!/bin/sh
 # One-step setup for the packet suite (call, locator, apps, SSIDs): writes /var/lib/<app>/<settings>.json

@@ -487,12 +487,6 @@ async function saveConfig(cfg) {
   return r;
 }
 
-const restartNode = guard(async () => {
-  if (!confirm('Restart the node now? Users and links come back after it starts again (it needs to run as a service, scheduled task or the desktop app to come back by itself).')) return;
-  await api('POST', '/api/restart', {});
-  toast('Restarting…');
-});
-
 // ------------------------------------------------------------------ ports
 
 const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor (PK-232)' };
@@ -690,65 +684,7 @@ VIEWS.log = async view => {
   view.replaceChildren(card('Log', log));
 };
 
-// ------------------------------------------------------------------ settings
-
-VIEWS.settings = async view => {
-  const cfg = await get('/api/config');
-  const sec = (title, ...kids) => card(title, h('div', { class: 'card-body form-grid' }, ...kids));
-  actions(h('button', { class: 'btn', onclick: restartNode }, 'Restart node'), h('button', { class: 'btn', onclick: () => rawConfig(cfg) }, 'Raw JSON'),
-    h('button', { class: 'btn primary', onclick: guard(() => saveConfig(cfg)) }, 'Save'));
-
-  const aliasBox = h('div');
-  const drawAliases = () => aliasBox.replaceChildren(
-    ...cfg.aliases.map((a, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
-      field(a, 'name', 'Name (what users type)'), field(a, 'minLen', 'Letters needed', 'number'),
-      field(a, 'command', 'Command (telnet <host> <port> / connect <node>; %u = user call)'), field(a, 'description', 'Shown in help'),
-      field(a, 'sendCall', 'Answer the far end’s callsign / login prompt with the user’s call', 'check'),
-      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { cfg.aliases.splice(i, 1); drawAliases(); } }, 'Remove')))),
-    h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { cfg.aliases.push({ name: '', minLen: 2, command: 'telnet 127.0.0.1 23', sendCall: false, description: '' }); drawAliases(); } }, '+ Add alias')));
-  drawAliases();
-
-  const linkBox = h('div');
-  const drawLinks = () => linkBox.replaceChildren(
-    ...cfg.links.map((l, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
-      field(l, 'name', 'Name'), field(l, 'port', 'Port', 'select', cfg.ports.map(p => [p.name, p.name])), field(l, 'call', 'Callsign'), field(l, 'digis', 'Via (digipeaters)', 'list'),
-      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { cfg.links.splice(i, 1); drawLinks(); } }, 'Remove')))),
-    h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { cfg.links.push({ name: '', port: cfg.ports[0]?.name || '', call: '', digis: [] }); drawLinks(); } }, '+ Add link')));
-  drawLinks();
-
-  view.replaceChildren(
-    sec('Node', field(cfg, 'node.call', 'Node callsign (e.g. NA7KR-3)'), field(cfg, 'node.alias', 'NET/ROM alias (up to 6, e.g. SALEM)'),
-      field(cfg, 'node.sysopCall', 'Sysop callsign'), field(cfg, 'node.hostName', 'Host name (shown at telnet login)'),
-      field(cfg, 'node.qth', 'QTH'), field(cfg, 'node.locator', 'Locator'), field(cfg, 'node.email', 'Sysop email (shown when a password is needed)'),
-      field(cfg, 'node.prompt', 'Prompt ($A alias, $C call, $U user)'),
-      field(cfg, 'node.motd', 'Welcome text ($A alias, $C call, $U user)', 'textarea', null, 'full'),
-      field(cfg, 'node.info', 'Info command text', 'textarea', null, 'full'), field(cfg, 'node.announce', 'Announce command text', 'textarea', null, 'full')),
-    sec('Telnet (users)', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.bind', 'Listen on (0.0.0.0 = everywhere)'), field(cfg, 'telnet.port', 'Port (URONode uses 3694)', 'number'),
-      field(cfg, 'telnet.requirePassword', 'A password is needed over telnet', 'check'), field(cfg, 'telnet.allowNewUsers', 'Without a password: let unknown calls in', 'check')),
-    sec('Web console', field(cfg, 'web.bind', 'Listen on (127.0.0.1 = this computer only)'), field(cfg, 'web.port', 'Port', 'number'),
-      field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs)', 'list', null, 'full'),
-      field(cfg, 'accounts.file', 'Shared accounts file (one password for BBS, cluster and node on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full')),
-    sec('NET/ROM', field(cfg, 'netrom.enabled', 'Enabled', 'check'), field(cfg, 'netrom.nodesIntervalMin', 'NODES broadcast every (min)', 'number'),
-      field(cfg, 'netrom.minQuality', 'Lowest quality kept', 'number'), field(cfg, 'netrom.obsInit', 'Obsolescence start', 'number'),
-      field(cfg, 'netrom.obsMinBroadcast', 'Lowest obsolescence broadcast', 'number'), field(cfg, 'netrom.ttl', 'Time to live (hops)', 'number'),
-      field(cfg, 'netrom.window', 'Circuit window', 'number'), field(cfg, 'netrom.timeoutSec', 'Circuit timeout (s)', 'number'), field(cfg, 'netrom.retries', 'Circuit retries', 'number'),
-      field(cfg, 'netrom.linkIdleMin', 'Drop an idle neighbour link after (min)', 'number')),
-    sec('What users may do (defaults; per user under Users)', field(cfg, 'perms.rf', 'AX.25 connects out', 'check'), field(cfg, 'perms.netrom', 'NET/ROM connects', 'check'),
-      field(cfg, 'perms.telnetLocal', 'Telnet to local / AMPRNet hosts', 'check'), field(cfg, 'perms.telnetInternet', 'Telnet to internet hosts', 'check'),
-      field(cfg, 'gatewayCall', 'AX.25 connects go out as', 'select', [['invert', 'the user’s call, SSID 15-n (Linux node style)'], ['node', 'the node’s call']]),
-      field(cfg, 'escapeChar', 'Escape character (^T = Ctrl-T)')),
-    sec('Limits', field(cfg, 'limits.maxUsers', 'Most users at once', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Disconnect idle users after (min, 0 = never)', 'number'),
-      field(cfg, 'limits.connTimeoutMin', 'Drop an outgoing connection with no traffic after (min)', 'number')),
-    mysqlArchiveCard(cfg, 'logins, NET/ROM circuits and frame counts'),
-    card('Command aliases', aliasBox),
-    card('Fixed AX.25 links (C <name>)', linkBox));
-};
-
-function rawConfig(cfg) {
-  const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });
-  openDrawer(drawerHead('Raw configuration (uronode.json)'), ta, h('div', { class: 'actions' },
-    h('button', { class: 'btn primary', onclick: guard(async () => { await saveConfig(JSON.parse(ta.value)); closeDrawer(); render(); }) }, 'Save')));
-}
+// ------------------------------------------------------------------ settings: the whole station on one screen (suite-settings.js)
 
 // ------------------------------------------------------------------ my account
 

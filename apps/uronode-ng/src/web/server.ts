@@ -31,6 +31,7 @@ import type { Node } from '../node';
 import { SOFTWARE, VERSION } from '../node';
 import { Store, User } from '../store';
 import { SharedAccounts } from '../accounts';
+import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { bus } from '../bus';
 import { Channel } from '../channel';
 import { runSession } from '../shell/session';
@@ -49,7 +50,7 @@ const MASK = '••••••••';
 const BUILD = String(Date.now());
 const SYSOP_EVENTS = new Set(['log', 'monitor', 'status']);
 
-interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean }
+interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean }
 
 /** A node session whose terminal is a browser tab. */
 class WebChannel extends Channel {
@@ -62,6 +63,9 @@ class WebChannel extends Channel {
 
 export class WebConsole {
   private sessions = new Map<string, Sess>();
+  /** the Settings screen for the whole station (packages/common suitehub.ts) */
+  private suiteHub: SuiteHub | null = null;
+  private get suite() { return (this.suiteHub ??= new SuiteHub(this.dataDir, 'node')); }
   private wss: WebSocketServer;
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
@@ -183,6 +187,14 @@ export class WebConsole {
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  /** Another app's Settings screen on this computer, for a sysop of this node (packet-suite/suite.key). */
+  private suiteSess(req: http.IncomingMessage): Sess | null {
+    const call = suiteCaller(req, this.dataDir);
+    if (!call) return null;
+    const u = this.node.store.getUser(call);
+    return (u?.sysop && !u.lockout) || call === Store.base(this.node.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, COOKIE);
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -268,7 +280,7 @@ export class WebConsole {
         { 'set-cookie': `${COOKIE}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
-    const sess = this.auth(req);
+    const sess = this.auth(req) ?? this.suiteSess(req);
     if (!sess) return this.json(res, 401, { error: 'not signed in' });
     if (m !== 'GET' && (req.headers['x-uro'] !== '1' || !this.sameOrigin(req))) return this.json(res, 403, { error: 'missing header' });
     const seg = p.split('/').filter(Boolean).slice(1);
@@ -311,6 +323,11 @@ export class WebConsole {
     }
 
     if (!sess.sysop) return this.json(res, 403, { error: 'sysop only' });
+    // ---------------- Settings for the whole station (every app's console shows the same screen)
+    if (seg[0] === 'suite') {
+      if (sess.viaSuite) return this.json(res, 403, { error: 'not from another app' });
+      return this.suite.handle({ call: sess.call, method: m, rest: p.slice('/api/suite'.length), query: url.search, req, res });
+    }
 
     // ---------------- sysop
     if (p === '/api/status') return this.json(res, 200, this.status());

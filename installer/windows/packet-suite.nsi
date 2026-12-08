@@ -75,6 +75,8 @@ Section "Install"
     ExecWait '"$SYSDIR\cmd.exe" /c ""$INSTDIR\packet-suite-setup.cmd""'
     Goto done
   update:
+    ; from a suite without the Settings screen: back up every settings file, complete the station file (no app file changes)
+    nsExec::Exec '"$INSTDIR\node\node.exe" "$INSTDIR\app\packages\setup\dist\apply.js" --migrate'
     nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" install'
   done:
 SectionEnd

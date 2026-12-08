@@ -1,0 +1,15 @@
+/* Settings for the whole station (suite-settings.js), the same in every console. Copied from packages/common at build time. */
+.suite-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
+.suite-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600;
+  padding: 8px 14px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; margin-bottom: -1px; }
+.suite-tab:hover { color: var(--text); }
+.suite-tab.sel { color: var(--accent); border-bottom-color: var(--accent); }
+.suite-tab.off { opacity: .55; }
+.suite-off { font-size: 10px; font-weight: 600; text-transform: uppercase; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.suite-body { display: grid; gap: 14px; }
+.suite-row-off td { opacity: .55; }
+.suite-offcard { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.suite-offcard p { flex-basis: 100%; margin: 0 0 8px; }
+.suite-diff { margin-top: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 8px; font-size: 13px; }
+.suite-diff table { margin-top: 6px; border-collapse: collapse; }
+.suite-diff td { padding: 2px 12px 2px 0; }

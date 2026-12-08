@@ -10,3 +10,6 @@ release/
 web/accounts.js
 web/stats.js
 web/stats.css
+web/suite-settings.js
+web/suite-apps.js
+web/suite-settings.css

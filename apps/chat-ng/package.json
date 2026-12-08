@@ -13,7 +13,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true});for(const x of ['accounts.js','stats.js','stats.css'])require('fs').copyFileSync(require.resolve('@na7kr/packet-common/web/'+x),'web/'+x)\" && tsc -p tsconfig.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true});for(const x of ['accounts.js','stats.js','stats.css','suite-settings.js','suite-apps.js','suite-settings.css'])require('fs').copyFileSync(require.resolve('@na7kr/packet-common/web/'+x),'web/'+x)\" && tsc -p tsconfig.json",
     "start": "npm run build && node dist/main.js",
     "test": "npm run build && node --test --test-force-exit \"dist/test/*.test.js\"",
     "desktop": "npm run build && electron .",

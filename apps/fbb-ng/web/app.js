@@ -581,27 +581,6 @@ function editPartner(cfg, idx) {
 
 // ------------------------------------------------------------------ email gateway
 
-function emailSettingsCard(cfg, sec) {
-  const testTo = { to: '' };
-  const out = h('div', { class: 'muted full' });
-  return sec('Email (personal mail to approved users’ email; their replies and new personal mail come back)',
-    field(cfg, 'email.enabled', 'Email gateway on', 'check'), field(cfg, 'email.allowNew', 'Allow new messages by email (not only replies), with the user’s personal key', 'check'),
-    field(cfg, 'email.address', 'BBS mailbox (From and Reply-To), e.g. bbs@na7kr.us'), field(cfg, 'email.fromName', 'Sender name ($C = BBS call)'),
-    field(cfg, 'email.smtp.host', 'Send through (mail relay host)'), field(cfg, 'email.smtp.port', 'Relay port', 'number'),
-    field(cfg, 'email.imap.host', 'Mailbox server (IMAP)'), field(cfg, 'email.imap.port', 'IMAP port', 'number'),
-    field(cfg, 'email.imap.user', 'Mailbox login (empty = the BBS mailbox address)'), field(cfg, 'email.imap.pass', 'Mailbox password', 'password'),
-    field(cfg, 'email.imap.tls', 'TLS (port 993)', 'check'), field(cfg, 'email.pollSec', 'Check the mailbox every (seconds)', 'number'),
-    field(cfg, 'email.keepDays', 'Delete handled mail from the mailbox after (days)', 'number'), h('div'),
-    field(cfg, 'email.repliesPerEmail', 'Replies allowed to one email', 'number'), field(cfg, 'email.perUserPerDay', 'Messages by email per user per day', 'number'),
-    field(cfg, 'email.webUrl', 'Web page address for links (https://bbs.example.org)'), field(cfg, 'email.telnetHint', 'Telnet address shown in emails (host port)'),
-    field(testTo, 'to', 'Send a test email to'),
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: guard(async () => { out.textContent = 'Testing… (save settings first)'; const r = await api('POST', '/api/email/test', testTo); out.textContent = `Test email: ${r.sent}. Mailbox: ${r.mailbox}.`; }) }, 'Test'),
-      h('button', { class: 'btn', onclick: guard(async () => { const r = await api('POST', '/api/email/poll', {}); out.textContent = `Mailbox check: ${r.result}.`; }) }, 'Check mailbox now')),
-    out,
-    h('div', { class: 'muted full' }, 'Users ask on their web page (My account), confirm by a link, and you approve them under Users. Only personal mail goes out, and only personal mail comes back: never bulletins.'));
-}
-
 async function emailRequestsCard() {
   const d = await get('/api/email/admin');
   if (!d.users.length && !d.on) return null;
@@ -882,134 +861,7 @@ VIEWS.log = async view => {
   view.replaceChildren(h('div', { class: 'toolbar' }, q, lvl), h('div', { class: 'card' }, box));
 };
 
-// ------------------------------------------------------------------ settings
-
-VIEWS.settings = async view => {
-  const cfg = await get('/api/config');
-  const save = guard(async () => {
-    const r = await api('PUT', '/api/config', cfg);
-    toast(r.restartNeeded ? 'Saved. Restart FBB-NG for port changes to take effect.' : 'Saved.');
-  });
-  actions(h('button', { class: 'btn', onclick: () => rawConfig(cfg) }, '{ } Raw JSON'), h('button', { class: 'btn primary', onclick: save }, 'Save settings'));
-
-  const agwBox = h('div', { class: 'grid' });
-  const drawAgw = () => agwBox.replaceChildren(...cfg.agw.map((a, i) => h('div', { class: 'card card-body' },
-    h('div', { class: 'form-grid' },
-      field(a, 'name', 'Name'), field(a, 'enabled', 'Enabled', 'check'),
-      field(a, 'host', 'Host (Direwolf / SoundModem / BPQ)'), field(a, 'port', 'AGW port', 'number'),
-      field(a, 'calls', 'Callsigns to answer (first is used for outgoing)', 'list', null, 'full'),
-      field(a, 'radioPorts', 'Radio ports open to users (empty = all)', 'list', null, 'full'),
-      field(a, 'monitor', 'Monitor traffic (heard list, Monitor page)', 'check')),
-    h('div', { class: 'actions', style: { marginTop: '10px' } }, h('button', { class: 'btn small danger', onclick: () => { cfg.agw.splice(i, 1); drawAgw(); } }, 'Remove engine')))),
-    h('div', {}, h('button', { class: 'btn', onclick: () => { cfg.agw.push({ name: `radio${cfg.agw.length + 1}`, enabled: true, host: '127.0.0.1', port: 8000, calls: [cfg.bbs.call + '-1'], monitor: true, radioPorts: [] }); drawAgw(); } }, '＋ Add AGW engine')));
-  for (const a of cfg.agw) a.radioPorts = (a.radioPorts || []).map(Number);
-  drawAgw();
-
-  const sec = (title, ...kids) => card(title, h('div', { class: 'card-body' }, h('div', { class: 'form-grid' }, ...kids)));
-  view.replaceChildren(
-    sec('Station',
-      field(cfg, 'bbs.call', 'BBS callsign'), field(cfg, 'bbs.hierarchy', 'Hierarchical address (CALL.#AREA.ST.CTRY.CONT)'),
-      field(cfg, 'bbs.qth', 'QTH'), field(cfg, 'bbs.locator', 'Locator'),
-      field(cfg, 'bbs.zip', 'Zip'), field(cfg, 'bbs.firstMessageNumber', 'First message number (new database only)', 'number'),
-      field(cfg, 'bbs.sysopCall', 'Sysop callsign'), field(cfg, 'bbs.sysopName', 'Sysop name'),
-      field(cfg, 'bbs.welcome', 'Welcome text ($N name, $C BBS call, $Q QTH, $M last msg, $S sysop)', 'textarea', null, 'full'),
-      field(cfg, 'bbs.newUserText', 'Text for new users', 'textarea', null, 'full'),
-      field(cfg, 'bbs.sysPassword', 'SYS password string (RF sysop challenge, 30+ characters)', 'password', null, 'full')),
-    h('div', { class: 'grid g2' },
-      sec('Telnet', field(cfg, 'telnet.enabled', 'Enabled', 'check'), field(cfg, 'telnet.allowNewUsers', 'New users may register a password', 'check'),
-        field(cfg, 'telnet.trustedHosts', 'Packet nodes trusted to log users in by callsign (IPs, e.g. 127.0.0.1 for URONode-NG; never sysop)', 'list', null, 'full'),
-        field(cfg, 'telnet.bind', 'Listen address'), field(cfg, 'telnet.port', 'Port', 'number')),
-      sec('Web console', field(cfg, 'web.enabled', 'Enabled', 'check'), h('div'),
-        field(cfg, 'web.bind', 'Listen address (127.0.0.1 = this machine only)'), field(cfg, 'web.port', 'Port', 'number'),
-        field(cfg, 'web.trustProxy', 'Reverse proxies in front (their IPs; visitor addresses then come from X-Forwarded-For)', 'list', null, 'full'),
-        field(cfg, 'accounts.file', 'Shared accounts file (one password for BBS, cluster and node on this computer; empty = this app’s own; restart after changing)', 'text', null, 'full'))),
-    card('AX.25 radio ports via AGWPE', h('div', { class: 'card-body' }, agwBox)),
-    h('div', { class: 'grid g2' },
-      sec('Forwarding', field(cfg, 'forwarding.enabled', 'Enabled', 'check'), field(cfg, 'forwarding.blockSize', 'Default block size (bytes)', 'number')),
-      sec('Limits', field(cfg, 'limits.maxMessageSize', 'Max message size', 'number'), field(cfg, 'limits.idleTimeoutMin', 'Idle timeout (min)', 'number'),
-        field(cfg, 'limits.maxChannels', 'Max connected', 'number'))),
-    sec('Housekeeping (EPURMESS)',
-      field(cfg, 'housekeeping.hour', 'Run at hour (local)', 'number'), field(cfg, 'housekeeping.bulletinDays', 'Bulletin lifetime (days)', 'number'),
-      field(cfg, 'housekeeping.bulletinDaysByTo', 'Per category, e.g. WX=3 DX=7 SALE=14', 'map', null, 'full'),
-      field(cfg, 'housekeeping.privateReadDays', 'Read/forwarded private kept (days)', 'number'), field(cfg, 'housekeeping.privateUnreadDays', 'Unread private kept (days)', 'number'),
-      field(cfg, 'housekeeping.killedPurgeDays', 'Killed messages purged after (days)', 'number'), field(cfg, 'housekeeping.bidKeepDays', 'BIDs remembered (days)', 'number'),
-      field(cfg, 'housekeeping.expireFrom', 'Count lifetimes from', 'select', [['received', 'when it arrived here'], ['origin', 'when it was first sent (oldest R: line)']], 'full'),
-      h('div', { class: 'full actions' }, h('button', { class: 'btn', onclick: guard(async () => { const r = await api('POST', '/api/housekeeping', {}); toast(`Housekeeping: ${r.killed} killed, ${r.purged} purged`); }) }, 'Run housekeeping now'))),
-    h('div', { class: 'grid g2' },
-      sec('File server', field(cfg, 'files.enabled', 'Enabled', 'check'), field(cfg, 'files.uploads', 'Allow uploads', 'check'),
-        field(cfg, 'files.root', 'Folder (relative to the data folder)'), field(cfg, 'files.maxUpload', 'Max upload (bytes)', 'number')),
-      sec('White pages', field(cfg, 'wp.enabled', 'Enabled', 'check'), field(cfg, 'wp.sendUpdates', 'Send daily WP updates to partners', 'check'),
-        field(cfg, 'wp.updateTo', 'WP update addressee'))),
-    h('div', { class: 'grid g2' },
-      sec('7PLUS collection', field(cfg, 'sevenPlus.enabled', 'Collect and decode 7PLUS from all mail', 'check'), field(cfg, 'sevenPlus.keepParts', 'Keep the parts after decoding', 'check'),
-        field(cfg, 'sevenPlus.dir', 'Folder in the file server'), field(cfg, 'sevenPlus.requestAfterHours', 'Ask sender for missing lines after (hours)', 'number'),
-        field(cfg, 'sevenPlus.maxRequests', 'Error reports per file', 'number'), field(cfg, 'sevenPlus.giveUpDays', 'Give up after (days)', 'number')),
-      sec('Mail servers (REQDIR, REQFIL, 7PLSRV)', field(cfg, 'servers.enabled', 'Enabled', 'check'), field(cfg, 'servers.maxFileBytes', 'Largest file sent (bytes)', 'number'),
-        field(cfg, 'sevenPlus.linesPerPart', '7PLUS lines per part when sending', 'number'))),
-    connectFilterCard(cfg),
-    messageFilterCard(cfg),
-    sec('Satellites (keps, passes, REQKEP — like FBB’s satellite server and SATUPDAT)',
-      field(cfg, 'satellites.enabled', 'Satellite server on (F then T, or SAT)', 'check'), field(cfg, 'satellites.reqkep', 'REQKEP mail server', 'check'),
-      field(cfg, 'satellites.fromBulletins', 'Take two-line sets from AMSAT / KEPS bulletins', 'check'),
-      field(cfg, 'satellites.celestrakGroup', 'CelesTrak group to fetch (amateur; empty = never use the internet)'),
-      field(cfg, 'satellites.updateHours', 'CelesTrak every (hours)', 'number'), field(cfg, 'satellites.dropAfterDays', 'Drop elements older than (days)', 'number'),
-      field(cfg, 'satellites.minElevation', 'Lowest pass elevation shown (degrees)', 'number')),
-    emailSettingsCard(cfg, sec),
-    mysqlArchiveCard(cfg, 'logins, messages and forwarding sessions'),
-  );
-};
-
-// ------------------------------------------------------------------ connection filter (FBB C_FILTER)
-
-function connectFilterCard(cfg) {
-  const cf = cfg.connectFilter;
-  cf.calls ??= [];
-  const box = h('div');
-  const draw = () => box.replaceChildren(
-    cf.calls.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Call'), h('th', {}, 'Flag'), h('th', {}, 'Password (for flag 1)'), h('th', {}))),
-      h('tbody', {}, cf.calls.map((e, i) => h('tr', {},
-        h('td', {}, h('input', { value: e.call, style: { width: '110px' }, oninput: ev => { e.call = ev.target.value.toUpperCase().trim(); } })),
-        h('td', {}, h('select', { onchange: ev => { e.flag = Number(ev.target.value); } },
-          h('option', { value: 0, selected: e.flag === 0 }, cf.mode === 'open' ? '0 — shut out' : '0 — let in, no password'),
-          h('option', { value: 1, selected: e.flag === 1 }, '1 — let in with the password'))),
-        h('td', {}, h('input', { value: e.password || '', type: 'text', autocomplete: 'off', placeholder: '8+ characters', oninput: ev => { e.password = ev.target.value; } })),
-        h('td', {}, h('button', { class: 'btn small danger', onclick: () => { cf.calls.splice(i, 1); draw(); } }, 'Remove'))))))) : h('div', { class: 'muted' }, 'No calls listed.'),
-    h('div', { style: { marginTop: '8px' } }, h('button', { class: 'btn small', onclick: () => { cf.calls.push({ call: '', flag: 1, password: '' }); draw(); } }, '＋ Add call')));
-  draw();
-  return card('Connection filter (FBB C_FILTER)', h('div', { class: 'card-body' },
-    h('div', { class: 'form-grid' },
-      h('label', {}, 'Mode', h('select', { onchange: ev => { cf.mode = ev.target.value; draw(); } },
-        [['open', 'Open — anyone; listed flag 0 are shut out'], ['closed', 'Closed — only listed calls'], ['readonly', 'Read-only — unlisted calls may read but not send']]
-          .map(([v, t]) => h('option', { value: v, selected: cf.mode === v }, t)))),
-      field(cfg, 'connectFilter.program', 'External C_FILTER program (optional, FBB exit codes)')),
-    h('p', { class: 'muted' }, 'Flag 1 calls get FBB’s challenge on radio and through the node: “NA7KR-1> 12 3 27 8 15 [1763876543]”. They answer with the password letters at those places (in any line of text) or the MD5 of the number and password, as FBB terminal programs do. Telnet and web users have given their own password already. Forwarding partners always get in. Passwords here are kept as typed (the challenge needs them).'),
-    box));
-}
-
-// ------------------------------------------------------------------ message filter (FBB M_FILTER)
-
-function messageFilterCard(cfg) {
-  const mf = cfg.messageFilter;
-  mf.rules ??= [];
-  const box = h('div');
-  const draw = () => box.replaceChildren(
-    ...mf.rules.map((r, i) => h('div', { class: 'card card-body', style: { marginBottom: '8px' } }, h('div', { class: 'form-grid' },
-      field(r, 'name', 'Name'), field(r, 'enabled', 'Enabled', 'check'),
-      field(r, 'type', 'Type', 'select', [['', 'any'], ['P', 'private'], ['B', 'bulletin'], ['T', 'NTS traffic']]),
-      field(r, 'action', 'Then', 'select', [['hold', 'hold for the sysop'], ['kill', 'kill'], ['archive', 'archive']]),
-      field(r, 'from', 'From (calls, * and ? allowed)'), field(r, 'to', 'To (e.g. SALE, WX, *)'),
-      field(r, 'at', '@ BBS or area (e.g. WW, #WOR, N0*)'), field(r, 'subject', 'Title contains (or /regex/)'),
-      field(r, 'text', 'Text contains (or /regex/)', 'text', null, 'full'),
-      field(r, 'olderThanDays', 'Older than (days, from the oldest R: line; empty or 0 = any age)', 'number'),
-      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { mf.rules.splice(i, 1); draw(); } }, 'Remove rule'))))),
-    h('button', { class: 'btn small', onclick: () => { mf.rules.push({ enabled: true, name: '', type: '', from: '', to: '', at: '', subject: '', text: '', action: 'hold' }); draw(); } }, '＋ Add rule'));
-  draw();
-  return card('Message filter (FBB M_FILTER)', h('div', { class: 'card-body' },
-    h('p', { class: 'muted' }, 'Every new message, typed here or forwarded in, is checked. The first rule whose filled-in fields all match decides. Held messages wait in Messages (status H) for you to release (REL) or kill; killed and archived ones are not forwarded but their BIDs still stop copies.'),
-    box,
-    h('div', { class: 'form-grid', style: { marginTop: '10px' } }, field(cfg, 'messageFilter.program', 'External M_FILTER program (optional: FILE TYPE FROM TO 0; exit 1 kill, 2 archive, 3 hold)', 'text', null, 'full'))));
-}
+// ------------------------------------------------------------------ settings: the whole station on one screen (suite-settings.js)
 
 // ------------------------------------------------------------------ satellites
 
@@ -1051,17 +903,6 @@ function editSat(r, done) {
     h('div', { class: 'actions' },
       h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Remove ${r.name}? It comes back with the next update that has it.`)) return; await api('DELETE', `/api/satellites/${r.catnr}`); closeDrawer(); done(); }) }, 'Remove'),
       h('button', { class: 'btn primary', onclick: guard(async () => { await api('POST', `/api/satellites/${r.catnr}`, e); toast('Saved'); closeDrawer(); done(); }) }, 'Save')));
-}
-
-function rawConfig(cfg) {
-  const ta = h('textarea', { rows: 30, value: JSON.stringify(cfg, null, 2) });
-  openDrawer(drawerHead('Raw configuration (fbb.json)'), ta, h('div', { class: 'actions' },
-    h('button', { class: 'btn primary', onclick: guard(async () => {
-      const next = JSON.parse(ta.value);
-      const r = await api('PUT', '/api/config', next);
-      toast(r.restartNeeded ? 'Saved. Restart for port changes.' : 'Saved.');
-      closeDrawer(); render();
-    }) }, 'Save')));
 }
 
 // ------------------------------------------------------------------ boot
