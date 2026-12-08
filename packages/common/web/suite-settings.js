@@ -143,6 +143,7 @@ VIEWS.settings = async view => {
       await api('PUT', '/api/suite/station', { station: st });
       toast('Saved. Applying to the apps…');
       const res = await suiteWaitApply(t0);
+      if (res === 'signed-out') return;
       notes.push(res ? `Station: ${res.ok ? 'applied' : 'applied with problems'} — ${res.lines.join('; ')}` : 'Station: saved; the apps have not picked it up yet (Linux: is packet-suite-apply.path running? Or run: sudo packet-suite-setup --apply)');
     }
     toast(notes.join(' · ') || 'Saved.');
@@ -163,7 +164,11 @@ async function suiteWaitApply(since) {
     try {
       const d = await get('/api/suite');
       if (d.apply && d.apply.at >= since - 1000) return d.apply;
-    } catch { /* the app restarting: keep waiting */ }
+    } catch (e) {
+      // the apply step restarted this app: web sign-ins don't outlive a restart, so the page asks to sign in again
+      if (/not (logged|signed) in/.test(String(e?.message))) { toast('Saved. This app was restarted to apply it: sign in again.'); return 'signed-out'; }
+      /* the app restarting: keep waiting */
+    }
   }
   return null;
 }
