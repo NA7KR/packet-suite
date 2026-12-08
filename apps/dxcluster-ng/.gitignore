@@ -8,3 +8,6 @@ release/
 
 # copied from packages/common at build time
 web/accounts.js
+web/suite-settings.js
+web/suite-apps.js
+web/suite-settings.css

@@ -2,6 +2,50 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.25 — pre-release beta — 2026-12-08
+
+### New
+- **One Settings screen for the whole station, the same in all four consoles.** Settings now has tabs: **Station**,
+  then **BBS · Chat · Cluster · Node**. Station holds what the apps share, entered once: callsign, name, QTH,
+  locator, postcode, BBS address, host name, web consoles on the LAN or this computer only, one password for all
+  apps, and a table of the apps with their SSID (→ call), NET/ROM alias, telnet and web ports, running or not.
+  Each app's tab has all of that app's own settings (the cards its old Settings page had). Whichever console you
+  are in, you can set up every app from there; one Save saves all tabs.
+- **Switch apps on and off.** Each app has an on/off switch on Station. An app switched off is stopped and not
+  started at boot (Linux service disabled, Windows task removed with its firewall rules); its settings and data
+  stay, so switching it back on brings it back as it was. Its tab is greyed, and it disappears from the app
+  switcher, the landing page and the node's connections. At least one app stays on.
+- **Connections between the node and the other apps, shown on both sides.** How the node reaches the BBS, chat
+  and cluster on the same computer (offered or not, the NET/ROM alias:call, the node command such as `BBS` and
+  how many letters it needs, whether the app logs users from the node in by callsign) is one setting, shown under
+  Node for all three and under each app for its own. Change it on either tab and the other shows the same; Save
+  writes the node's applications and aliases and the app's trusted host. Applications and aliases you added that
+  point elsewhere are left alone.
+
+### Changed
+- **Station values are written only when they change.** Saving on Station writes into each app's settings file
+  only the values that changed (a copy of the old file is kept as `<file>.bak-<time>`) and restarts only the apps
+  it changed. A value you had made different in one app (say a longer QTH for the BBS) is shown on that app's tab
+  as "set differently" and kept until you change it on Station.
+- **`packet-suite-setup` keeps the node's own applications and aliases and other trusted hosts** when it is run
+  again, instead of replacing those lists. New option `--apply` does now what Settings asked for, if it ever
+  seems stuck.
+
+### Upgrading
+- Nothing to do. The installer backs up every app's settings file and the setup answers into
+  `packet-suite/backup-<time>/` (`/var/lib/packet-suite` on Linux, `C:\ProgramData\PacketSuite\packet-suite` on
+  Windows), then makes or completes the station file from what the apps' files hold now. No app's settings
+  change until you change something and Save. Stations set up by hand (without `packet-suite-setup`) get a
+  station file the same way.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 50, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Upgraded from 0.1.24 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent): the
+  apps' settings files unchanged, the station file completed, a backup of every settings file made.
+- On both: each app switched off and on (alone and together, including the app whose console was in use and the
+  node), the node's connections changed from the Node tab and from each app's tab, station values (QTH, locator)
+  written only where they changed; services, Windows tasks and firewall rules followed.
+
 ## 0.1.24 — pre-release beta — 2026-12-08
 
 ### New

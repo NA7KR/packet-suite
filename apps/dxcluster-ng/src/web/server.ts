@@ -29,6 +29,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Cluster } from '../node';
 import { SharedAccounts } from '../accounts';
+import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { Store, User, NODE_SORTS, FLAG_DEFAULTS } from '../db';
 import { bus } from '../bus';
 import { cty } from '../prefix';
@@ -54,7 +55,7 @@ const MIME: Record<string, string> = {
 };
 
 /** priv >= 5 is a sysop session; mustChange: signed in with a temporary password */
-interface Sess { call: string; priv: number; expires: number; mustChange?: boolean }
+interface Sess { call: string; priv: number; expires: number; mustChange?: boolean; viaSuite?: boolean }
 const SYSOP = 5;
 const MASK = '••••••••';
 /** Watch-list files (export / import, DigiStation sync). */
@@ -75,6 +76,9 @@ class WebChannel extends Channel {
 
 export class WebConsole {
   private sessions = new Map<string, Sess>();
+  /** the Settings screen for the whole station (packages/common suitehub.ts) */
+  private suiteHub: SuiteHub | null = null;
+  private get suite() { return (this.suiteHub ??= new SuiteHub(this.extra.dataDir, 'cluster')); }
   private wss: WebSocketServer;
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
@@ -249,6 +253,14 @@ export class WebConsole {
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  /** Another app's Settings screen on this computer, for a sysop of this cluster (packet-suite/suite.key). */
+  private suiteSess(req: http.IncomingMessage): Sess | null {
+    const call = suiteCaller(req, this.extra.dataDir);
+    if (!call) return null;
+    const priv = call === this.node.sysop ? 9 : this.node.store.getUser(call)?.priv ?? 0;
+    return priv >= SYSOP ? { call, priv, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, 'dxcsess');
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -333,7 +345,7 @@ export class WebConsole {
       return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
-    const sess = this.auth(req);
+    const sess = this.auth(req) ?? this.suiteSess(req);
     if (!sess) return this.json(res, 401, { error: 'not signed in' });
     if (m !== 'GET' && (req.headers['x-dxc'] !== '1' || !this.sameOrigin(req))) return this.json(res, 403, { error: 'missing header' });
     const seg = p.split('/').filter(Boolean).slice(1);
@@ -387,6 +399,11 @@ export class WebConsole {
     const userOk = ['/api/spots', '/api/spot', '/api/announce', '/api/talk', '/api/announcements', '/api/wwv', '/api/lookup', '/api/route',
       '/api/prefs', '/api/countries', '/api/watch', '/api/stats', '/api/home'];
     if (sess.priv < SYSOP && !userOk.includes(p) && !(seg[0] === 'watch' && seg.length <= 3)) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+    // ---------------- Settings for the whole station (every app's console shows the same screen)
+    if (seg[0] === 'suite') {
+      if (sess.viaSuite) return this.json(res, 403, { error: 'not from another app' });
+      return this.suite.handle({ call: sess.call, method: m, rest: p.slice('/api/suite'.length), query: url.search, req, res });
+    }
 
     // ---------------- shared accounts with FBB-NG and URONode-NG (one password, which apps each call may use)
     if (seg[0] === 'accounts') {

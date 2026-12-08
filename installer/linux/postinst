@@ -34,8 +34,16 @@ done
 mkdir -p /var/lib/packet-accounts
 chown root:packet /var/lib/packet-accounts
 chmod 2770 /var/lib/packet-accounts
+# the station file the Settings screen saves (every console reads and writes it; root applies it)
+mkdir -p /var/lib/packet-suite
+chown root:packet /var/lib/packet-suite
+chmod 2770 /var/lib/packet-suite
 
 systemctl daemon-reload >/dev/null 2>&1 || true
+# upgrade from a suite without the Settings screen: back up every settings file, then make / complete
+# /var/lib/packet-suite/setup.json from what the apps' files hold now (no app file changes)
+/usr/bin/node /opt/packet-suite/packages/setup/dist/apply.js --migrate --data-root /var/lib || true
+systemctl enable --now packet-suite-apply.path >/dev/null 2>&1 || true
 
 if [ -z "$2" ]; then
   cat <<'EOF'

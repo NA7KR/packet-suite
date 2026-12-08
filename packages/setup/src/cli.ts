@@ -34,7 +34,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { SharedAccounts } from '@na7kr/packet-common/dist/accounts';
-import { APPS, AppKey, Answers, buildConfigs, check, defaultAnswers, mergeInto, aliasStem } from './configs';
+import { APPS, AppKey, Answers, buildConfigs, check, defaultAnswers, mergeInto, aliasStem, normalize } from './configs';
+import { apply, ensureSuiteDir } from './apply';
 
 const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSIDs, aliases), write all the apps' settings.
 
@@ -44,19 +45,22 @@ const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSI
   packet-suite-setup --dry-run           show what would be written, write nothing
   packet-suite-setup --new-password      locked out: give the sysop a new starting password
                                          (written to a file; nothing else changes)
+  packet-suite-setup --apply             do now what Settings asked for (if it seems stuck): write the
+                                         station into the apps' files, switch apps on/off, restart
 
 The answers are kept in <data-root>/packet-suite/setup.json and offered as defaults next time.`;
 
-interface Opts { dataRoot: string; answersFile: string; dryRun: boolean; newPassword: boolean }
+interface Opts { dataRoot: string; answersFile: string; dryRun: boolean; newPassword: boolean; apply: boolean }
 
 function parseArgs(argv: string[]): Opts {
-  const o: Opts = { dataRoot: process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib', answersFile: '', dryRun: false, newPassword: false };
+  const o: Opts = { dataRoot: process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib', answersFile: '', dryRun: false, newPassword: false, apply: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--data-root') o.dataRoot = argv[++i];
     else if (a === '--answers') o.answersFile = argv[++i];
     else if (a === '--dry-run') o.dryRun = true;
     else if (a === '--new-password') o.newPassword = true;
+    else if (a === '--apply') o.apply = true;
     else if (a === '-h' || a === '--help') { console.log(HELP); process.exit(0); }
     else { console.error(`unknown option ${a} (try --help)`); process.exit(2); }
   }
@@ -91,7 +95,7 @@ async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
   console.log('\nPacket suite setup. Press Enter to keep the value in [brackets].\n');
   const call = (await q('Your callsign, without SSID', prev?.call ?? '')).toUpperCase();
   const d = prev && prev.call === call ? prev : defaultAnswers(call);
-  const a: Answers = { ...d, ssid: { ...d.ssid }, ports: { ...d.ports }, call };
+  const a: Answers = { ...d, ssid: { ...d.ssid }, ports: { ...d.ports }, call, connect: prev?.connect, applied: undefined };
   a.name = await q('Your first name', d.name);
   a.qth = await q('Town / QTH', d.qth);
   a.locator = await q('Maidenhead locator (6 characters, like CN84lv)', d.locator);
@@ -140,7 +144,7 @@ function writeAll(o: Opts, a: Answers) {
       try { existing = JSON.parse(fs.readFileSync(file, 'utf8')); }
       catch (e) { throw new Error(`${file} is not valid JSON (${(e as Error).message}); fix or move it first`); }
     }
-    const out = JSON.stringify(mergeInto(existing, cfg, app.key), null, 2) + '\n';
+    const out = JSON.stringify(mergeInto(existing, cfg, app.key, a), null, 2) + '\n';
     if (o.dryRun) { console.log(`\n--- ${file}${existing ? ' (merged into the existing file)' : ''}\n${out}`); continue; }
     fs.mkdirSync(dir, { recursive: true });
     if (existing) fs.copyFileSync(file, `${file}.bak-${stamp}`);
@@ -155,7 +159,11 @@ function writeAll(o: Opts, a: Answers) {
   if (!o.dryRun) {
     const keep = path.join(o.dataRoot, 'packet-suite');
     fs.mkdirSync(keep, { recursive: true });
-    fs.writeFileSync(path.join(keep, 'setup.json'), JSON.stringify(a, null, 2) + '\n');
+    // everything asked was just written: the Settings screen's apply step compares against this next time
+    const { applied: _old, ...station } = normalize(a);
+    void _old;
+    fs.writeFileSync(path.join(keep, 'setup.json'), JSON.stringify({ ...station, applied: station }, null, 2) + '\n', { mode: 0o660 });
+    ensureSuiteDir({ dataRoot: o.dataRoot, dryRun: false, services: false });
   }
   return written;
 }
@@ -201,6 +209,11 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   const keep = path.join(o.dataRoot, 'packet-suite', 'setup.json');
   const prev: Answers | null = fs.existsSync(keep) ? JSON.parse(fs.readFileSync(keep, 'utf8')) : null;
+  if (o.apply) {
+    const r = apply({ dataRoot: o.dataRoot, dryRun: o.dryRun, services: true }, 'packet-suite-setup --apply');
+    console.log(r.lines.join('\n'));
+    process.exit(r.ok ? 0 : 1);
+  }
   if (o.newPassword) {
     if (!prev) { console.error(`setup: no ${keep} yet; run the setup first.`); process.exit(1); }
     if (!prev.accountsFile) {
@@ -218,7 +231,7 @@ async function main() {
   if (o.answersFile) {
     const given = JSON.parse(fs.readFileSync(o.answersFile, 'utf8'));
     const base = defaultAnswers(String(given.call ?? ''));
-    a = { ...base, ...given, ssid: { ...base.ssid, ...given.ssid }, ports: { ...base.ports, ...given.ports } };
+    a = { ...base, ...given, ssid: { ...base.ssid, ...given.ssid }, ports: { ...base.ports, ...given.ports }, connect: given.connect ?? prev?.connect };
     // aliases not given follow the node alias (SALEM → SALBBS, SALDX, SALCHT)
     const stem = aliasStem(a.nodeAlias);
     if (!given.bbsAlias) a.bbsAlias = stem + 'BBS';
@@ -228,6 +241,7 @@ async function main() {
   } else {
     a = await ask(o, prev);
   }
+  a = normalize(a);
   const problems = check(a);
   if (problems.length) {
     console.error('\nPlease fix:\n' + problems.map(p => `  - ${p}`).join('\n'));
@@ -241,7 +255,7 @@ async function main() {
   if (process.platform !== 'win32') {
     console.log(`\nStart them, with the landing page (and at every boot):\n  sudo systemctl enable --now ${names.join(' ')} packet-portal`);
     console.log(`Landing page: http://${a.hostName === 'localhost' ? '<this-computer>' : a.hostName}:8070/`);
-    console.log(`After changing settings later:\n  sudo systemctl restart ${names.join(' ')}`);
+    console.log('Later: change anything, and switch apps on or off, in any web console under Settings.');
   }
   const urls = APPS.filter(x => a.apps.includes(x.key)).map(x => {
     const p = { bbs: a.ports.bbsWeb, node: a.ports.nodeWeb, cluster: a.ports.clusterWeb, chat: a.ports.chatWeb }[x.key];

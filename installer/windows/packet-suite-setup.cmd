@@ -30,6 +30,8 @@ if errorlevel 1 (
 )
 rem a new sysop password changes no settings: the apps keep running
 if /i "%~1"=="--new-password" goto done
+rem --apply has started, stopped and restarted the apps itself
+if /i "%~1"=="--apply" goto done
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0services.ps1" install
 :done
 echo.

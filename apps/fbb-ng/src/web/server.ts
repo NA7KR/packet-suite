@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Bbs, baseCall, SOFTWARE, VERSION, wireText } from '../core';
 import { SharedAccounts } from '../accounts';
+import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { Store, User } from '../db';
 import { bus } from '../bus';
 import type { Forwarder } from '../forward/forwarder';
@@ -49,7 +50,7 @@ const MIME: Record<string, string> = {
 };
 
 /** sysop: may use the sysop console; mustChange: signed in with a temporary password */
-interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boolean }
+interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boolean; viaSuite?: boolean }
 
 /** A BBS session whose terminal is a browser tab (the Terminal page). */
 class WebChannel extends Channel {
@@ -62,6 +63,9 @@ class WebChannel extends Channel {
 
 export class WebConsole {
   private sessions = new Map<string, Sess>();
+  /** the Settings screen for the whole station (packages/common suitehub.ts) */
+  private suiteHub: SuiteHub | null = null;
+  private get suite() { return (this.suiteHub ??= new SuiteHub(this.bbs.conf.dataDir, 'bbs')); }
   private fails = new Map<string, { n: number; until: number }>();
   private wss: WebSocketServer;
   private server: http.Server;
@@ -201,6 +205,13 @@ export class WebConsole {
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  /** Another app's Settings screen on this computer, for a sysop of this BBS (packet-suite/suite.key). */
+  private suiteSess(req: http.IncomingMessage): Sess | null {
+    const call = suiteCaller(req, this.bbs.conf.dataDir);
+    if (!call) return null;
+    return this.bbs.store.getUser(call)?.is_sysop ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, 'fbbsess');
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -276,7 +287,7 @@ export class WebConsole {
       return this.json(res, 200, { call: u.call, sysop: sess.sysop, mustChange: sess.mustChange }, { 'set-cookie': `fbbsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
     }
 
-    const sess = this.auth(req);
+    const sess = this.auth(req) ?? this.suiteSess(req);
     if (!sess) return this.json(res, 401, { error: 'not logged in' });
     // CSRF: state-changing calls must come from our own page
     if (m !== 'GET' && req.headers['x-fbb'] !== '1') return this.json(res, 403, { error: 'missing header' });
@@ -346,6 +357,11 @@ export class WebConsole {
 
     // everything else is the sysop console
     if (!sess.sysop) return this.json(res, 403, { error: 'Only the sysop can do that.' });
+    // ---------------- Settings for the whole station (every app's console shows the same screen)
+    if (p.startsWith('/api/suite/') || p === '/api/suite') {
+      if (sess.viaSuite) return this.json(res, 403, { error: 'not from another app' });
+      return this.suite.handle({ call: sess.call, method: m, rest: p.slice('/api/suite'.length), query: url.search, req, res });
+    }
 
     if (p === '/api/mysql/status' && this.bbs.stats) return this.json(res, 200, await this.bbs.stats.archive.status());
     if (p === '/api/mysql/test' && m === 'POST') {
