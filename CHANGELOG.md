@@ -21,6 +21,13 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   neighbour). The node now logs "is up" only the first time and after a link was really lost, and logs the loss
   itself as a warning ("link to neighbour … lost: no answer from …"); a normal close and reopen is not logged.
 
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 50, DXCluster-NG 20, Chat-NG 4, setup 9.
+- Debian 13 test VM, in a browser: FBB-NG Terminal `SP`, then one paste of subject, body with a blank line and
+  `/EX`; the message was stored with its line breaks. URONode-NG Terminal: one paste of `N`, `MH`, `P` ran N and MH
+  in order and left `P` in the box.
+- Installed over 0.1.22 on the Debian 13 test VM (.deb) and the Windows 11 Pro test VM (setup .exe, silent).
+
 ## 0.1.22 — pre-release beta — 2026-12-06
 
 ### Fixed
