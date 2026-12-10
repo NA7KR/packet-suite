@@ -342,6 +342,7 @@ VIEWS.nodes = async view => {
     { t: 'Node', cls: 'call', f: n => n.call },
     { t: 'Quality', num: true, f: n => n.quality },
     { t: 'Obs', num: true, f: n => n.obs },
+    { t: 'Time', num: true, f: n => n.time === null || n.time === undefined ? '—' : `${n.time} ms / ${n.hops} hop${n.hops === 1 ? '' : 's'}` },
     { t: 'Via', f: n => n.via === n.call ? h('span', { class: 'muted' }, 'direct') : n.via },
     { t: 'Port', f: n => n.port },
     { t: 'Routes', num: true, f: n => n.routes },
@@ -353,6 +354,7 @@ VIEWS.nodes = async view => {
     card('Neighbours (routes)', table([
       { t: 'Port', f: n => n.port }, { t: 'Neighbour', cls: 'call', f: n => n.call },
       { t: 'Quality', num: true, f: n => `${n.quality}${n.locked ? ' (fixed)' : ''}` }, { t: 'Nodes', num: true, f: n => n.dests },
+      { t: 'INP3', f: n => n.inp3 ? `yes${n.rtt !== null ? `, RTT ${n.rtt} ms` : ''}` : '—' },
       { t: 'Link', f: n => n.link || '—' }, { t: 'Last NODES', f: n => ago(n.lastHeard) }, { t: '', f: n => connectBtn(`${n.port} ${n.call}`) },
     ], r.routes, null, 'No neighbours yet.')));
 };
@@ -644,7 +646,7 @@ VIEWS.ports = async view => {
           : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : p.varaMode === 'data2g' ? 'Data2G' : p.varaMode === 'freedata' ? 'FreeDATA' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
-        h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}` : 'off'),
+        h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}${p.inp3 ? ', INP3' : ''}` : 'off'),
         h('b', {}, 'Users'), h('span', {}, p.users ? 'may connect in' : 'node links only'),
         live[p.name] ? [h('b', {}, 'Frames'), h('span', {}, `${live[p.name].rxFrames} in, ${live[p.name].txFrames} out, ${live[p.name].rxErrors} bad`)] : null),
       p.kind === 'axudp' ? h('div', { style: { marginTop: '12px' } }, table([
@@ -729,7 +731,8 @@ function editPort(cfg, idx, isNew = false) {
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),
       field(p, 'users', 'Users may connect in on this port', 'check'), field(p, 'digipeat', 'Digipeat for the node call', 'check'),
       field(p, 'beacon', 'ID beacon text ($A alias, $C call)'), field(p, 'beaconMin', 'Beacon every (min, 0 = off)', 'number')),
-    isModem(p) ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check')),
+    isModem(p) ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check'),
+      field(p, 'inp3', 'INP3 with neighbours on this port (BPQ, XRouter): measured link times, routes by time', 'check')),
     p.kind === 'axudp' ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Peers'), peersBox) : null,
     h('div', { class: 'actions' },
       isNew ? null : h('button', { class: 'btn danger', onclick: guard(async () => {
