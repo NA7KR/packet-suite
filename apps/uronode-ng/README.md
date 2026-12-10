@@ -178,6 +178,33 @@ switches it on there.
 
 The node's APRS destination is `APZURN` (APZ = experimental software).
 
+## Winlink RMS gateway
+
+The **Winlink** page (side menu) makes the node a Winlink RMS gateway. Stations running Winlink Express, Pat or
+another Winlink client connect to the **gateway call** (its own SSID, e.g. `N0CALL-10`) over a packet port, or
+over a VARA, ARDOP or Pactor port (for Pactor, set the port's Pactor call to the gateway call). The node sends a
+greeting, connects to the CMS (`cms.winlink.org:8772`), does the **secure gateway login** for the user
+(`<user> <gateway>`, then the answer to the CMS's `;SQ:` challenge, made with the gateway call's Winlink
+password), and from then on passes every byte both ways unchanged: the user's own B2F login and messages go
+end to end with the CMS. Telnet and node-prompt users are not gated.
+
+**What the sysop must do first (Winlink's rules for gateway stations):**
+
+1. Have a Winlink account for the gateway call (be an active Winlink user first; every call used as a gateway
+   needs its own account and password).
+2. Ask Winlink for gateway authorisation: log in on winlink.org as that call → *Join the Gateway Sysop Team* →
+   *Request RMS Authorization*, and agree to the sysop guidelines (24/7 operation where possible, current
+   software, answering Winlink mail for the gateway account, the Winlink_Programs_Group list).
+3. Enter the channel truthfully on the Winlink page (frequency, mode code, locator, power, antenna, hours,
+   service code `PUBLIC` or your group's). Winlink asks gateways to report their channel, software and version
+   to its servers; the node does that hourly once a **Winlink web-service key** is entered. Winlink issues those
+   keys to gateway software; without one the gateway still works but does not appear on Winlink's channel lists.
+
+Winlink lets third-party gateway software connect as long as it follows Winlink Express / RMS conventions (login,
+busy-channel / transmit inhibit, addressing). The node only answers calls; it never calls out or beacons on the
+gateway's behalf. For Winlink's HF Hybrid network Winlink requires its own RMS Trimode, so use this for VHF/UHF
+packet and VARA FM first.
+
 ## Files
 
 | File | What |
