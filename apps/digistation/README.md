@@ -2,8 +2,8 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63 and Olivia, and an optional **web interface**. More modes (JTTY, THOR, Hell, CW) are
-planned.
+HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, JTTY and CW, and an optional **web interface**. More modes
+(Contestia, MFSK, THOR, Hell) are planned.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
 `Documents/Packet Terminal` folder and `packet-terminal.adi` over to the new name.
@@ -62,6 +62,17 @@ soft bits, a fast Hadamard transform, and a search over the block edges. In the 
 -14 dB SNR in 3 kHz (8/250 a little better). **Not yet checked against fldigi or any other Olivia program, or on the
 air**: the bit orders and constants follow the draft, and the tests only show that this transmitter and receiver
 agree with each other. If a real Olivia station prints garbage, that is the first thing to look at.
+
+## CW
+
+**CW** (under *Digital*) opens the keyboard screen in Morse: DigiStation keys an audio tone through the sound card
+(sent on USB like the other keyboard modes, so the radio puts it at the dial plus the tone; 700 Hz unless you click
+elsewhere on the waterfall) at 5 to 40 WPM, picked in the toolbar. Type, or use the F1–F8 macros; prosigns are typed
+as `<AR>` `<SK>` `<KN>` `<BT>` `<BK>`. The receiver prints CW at the tone you clicked, follows the other station's
+speed on its own (shown beside the tone) and the squelch keeps noise off the screen. QSOs log as mode CW at the dial
+plus the tone. `src/main/cw.ts` is the modem: PARIS timing with 5 ms raised-cosine edges; on receive a mix down at
+the tone, a third-of-a-dot average, noise and signal levels with 60/40 % thresholds, and dot length following the
+sender. Checked against DigiStation's own transmitter only, down to about -6 dB SNR in 3 kHz; not yet on the air.
 
 ## Logging
 
