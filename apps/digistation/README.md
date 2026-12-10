@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MFSK16 / MFSK32 and Feld Hell,
+HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK16 / MFSK32 and Feld Hell,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -103,6 +103,19 @@ of fldigi's transmitter written from that source, and our transmitter sends the 
 characters at the start where fldigi sends one, so the other side has its timing before the text). fldigi's
 secondary text and its optional MultiPSK FEC are not supported. In the tests DominoEX 16 copies at -10 dB SNR in
 3 kHz, DominoEX 11 at -12, DominoEX 4 at -14. Not yet tried on the air.
+
+## MT63
+
+**MT63** (under *Digital*) is the 64-carrier keyboard mode used on EmComm nets: each character is a 64-bit
+Walsh code, one bit per carrier, spread over 32 (short) or 64 (long) symbols, so it copies through fading, noise
+and interference. MT63-500, 1000 and 2000 Hz wide, short or long interleave, in the toolbar (MT63-1000 long by
+default); as in fldigi the lowest carrier starts at 500 Hz, and changing the width moves it back there. The
+text starts printing a few seconds after the other station starts (the interleave). QSOs log as ADIF mode MT63
+(ADIF has no MT63 submodes). `src/main/mt63.ts` is written out from fldigi's `mt63base.cxx`, `dsp.cxx`,
+`symbol.dat`, `mt63intl.dat` and `mt63.cxx` and runs fldigi's 8 kHz modem, resampled to and from the sound card.
+In the tests our transmitter's audio is the same as fldigi's transmitter math worked out directly, MT63-1000
+long copies at -5 dB SNR in 3 kHz, MT63-500 at -8, MT63-2000 at -2. 7-bit text only (fldigi's default). Not yet
+tried against fldigi itself or on the air.
 
 ## MFSK16 and MFSK32
 

@@ -40,6 +40,8 @@ test('ADIF record has what a logbook needs', () => {
   assert.match(adifRecord({ ...qso, mode: 'THOR16' }), /<mode:4>THOR <submode:6>THOR16 /);
   assert.match(adifRecord({ ...qso, mode: 'DOM11' }), /<mode:6>DOMINO <submode:5>DOM11 /);
   assert.match(adifRecord({ ...qso, mode: 'DOM-M' }), /<mode:6>DOMINO <submode:5>DOM-M /);
+  assert.match(adifRecord({ ...qso, mode: 'MT63-1KL' }), /<mode:4>MT63 /);
+  assert.doesNotMatch(adifRecord({ ...qso, mode: 'MT63-1KL' }), /submode/);
   assert.match(adifRecord({ ...qso, mode: 'HELL' }), /<mode:4>HELL /);
   assert.match(adifRecord({ ...qso, mode: 'MFSK16' }), /<mode:4>MFSK <submode:6>MFSK16 /);
   assert.match(adifRecord({ ...qso, mode: 'CONTESTIA 8/250' }), /<mode:8>CONTESTI /);

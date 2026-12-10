@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -191,6 +191,8 @@ export const THOR_BW_HZ: Record<string, number> = { THOR4: 140.6, THOR5: 193.8, 
 /** DominoEX speeds (Micro first, as fldigi lists them) and the width of each signal (18 tones), Hz */
 export const DOMINO_KEYBOARD_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22'] as const;
 export const DOMINO_BW_HZ: Record<string, number> = { 'DOM-M': 36, DOM4: 140.6, DOM5: 193.8, DOM8: 281.3, DOM11: 193.8, DOM16: 281.3, DOM22: 387.6 };
+/** MT63 speeds (bandwidth 500 / 1000 / 2000 Hz, short or long interleave), as fldigi names them */
+export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63-1KL', 'MT63-2KS', 'MT63-2KL'] as const;
 export const MFSK_KEYBOARD_SPEEDS = ['MFSK16', 'MFSK32'] as const;
 /** the 16 tones, half a tone outside the lowest and the highest */
 export const MFSK_BW_HZ: Record<string, number> = { MFSK16: 250, MFSK32: 500 };
@@ -218,6 +220,10 @@ export interface RttySettings {
   dominoSpeed?: string;
   /** DominoEX: audio frequency of the middle of the signal, Hz */
   dominoHz?: number;
+  /** MT63: speed, "MT63-500S" · "MT63-500L" · "MT63-1KS" · "MT63-1KL" · "MT63-2KS" · "MT63-2KL" (default MT63-1KL) */
+  mt63Speed?: string;
+  /** MT63: audio frequency of the middle of the signal, Hz (fldigi's default: the lowest carrier at 500 Hz) */
+  mt63Hz?: number;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -268,6 +274,10 @@ export interface RttyStatus {
   jttyHz?: number;
   /** CW: the other station's speed as the receiver measures it, WPM */
   cwWpm?: number;
+  /** MT63: the FEC's signal-to-noise, dB (as fldigi shows it), once something was heard */
+  mt63Snr?: number;
+  /** MT63: how far the signal is from where we listen, Hz */
+  mt63OffsetHz?: number;
   /** radio dial, Hz, when the radio says */
   dialHz?: number;
 }
@@ -401,7 +411,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}`;
   name?: string;
   qth?: string;
   notes?: string;

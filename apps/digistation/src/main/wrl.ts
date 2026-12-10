@@ -71,8 +71,8 @@ export function wrlContact(q: Ft8Qso, logbookId?: string): Record<string, unknow
     timestamp: new Date(q.timeOn).toISOString().replace(/\.\d{3}Z$/, 'Z'),
     freq: Number((q.freqHz / 1e6).toFixed(6)),
     band,
-    // WRL keeps one field: FT4 as FT4, not MFSK + submode; Olivia, THOR and DominoEX without their speed
-    mode: q.mode.startsWith('OLIVIA') ? 'OLIVIA' : q.mode.startsWith('CONTESTIA') ? 'CONTESTI' : /^THOR\d+$/.test(q.mode) ? 'THOR' : /^DOM(\d+|-M)$/.test(q.mode) ? 'DOMINO' : /^MFSK(16|32)$/.test(q.mode) ? 'MFSK' : q.mode,
+    // WRL keeps one field: FT4 as FT4, not MFSK + submode; Olivia, THOR, DominoEX and MT63 without their speed
+    mode: q.mode.startsWith('OLIVIA') ? 'OLIVIA' : q.mode.startsWith('CONTESTIA') ? 'CONTESTI' : /^THOR\d+$/.test(q.mode) ? 'THOR' : /^DOM(\d+|-M)$/.test(q.mode) ? 'DOMINO' : /^MT63/.test(q.mode) ? 'MT63' : /^MFSK(16|32)$/.test(q.mode) ? 'MFSK' : q.mode,
     stationCallsign: q.myCall || undefined,
     rstSent: q.rstSent || undefined,
     rstRcvd: q.rstRcvd || undefined,
