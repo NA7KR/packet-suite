@@ -21,6 +21,12 @@
   - Each character waits two symbols before it prints, so noise and the end of a transmission leave no stray characters.
   - QSOs log as ADIF mode THRB with submodes THROB1 … THROB4 and THRBX1 … THRBX4.
   - In the tests (SNR in 3 kHz), Throb 1 and ThrobX 1 copy at −15 dB, Throb 2 and ThrobX 2 at −12, Throb 4 at −6 and ThrobX 4 at −5. Our transmitter sends the same audio as fldigi's transmitter written out from its source, and the receiver reads it.
+- **FSQ** (FSQCALL), with its own sidebar entry: FSQ 1.5, 2, 3, 4.5 (default) and 6 baud, written out from fldigi's `fsq.cxx`.
+  - 33 tones, incremental frequency keying (no timing to recover), varicode of one or two symbols a character.
+  - Every transmission starts with your call and its CRC-8 and ends with fldigi's end mark (directed form). The receiver checks the CRC, prints `K1ABC: ` before the text, and shows the last station heard and fldigi's signal-to-noise.
+  - QSOs log as ADIF mode MFSK with submode FSQCALL.
+  - In the tests (SNR in 3 kHz) every speed copies at −10 dB with the default squelch, FSQ 4.5 at −13 dB with it off, and a minute of noise prints nothing. Our transmitter sends the same audio as fldigi's transmitter written out from its source.
+  - Not included: fldigi's automatic replies to directed commands, and FSQ pictures.
 - **RTTY speeds and shifts:** the RTTY screen now offers all of fldigi's speeds (45, 45.45, 50, 56, 75, 100, 110, 150, 200 and 300 baud) and shifts (23, 85, 160, 170, 182, 200, 240, 350, 425 and 850 Hz), and *Custom…* for any shift from 20 to 1000 Hz.
   - The receiver needed no change: every speed with every shift decodes in the tests. 45.45 and 50 baud copy at about −6 dB SNR (3 kHz), 75 and 100 baud at about −3 dB, and 300 baud with 850 Hz shift cleanly at +6 dB.
   - Our transmitter sends the same tones and bit times as fldigi's transmitter written out from its `rtty.cxx` (fldigi puts mark on the upper tone: our *Reverse*), and fldigi's audio decodes at every speed.
