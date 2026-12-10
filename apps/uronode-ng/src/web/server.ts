@@ -179,6 +179,7 @@ export class WebConsole {
   private maskedConfig(): Config {
     const c = maskMysql(JSON.parse(JSON.stringify(this.node.cfg)) as Config);
     if (c.aprs?.igate) c.aprs.igate.passcode = c.aprs.igate.passcode ? MASK : '';
+    if (c.winlink) { c.winlink.password = c.winlink.password ? MASK : ''; c.winlink.apiKey = c.winlink.apiKey ? MASK : ''; }
     return c;
   }
 
@@ -350,6 +351,8 @@ export class WebConsole {
         unmaskMysql(next, n.cfg.mysql);
         // the APRS-IS passcode is never sent to the browser: the mask (or nothing) keeps the old one
         if (next.aprs?.igate && (next.aprs.igate.passcode === MASK || next.aprs.igate.passcode === undefined)) next.aprs.igate.passcode = n.cfg.aprs?.igate?.passcode ?? '';
+        // Winlink password and web-service key never go to the browser: the mask (or nothing) keeps the old one
+        if (next.winlink) for (const k of ['password', 'apiKey'] as const) if (next.winlink[k] === MASK || next.winlink[k] === undefined) next.winlink[k] = n.cfg.winlink?.[k] ?? '';
         const before = n.cfg;
         const needRestart = before.node.call !== next.node?.call || before.node.alias !== next.node?.alias
           || JSON.stringify(before.telnet) !== JSON.stringify(next.telnet) || JSON.stringify(before.web) !== JSON.stringify(next.web);
@@ -370,6 +373,8 @@ export class WebConsole {
     }
 
     if (p === '/api/aprs/beacon' && m === 'POST') { n.aprs.beaconNow(); return this.json(res, 200, { ok: true }); }
+    if (p === '/api/winlink') return this.json(res, 200, n.winlink.status());
+    if (p === '/api/winlink/report' && m === 'POST') return this.json(res, 200, { ok: await n.winlink.report(), status: n.winlink.status() });
     if (p === '/api/nodes/broadcast' && m === 'POST') { n.netrom.broadcast(); return this.json(res, 200, { ok: true }); }
 
     if (p === '/api/restart' && m === 'POST') {

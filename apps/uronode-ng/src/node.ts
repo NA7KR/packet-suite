@@ -40,6 +40,7 @@ import type { Ax25Link } from './ax25/link';
 import type { AppCall } from './config';
 import { telnetOut, bridge, loginFor } from './shell/gateway';
 import { Aprs } from './aprs/aprs';
+import { WinlinkGateway } from './winlink/gateway';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -49,6 +50,9 @@ export class Node extends EventEmitter {
   readonly stack: Ax25Stack;
   readonly netrom: NetRom;
   readonly aprs: Aprs;
+  readonly winlink: WinlinkGateway;
+  /** the Winlink gateway call the stack answers to now */
+  private wlListening = '';
   sessions = new Set<Session>();
   /** VARA ports: session ports, not AX.25 frame ports, so they live beside the stack */
   vara = new Map<string, VaraPort>();
@@ -66,6 +70,7 @@ export class Node extends EventEmitter {
     this.netrom = new NetRom(conf.cfg, this.stack);
     this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
     this.aprs = new Aprs(() => this.conf.cfg, this.stack, conf.dataDir, c => this.stack.isMine(c));
+    this.winlink = new WinlinkGateway(() => this.conf.cfg, SOFTWARE, VERSION);
   }
 
   get cfg(): Config { return this.conf.cfg; }
@@ -80,6 +85,7 @@ export class Node extends EventEmitter {
     this.listenApps();
     this.stack.acceptCall = (port, _from, to) => {
       if (this.shuttingDown) return false;
+      if (this.winlink.call && to === this.winlink.call) return this.winlink.answers(to, port.name) && (this.cfg.winlink.ports.length > 0 || port.cfg.users);
       if (this.appAt(to)) return port.cfg.users;
       // gateway calls are only for links we opened
       if (to !== this.call && to !== this.alias) return false;
@@ -90,6 +96,7 @@ export class Node extends EventEmitter {
     this.startPorts();
     this.netrom.start();
     this.aprs.start();
+    this.winlink.start();
   }
 
   /** application calls and aliases answer AX.25 connects too (C NA7KR-1 / C SALBBS on a port) */
@@ -98,6 +105,9 @@ export class Node extends EventEmitter {
       if (a.call) this.stack.listen(a.call);
       if (a.alias) this.stack.listen(a.alias);
     }
+    if (this.wlListening) this.stack.unlisten(this.wlListening);
+    this.wlListening = this.winlink.call;
+    if (this.wlListening) this.stack.listen(this.wlListening);
   }
 
   startPorts() {
@@ -127,7 +137,7 @@ export class Node extends EventEmitter {
 
   /** calls a VARA port answers to: the node call and the application calls (VARA takes up to 5, no aliases) */
   private varaCalls() {
-    const calls = [this.call, ...(this.cfg.applications ?? []).map(a => a.call).filter(Boolean)];
+    const calls = [this.call, this.winlink.call, ...(this.cfg.applications ?? []).map(a => a.call).filter(Boolean)].filter(Boolean);
     return [...new Set(calls.map(c => c.toUpperCase()))].slice(0, 5);
   }
 
@@ -137,6 +147,11 @@ export class Node extends EventEmitter {
     const v = pc.kind === 'ardop' ? new ArdopPort(cfg) : pc.kind === 'pk232' ? new Pk232Port({ ...cfg, pttKind: 'none' }) : new VaraPort(cfg);
     v.myCalls = this.varaCalls();
     v.on('incoming', ({ ch, to, via }: VaraIncoming) => {
+      if (this.winlink.call && (to.toUpperCase() === this.winlink.call || (pc.kind === 'pk232' && (pc.pactorCall || '').toUpperCase() === this.winlink.call))) {
+        if (this.shuttingDown || !this.winlink.answers(this.winlink.call, pc.name)) { ch.writeLine('*** The Winlink gateway does not answer on this port.'); ch.disconnect(); return; }
+        void this.winlink.serve(ch, `${pc.name}${via.length ? ' via ' + via.join(',') : ''}`);
+        return;
+      }
       const app = this.appAt(to);
       if (app) { void this.runApp(ch, app); return; }
       if (this.shuttingDown || !pc.users) { ch.writeLine(`${this.nodeId}} This port is for node links only.`); ch.disconnect(); return; }
@@ -165,6 +180,7 @@ export class Node extends EventEmitter {
     this.listenApps();
     this.startPorts();
     this.aprs.restart();
+    this.winlink.start();
   }
 
   /** the application with this call or alias, if any */
@@ -175,6 +191,11 @@ export class Node extends EventEmitter {
   }
 
   private onIncoming({ link, to }: IncomingCall) {
+    if (this.winlink.call && to === this.winlink.call) {
+      link.owner = 'user';
+      void this.winlink.serve(new Ax25Channel(link), `${link.port.name}${link.digis.length ? ' via ' + link.digis.map(x => normCall(`${x.call}-${x.ssid}`)).join(',') : ''}`);
+      return;
+    }
     const app = this.appAt(to);
     if (app) { link.owner = 'user'; void this.runApp(new Ax25Channel(link), app); return; }
     if (this.sessions.size >= this.cfg.limits.maxUsers) {
@@ -272,6 +293,7 @@ export class Node extends EventEmitter {
     for (const s of this.sessions) { s.ch.writeLine(`\n*** ${this.nodeId} is shutting down. 73!`); s.ch.disconnect(); }
     this.netrom.stop();
     this.aprs.stop();
+    this.winlink.stop();
     setTimeout(() => this.stopPorts(), 1000).unref();
   }
 }

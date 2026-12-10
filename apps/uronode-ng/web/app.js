@@ -180,7 +180,7 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', terminal: 'Terminal', nodes: 'NET/ROM nodes & routes', heard: 'Heard', sessions: 'Sessions & links',
-  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS' };
+  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS', winlink: 'Winlink RMS gateway' };
 const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account', 'aprs']);
 const isSysop = () => !!S.me?.sysop;
 
@@ -744,6 +744,42 @@ function editPort(cfg, idx, isNew = false) {
       }) }, 'Save')));
   if (isNew) cfg.ports.splice(idx, 1); // only kept when saved
 }
+
+// ------------------------------------------------------------------ Winlink RMS gateway
+
+VIEWS.winlink = async view => {
+  const [cfg, st] = await Promise.all([get('/api/config'), get('/api/winlink')]);
+  const w = cfg.winlink;
+  const userPorts = cfg.ports.filter(p => p.enabled).map(p => p.name);
+  const statusCard = card('Winlink RMS gateway', h('div', { class: 'card-body' }, h('div', { class: 'kv' },
+    h('b', {}, 'State'), h('span', {}, st.enabled ? `on as ${st.call || '(no call set)'} → ${st.cms}` : 'off'),
+    h('b', {}, 'Connected now'), h('span', {}, st.active.length ? st.active.map(a => `${a.call} on ${a.via} (${dur(a.since)})`).join(' · ') : 'nobody'),
+    h('b', {}, 'Sessions'), h('span', {}, `${st.sessions} to the CMS · ${st.failures} failed`),
+    h('b', {}, 'Last failure'), h('span', {}, st.lastError || '—'),
+    h('b', {}, 'Channel report'), h('span', {}, st.lastReport ? `${st.lastReport.ok ? 'OK' : 'failed'} ${ago(st.lastReport.ts)}: ${st.lastReport.text}` : (w.apiKey ? 'not sent yet (hourly)' : 'off (no web-service key)')))),
+    st.enabled && w.apiKey ? h('button', { class: 'btn small', onclick: guard(async () => { const r = await api('POST', '/api/winlink/report', {}); toast(r.ok ? 'Reported to Winlink' : 'Report failed: ' + (r.status.lastReport?.text || ''), !r.ok); render(); }) }, 'Report now') : null);
+  const form = h('div', { class: 'card-body form-grid' },
+    field(w, 'enabled', 'Gateway on', 'check'), field(w, 'call', 'Gateway call with SSID (e.g. N0CALL-10)'),
+    field(w, 'password', 'Winlink password of the gateway call', 'password'), field(w, 'maxUsers', 'Users through the gateway at once', 'number'),
+    field(w, 'cmsHost', 'CMS host (cms.winlink.org)'), field(w, 'cmsPort', 'CMS port (8772)', 'number'),
+    field(w, 'ports', `Ports it answers on (empty = every port that takes users: ${userPorts.join(' ') || 'none'})`, 'list'),
+    field(w, 'banner', 'Banner before the CMS answers (optional)', 'textarea', null, 'full'),
+    h('b', { class: 'full' }, 'Channel (sent at login and in the channel report)'),
+    field(w, 'frequency', 'Frequency (Hz, e.g. 145050000)', 'number'), field(w, 'mode', 'Winlink mode code (0 = packet 1200, 3 = packet 9600)', 'number'),
+    field(w, 'gridSquare', 'Locator (empty = the node locator)'), field(w, 'baud', 'Baud', 'number'),
+    field(w, 'power', 'Power (W)', 'number'), field(w, 'height', 'Antenna height (m)', 'number'),
+    field(w, 'gain', 'Antenna gain (dBi)', 'number'), field(w, 'direction', 'Antenna direction (0 = omni)', 'number'),
+    field(w, 'hours', 'Hours (24/7)'), field(w, 'serviceCode', 'Service code (PUBLIC)'),
+    field(w, 'apiKey', 'Winlink web-service key for the hourly channel report (from Winlink; empty = off)', 'password', null, 'full'),
+    h('div', { class: 'muted full' }, 'Before switching this on: the gateway call needs its own Winlink account, and Winlink must authorise it as a gateway (winlink.org → Join the Gateway Sysop Team → Request RMS Authorization). Stations connect to the gateway call on a packet port, or on a VARA, ARDOP or Pactor port (set the Pactor call to the gateway call); the node then logs in to the CMS for them (secure gateway login) and passes everything through. Telnet and node users are not gated; they can reach Winlink over the internet themselves.'),
+    h('div', { class: 'actions full' }, h('button', { class: 'btn primary', onclick: guard(async () => {
+      w.call = String(w.call || '').trim().toUpperCase();
+      if (w.enabled && !/^[A-Z0-9]{3,6}(-\d{1,2})?$/.test(w.call)) throw new Error('Give the gateway call, e.g. N0CALL-10.');
+      if (w.enabled && w.call === String(cfg.node.call).toUpperCase()) throw new Error('Use a call of its own for the gateway (another SSID), not the node call.');
+      await saveConfig(cfg); render();
+    }) }, 'Save')));
+  view.replaceChildren(statusCard, card('Settings', form));
+};
 
 // ------------------------------------------------------------------ users
 

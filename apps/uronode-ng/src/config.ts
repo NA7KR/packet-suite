@@ -196,6 +196,45 @@ export function defaultAprs(): AprsConfig {
   };
 }
 
+/** Winlink RMS gateway: stations connecting to `call` are passed to a Winlink CMS */
+export interface WinlinkConfig {
+  enabled: boolean;
+  /** the gateway call (with its SSID, e.g. N0CALL-10); it needs its own Winlink account */
+  call: string;
+  /** the Winlink account password of the gateway call (shown masked in the web console) */
+  password: string;
+  cmsHost: string;
+  cmsPort: number;
+  /** ports the gateway call answers on (empty = every port where users may connect) */
+  ports: string[];
+  /** at most this many users through the gateway at once */
+  maxUsers: number;
+  /** text sent before the CMS answers */
+  banner: string;
+  /** channel details, sent at login and in the channel report: empty locator = the node locator */
+  gridSquare: string;
+  /** Hz */
+  frequency: number;
+  /** Winlink channel mode code (0 = packet 1200 baud) */
+  mode: number;
+  baud: number;
+  power: number;
+  height: number;
+  gain: number;
+  direction: number;
+  hours: string;
+  serviceCode: string;
+  /** Winlink web-service access key for the hourly channel / version report (empty = no report) */
+  apiKey: string;
+}
+
+export function defaultWinlink(): WinlinkConfig {
+  return {
+    enabled: false, call: '', password: '', cmsHost: 'cms.winlink.org', cmsPort: 8772, ports: [], maxUsers: 2, banner: '',
+    gridSquare: '', frequency: 145050000, mode: 0, baud: 1200, power: 25, height: 10, gain: 3, direction: 0, hours: '24/7', serviceCode: 'PUBLIC', apiKey: '',
+  };
+}
+
 export interface Config {
   node: {
     /** NET/ROM + AX.25 node callsign, e.g. NA7KR-3 */
@@ -255,6 +294,8 @@ export interface Config {
   mysql: MysqlCfg;
   /** APRS: digipeater, iGate, beacons, heard positions */
   aprs: AprsConfig;
+  /** Winlink RMS gateway */
+  winlink: WinlinkConfig;
 }
 
 export function defaultConfig(): Config {
@@ -299,6 +340,7 @@ export function defaultConfig(): Config {
     accounts: { file: '' },
     mysql: defaultMysql('uronode'),
     aprs: defaultAprs(),
+    winlink: defaultWinlink(),
   };
 }
 
@@ -340,6 +382,8 @@ export class ConfigStore {
     a.call = (a.call ?? '').trim().toUpperCase();
     for (const p of a.ports ?? []) p.name = p.name.trim().toLowerCase();
     for (const b of a.beacons ?? []) b.ports = (b.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
+    c.winlink.call = (c.winlink.call ?? '').trim().toUpperCase();
+    c.winlink.ports = (c.winlink.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
     for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }
   }
 
