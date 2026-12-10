@@ -611,6 +611,8 @@ const newPort = kind => kind === 'pk232'
   ? { name: 'pactor', enabled: true, kind, description: 'HF Pactor I (PK-232)', host: '127.0.0.1', tcpPort: 8232, pactorCall: '', radio: '', pttKind: 'none', paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'ardop'
   ? { name: 'ardop', enabled: true, kind, description: 'HF ARDOP', host: '127.0.0.1', tcpPort: 8515, dataPort: 0, bandwidth: 500, arqRepeats: 10, arqTimeout: 120, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
+  : kind === 'freedata'
+  ? { name: 'freedata', enabled: true, kind: 'vara', description: 'HF FreeDATA', host: '127.0.0.1', tcpPort: 9000, dataPort: 0, varaMode: 'freedata', radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'vara'
   ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'axudp'
@@ -629,16 +631,17 @@ VIEWS.ports = async view => {
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('ardop')) - 1, true) }, '+ ARDOP port'),
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('freedata')) - 1, true) }, '+ FreeDATA port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('pk232')) - 1, true) }, '+ Pactor (PK-232) port'));
   view.replaceChildren(
-    ...cfg.ports.map((p, i) => card(`${p.name} · ${KIND_NAME[p.kind] || p.kind}`, h('div', { class: 'card-body' },
+    ...cfg.ports.map((p, i) => card(`${p.name} · ${p.varaMode === 'freedata' ? 'FreeDATA' : KIND_NAME[p.kind] || p.kind}`, h('div', { class: 'card-body' },
       h('div', { class: 'kv' },
         h('b', {}, 'State'), h('span', {}, live[p.name] ? pill(live[p.name].up, 'up', 'down') : pill(false, '', 'off', false)),
         h('b', {}, 'Description'), h('span', {}, p.description),
         h('b', {}, p.kind === 'axudp' ? 'UDP' : isModem(p) ? KIND_NAME[p.kind] : 'TNC'), h('span', {}, p.kind === 'axudp' ? `${p.udpBind}:${p.udpPort}`
           : p.kind === 'pk232' ? `PK-232 through the relay at ${p.host}:${p.tcpPort}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'ardop' ? `ardopcf ${p.bandwidth || 500} Hz at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
-          : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : p.varaMode === 'data2g' ? 'Data2G' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
+          : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : p.varaMode === 'data2g' ? 'Data2G' : p.varaMode === 'freedata' ? 'FreeDATA' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}` : 'off'),
@@ -696,15 +699,15 @@ function editPort(cfg, idx, isNew = false) {
       p.kind === 'axudp'
         ? [field(p, 'udpBind', 'Listen on'), field(p, 'udpPort', 'UDP port', 'number')]
         : p.kind === 'vara'
-        ? [field(p, 'varaMode', 'VARA program', 'select', [['fm', 'VARA FM (VHF/UHF)'], ['hf', 'VARA HF'], ['sat', 'VARA SAT (QO-100)'], ['mercury', 'Mercury (free HF modem, talks VARA; only to other Mercury stations)'], ['data2g', 'Data2G (free HF modem, talks VARA; only to other Data2G stations)']]),
-          field(p, 'host', 'Computer running VARA'), field(p, 'tcpPort', 'VARA command port (8300)', 'number'), field(p, 'dataPort', 'VARA data port (0 = command port + 1)', 'number'),
+        ? [field(p, 'varaMode', 'VARA program', 'select', [['fm', 'VARA FM (VHF/UHF)'], ['hf', 'VARA HF'], ['sat', 'VARA SAT (QO-100)'], ['mercury', 'Mercury (free HF modem, talks VARA; only to other Mercury stations)'], ['data2g', 'Data2G (free HF modem, talks VARA; only to other Data2G stations)'], ['freedata', 'FreeDATA (free HF modem, its socket interface; only to other FreeDATA stations)']]),
+          field(p, 'host', p.varaMode === 'freedata' ? 'Computer running FreeDATA' : 'Computer running VARA'), field(p, 'tcpPort', p.varaMode === 'freedata' ? 'FreeDATA socket interface command port (9000)' : 'VARA command port (8300)', 'number'), field(p, 'dataPort', 'VARA data port (0 = command port + 1)', 'number'),
           p.varaMode === 'hf' || p.varaMode === 'mercury' || p.varaMode === 'data2g' ? field(p, 'bandwidth', 'HF bandwidth', 'select', [[500, '500 Hz narrow'], [2300, '2300 Hz standard'], [2750, '2750 Hz tactical']]) : null,
           field(p, 'users', 'Stations may connect in on this port', 'check'),
           field(p, 'pttKind', 'Who keys the radio', 'select', [['none', 'VARA itself or the radio’s VOX (VARA FM, RA-Board)'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
           field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the VARA computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
           field(p, 'radio', 'Radio (ports with the same name share it)'),
-          h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program. Mercury (Rhizomatica’s free modem) uses the same interface: run it on another port than VARA (mercury.exe -p 8400) and key the radio with its own -P option or through HRD / rigctld here. Data2G likewise: give it its own command port (--command-port 8500, data on 8501) and let it key the radio (Hamlib, RTS/DTR, CM108 or VOX), or through HRD / rigctld here.')]
+          h('div', { class: 'muted full' }, 'VARA carries one session at a time. VARA FM keys the radio itself (CAT / PTT in VARA); VARA HF cannot, so it tells the node PTT ON / OFF and the node keys the radio through HRD or rigctld on the radio’s computer. Users call out with "C ', p.name, ' <call>", on VARA FM also "via <digi> [<digi>]". Stations calling the node call or an application call get the node prompt or that program. Mercury (Rhizomatica’s free modem) uses the same interface: run it on another port than VARA (mercury.exe -p 8400) and key the radio with its own -P option or through HRD / rigctld here. Data2G likewise: give it its own command port (--command-port 8500, data on 8501) and let it key the radio (Hamlib, RTS/DTR, CM108 or VOX), or through HRD / rigctld here. FreeDATA: turn on its socket interface (FreeDATA settings → Socket interface, command port 9000, data 9001) and let FreeDATA key the radio. Its interface is new and passes text a line at a time: fine for the node prompt, chat and reading mail; not for binary (B1F / B2F compressed forwarding).')]
         : p.kind === 'pk232'
         ? [field(p, 'host', 'Computer with the PK-232 (running PK232-Relay)'), field(p, 'tcpPort', 'Relay TCP port (8232)', 'number'),
           field(p, 'pactorCall', 'Pactor call (empty = the node call)'),

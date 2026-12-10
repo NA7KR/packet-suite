@@ -93,6 +93,8 @@ export class VaraPort extends EventEmitter {
   constructor(public cfg: PortConfig) {
     super();
     this.ptt = makePtt(cfg.name, cfg.pttKind, cfg.pttHost, cfg.pttPort);
+    // FreeDATA's socket interface: VARA's commands on its own ports (9000 / 9001)
+    if (cfg.kind === 'vara' && cfg.varaMode === 'freedata') { this.label = 'FreeDATA'; this.defaultPort = 9000; }
   }
 
   get name() { return this.cfg.name; }

@@ -55,8 +55,8 @@ export interface PortConfig {
   channel?: number;
   /** vara: host + tcpPort are VARA's command port (8300); its data port is dataPort, or command port + 1 */
   dataPort?: number;
-  /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem) / Data2G (free HF modem), both VARA-compatible */
-  varaMode?: 'fm' | 'hf' | 'sat' | 'mercury' | 'data2g';
+  /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem) / Data2G (free HF modem), both VARA-compatible, or FreeDATA (free HF modem; its socket interface, command port 9000) */
+  varaMode?: 'fm' | 'hf' | 'sat' | 'mercury' | 'data2g' | 'freedata';
   /** vara / ardop ports with the same radio name share one radio: while one has a session the others don't listen or call */
   radio?: string;
   /** pk232: the Pactor call (MYPTCALL); empty = the node call */

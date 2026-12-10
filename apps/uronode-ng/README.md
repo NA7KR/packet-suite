@@ -137,6 +137,20 @@ CM108 GPIO or VOX) or sends PTT ON/OFF for the node to key through HRD/rigctld. 
 Data2G stations. Tested with two real Data2G 0.6.0 hosts joined by named pipes (`--audio-io pipe:IN,OUT`): calls both
 ways at 2300 and 500 Hz.
 
+## FreeDATA
+
+FreeDATA (free open-source HF modem by DJ2LS, https://github.com/DJ2LS/FreeDATA; Windows, Linux, macOS) has a
+**socket interface** modelled on VARA's: turn it on in FreeDATA's settings (*Socket interface*, command port 9000,
+data port 9001) and add a **FreeDATA port** in the node (*+ FreeDATA port*, or a VARA port with *VARA program* =
+FreeDATA). The node uses the same commands as for VARA (`MYCALL`, `LISTEN`, `CONNECT`, `DISCONNECT`, `ABORT`;
+no `BW`, FreeDATA's sessions use their own bandwidth) and reads `CONNECTED`, `DISCONNECTED`, `BUFFER` and
+`PTT ON/OFF`. FreeDATA keys the radio itself (its own rig control), or the node keys it through HRD/rigctld on
+`PTT`. One session at a time, no digipeaters; on the air it only talks to other FreeDATA stations.
+
+FreeDATA calls its socket interface work in progress: it passes text a piece at a time (each piece trimmed, a CR
+added), so it suits the node prompt, chat and reading mail, not binary transfers (B1F/B2F compressed forwarding,
+YAPP). Tested against a stand-in that behaves like FreeDATA 0.18.2's interface; not yet with FreeDATA itself.
+
 ## Pactor I (PK-232MBX)
 
 **Ports → + Pactor (PK-232) port** drives an AEA / Timewave PK-232MBX (firmware 7.x) in AEA host mode, the way
