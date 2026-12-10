@@ -155,6 +155,29 @@ refuse `C` ("the radio is in use by port hf"), so only one transmits, and they l
 that gets in on the other modem in the moment before that is dropped. For two modems really at the same time,
 use a second radio with its own sound card.
 
+## APRS
+
+The **APRS** page (side menu) turns on APRS on the node's KISS and AXUDP ports. Everything is off until the sysop
+switches it on there.
+
+- **Digipeater, per port.** *Fill-in* repeats `WIDE1-1` and the node's own call; *Wide* also repeats `WIDEn-N` up
+  to the largest n set for the port (2 is usual; a packet asking for more is not repeated). New-N rules, traced:
+  the node's call goes into the path (`W1AW-9>APRS,T1BOX-3*,WIDE1*,WIDE2-1`). The same packet is not repeated twice
+  within the duplicate time (30 s), nor a packet the node already repeated.
+- **iGate to APRS-IS.** Connects to `rotate.aprs2.net:14580` (or a regional rotate) with the APRS call and its
+  **passcode** (kept in `uronode.json` like the MySQL password, never shown in the web console). Per port: send
+  what is heard there to APRS-IS (`qAR`; not packets with TCPIP, TCPXX, NOGATE or RFONLY in the path, not
+  generic queries), and optionally send APRS-IS **messages** for stations heard on that port lately back out on RF
+  (third-party, at most 6 a minute, never when the sender is on RF too). With no or a wrong passcode the node
+  logs in receive only and sends nothing.
+- **Beacons.** The station itself or objects (a repeater, a net), every so many minutes, on chosen ports with a
+  path (e.g. `WIDE2-1`) and/or to APRS-IS. No position given = the middle of the node's locator.
+- **Positions heard.** Plain, compressed and Mic-E positions, objects and items, with locator, distance and
+  bearing from the node, on a small plot around the node and in a table (everyone signed in can see them).
+  Optionally also what an APRS-IS filter (e.g. `r/45.5/-123/50`) sends.
+
+The node's APRS destination is `APZURN` (APZ = experimental software).
+
 ## Files
 
 | File | What |
@@ -164,6 +187,7 @@ use a second radio with its own sound card.
 | `lastlog.json` | Logins (`Who`) |
 | `heard.json` | Stations heard (`Jheard`) |
 | `stats.db` | The Stats page's history: logins, NET/ROM circuits, frames per port, stations heard (about a year; Settings → MySQL archive keeps it for good, see [docs/stats-mysql-grafana.md](../../docs/stats-mysql-grafana.md)) |
+| `aprs-positions.json` | APRS positions heard (kept for the hours set on the APRS page) |
 | `logs/uronode.log` | The log |
 
 The reference source (URONode 2.15, from Debian) is in `Cloud-Drive\Apps\Packet & BBS\uronode-src`. No code was copied

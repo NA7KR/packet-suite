@@ -39,6 +39,7 @@ import type { Session } from './shell/session';
 import type { Ax25Link } from './ax25/link';
 import type { AppCall } from './config';
 import { telnetOut, bridge, loginFor } from './shell/gateway';
+import { Aprs } from './aprs/aprs';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -47,6 +48,7 @@ export class Node extends EventEmitter {
   readonly startedAt = Date.now();
   readonly stack: Ax25Stack;
   readonly netrom: NetRom;
+  readonly aprs: Aprs;
   sessions = new Set<Session>();
   /** VARA ports: session ports, not AX.25 frame ports, so they live beside the stack */
   vara = new Map<string, VaraPort>();
@@ -63,6 +65,7 @@ export class Node extends EventEmitter {
     this.stack = new Ax25Stack(store);
     this.netrom = new NetRom(conf.cfg, this.stack);
     this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
+    this.aprs = new Aprs(() => this.conf.cfg, this.stack, conf.dataDir, c => this.stack.isMine(c));
   }
 
   get cfg(): Config { return this.conf.cfg; }
@@ -86,6 +89,7 @@ export class Node extends EventEmitter {
     this.netrom.on('incoming', (c: NrCircuit) => this.onCircuit(c));
     this.startPorts();
     this.netrom.start();
+    this.aprs.start();
   }
 
   /** application calls and aliases answer AX.25 connects too (C NA7KR-1 / C SALBBS on a port) */
@@ -160,6 +164,7 @@ export class Node extends EventEmitter {
     this.netrom.loadLocked();
     this.listenApps();
     this.startPorts();
+    this.aprs.restart();
   }
 
   /** the application with this call or alias, if any */
@@ -266,6 +271,7 @@ export class Node extends EventEmitter {
     this.shuttingDown = true;
     for (const s of this.sessions) { s.ch.writeLine(`\n*** ${this.nodeId} is shutting down. 73!`); s.ch.disconnect(); }
     this.netrom.stop();
+    this.aprs.stop();
     setTimeout(() => this.stopPorts(), 1000).unref();
   }
 }

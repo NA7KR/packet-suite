@@ -124,6 +124,78 @@ export interface Alias {
   description: string;
 }
 
+/** APRS on one AX.25 port (KISS or AXUDP) */
+export interface AprsPort {
+  name: string;
+  /** off; fillin = WIDE1-1 and our own call only; wide = also WIDEn-N up to maxHops */
+  digi: 'off' | 'fillin' | 'wide';
+  /** the largest n of WIDEn-N this digipeater repeats (wide mode) */
+  maxHops: number;
+  /** send what is heard here to APRS-IS */
+  igate: boolean;
+  /** send APRS-IS messages for stations heard here out on this port */
+  isToRf: boolean;
+}
+
+/** A position beacon: the station itself, or an object (a repeater, a net, an event) */
+export interface AprsBeacon {
+  enabled: boolean;
+  kind: 'station' | 'object';
+  /** object name, up to 9 characters */
+  name: string;
+  /** decimal degrees; null = the middle of the node's locator */
+  lat: number | null;
+  lon: number | null;
+  /** symbol table + code, e.g. "/#" digipeater, "I&" iGate, "/r" repeater */
+  symbol: string;
+  comment: string;
+  everyMin: number;
+  /** AX.25 ports it goes out on */
+  ports: string[];
+  /** digipeater path on RF, e.g. "WIDE2-1" */
+  path: string;
+  /** also send it to APRS-IS (when the iGate is connected) */
+  toIs: boolean;
+}
+
+export interface AprsConfig {
+  enabled: boolean;
+  /** APRS call; empty = the node call */
+  call: string;
+  ports: AprsPort[];
+  /** a packet heard again within this many seconds is not digipeated or gated again */
+  dupeSec: number;
+  igate: {
+    enabled: boolean;
+    /** rotate.aprs2.net (worldwide) or a regional rotate, e.g. noam.aprs2.net */
+    server: string;
+    port: number;
+    /** APRS-IS passcode for the call (shown masked in the web console) */
+    passcode: string;
+    /** APRS-IS server filter, e.g. "r/45.0/-123.0/50" (empty = only what the server sends an iGate anyway) */
+    filter: string;
+    /** digipeater path of messages gated to RF */
+    isToRfPath: string;
+    /** a station counts as local (messages for it go to RF) if heard on RF within this many minutes */
+    localMin: number;
+  };
+  beacons: AprsBeacon[];
+  /** heard positions: also list stations the APRS-IS filter sends; hours a position is kept */
+  positions: { fromIs: boolean; keepHours: number };
+}
+
+export function defaultAprs(): AprsConfig {
+  return {
+    enabled: false,
+    call: '',
+    ports: [],
+    dupeSec: 30,
+    igate: { enabled: false, server: 'rotate.aprs2.net', port: 14580, passcode: '', filter: '', isToRfPath: 'WIDE1-1', localMin: 30 },
+    beacons: [],
+    positions: { fromIs: false, keepHours: 24 },
+  };
+}
+
 export interface Config {
   node: {
     /** NET/ROM + AX.25 node callsign, e.g. NA7KR-3 */
@@ -181,6 +253,8 @@ export interface Config {
   accounts: { file: string };
   /** Stats page: copy the stats to MySQL / MariaDB, kept for years */
   mysql: MysqlCfg;
+  /** APRS: digipeater, iGate, beacons, heard positions */
+  aprs: AprsConfig;
 }
 
 export function defaultConfig(): Config {
@@ -224,6 +298,7 @@ export function defaultConfig(): Config {
     escapeChar: '^T',
     accounts: { file: '' },
     mysql: defaultMysql('uronode'),
+    aprs: defaultAprs(),
   };
 }
 
@@ -261,6 +336,10 @@ export class ConfigStore {
       p.name = p.name.trim().toLowerCase();
       for (const x of p.peers ?? []) x.call = x.call.trim().toUpperCase();
     }
+    const a = c.aprs;
+    a.call = (a.call ?? '').trim().toUpperCase();
+    for (const p of a.ports ?? []) p.name = p.name.trim().toLowerCase();
+    for (const b of a.beacons ?? []) b.ports = (b.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
     for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }
   }
 
