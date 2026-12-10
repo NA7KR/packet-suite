@@ -17,24 +17,58 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * Feld Hell, as fldigi sends it (written out from fldigi's src/feld/feld.cxx and its 7x7 font, GPL).
+ * Feld Hell and its variants, as fldigi sends them (written out from fldigi's src/feld/feld.cxx and its 7x7
+ * font, GPL).
  *
- * The text is painted, not coded: each character is a few columns of 14 dots, sent from the bottom dot
- * up as the carrier on or off, 17.5 columns a second (245 dots a second); the edges are raised-cosine
- * shaped over a dot. A character starts and ends with an empty column; a space is three more. A
- * transmission starts and ends with three dots, as fldigi does.
+ * The text is painted, not coded: each character is a few columns of 14 dots, sent from the bottom dot up.
+ *  - Feld Hell: the carrier on or off, 17.5 columns a second (245 dots a second), the edges shaped over 4 ms;
+ *    Slow Hell the same 8 times slower; Hell X5 and X9 5 and 9 times faster, keyed hard.
+ *  - FSK Hell (FSK Hell-245) and FSK Hell-105: two tones 122.5 or 55 Hz apart, 17.5 columns a second, a dot
+ *    that is set on the lower one; Hell 80: 300 Hz apart, 35 columns a second.
+ * A character starts and ends with an empty column; a space is three more. A transmission starts and ends with
+ * three dots, as fldigi does.
  *
- * The receiver only measures the carrier's strength at each dot and hands over columns of 14 dots:
- * the screen paints them and the operator reads the picture. No timing is recovered (none is sent):
- * a station whose clock runs a little fast or slow prints sloping, which is why the screen paints
- * every column twice, one above the other.
+ * The receiver only measures each dot and hands over columns of 14: the screen paints them and the operator
+ * reads the picture. No timing is recovered (none is sent): a station whose clock runs a little fast or slow
+ * prints sloping, which is why the screen paints every column twice, one above the other.
  */
 
 export const HELL_COLUMN = 14;
 export const HELL_COLUMN_RATE = 17.5;
 export const HELL_DOT_RATE = HELL_COLUMN * HELL_COLUMN_RATE;     // 245 dots a second
-/** about 1.2 × the dot rate, as fldigi filters it */
+/** Feld Hell: about 1.2 × the dot rate, as fldigi filters it */
 export const HELL_BW = 295;
+
+export const HELL_MODES = ['FELDHELL', 'SLOWHELL', 'HELLX5', 'HELLX9', 'FSKH245', 'FSKH105', 'HELL80'] as const;
+export type HellMode = typeof HELL_MODES[number];
+export const HELL_DEFAULT: HellMode = 'FELDHELL';
+export function isHellMode(m: unknown): m is HellMode { return HELL_MODES.includes(m as HellMode); }
+
+export interface HellShape {
+  colRate: number; dotRate: number;
+  /** two tones (shift apart, Hz), not the carrier on and off */
+  fsk: boolean; shift: number;
+  /** keyed hard (Hell X5, X9), not shaped */
+  hard: boolean;
+  /** fldigi's receive filter, Hz */
+  filterHz: number;
+  /** how wide the signal is on the waterfall, Hz */
+  width: number;
+}
+/** fldigi's figures: column rates, and filters 1.2 × the dot rate (on/off) or 4 × the shift (FSK), to 5 Hz */
+export function hellShape(mode: string): HellShape {
+  const m = isHellMode(mode) ? mode : HELL_DEFAULT;
+  const colRate = { FELDHELL: 17.5, SLOWHELL: 2.1875, HELLX5: 87.5, HELLX9: 157.5, FSKH245: 17.5, FSKH105: 17.5, HELL80: 35 }[m];
+  const dotRate = colRate * HELL_COLUMN;
+  const shift = m === 'FSKH245' ? 122.5 : m === 'FSKH105' ? 55 : m === 'HELL80' ? 300 : 0;
+  const fsk = shift > 0;
+  const filterHz = 5 * Math.round((fsk ? 4 * shift : 1.2 * dotRate) / 5);
+  return { colRate, dotRate, fsk, shift, hard: m === 'HELLX5' || m === 'HELLX9', filterHz, width: fsk ? shift + dotRate : filterHz };
+}
+/** as fldigi names them */
+export function hellName(mode: string): string {
+  return ({ FELDHELL: 'Feld Hell', SLOWHELL: 'Slow Hell', HELLX5: 'Feld Hell X5', HELLX9: 'Feld Hell X9', FSKH245: 'FSK Hell-245', FSKH105: 'FSK Hell-105', HELL80: 'Hell 80' } as Record<string, string>)[mode] ?? 'Feld Hell';
+}
 
 /** fldigi's "7x7" Feld Hell font: for ' ' … '~', 14 rows top first, the left column in bit 15 */
 const FONT: readonly (readonly number[])[] = [
@@ -160,39 +194,59 @@ export function hellColumns(ch: string): number[] {
   return [0, ...hellGlyph(ch), 0];
 }
 
-export interface HellParams { centerHz: number }
+export interface HellParams { centerHz: number; mode?: string }
 
 export class HellModulator {
   private center: number;
+  private shape: HellShape;
   private phase = 0;
-  private due = 0;
+  private counter = 0;           // fldigi's txcounter: a dot ends when it passes 1
   private prev = 0;
-  constructor(p: HellParams, readonly rate: number, private level = 0.5) { this.center = p.centerHz; }
+  constructor(p: HellParams, readonly rate: number, private level = 0.5) {
+    this.center = p.centerHz;
+    this.shape = hellShape(p.mode ?? HELL_DEFAULT);
+  }
   set(p: Partial<HellParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
 
+  /** fldigi's send_symbol: one dot, the current bit and the one above it in the column */
+  private dot(cur: number, next: number, out: number[]) {
+    const s = this.shape, inc = s.dotRate / this.rate;
+    const f = s.fsk ? this.center + (cur ? -1 : 1) * (s.shift / 2) : this.center;
+    const w = (2 * Math.PI * f) / this.rate;
+    for (let i = 0; ; i++) {
+      let a = 1;
+      if (!s.fsk) {
+        if (s.hard) a = cur;
+        else {
+          // fldigi's OnShape / OffShape: a raised cosine over its first 32 samples at 8 kHz (4 ms); a dot that
+          // starts the carrier rises over them, the last dot before a gap falls over them and is then silent
+          const j = (i * 8000) / this.rate;
+          if (this.prev === 0 && cur === 1) a = j < 32 ? 0.5 * (1 - Math.cos((Math.PI * j) / 33)) : 1;
+          else if (cur === 1 && next === 0) a = j < 32 ? 0.5 * (1 - Math.cos((Math.PI * (31 - j)) / 33)) : 0;
+          else a = cur;
+        }
+      }
+      out.push(this.level * a * Math.sin(this.phase));
+      this.phase += w;
+      if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
+      this.counter += inc;
+      if (this.counter < 1) continue;
+      this.counter -= 1;
+      break;
+    }
+    this.prev = cur;
+  }
+
   private columns(cols: number[]): Float32Array {
     const out: number[] = [];
-    const inc = (2 * Math.PI * this.center) / this.rate;
-    const bits: number[] = [];
-    for (const col of cols) for (let i = 0; i < HELL_COLUMN; i++) bits.push((col >> i) & 1);
-    for (let k = 0; k < bits.length; k++) {
-      const cur = bits[k], next = k + 1 < bits.length ? bits[k + 1] : 0;
-      this.due += this.rate / HELL_DOT_RATE;
-      const n = Math.floor(this.due);
-      this.due -= n;
-      for (let i = 0; i < n; i++) {
-        // a dot that starts the carrier rises over the dot, one that ends it falls (raised cosine)
-        let a = cur;
-        if (cur && !this.prev) a = 0.5 * (1 - Math.cos((Math.PI * i) / n));
-        else if (cur && !next) a = 0.5 * (1 + Math.cos((Math.PI * i) / n));
-        out.push(this.level * a * Math.sin(this.phase));
-        this.phase += inc;
-        if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
+    for (const col of cols) {
+      for (let i = 0; i < HELL_COLUMN; i++) {
+        // fldigi takes the next bit from the same column: above the top dot it is always 0
+        this.dot((col >> i) & 1, i < HELL_COLUMN - 1 ? (col >> (i + 1)) & 1 : 0, out);
       }
-      this.prev = cur;
     }
     return Float32Array.from(out);
   }
@@ -200,13 +254,13 @@ export class HellModulator {
   /** text, painted (a new line is sent as a space: Hell has no lines) */
   text(t: string): Float32Array {
     const cols: number[] = [];
-    for (const ch of t) cols.push(...hellColumns(ch === '\n' || ch === '\t' ? ' ' : ch));
+    for (const ch of t) cols.push(...hellColumns(ch === '\n' || ch === '\r' || ch === '\t' ? ' ' : ch));
     return this.columns(cols);
   }
   /** the start and the end of a transmission: three dots, as fldigi sends */
   preamble(): Float32Array { return this.text('...'); }
   postamble(): Float32Array { return this.text('... '); }
-  /** nothing to send: the carrier off for one column */
+  /** nothing to send: one empty column (the carrier off; FSK: the upper tone) */
   idle(): Float32Array { return this.columns([0]); }
 }
 
@@ -215,68 +269,130 @@ export interface HellDemodOptions extends HellParams { squelch?: number }
 const RATE_IN = 12000;
 
 /**
- * Receive: mix the signal down, filter to about 300 Hz (two moving averages), take its strength at
- * each dot, scale it against the strongest lately (as fldigi does) and give columns of 14 (0 … 255).
+ * Receive: mix the signal down and filter it (two moving averages, as wide as fldigi's filter), then at each dot:
+ *  - on/off modes: the strongest the carrier was during the dot, scaled against the strongest lately (as fldigi)
+ *    and the quiet level;
+ *  - FSK modes: the average frequency during the dot, the lower tone dark (as fldigi).
+ * Columns of 14 dots (0 … 255, the bottom dot first) go to the screen, which paints them.
  */
 export class HellDemodulator {
+  private shape: HellShape = hellShape(HELL_DEFAULT);
+  private modeName: HellMode = HELL_DEFAULT;
   private center = 1000;
   private squelch = 0;
   private ph = 0;
-  private len = Math.round(RATE_IN / HELL_BW);
+  private len = 1;
   private ri = new Float64Array(1); private ii = new Float64Array(1); private ri2 = new Float64Array(1); private ii2 = new Float64Array(1);
   private k = 0; private sr = 0; private si = 0; private sr2 = 0; private si2 = 0;
   private count = 0;
   private dot = 0;
   private peakHold = 1e-6;
   private floor = -1;
+  // FSK: the frequency over the dot, and how much of the power is in the filter
+  private pr = 0; private pi = 0;
+  private fsum = 0; private fn = 0;
+  private pin = 0; private ptot = 0;
+  private inBand = 0; private total = 0;
   private col = new Uint8Array(HELL_COLUMN);
   private row = 0;
   quality = 0;
   ratio = 0;
+  /** the receiver's measure of the signal-to-noise, dB (reads low: see measure) */
+  snrDb = -99;
   constructor(o: HellDemodOptions, private onColumn: (col: Uint8Array, quality: number) => void) {
-    this.ri = new Float64Array(this.len); this.ii = new Float64Array(this.len);
-    this.ri2 = new Float64Array(this.len); this.ii2 = new Float64Array(this.len);
-    this.set(o);
+    this.set({ mode: HELL_DEFAULT, ...o });
+    if (this.len === 1) this.init();
   }
   set(o: Partial<HellDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     if (o.centerHz !== undefined) this.center = o.centerHz;
+    if (o.mode !== undefined && (isHellMode(o.mode) ? o.mode : HELL_DEFAULT) !== this.modeName) {
+      this.modeName = isHellMode(o.mode) ? o.mode : HELL_DEFAULT;
+      this.init();
+    }
+  }
+  private init() {
+    this.shape = hellShape(this.modeName);
+    const L = this.len = Math.max(2, Math.round(RATE_IN / this.shape.filterHz));
+    this.ri = new Float64Array(L); this.ii = new Float64Array(L); this.ri2 = new Float64Array(L); this.ii2 = new Float64Array(L);
+    this.k = 0; this.sr = this.si = this.sr2 = this.si2 = 0;
+    this.count = this.dot = 0; this.peakHold = 1e-6; this.floor = -1;
+    this.pr = this.pi = this.fsum = this.fn = this.pin = this.ptot = this.inBand = this.total = 0;
+    this.row = 0; this.quality = this.ratio = 0;
   }
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
-    const inc = (2 * Math.PI * this.center) / RATE_IN, L = this.len;
+    const inc = (2 * Math.PI * this.center) / RATE_IN, L = this.len, s = this.shape;
     for (let i = 0; i < samples.length; i++) {
       const x = samples[i] * scale;
       const zr = x * Math.cos(this.ph), zi = -x * Math.sin(this.ph);
       this.ph += inc;
       if (this.ph > 2 * Math.PI) this.ph -= 2 * Math.PI;
-      // two moving averages one after the other: a smooth low-pass about 300 Hz wide
+      // two moving averages one after the other: a smooth low-pass as wide as fldigi's filter
       const j = this.k;
       this.sr += zr - this.ri[j]; this.si += zi - this.ii[j]; this.ri[j] = zr; this.ii[j] = zi;
       const ar = this.sr / L, ai = this.si / L;
       this.sr2 += ar - this.ri2[j]; this.si2 += ai - this.ii2[j]; this.ri2[j] = ar; this.ii2[j] = ai;
       this.k = (j + 1) % L;
-      const m = Math.hypot(this.sr2, this.si2) / L;
-      if (m > this.dot) this.dot = m;
-      this.count += HELL_DOT_RATE / RATE_IN;
+      const br = this.sr2 / L, bi = this.si2 / L;
+      this.pin += br * br + bi * bi; this.ptot += x * x;
+      if (s.fsk) {
+        // the frequency: how far the filtered signal turns from one sample to the next
+        this.fsum += (Math.atan2(bi * this.pr - br * this.pi, br * this.pr + bi * this.pi) * RATE_IN) / (2 * Math.PI);
+        this.fn++;
+        this.pr = br; this.pi = bi;
+      } else {
+        const m = Math.hypot(br, bi);
+        if (m > this.dot) this.dot = m;
+      }
+      this.count += s.dotRate / RATE_IN;
       if (this.count < 1) continue;
       this.count -= 1;
-      // the dot's peak strength, as fldigi takes it (an average blurs the edges of the dots)
-      this.pixel(this.dot);
-      this.dot = 0;
+      if (s.fsk) this.fskPixel(); else { this.pixel(this.dot); this.dot = 0; }
     }
   }
+  /** on/off: the dot's peak strength, as fldigi takes it (an average blurs the edges of the dots) */
   private pixel(x: number) {
+    // fldigi's figures are per dot at Feld Hell's 245 a second: the same times at the other speeds
+    const t = HELL_DOT_RATE / this.shape.dotRate;
     // start the strongest and the quiet level from the first dot, so the meter starts low
     if (this.floor < 0) { this.floor = x; this.peakHold = Math.max(x, 1e-9); }
-    if (x > this.peakHold) this.peakHold = x; else this.peakHold *= 1 - 0.02 / HELL_COLUMN;
+    if (x > this.peakHold) this.peakHold = x; else this.peakHold *= Math.max(0.5, 1 - (0.02 / HELL_COLUMN) * t);
     // the noise floor: follows the quiet dots down quickly and creeps up slowly
-    this.floor = x < this.floor ? this.floor + (x - this.floor) * 0.2 : this.floor + (x - this.floor) * 0.002;
+    this.floor = x < this.floor ? this.floor + (x - this.floor) * Math.min(1, 0.2 * t) : this.floor + (x - this.floor) * Math.min(1, 0.002 * t);
     const v = Math.max(0, Math.min(255, Math.round((255 * (x - this.floor)) / Math.max(1e-9, this.peakHold - this.floor))));
-    this.ratio = this.peakHold / Math.max(1e-9, this.floor);
-    // the strongest dots lately against the quiet ones: noise alone stays under about 5 (0.47 here),
-    // a signal at -3 dB SNR (3 kHz) reads about 5.3 (0.56), 0 dB about 6.4, a clean one 14 and more
-    this.quality = Math.max(0, Math.min(1, (this.ratio - 3.5) / 3.2));
+    this.measure();
+    this.put(v);
+  }
+  /** FSK: the dot's average frequency, the lower tone dark; quality from how much of the power is in the filter */
+  private fskPixel() {
+    const s = this.shape;
+    const f = this.fn ? this.fsum / this.fn : 0;
+    this.fsum = this.fn = 0;
+    const v = Math.max(0, Math.min(255, Math.round(255 * 0.5 * (1 - f / (s.shift / 2)))));
+    this.measure();
+    this.put(v);
+  }
+  /**
+   * How much of the power is inside the receive filter (FSK: over two columns or a quarter of a second; on/off:
+   * eight columns or a second): noise alone
+   * puts the filter's share of it there (about 2 / 3L of the 6 kHz), a signal nearly all of its own. That gives
+   * a measure of the signal-to-noise. It reads low (FSK about 4 dB under the SNR in 3 kHz; on/off modes, whose
+   * carrier is off for most dots, about 12 dB under); noise alone reads -24 dB or less. Quality: about 0.25 at
+   * -6 dB SNR (3 kHz), where the picture is still mostly readable, and 1 from about +3 dB.
+   */
+  private measure() {
+    // on/off: longer, so a space (five columns with the carrier off) does not count as no signal
+    const a = this.shape.fsk ? 1 / Math.max(2 * HELL_COLUMN, 0.25 * this.shape.dotRate) : 1 / Math.max(8 * HELL_COLUMN, this.shape.dotRate);
+    this.inBand += (this.pin - this.inBand) * a; this.total += (this.ptot - this.total) * a;
+    this.pin = this.ptot = 0;
+    const L = this.len, share = (2 * L * L + 1) / (3 * L * L * L), r = this.total > 0 ? this.inBand / this.total : share;
+    // frac = (S·0.9 + N·share) / (S + N), N over 6 kHz: S / N, and in 3 kHz twice that
+    this.ratio = Math.max(0, (r - share) / Math.max(1e-6, 0.9 - r)) * 2;
+    this.snrDb = 10 * Math.log10(this.ratio + 1e-12);
+    this.quality = Math.max(0, Math.min(1, (this.snrDb + (this.shape.fsk ? 12 : 21)) / 10));
+  }
+  private put(v: number) {
     this.col[this.row++] = v;
     if (this.row < HELL_COLUMN) return;
     this.row = 0;

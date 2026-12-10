@@ -48,7 +48,8 @@
  * MFSK4 … MFSK128, as fldigi sends them: zero bits and CR STX CR, the text, fldigi's idle while
  * waiting, CR EOT CR and zero bits that push the last text through the other side's decoder.
  *
- * Feld Hell paints the text (three dots first and last, as fldigi); the carrier is off while waiting.
+ * Feld Hell and its variants paint the text (three dots first and last, as fldigi); while waiting, empty columns
+ * (the carrier off; FSK Hell and Hell 80: the upper tone).
  *
  * CW keys a tone on and off (Morse at the set speed) and stays quiet, key up, while waiting for more
  * text; the transmitter stays on until RX.
@@ -68,7 +69,7 @@ import { THOR_DEFAULT, ThorDemodulator, ThorModulator } from './thor';
 import { DOMINO_DEFAULT, DominoDemodulator, DominoModulator } from './dominoex';
 import { THROB_DEFAULT, ThrobDemodulator, ThrobModulator } from './throb';
 import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './mt63';
-import { HellDemodulator, HellModulator } from './hell';
+import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
@@ -156,7 +157,7 @@ export class RttyEngine extends EventEmitter {
     this.mt63 = new Mt63Demodulator({ speed: s.mt63Speed ?? MT63_DEFAULT, centerHz: s.mt63Hz ?? mt63DefaultHz(MT63_DEFAULT), squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.throb = new ThrobDemodulator({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.mfsk = new MfskDemodulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
-    this.hell = new HellDemodulator({ centerHz: s.hellHz ?? 1000, squelch: s.squelch }, (col, q) => this.emit('hell', col, q));
+    this.hell = new HellDemodulator({ centerHz: s.hellHz ?? 1000, mode: s.hellMode ?? HELL_DEFAULT, squelch: s.squelch }, (col, q) => this.emit('hell', col, q));
     this.jtty = new JttyDemodulator({ centerHz: s.jttyHz ?? 1500 }, f => {
       const q = this.jtty.quality;
       for (const ch of f.text) this.emit('rx', ch, q);
@@ -249,7 +250,7 @@ export class RttyEngine extends EventEmitter {
     if (this.thorMod instanceof Mt63Modulator) this.thorMod.set({ level: this.d.txLevel() });
     else this.thorMod?.set({ centerHz: (this.isDomino() ? s.dominoHz : this.isThrob() ? s.throbHz : s.thorHz) ?? 1500, level: this.d.txLevel() });
     this.throb.set({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500, squelch: s.squelch });
-    this.hell.set({ centerHz: s.hellHz ?? 1000, squelch: s.squelch });
+    this.hell.set({ centerHz: s.hellHz ?? 1000, mode: s.hellMode ?? HELL_DEFAULT, squelch: s.squelch });
     this.hellMod?.set({ centerHz: s.hellHz ?? 1000, level: this.d.txLevel() });
     this.mfsk.set({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch });
     this.mfskMod?.set({ centerHz: s.mfskHz ?? 1500, level: this.d.txLevel() });
@@ -370,7 +371,7 @@ export class RttyEngine extends EventEmitter {
     this.mfskMod = this.isMfsk()
       ? new MfskModulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500 }, RATE_OUT, this.d.txLevel())
       : null;
-    this.hellMod = this.isHell() ? new HellModulator({ centerHz: s.hellHz ?? 1000 }, RATE_OUT, this.d.txLevel()) : null;
+    this.hellMod = this.isHell() ? new HellModulator({ centerHz: s.hellHz ?? 1000, mode: s.hellMode ?? HELL_DEFAULT }, RATE_OUT, this.d.txLevel()) : null;
     this.jttyTx = this.isJtty();
     this.figs = { figs: false };
     // MT63: the receiver runs some seconds behind the audio; let what it still holds print before it stops hearing

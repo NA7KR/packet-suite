@@ -17,10 +17,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * End-to-end test of Feld Hell on the keyboard screen in the real app: a Feld Hell recording of K1ABC
- * calling CQ at 1000 Hz, through Chromium's fake microphone, a fake rigctld for PTT and mode, a fake
+ * End-to-end test of Feld Hell (or HELL_MODE: SLOWHELL, HELLX5, HELLX9, FSKH245, FSKH105, HELL80) on the
+ * keyboard screen in the real app: a recording of K1ABC calling CQ at 1000 Hz (Hell X9: 1700), through Chromium's fake microphone, a fake rigctld for PTT and mode, a fake
  * HRD Logbook (UDP) and a fake World Radio League API. Checks the picture strip is painted, answers
- * with F2, logs as HELL.
+ * with F2, logs as HELL (the variants with their submode), switches the Hell mode list.
  *   npm run build && npx electron scripts/hell-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -45,9 +45,14 @@ async function waitFor(fn, ms = 20000) {
 const fail = m => { console.error('HELL FAIL: ' + m); app.exit(1); };
 
 // ---- the recording: K1ABC calling CQ in Feld Hell at 1000 Hz, a little noise, looping
-const { HellModulator } = require('../dist/main/hell.js');
+const { HellModulator, hellName } = require('../dist/main/hell.js');
+const { HELL_LOG_MODE } = require('../dist/shared/types.js');
+const HM = process.env.HELL_MODE || 'FELDHELL';
+const HZ = HM === 'HELLX9' ? 1700 : 1000;
+const OTHER = HM === 'FSKH245' ? 'HELL80' : 'FSKH245';
+const LOGMODE = HELL_LOG_MODE[HM];
 const TEXT = 'CQ CQ DE K1ABC K1ABC K ';
-const mod = new HellModulator({ centerHz: 1000 }, 48000, 0.3);
+const mod = new HellModulator({ centerHz: HZ, mode: HM }, 48000, 0.3);
 const parts = [new Float32Array(24000), mod.preamble(), mod.text(TEXT.repeat(2)), mod.postamble(), new Float32Array(24000)];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
@@ -99,7 +104,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [],
   ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, txLevel: 0.3, myGrid: 'CN84' },
   rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG, hamlibStart: false },
-  rtty: {},
+  rtty: { hellMode: HM, hellHz: HZ },
   logging: { hrd: true, hrdHost: '127.0.0.1', hrdPort: HRD, wrl: true, wrlKeyPlain: 'wrl_live_testkey' },
 }));
 
@@ -112,12 +117,12 @@ app.whenReady().then(async () => {
   const js = code => w.webContents.executeJavaScript(`(async () => { try { return await (${code.trim().startsWith('(') || code.trim().startsWith('[') || code.trim().startsWith('document') || code.trim().startsWith('!') || code.trim().startsWith('/') ? code : code}); } catch (e) { return 'ERR: ' + e.message + ' in ' + ${JSON.stringify('')} } })()`).then(v => { if (typeof v === 'string' && v.startsWith('ERR: ')) throw new Error(v + code.slice(0, 120)); return v; });
   await waitFor(() => js(`!!document.querySelector('#open-hell')?.onclick`));
   await js(`document.querySelector('#open-hell').click()`);
-  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === 'Feld Hell'`)))) return fail('the sidebar entry did not open Feld Hell');
+  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === ${JSON.stringify(hellName(HM))}`)))) return fail('the sidebar entry did not open ' + hellName(HM));
   await js(`document.querySelector('.rtty-view .toolbar button.primary').click()`);   // Start
   if (!(await waitFor(() => radio.mode === 'USB', 8000))) return fail('radio not set to USB on start: ' + radio.log.join(' | '));
   // click 1000 Hz on the waterfall, on the signal
   await js(`(() => { const c = document.querySelector('.rtty-view canvas.wf'); const r = c.getBoundingClientRect();
-    c.dispatchEvent(new MouseEvent('click', { clientX: r.left + r.width * 1000 / 3200, clientY: r.top + 10, bubbles: true })); })()`);
+    c.dispatchEvent(new MouseEvent('click', { clientX: r.left + r.width * ${HZ} / 3200, clientY: r.top + 10, bubbles: true })); })()`);
   // the picture strip: bright dots (the green of the painted text) across a good part of it
   const lit = `(() => { const c = document.querySelector('.rtty-view canvas.hell-strip'); if (!c || c.hidden) return 0;
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
@@ -146,17 +151,25 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => hrd.length && wrl.length, 10000))) return fail(`not logged everywhere (HRD ${hrd.length}, WRL ${wrl.length})`);
   const adif = fs.readFileSync(path.join(tmp, 'data', 'Logs', 'digistation.adi'), 'utf8');
   const last = adif.trim().split('\n').pop();
-  if (!/<call:5>K1ABC .*<mode:4>HELL .*<band:3>20m .*<name:3>BOB /.test(adif)) return fail('ADIF: ' + last);
+  const sub = LOGMODE === 'HELL' ? '' : `<submode:${LOGMODE.length}>${LOGMODE} `;
+  if (!new RegExp(`<call:5>K1ABC .*<mode:4>HELL ${sub}.*<band:3>20m .*<name:3>BOB `).test(adif)) return fail('ADIF: ' + last);
+  if (!sub && /<submode/.test(last)) return fail('ADIF: Feld Hell with a submode: ' + last);
   if (!/<mode:4>HELL/.test(hrd[0])) return fail('HRD: ' + hrd[0]);
   const c = wrl[0].body;
   if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== 'HELL' || c.band !== '20m' || c.name !== 'BOB') return fail('WRL: ' + JSON.stringify(wrl[0]));
-  console.log(`log OK — ADIF (HELL), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+  console.log(`log OK — ADIF (HELL${sub ? ' ' + LOGMODE : ''}), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+
+  // another Hell mode from its list: the title follows and it is saved
+  await js(`(() => { const s = [...document.querySelectorAll('.rtty-view .toolbar select')].find(x => !x.hidden && [...x.options].some(o => o.value === 'HELL80')); s.value = ${JSON.stringify(OTHER)}; s.dispatchEvent(new Event('change')); })()`);
+  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b').textContent === ${JSON.stringify(hellName(OTHER))}`)))) return fail('Hell list did not switch to ' + hellName(OTHER));
+  if (!(await waitFor(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).rtty?.hellMode === OTHER))) return fail(OTHER + ' not saved');
+  console.log(`Hell mode OK — ${hellName(HM)} → ${hellName(OTHER)}, saved`);
 
   // back to RTTY from the mode list: the radio goes to LSB
   await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = 'RTTY'; s.dispatchEvent(new Event('change')); })()`);
   if (!(await waitFor(() => radio.mode === 'LSB', 8000))) return fail('radio not set to LSB for RTTY: ' + radio.log.slice(-6).join(' | '));
   if (!(await waitFor(() => js(`!document.querySelector('.rtty-view').classList.contains('psk') && document.querySelector('.rtty-view .toolbar b').textContent === 'RTTY'`)))) return fail('screen did not switch to RTTY');
-  console.log('mode switch OK — Feld Hell → RTTY, radio USB → LSB');
+  console.log('mode switch OK — Hell → RTTY, radio USB → LSB');
   console.log('HELL OK');
   app.exit(0);
 }).catch(e => fail(e.stack || e));

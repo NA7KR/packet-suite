@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, MFSK4 to MFSK128 and Feld Hell,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -157,13 +157,29 @@ In the tests MFSK4 copies at -18 dB SNR in 3 kHz, MFSK8 and MFSK11 at -14, MFSK1
 MFSK32 at -10, MFSK64 at -6, MFSK128 at -2. The long-interleave MFSK64L and MFSK128L are not included. Pictures (fldigi's MFSK image mode) are not
 supported. Not yet tried on the air.
 
-## Feld Hell
+## Hell
 
-**Feld Hell** (under *Digital*) paints the text instead of coding it: each character is columns of dots, the
+**Hell** (under *Digital*) paints the text instead of coding it: each character is columns of dots, the
 carrier keyed on and off 245 times a second, and the received picture scrolls in a strip above the text, each
 column painted twice one above the other (a station whose clock runs a little fast or slow prints sloping, and one
 of the two copies stays readable). You read it by eye; nothing is decoded to text. What you type goes out in
-fldigi's 7x7 font. QSOs log as ADIF mode HELL. `src/main/hell.ts` is written from fldigi's `feld.cxx`.
+fldigi's 7x7 font. `src/main/hell.ts` is written from fldigi's `feld.cxx`.
+
+The list next to the mode picks the variant (both stations must use the same):
+
+| Variant | Columns a second | Keying | Width | Logged as (ADIF) |
+|---|---|---|---|---|
+| Feld Hell | 17.5 | carrier on and off, edges shaped over 4 ms | about 300 Hz | HELL |
+| Slow Hell | 2.1875 | the same, 8 times slower | about 35 Hz | HELL, submode SLOWHELL |
+| Feld Hell X5 | 87.5 | on and off, keyed hard | about 1.5 kHz | HELL, submode HELLX5 |
+| Feld Hell X9 | 157.5 | on and off, keyed hard | about 2.6 kHz (kept around 1700 Hz) | HELL, submode HELLX9 |
+| FSK Hell-245 | 17.5 | two tones 122.5 Hz apart, a dot on the lower one | about 370 Hz | HELL, submode FSKHELL |
+| FSK Hell-105 | 17.5 | two tones 55 Hz apart | about 300 Hz | HELL, submode HFSK |
+| Hell 80 | 35 | two tones 300 Hz apart | about 790 Hz | HELL, submode HELL80 |
+
+For the FSK modes the frequency shown is the middle between the two tones. In the tests (SNR in 3 kHz), at −3 dB
+FSK Hell-105 still gets 95 % of the dots right, Slow Hell 92 %, FSK Hell-245 88 %, Feld Hell 85 %, Hell 80 83 %,
+X5 72 % and X9 70 %. Every variant sends the same audio as fldigi's transmitter written out from its source.
 
 ## Logging
 

@@ -48,6 +48,13 @@ test('ADIF record has what a logbook needs', () => {
   // Throb: mode THRB, submode THROB1 … THROB4; ThrobX: THRBX1 … THRBX4 (ADIF 3.1)
   assert.match(adifRecord({ ...qso, mode: 'THROB2' }), /<mode:4>THRB <submode:6>THROB2 /);
   assert.match(adifRecord({ ...qso, mode: 'THROBX1' }), /<mode:4>THRB <submode:6>THRBX1 /);
+  // Feld Hell: HELL; the variants HELL with their submode (ADIF 3.1)
+  assert.match(adifRecord({ ...qso, mode: 'HELL' }), /<mode:4>HELL (?!<submode)/);
+  assert.match(adifRecord({ ...qso, mode: 'SLOWHELL' }), /<mode:4>HELL <submode:8>SLOWHELL /);
+  assert.match(adifRecord({ ...qso, mode: 'HELLX9' }), /<mode:4>HELL <submode:6>HELLX9 /);
+  assert.match(adifRecord({ ...qso, mode: 'FSKHELL' }), /<mode:4>HELL <submode:7>FSKHELL /);
+  assert.match(adifRecord({ ...qso, mode: 'HFSK' }), /<mode:4>HELL <submode:4>HFSK /);
+  assert.match(adifRecord({ ...qso, mode: 'HELL80' }), /<mode:4>HELL <submode:6>HELL80 /);
   assert.match(adifRecord({ ...qso, mode: 'HELL' }), /<mode:4>HELL /);
   assert.match(adifRecord({ ...qso, mode: 'MFSK16' }), /<mode:4>MFSK <submode:6>MFSK16 /);
   assert.match(adifRecord({ ...qso, mode: 'MFSK4' }), /<mode:4>MFSK <submode:5>MFSK4 /);

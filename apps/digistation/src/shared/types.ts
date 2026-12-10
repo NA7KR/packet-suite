@@ -196,6 +196,11 @@ export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63
 /** Throb and ThrobX speeds, and the width of each signal (the tones and half a spacing either side), Hz */
 export const THROB_KEYBOARD_SPEEDS = ['THROB1', 'THROB2', 'THROB4', 'THROBX1', 'THROBX2', 'THROBX4'] as const;
 export const THROB_BW_HZ: Record<string, number> = { THROB1: 72, THROB2: 72, THROB4: 144, THROBX1: 85.9, THROBX2: 85.9, THROBX4: 171.9 };
+/** Feld Hell and its variants, as fldigi names them, and how wide each is on the waterfall, Hz */
+export const HELL_KEYBOARD_MODES = ['FELDHELL', 'SLOWHELL', 'HELLX5', 'HELLX9', 'FSKH245', 'FSKH105', 'HELL80'] as const;
+export const HELL_WIDTH_HZ: Record<string, number> = { FELDHELL: 295, SLOWHELL: 35, HELLX5: 1470, HELLX9: 2645, FSKH245: 367.5, FSKH105: 300, HELL80: 790 };
+/** what a Hell QSO is logged as: HELL for Feld Hell, else the ADIF 3.1 submode of HELL */
+export const HELL_LOG_MODE: Record<string, string> = { FELDHELL: 'HELL', SLOWHELL: 'SLOWHELL', HELLX5: 'HELLX5', HELLX9: 'HELLX9', FSKH245: 'FSKHELL', FSKH105: 'HFSK', HELL80: 'HELL80' };
 export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
 /** the tones, half a tone outside the lowest and the highest */
 export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000 };
@@ -235,7 +240,9 @@ export interface RttySettings {
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
   mfskHz?: number;
-  /** Feld Hell: audio frequency of the carrier, Hz */
+  /** Hell: "FELDHELL" (default), "SLOWHELL", "HELLX5", "HELLX9", "FSKH245", "FSKH105" or "HELL80" */
+  hellMode?: string;
+  /** Hell: audio frequency of the carrier (FSK: the middle between the two tones), Hz */
   hellHz?: number;
   /** JTTY: audio frequency of the middle of the signal (its four tones span 125 Hz), Hz */
   jttyHz?: number;
@@ -422,7 +429,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}` | 'SLOWHELL' | 'HELLX5' | 'HELLX9' | 'FSKHELL' | 'HFSK' | 'HELL80';
   name?: string;
   qth?: string;
   notes?: string;
