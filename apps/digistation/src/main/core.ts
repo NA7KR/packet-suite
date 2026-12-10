@@ -53,6 +53,7 @@ import { DOMINO_DEFAULT, dominoShape, isDominoSpeed } from './dominoex';
 import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
 import { HELL_BW } from './hell';
 import { MFSK_DEFAULT, isMfskSpeed, mfskShape } from './mfsk';
+import { PSK_BAUD, isPskMode } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
@@ -452,7 +453,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR\d+$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || q.mode === 'HELL' || /^MFSK(16|32)$/.test(q.mode);
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || q.mode === 'HELL' || /^MFSK\d+$/.test(q.mode);
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -518,7 +519,9 @@ export class Core extends EventEmitter {
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
     next.jttyHz = Math.min(3137, Math.max(263, Math.round(Number(next.jttyHz) || cur.jttyHz || 1500)));
     if (!['unknown', 'field-day', 'rtty-roundup'].includes(next.jttyProfile ?? '')) next.jttyProfile = cur.jttyProfile ?? 'unknown';
-    next.pskHz = Math.min(3000, Math.max(200, Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
+    // PSK500 and PSK1000 are about 1 and 2 kHz wide: keep their main lobe (± a baud) in the passband
+    const pskBaud = isPskMode(next.mode) ? PSK_BAUD[next.mode] : 0;
+    next.pskHz = Math.min(Math.min(3000, 3100 - pskBaud), Math.max(Math.max(200, 100 + pskBaud), Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
     if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
     // the whole band has to fit between 200 and 3200 Hz
     const half = oliviaShape(next.oliviaPreset ?? OLIVIA_DEFAULT).bw / 2;

@@ -158,6 +158,24 @@ test('PSK125, PSK250, QPSK31, QPSK63: clean signal decodes exactly, anywhere in 
   }
 });
 
+test('PSK500, PSK1000, QPSK125, QPSK250, QPSK500: clean signal decodes exactly, any timing, tuned a little off; weak signals copy', () => {
+  for (const mode of ['PSK500', 'PSK1000', 'QPSK125', 'QPSK250', 'QPSK500'] as const) {
+    // PSK1000 is 2 kHz wide: keep it inside the passband
+    for (const centerHz of mode === 'PSK1000' ? [1500, 1800] : [900, 1500, 2300]) {
+      assert.equal(decode(signal(TEXT, { mode, centerHz }), { mode, centerHz }).text, TEXT, `${mode} at ${centerHz} Hz`);
+    }
+    for (const lead of [37, 555, 1001]) assert.equal(decode(signal(TEXT, { mode, lead }), { mode }).text, TEXT, `${mode} lead ${lead}`);
+    for (const off of [-15, 18]) {
+      const r = decode(signal(TEXT + TEXT, { mode, offsetHz: off }), { mode });
+      assert.ok(r.text.endsWith(TEXT), `${mode} ${off} Hz off: ${JSON.stringify(r.text.slice(-60))}`);
+    }
+  }
+  const at = (mode: PskMode, snrDb: number) => [1, 2, 3].map(seed => score(decode(signal(TEXT, { mode, snrDb, seed }), { mode }).text, TEXT));
+  for (const [mode, snr] of [['PSK500', 3], ['PSK1000', 6], ['QPSK125', -3], ['QPSK250', 0], ['QPSK500', 3]] as const) {
+    for (const sc of at(mode, snr)) assert.ok(sc > 0.9, `${mode} at ${snr} dB: ${sc.toFixed(3)}`);
+  }
+});
+
 test('QPSK code: the Viterbi decoder gives back what the encoder took, and corrects errors', () => {
   const r = rng(5);
   const bits = Array.from({ length: 400 }, () => (r() < 0.5 ? 1 : 0));

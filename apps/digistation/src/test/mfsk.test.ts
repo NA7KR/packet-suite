@@ -24,9 +24,15 @@ import { MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS } from '../shared/types';
 
 const TEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Bob, QTH Salem OR 73! [test] 100%\n';
 
+/** mulberry32: the narrow bins of the slow speeds show the pattern in a plain LCG's numbers as tones */
 function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 function join(parts: Float32Array[]) {
@@ -60,6 +66,15 @@ test('the screen\'s speed list and band widths match the modem', () => {
   for (const s of MFSK_SPEEDS) assert.equal(MFSK_BW_HZ[s], mfskShape(s).bw + mfskShape(s).spacing);
   assert.equal(mfskShape('MFSK16').baud, 15.625);
   assert.equal(mfskShape('MFSK32').baud, 31.25);
+  // fldigi's shapes: tones, bits per symbol, interleaver depth
+  const shape = (sp: string) => { const s = mfskShape(sp); return [s.baud, s.tones, s.bits, s.depth]; };
+  assert.deepEqual(shape('MFSK4'), [3.90625, 32, 5, 5]);
+  assert.deepEqual(shape('MFSK8'), [7.8125, 32, 5, 5]);
+  assert.deepEqual(shape('MFSK11'), [11025 / 1024, 16, 4, 10]);
+  assert.deepEqual(shape('MFSK22'), [11025 / 512, 16, 4, 10]);
+  assert.deepEqual(shape('MFSK31'), [31.25, 8, 3, 10]);
+  assert.deepEqual(shape('MFSK64'), [62.5, 16, 4, 10]);
+  assert.deepEqual(shape('MFSK128'), [125, 16, 4, 20]);
 });
 
 test('varicode decoder: fldigi\'s idle (a 1 and 32 zero bits) prints nothing', () => {
@@ -73,7 +88,7 @@ test('varicode decoder: fldigi\'s idle (a 1 and 32 zero bits) prints nothing', (
   assert.deepEqual(out, [65, 66]);
 });
 
-test('MFSK16 and MFSK32: clean signal decodes exactly, idle in the middle prints nothing', () => {
+test('MFSK4 … MFSK128: clean signal decodes exactly, idle in the middle and the silence after print nothing', () => {
   for (const speed of MFSK_SPEEDS) assert.equal(decode(signal(TEXT, { speed }), { speed }).text, printed(TEXT), speed);
 });
 
@@ -85,12 +100,31 @@ test('any start time, and tuned off by up to 2½ tones: the receiver finds the t
     assert.ok(Math.abs(r.d.centerHz - (1500 + off)) < 4, `found ${r.d.centerHz}`);
   }
   assert.equal(decode(signal(TEXT, { speed: 'MFSK32', centerHz: 1580 }), { speed: 'MFSK32' }).text, printed(TEXT), 'MFSK32 +80 Hz');
+  for (const [speed, off, lead] of [['MFSK4', 8, 777], ['MFSK8', -15, 100], ['MFSK11', 20, 0], ['MFSK22', -45, 500], ['MFSK31', 60, 333], ['MFSK64', -150, 50], ['MFSK128', 250, 1234]] as const) {
+    assert.equal(decode(signal(TEXT, { speed, centerHz: 1500 + off, lead }), { speed }).text, printed(TEXT), `${speed} ${off} Hz lead ${lead}`);
+  }
 });
 
-test('weak signals: MFSK16 copies at -10 dB SNR (3 kHz), MFSK32 at -8 dB', () => {
+/** how much of the text came through: longest common subsequence / its length */
+function found(got: string, want: string) {
+  const p = new Array(want.length + 1).fill(0);
+  for (const c of got) { let d = 0; for (let j = 1; j <= want.length; j++) { const t = p[j]; p[j] = c === want[j - 1] ? d + 1 : Math.max(p[j], p[j - 1]); d = t; } }
+  return p[want.length] / want.length;
+}
+
+test('weak signals: MFSK16 copies at -12 dB SNR (3 kHz), MFSK32 at -10 dB', () => {
   for (const seed of [1, 2, 3]) {
-    assert.equal(decode(signal(TEXT, { snrDb: -10, seed, centerHz: 1505 })).text, printed(TEXT), `MFSK16 seed ${seed}`);
-    assert.equal(decode(signal(TEXT, { speed: 'MFSK32', snrDb: -8, seed, centerHz: 1510 }), { speed: 'MFSK32' }).text, printed(TEXT), `MFSK32 seed ${seed}`);
+    assert.equal(decode(signal(TEXT, { snrDb: -12, seed, centerHz: 1505 })).text, printed(TEXT), `MFSK16 seed ${seed}`);
+    assert.ok(found(decode(signal(TEXT, { speed: 'MFSK32', snrDb: -10, seed, centerHz: 1510 }), { speed: 'MFSK32' }).text, printed(TEXT)) >= 0.95, `MFSK32 seed ${seed}`);
+  }
+});
+
+test('weak signals, the other speeds: MFSK4 at -18 dB, MFSK8 and MFSK11 at -14, MFSK22 and MFSK31 at -10, MFSK64 at -6, MFSK128 at -2', () => {
+  for (const [speed, snrDb] of [['MFSK4', -18], ['MFSK8', -14], ['MFSK11', -14], ['MFSK22', -10], ['MFSK31', -10], ['MFSK64', -6], ['MFSK128', -2]] as const) {
+    for (const seed of [1, 2, 3]) {
+      const f = found(decode(signal(TEXT, { speed, snrDb, seed }), { speed }).text, printed(TEXT));
+      assert.ok(f >= 0.9, `${speed} at ${snrDb} dB seed ${seed}: ${f.toFixed(3)}`);
+    }
   }
 });
 
@@ -137,6 +171,42 @@ test('reads fldigi\'s MFSK16 transmitter (written out from mfsk.cxx at its own 8
   let diff = 0;
   for (let i = 0; i < out.length - 1000; i++) diff = Math.max(diff, Math.abs(w[i] - out[i]));
   assert.ok(diff < 0.01, `largest difference ${diff}`);
+});
+
+test('reads fldigi\'s transmitter at the other shapes (8 tones of 3 bits, 32 of 5, 11025 Hz, depth 20), and sends the same', () => {
+  // as above, with fldigi's numbers for each mode (mfsk.cxx: samplerate, symlen, symbits, depth, numtones, preamble)
+  for (const [speed, sr, symlen, bits, depth, tones, pre] of [['MFSK31', 8000, 256, 3, 10, 8, 107], ['MFSK4', 8000, 2048, 5, 5, 32, 107], ['MFSK11', 11025, 1024, 4, 10, 16, 107], ['MFSK128', 8000, 64, 4, 20, 16, 214]] as const) {
+    const spacing = sr / symlen, bandwidth = (tones - 1) * spacing, f0 = 1400;
+    const enc = new ConvEncoder(), inlv = new Interleaver(bits, depth, true);
+    let ph = 0, state = 0, reg = 0;
+    const out: number[] = [];
+    const sendsymbol = (sym: number) => {
+      const v = sym & (tones - 1), tone = v ^ (v >> 1);
+      const inc = (2 * Math.PI * (f0 - bandwidth / 2 + tone * spacing)) / sr;
+      for (let i = 0; i < symlen; i++) { out.push(0.5 * Math.cos(ph)); ph -= inc; if (ph < 0) ph += 2 * Math.PI; }
+    };
+    const sendbit = (b: number, send = true) => {
+      const data = enc.encode(b);
+      for (let i = 0; i < 2; i++) { reg = (reg << 1) | ((data >> i) & 1); if (++state === bits) { const s = inlv.bits(reg); if (send) sendsymbol(s); state = 0; reg = 0; } }
+    };
+    const sendchar = (c: number) => { for (const b of variBits(c)) sendbit(b); };
+    for (let k = 0; k < pre; k++) sendbit(0, false);              // clearbits (bitstate carries on, as fldigi's)
+    for (let i = 0; i < Math.floor(pre / 3); i++) sendbit(0);
+    sendchar(13); sendchar(2); sendchar(13);
+    for (const ch of `CQ DE K1ABC ${speed}`) sendchar(ch.charCodeAt(0));
+    sendchar(13); sendchar(4); sendchar(13);
+    sendbit(1); for (let i = 0; i < pre; i++) sendbit(0);          // flushtx(preamble)
+    // to 12 kHz, linearly
+    const ratio = 12000 / sr, x = new Float32Array(Math.floor(out.length * ratio) + 12000);
+    for (let i = 0; i < Math.floor(out.length * ratio) - 2; i++) { const t = i / ratio, k = Math.floor(t), a = t - k; x[i] = out[k] * (1 - a) + out[k + 1] * a; }
+    assert.equal(decode(x, { speed, centerHz: f0 }).text, `\nCQ DE K1ABC ${speed}`, speed);
+    const ours = new MfskModulator({ speed, centerHz: f0 }, sr, 0.5);
+    const w = join([ours.preamble(), ours.text(`CQ DE K1ABC ${speed}`), ours.postamble()]);
+    assert.equal(w.length, out.length, `${speed} length`);
+    let diff = 0;
+    for (let i = 0; i < out.length - 2 * symlen; i++) diff = Math.max(diff, Math.abs(w[i] - out[i]));
+    assert.ok(diff < 0.01, `${speed}: largest difference ${diff}`);
+  }
 });
 
 test('engine: MFSK16 keys up, sends, echoes, keys down after <RX>, and decodes', async () => {

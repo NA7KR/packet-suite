@@ -182,20 +182,20 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
-export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
+export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
-export const THOR_KEYBOARD_SPEEDS = ['THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22'] as const;
-export const THOR_BW_HZ: Record<string, number> = { THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6 };
+export const THOR_KEYBOARD_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
+export const THOR_BW_HZ: Record<string, number> = { 'THOR-M': 36, THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6, THOR25X4: 1800, THOR50X1: 900, THOR50X2: 1800, THOR100: 1800 };
 /** DominoEX speeds (Micro first, as fldigi lists them) and the width of each signal (18 tones), Hz */
 export const DOMINO_KEYBOARD_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22'] as const;
 export const DOMINO_BW_HZ: Record<string, number> = { 'DOM-M': 36, DOM4: 140.6, DOM5: 193.8, DOM8: 281.3, DOM11: 193.8, DOM16: 281.3, DOM22: 387.6 };
 /** MT63 speeds (bandwidth 500 / 1000 / 2000 Hz, short or long interleave), as fldigi names them */
 export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63-1KL', 'MT63-2KS', 'MT63-2KL'] as const;
-export const MFSK_KEYBOARD_SPEEDS = ['MFSK16', 'MFSK32'] as const;
-/** the 16 tones, half a tone outside the lowest and the highest */
-export const MFSK_BW_HZ: Record<string, number> = { MFSK16: 250, MFSK32: 500 };
+export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
+/** the tones, half a tone outside the lowest and the highest */
+export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000 };
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */

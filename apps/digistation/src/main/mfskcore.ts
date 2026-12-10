@@ -116,6 +116,8 @@ export class SoftViterbi {
   private filled = 0;
   private out: Uint8Array;
   private fit = 0.5;
+  /** the best path's cost for the last pair (0 perfect … 510 all wrong): which of two pairings fits */
+  cost = 0;
   constructor(readonly k = NASA_K, poly1 = NASA_POLY1, poly2 = NASA_POLY2, readonly delay = 45) {
     this.states = 1 << (k - 1);
     this.out = new ConvEncoder(k, poly1, poly2).table();
@@ -134,20 +136,27 @@ export class SoftViterbi {
     const S = this.states, half = S >> 1;
     // cost of each 2-bit output: how far the symbols are from it
     const c = [s0 + s1, (255 - s0) + s1, s0 + (255 - s1), (255 - s0) + (255 - s1)];
+    // a pair that says nothing (128 is 'don't know', but costs 256 / 255 / 255 / 254 above, leaning to 11):
+    // every output the same, and a 0 bit a hair cheaper, so silence after a transmission decodes as zeros
+    // (nothing printed) instead of a made-up path
+    const unknown = s0 === 128 && s1 === 128;
+    if (unknown) c.fill(255);
+    const one = unknown ? 0.5 : 0;
     const sv = this.surv[this.pos];
     let best = Infinity, bestS = 0;
     for (let ns = 0; ns < S; ns++) {
       // ns = ((ps << 1) | bit) & (S-1): the predecessors are ps = ns >> 1 and ns >> 1 | half
       const bit = ns & 1;
       const p0 = ns >> 1, p1 = p0 | half;
-      const m0 = this.metric[p0] + c[this.out[(p0 << 1) | bit]];
-      const m1 = this.metric[p1] + c[this.out[(p1 << 1) | bit]];
+      const m0 = this.metric[p0] + c[this.out[(p0 << 1) | bit]] + bit * one;
+      const m1 = this.metric[p1] + c[this.out[(p1 << 1) | bit]] + bit * one;
       const m = m0 <= m1 ? m0 : m1;
       sv[ns] = m0 <= m1 ? 0 : 1;           // which predecessor (its top bit)
       this.next[ns] = m;
       if (m < best) { best = m; bestS = ns; }
     }
     // keep the numbers small
+    this.cost = best;
     for (let i = 0; i < S; i++) this.metric[i] = this.next[i] - best;
     this.pos = (this.pos + 1) % this.delay;
     if (this.filled < this.delay) { this.filled++; if (this.filled < this.delay) return -1; }
@@ -174,6 +183,8 @@ export class Interleaver {
     this.flush();
   }
   flush() { this.table.fill(this.forward ? 0 : 128); }
+  /** fill with this soft value (0: the coded zeros fldigi's transmitter starts with) */
+  fill(v: number) { this.table.fill(v); }
   private at(k: number, i: number, j: number) { return this.size * this.size * k + this.size * i + j; }
   /** size symbols in, size out (in place) */
   symbols(sy: number[] | Uint8Array) {

@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK16/32, Feld Hell): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK4 … MFSK128, Feld Hell): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -42,7 +42,7 @@
  * MT63, as fldigi sends it: NULs that fill the other side's deinterleaver, the text, NULs while waiting,
  * NULs that push the last text through the deinterleaver and a jam symbol that drops the other side's lock.
  *
- * MFSK16 and MFSK32, as fldigi sends them: zero bits and CR STX CR, the text, fldigi's idle while
+ * MFSK4 … MFSK128, as fldigi sends them: zero bits and CR STX CR, the text, fldigi's idle while
  * waiting, CR EOT CR and zero bits that push the last text through the other side's decoder.
  *
  * Feld Hell paints the text (three dots first and last, as fldigi); the carrier is off while waiting.

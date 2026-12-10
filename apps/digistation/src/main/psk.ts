@@ -107,9 +107,9 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
 export type PskMode = typeof PSK_MODES[number];
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, QPSK31: 31.25, QPSK63: 62.5 };
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
 export const isQpsk = (m: PskMode) => m.startsWith('Q');
 
@@ -258,7 +258,7 @@ export interface PskDemodOptions extends PskParams {
   afcHz?: number;
 }
 
-/** 24 filtered samples per symbol, whatever the speed. */
+/** 24 filtered samples per symbol up to PSK500; PSK1000 has 12 (the sound card gives 12 kHz) */
 const SPS = 24;
 /** baseband samples for the coarse frequency search: 0.68 s at PSK31, 0.34 s at PSK63 */
 const SEARCH_N = 512;
@@ -294,7 +294,8 @@ export class PskDemodulator {
   private bufI: Float64Array = new Float64Array(1); private bufQ: Float64Array = new Float64Array(1);
   private bi = 0;
   private since = 0;             // filtered samples since the last symbol was read
-  private period = SPS;          // filtered samples until the next one (SPS ± 1 while the timing moves)
+  private sps = SPS;             // filtered samples per symbol
+  private period = SPS;          // filtered samples until the next one (sps ± 1 while the timing moves)
   private mag = new Float64Array(SPS);   // average amplitude by position after the read point
   private prevI = 0; private prevQ = 0;
   private varicode = new VaricodeDecoder();
@@ -329,12 +330,14 @@ export class PskDemodulator {
 
   private setup() {
     const baud = PSK_BAUD[this.o.mode];
-    this.decim = Math.round(this.rate / (baud * SPS));          // 16 for PSK31, 8 for PSK63
+    this.decim = Math.max(1, Math.floor(this.rate / (baud * SPS)));   // 16 for PSK31, 8 for PSK63 … 1 for PSK500 and PSK1000
+    this.sps = Math.round(this.rate / (this.decim * baud));           // 24, PSK1000: 12
+    this.mag = new Float64Array(this.sps);
     // pass about ±1 baud around the carrier, over four symbols
     const fs = this.rate / this.decim;
-    this.fir = lowpass(4 * SPS + 1, (1.0 * baud) / fs);
+    this.fir = lowpass(4 * this.sps + 1, (1.0 * baud) / fs);
     this.bufI = new Float64Array(this.fir.length); this.bufQ = new Float64Array(this.fir.length);
-    this.bi = 0; this.since = 0; this.period = SPS; this.accI = this.accQ = this.accN = 0;
+    this.bi = 0; this.since = 0; this.period = this.sps; this.accI = this.accQ = this.accN = 0;
     this.mag.fill(0);
     this.afc = 0;
     this.ringPos = this.ringFill = this.symbols = 0;
@@ -376,22 +379,22 @@ export class PskDemodulator {
 
     // symbol timing: the amplitude is largest mid-symbol (reversals dip to zero at the edges), so
     // read where the average amplitude peaks. mag[j] is the average j samples after the read point.
-    const j = this.since % SPS;
+    const j = this.since % this.sps;
     this.mag[j] = this.mag[j] * 0.95 + Math.hypot(I, Q) * 0.05;
     if (++this.since < this.period) return;
     this.since = 0;
     this.symbol(I, Q);   // the read point is the sample just taken: offset period-1 ≡ "now"
-    // where is the peak, relative to now? (-SPS/2 .. SPS/2)
+    // where is the peak, relative to now? (-this.sps/2 .. this.sps/2)
     let best = 0;
-    for (let k = 1; k < SPS; k++) if (this.mag[k] > this.mag[best]) best = k;
-    const now = (this.period - 1) % SPS;
-    const d = ((best - now + SPS + SPS / 2) % SPS) - SPS / 2;
+    for (let k = 1; k < this.sps; k++) if (this.mag[k] > this.mag[best]) best = k;
+    const now = (this.period - 1) % this.sps;
+    const d = ((best - now + this.sps + this.sps / 2) % this.sps) - this.sps / 2;
     // move at most one sample per symbol, so noise doesn't make the timing jump
     const step = Math.sign(d);
-    this.period = SPS + step;
+    this.period = this.sps + step;
     // keep mag[] relative to the new read point: offset k now means k - (now + 1) of the old one
-    const shift = (now + 1) % SPS;
-    if (shift) { const m = Float64Array.from(this.mag); for (let k = 0; k < SPS; k++) this.mag[k] = m[(k + shift) % SPS]; }
+    const shift = (now + 1) % this.sps;
+    if (shift) { const m = Float64Array.from(this.mag); for (let k = 0; k < this.sps; k++) this.mag[k] = m[(k + shift) % this.sps]; }
   }
 
   private symbol(I: number, Q: number) {
@@ -401,7 +404,9 @@ export class PskDemodulator {
     this.prevI = I; this.prevQ = Q;
     const m = Math.hypot(re, im);
     const qpsk = this.order === 4;
-    if (m === 0) { if (qpsk) this.decodeQpsk([0, 0, 0, 0], [0, 0, 0, 0]); return; }   // silence: keep the decoder moving
+    // silence (or what the filter leaves after the signal fades: far below the signal's usual size) is no
+    // symbol: QPSK keeps the decoder moving with no preference, so the end of a transmission prints no junk
+    if (m === 0 || (qpsk && this.level > 0 && m < this.level * 0.05)) { if (qpsk) this.decodeQpsk([0, 0, 0, 0], [0, 0, 0, 0]); return; }
     // the phase change to the power of the order (2 or 4) takes the data out: what is left is
     // tuning error (and noise). BPSK: its cosine averages 1 for a clean signal and 0 for noise. QPSK:
     // too noisy for that on weak signals; the quality comes from the decoded bits (decodeQpsk)

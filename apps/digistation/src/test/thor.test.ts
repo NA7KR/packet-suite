@@ -18,15 +18,21 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { THOR_SPEEDS, ThorDemodulator, ThorModulator, thorShape } from '../main/thor';
+import { THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2, THOR_SPEEDS, ThorDemodulator, ThorModulator, thorShape } from '../main/thor';
 import { ConvEncoder, Interleaver, MFSK_VARICODE, SoftViterbi, VariDecoder, variBits } from '../main/mfskcore';
 import { THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types';
 
 const TEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Kevin, QTH Salem OR 73! [test] 100%\n';
 
+/** mulberry32: the narrow bins of the slow speeds show the pattern in a plain LCG's numbers as tones */
 function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 function join(parts: Float32Array[]) {
@@ -106,9 +112,9 @@ test('the screen\'s speed list and band widths match the modem', () => {
   assert.equal(thorShape('THOR16').bw, 281.25);
 });
 
-test('THOR4 … THOR22: clean signal decodes exactly', () => {
+test('THOR Micro … THOR100: clean signal decodes exactly', () => {
   for (const speed of THOR_SPEEDS) {
-    const t = speed === 'THOR4' || speed === 'THOR5' || speed === 'THOR8' ? 'CQ DE K1ABC 73\n' : TEXT;
+    const t = speed === 'THOR-M' ? 'CQ K1ABC' : speed === 'THOR4' || speed === 'THOR5' || speed === 'THOR8' ? 'CQ DE K1ABC 73\n' : TEXT;
     assert.equal(decode(signal(t, { speed }), { speed }).text, printed(t), speed);
   }
 });
@@ -120,19 +126,32 @@ test('any timing, and tuned off by up to 3 tones: it still decodes (IFK+ only ne
 });
 
 // copy falls off quickly past these: about 1 dB weaker, THOR16 copies 0-90 %, 2 dB weaker almost nothing
-test('weak signals: THOR16 copies at -12 dB SNR (3 kHz), THOR22 at -10 dB, THOR8 at -14 dB', () => {
-  for (const [speed, snr, seed] of [['THOR16', -12, 1], ['THOR16', -12, 2], ['THOR22', -10, 3], ['THOR8', -14, 4]] as const) {
+// (THOR16 was -12 with the plain LCG noise these tests used before; with mulberry32 noise -12 is at the edge)
+test('weak signals: THOR16 copies at -11 dB SNR (3 kHz), THOR22 at -10 dB, THOR8 at -14 dB', () => {
+  for (const [speed, snr, seed] of [['THOR16', -11, 1], ['THOR16', -11, 2], ['THOR22', -10, 3], ['THOR8', -14, 4]] as const) {
     const t = speed === 'THOR8' ? 'CQ DE K1ABC K1ABC PSE K\n' : TEXT;
     const got = decode(signal(t, { speed, snrDb: snr, seed }), { speed }).text;
     assert.ok(copy(got, t) > 0.95, `${speed} ${snr} dB: ${copy(got, t).toFixed(2)} ${JSON.stringify(got)}`);
   }
 });
 
+test('weak signals, the other speeds: THOR Micro at -19 dB, 25x4 at -9, 50x1 and 50x2 at -5, THOR100 at -2', () => {
+  for (const [speed, snr] of [['THOR-M', -19], ['THOR25X4', -9], ['THOR50X1', -5], ['THOR50X2', -5], ['THOR100', -2]] as const) {
+    const t = speed === 'THOR-M' ? 'CQ DE K1ABC K' : TEXT;
+    for (const seed of [1, 2]) {
+      const got = decode(signal(t, { speed, snrDb: snr, seed }), { speed }).text;
+      assert.ok(copy(got, t) > 0.95, `${speed} ${snr} dB seed ${seed}: ${copy(got, t).toFixed(2)} ${JSON.stringify(got)}`);
+    }
+  }
+});
+
 test('noise alone: the squelch keeps the screen clean and the meter low', () => {
-  const x = addNoise(new Float32Array(12000 * 20), -100, 9);
-  const { text, d } = decode(x, { squelch: 0.5 });
-  assert.equal(text, '');
-  assert.ok(d.quality < 0.5, `quality ${d.quality}`);
+  for (const speed of ['THOR16', 'THOR-M', 'THOR25X4', 'THOR100']) {
+    const x = addNoise(new Float32Array(12000 * 20), -100, 9);
+    const { text, d } = decode(x, { speed, squelch: 0.5 });
+    assert.equal(text, '', speed);
+    assert.ok(d.quality < 0.5, `${speed} quality ${d.quality}`);
+  }
 });
 
 test('reads fldigi\'s THOR16 transmitter (written out from thor.cxx at its own 8 kHz)', () => {
@@ -171,6 +190,42 @@ test('reads fldigi\'s THOR16 transmitter (written out from thor.cxx at its own 8
   let diff = 0;
   for (let i = 0; i < out.length - 1000; i++) diff = Math.max(diff, Math.abs(w[i] - out[i]));
   assert.ok(diff < 0.01, `largest difference ${diff}`);
+});
+
+test('reads fldigi\'s THOR Micro, 25x4 and 100 (written out from thor.cxx: interleaver depth 4 and 50, the K = 15 code, Micro without STX and EOT), and sends the same', () => {
+  for (const [speed, symlen, spaced, depth, flush, text] of [['THOR-M', 4000, 1, 4, 4, 'CQ K1ABC'], ['THOR25X4', 320, 4, 50, 40, 'CQ DE K1ABC THOR25X4'], ['THOR100', 80, 1, 50, 40, 'CQ DE K1ABC FLDIGI THOR100']] as const) {
+    const sr = 8000, spacing = (sr / symlen) * spaced, bw = 18 * spacing, f0 = 1500;
+    const k15 = depth === 50, micro = speed === 'THOR-M';
+    const enc = k15 ? new ConvEncoder(THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2) : new ConvEncoder(), inlv = new Interleaver(4, depth, true);
+    let prev = 0, ph = 0, state = 0, reg = 0;
+    const out: number[] = [];
+    const sendsymbol = (sym: number) => {
+      prev = (prev + 2 + sym) % 18;
+      const inc = (2 * Math.PI * ((prev + 0.5) * spacing + f0 - bw / 2)) / sr;
+      for (let i = 0; i < symlen; i++) { out.push(0.5 * Math.cos(ph)); ph -= inc; if (ph < 0) ph += 2 * Math.PI; }
+    };
+    const sendchar = (c: number) => {
+      for (const b of variBits(c)) {
+        const data = enc.encode(b);
+        for (let i = 0; i < 2; i++) { reg = (reg << 1) | ((data >> i) & 1); if (++state === 4) { sendsymbol(inlv.bits(reg)); state = 0; reg = 0; } }
+      }
+    };
+    const d0 = enc.encode(0);
+    for (let k = 0; k < 1400; k++) for (let i = 0; i < 2; i++) { reg = (reg << 1) | ((d0 >> i) & 1); if (++state === 4) { inlv.bits(reg); state = 0; reg = 0; } }
+    for (let j = 0; j < 16; j++) sendsymbol(0);
+    sendchar(0); sendchar(13); if (!micro) { sendchar(2); sendchar(13); }
+    for (const ch of text) sendchar(ch.charCodeAt(0));
+    sendchar(13); if (!micro) { sendchar(4); sendchar(13); }
+    for (let i = 0; i < flush; i++) sendchar(0);
+    const x = new Float32Array(Math.floor(out.length * 1.5) + 12 * symlen * 30);
+    for (let i = 0; i < out.length * 1.5 - 2; i++) { const t = i / 1.5, k = Math.floor(t), a = t - k; x[i] = out[k] * (1 - a) + out[k + 1] * a; }
+    assert.equal(decode(x, { speed, centerHz: f0 }).text, `\n${text}`, speed);
+    const ours = new ThorModulator({ speed, centerHz: f0 }, 8000, 0.5);
+    const w = join([ours.preamble(), ours.text(text), ours.postamble()]);
+    let diff = 0;
+    for (let i = 0; i < out.length - 2 * symlen; i++) diff = Math.max(diff, Math.abs(w[i] - out[i]));
+    assert.ok(diff < 0.01, `${speed}: largest difference ${diff}`);
+  }
 });
 
 test('engine: THOR16 keys up, sends, echoes, keys down after <RX>, and decodes', async () => {

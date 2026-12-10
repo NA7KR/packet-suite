@@ -5,6 +5,26 @@
 ### Added
 - **DominoEX** (fldigi's IFK+ mode without error correction) on the keyboard screen, with its own sidebar entry: DominoEX Micro, 4, 5, 8, 11, 16 and 22 in the toolbar (DominoEX 11 by default). The same 18 tones as THOR, where only the step from one tone to the next counts, so drift and tuning a few tones off do not matter; with no error correction the text comes out at once and is faster than THOR at the same speed, but noise garbles it sooner. fldigi's CR STX CR … CR EOT CR framing (Micro: CR only); a transmission prints as a new line and the text. What fldigi sends in its secondary channel while idle is not shown. QSOs log as ADIF mode DOMINO with submode DOM11, DOM-M and so on. Written out from fldigi's source: the receiver reads a copy of fldigi's transmitter and ours sends the same audio. In the tests DominoEX 16 copies at −10 dB SNR in 3 kHz, DominoEX 11 at −12, DominoEX 4 at −14. fldigi's optional MultiPSK FEC is not included. Not yet tried on the air.
 - **MT63** on the keyboard screen, with its own sidebar entry: 64 carriers with strong error correction (each character a 64-bit Walsh code spread over 32 or 64 symbols), so it copies through fading, noise and interference; it is used on EmComm nets. MT63-500, 1000 and 2000 Hz wide, short or long interleave, in the toolbar (MT63-1000 long by default). Like fldigi it starts with the lowest carrier at 500 Hz; click the waterfall to move it. The text starts printing some seconds after the other station starts (the interleave: about 3 s at 1000 Hz short, 6 s long), and once something is heard the toolbar shows the signal-to-noise and how far the signal is from where you listen, as fldigi does. QSOs log as ADIF mode MT63. Written out from fldigi's source (fldigi's 8 kHz modem, resampled): in the tests our transmitter's audio is the same as fldigi's transmitter math worked out directly, MT63-1000 long copies at −5 dB SNR in 3 kHz, MT63-500 at −8 dB, MT63-2000 at −2 dB, and noise alone prints nothing. 7-bit text only, as fldigi's default (no 8-bit escape). Not yet tried against fldigi itself or on the air.
+- **More speeds for PSK, MFSK and THOR**, all from fldigi's source:
+  - PSK500, PSK1000, QPSK125, QPSK250 and QPSK500. The PSK receiver now works at any speed: PSK1000 has 12 samples a symbol, not 24. PSK1000 is about 2 kHz wide, so its frequency is kept between 1100 and 2100 Hz.
+  - MFSK4, MFSK8, MFSK11, MFSK22, MFSK31, MFSK64 and MFSK128. MFSK4 and MFSK8 have 32 tones, MFSK31 has 8, MFSK11 and MFSK22 run at fldigi's 11025 Hz, and MFSK128 has a 20-deep interleaver. fldigi's long-interleave MFSK64L and MFSK128L are not included.
+  - THOR Micro (2 baud, 36 Hz wide, CR-only framing), and the fast THOR 25x4, 50x1, 50x2 and 100 with fldigi's K = 15 code and a 50-deep interleaver.
+  - QSOs log with the ADIF 3.1 submodes (MFSK64, THOR-M, THOR25X4, QPSK500 and so on).
+  - In the tests (SNR in 3 kHz):
+    - MFSK4 copies at −18 dB, MFSK8 and MFSK11 at −14, MFSK16 at −12, MFSK22, MFSK31 and MFSK32 at −10, MFSK64 at −6, MFSK128 at −2;
+    - THOR Micro at −19, 25x4 at −9, 50x1 and 50x2 at −5, THOR100 at −2;
+    - QPSK125 at −3, PSK500 and QPSK500 at +3, PSK1000 at +6.
+  - Our transmitters send the same audio as fldigi's transmitter written out from its source, now checked for MFSK31, MFSK4, MFSK11, MFSK128, THOR Micro, 25x4 and 100 as well.
+- **MFSK receiver:**
+  - It no longer jumps several tones off early in a transmission. The data had not yet used every tone, so a shifted set of tones could look as strong as the right one. After the opening steady tone, the frequency tracking now only follows drift.
+  - It finds that steady tone in weaker signals, and the symbol timing no longer wanders during it.
+  - It prints nothing after the end of a transmission (EOT) until the next one starts.
+  - As a result MFSK16 copies at −12 dB in the tests, where it needed −10.
+- **THOR receiver and transmitter:**
+  - Our THOR transmissions end with enough NULs to carry the last text through the other side's interleaver and decoder.
+  - The receiver stops printing once the silence after a transmission is longer than its own delay, so made-up characters no longer appear.
+- **Shared decoder (MFSK and THOR):** a "don't know" symbol pair is now truly neutral. Before, it leaned slightly toward 1 bits, which made stray characters after a transmission.
+- **Tests:** they now add noise from a better random-number generator (the plain one showed up as tones in the narrow MFSK and THOR bins). With it, THOR16's figure is −11 dB, not the −12 quoted for 0.1.21.
 
 ## 0.1.21 — 2026-12-10
 

@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK16 / MFSK32 and Feld Hell,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK4 to MFSK128 and Feld Hell,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -36,14 +36,16 @@ minimodem decodes DigiStation's transmit. `npx electron scripts/rtty-test.js` dr
 
 ## PSK and QPSK
 
-**PSK · QPSK** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25, 62.5, 125 or 250 baud
-(PSK31, PSK63, PSK125, PSK250) and QPSK31 / QPSK63, with Varicode, waterfall click-to-tune with AFC (±25 Hz),
-squelch, the same macros and logging (ADIF mode PSK, submode PSK31 … QPSK63). QPSK puts the bits through fldigi's
+**PSK · QPSK** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25 to 1000 baud (PSK31, PSK63,
+PSK125, PSK250, PSK500, PSK1000) and QPSK31, 63, 125, 250 and 500, with Varicode, waterfall click-to-tune with AFC
+(±25 Hz), squelch, the same macros and logging (ADIF mode PSK, submode PSK31 … QPSK500). PSK1000 is about 2 kHz wide,
+so its frequency is kept between 1100 and 2100 Hz. QPSK puts the bits through fldigi's
 rate-1/2 K=5 convolutional code (0x17, 0x19) as 4 phase changes; the receiver has a soft-decision Viterbi decoder
 (40 bits deep) and takes its quality from how well the decoded bits, coded again, fit the symbols received.
 `src/main/psk.ts` is the modem: raised-cosine reversals on transmit; on receive an NCO mix, decimation, a windowed-sinc
 filter, symbol timing from the amplitude dips, differential phase decisions, a squared-phase AFC and a spectral
-search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests, QPSK31 fully at -9 dB and partly to -12 dB;
+search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests, QPSK31 fully at -9 dB and partly to -12 dB,
+QPSK125 at -3, PSK500 and QPSK500 at +3, PSK1000 at +6;
 a test checks QPSK against fldigi's transmitter written out from its source.
 `npx electron scripts/psk-test.js` drives the real screen end to end. Not yet checked against fldigi or on the air.
 
@@ -86,11 +88,14 @@ sender. Checked against DigiStation's own transmitter only, down to about -6 dB 
 
 **THOR** (under *Digital*) is fldigi's IFK+ keyboard mode: 18 tones, each symbol a step of 2 to 17 tones from the
 last, so the receiver only needs the steps and does not mind drift or tuning a few tones off. The text goes through
-MFSK varicode, a K = 7 convolutional code and an interleaver, so it copies through noise and fading. THOR4 to
-THOR22 in the toolbar (THOR16 is the usual one; the fast K = 15 modes are not here). QSOs log as ADIF mode THOR with
-submode THOR16 and so on. `src/main/thor.ts` and `mfskcore.ts` are written out from fldigi's `thor.cxx`; the
+MFSK varicode, a K = 7 convolutional code and an interleaver, so it copies through noise and fading. THOR Micro
+(2 baud, 36 Hz wide, CR-only framing as fldigi) and THOR4 to THOR22 in the toolbar (THOR16 is the usual one), and the
+fast modes THOR 25x4, 50x1, 50x2 and 100 with fldigi's K = 15 code and a 50-deep interleaver (0.9 to 1.8 kHz wide).
+QSOs log as ADIF mode THOR with submode THOR16, THOR-M, THOR25X4 and so on. `src/main/thor.ts` and `mfskcore.ts` are written out from fldigi's `thor.cxx`; the
 receiver reads a copy of fldigi's transmitter written from that source, and our transmitter sends the same audio.
-In the tests THOR16 copies at -12 dB SNR in 3 kHz, THOR22 at -10, THOR8 at -14. Not yet tried on the air.
+In the tests THOR16 copies at -11 dB SNR in 3 kHz, THOR22 at -10, THOR8 at -14, THOR Micro at -19, 25x4 at -9,
+50x1 and 50x2 at -5, THOR100 at -2. Our transmitter ends with enough NULs to carry the last text through the
+receiver's interleaver and decoder. Not yet tried on the air.
 
 ## DominoEX
 
@@ -117,14 +122,17 @@ In the tests our transmitter's audio is the same as fldigi's transmitter math wo
 long copies at -5 dB SNR in 3 kHz, MT63-500 at -8, MT63-2000 at -2. 7-bit text only (fldigi's default). Not yet
 tried against fldigi itself or on the air.
 
-## MFSK16 and MFSK32
+## MFSK
 
-**MFSK** (under *Digital*) is fldigi's MFSK16 and MFSK32: 16 tones one baud apart (about 250 and 500 Hz wide), the
-same varicode, code and interleaver as THOR. Click the middle of the signal; the receiver finds the 16 tones itself
+**MFSK** (under *Digital*) is fldigi's MFSK4 to MFSK128: tones one baud apart, the same varicode and code as THOR.
+MFSK4 and MFSK8 have 32 tones (5 bits a symbol), MFSK31 8 tones (3 bits), the rest 16; MFSK11 and MFSK22 run at
+fldigi's 11025 Hz; MFSK64 is 1 kHz wide and MFSK128 2 kHz (interleaver 20 deep). Click the middle of the signal; the
+receiver finds the tones itself
 within about 3 tones of the click (it snaps to the steady tone a transmission starts with, then follows the
-signal). QSOs log as ADIF mode MFSK with submode MFSK16 or MFSK32. `src/main/mfsk.ts` is written out from fldigi's
+signal). QSOs log as ADIF mode MFSK with submode MFSK16, MFSK64 and so on. `src/main/mfsk.ts` is written out from fldigi's
 `mfsk.cxx`; our transmitter's audio matches a copy of fldigi's written from that source, and the receiver reads it.
-In the tests MFSK16 copies at -10 dB SNR in 3 kHz, MFSK32 at -8. Pictures (fldigi's MFSK image mode) are not
+In the tests MFSK4 copies at -18 dB SNR in 3 kHz, MFSK8 and MFSK11 at -14, MFSK16 at -12, MFSK22, MFSK31 and
+MFSK32 at -10, MFSK64 at -6, MFSK128 at -2. The long-interleave MFSK64L and MFSK128L are not included. Pictures (fldigi's MFSK image mode) are not
 supported. Not yet tried on the air.
 
 ## Feld Hell
