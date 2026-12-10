@@ -606,7 +606,7 @@ async function saveConfig(cfg) {
 
 // ------------------------------------------------------------------ ports
 
-const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor (PK-232)' };
+const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', sixpack: '6PACK', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor (PK-232)' };
 /** session modems (VARA, ARDOP): no AX.25 or NET/ROM settings of their own */
 const isModem = p => p.kind === 'vara' || p.kind === 'ardop' || p.kind === 'pk232';
 const newPort = kind => kind === 'pk232'
@@ -617,6 +617,8 @@ const newPort = kind => kind === 'pk232'
   ? { name: 'freedata', enabled: true, kind: 'vara', description: 'HF FreeDATA', host: '127.0.0.1', tcpPort: 9000, dataPort: 0, varaMode: 'freedata', radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'vara'
   ? { name: 'vara', enabled: true, kind, description: '2 m VARA FM', host: '127.0.0.1', tcpPort: 8300, dataPort: 0, varaMode: 'fm', bandwidth: 2300, radio: '', pttKind: 'none', pttHost: '', pttPort: 0, pttMaxSec: 60, paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }
+  : kind === 'sixpack'
+  ? { name: 'sixp', enabled: true, kind, description: '2 m 1200 bd (6PACK TNC)', host: '127.0.0.1', tcpPort: 4001, txDelay: 250, persist: 63, slotTime: 100, paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node', beaconMin: 20 }
   : kind === 'axudp'
   ? { name: 'udp', enabled: true, kind, description: 'AXUDP internet links', udpPort: 10093, udpBind: '0.0.0.0', peers: [], paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: false, beacon: '', beaconMin: 0 }
   : { name: 'vhf', enabled: true, kind, description: '2 m 1200 bd', host: '127.0.0.1', tcpPort: 8001, channel: 0, paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node', beaconMin: 20 };
@@ -631,6 +633,7 @@ VIEWS.ports = async view => {
   actions(
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('axudp')) - 1, true) }, '+ AXUDP port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('kiss-tcp')) - 1, true) }, '+ Radio (KISS) port'),
+    h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('sixpack')) - 1, true) }, '+ 6PACK port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('vara')) - 1, true) }, '+ VARA port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('ardop')) - 1, true) }, '+ ARDOP port'),
     h('button', { class: 'btn', onclick: () => editPort(cfg, cfg.ports.push(newPort('freedata')) - 1, true) }, '+ FreeDATA port'),
@@ -644,6 +647,7 @@ VIEWS.ports = async view => {
           : p.kind === 'pk232' ? `PK-232 through the relay at ${p.host}:${p.tcpPort}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'ardop' ? `ardopcf ${p.bandwidth || 500} Hz at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : p.varaMode === 'data2g' ? 'Data2G' : p.varaMode === 'freedata' ? 'FreeDATA' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
+          : p.kind === 'sixpack' ? `6PACK TNC through ${p.host}:${p.tcpPort}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}${p.inp3 ? ', INP3' : ''}` : 'off'),
@@ -726,6 +730,10 @@ function editPort(cfg, idx, isNew = false) {
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
           field(p, 'radio', 'Radio (ports with the same name share it)'),
           h('div', { class: 'muted full' }, 'ARDOP (ardopcf) carries one session at a time. Users call out with "C ', p.name, ' <call>"; no digipeaters. Give a VARA port and an ARDOP port on the same radio the same Radio name: both listen, and while one has a session the other stops listening and refuses calls, so only one transmits.')]
+        : p.kind === 'sixpack'
+        ? [field(p, 'host', 'Computer with the TNC’s serial port (serial-to-TCP bridge)'), field(p, 'tcpPort', 'Bridge TCP port', 'number'),
+          field(p, 'txDelay', 'TX delay (ms)', 'number'), field(p, 'persist', 'Persistence (0-255)', 'number'), field(p, 'slotTime', 'Slot time (ms)', 'number'),
+          h('div', { class: 'muted full' }, 'A TNC2 (or clone) with 6PACK firmware, on a serial port, usually 9600 baud 8N1. The node reaches it through a serial-to-TCP bridge in raw mode, such as ser2net on Linux ("4001:raw:0:/dev/ttyS0:9600 8DATABITS NONE 1STOPBIT") or a COM-port-to-TCP program on Windows. 6PACK leaves channel access to the computer: the node waits for a clear channel (the TNC’s DCD), then sends with the persistence and slot time above.')]
         : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number')]),
     isModem(p) ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),

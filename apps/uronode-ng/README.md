@@ -10,7 +10,7 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 
 | URONode | URONode-NG |
 |---|---|
-| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). VARA and ARDOP ports can share one radio. **Telnet** for users (port 3694, as URONode). |
+| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **6PACK** TNCs through a serial-to-TCP bridge. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). VARA and ARDOP ports can share one radio. **Telnet** for users (port 3694, as URONode). |
 | AX.25 | Its own layer 2 (v2.0, modulo 8): SABM/UA, I frames with a window, RR/RNR/REJ, T1 polling and retries, T3 keep-alive, DISC/DM, digipeater paths, and digipeating for the node call. PACLEN, MAXFRAME, FRACK and RETRIES are set per port. |
 | NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. INP3 (L3RTT link times, RIF routing by time) per port, see below. |
 | Commands | `?` `Help` `Announce` `Bye`/`Quit`/`EXit` `Connect` `Telnet` `Escape` `Finger` `HOst` `Info` `INTerfaces` (`Ports`) `Jheard` (`MHeard`) `JLong` `Links` `MSg` `Nodes [<node>\|*]` `Ping` `Routes` `Sessions` `STatus` `Users` `Version` `Who`. The capital letters are what must be typed, as in URONode. |
@@ -173,6 +173,24 @@ no `BW`, FreeDATA's sessions use their own bandwidth) and reads `CONNECTED`, `DI
 FreeDATA calls its socket interface work in progress: it passes text a piece at a time (each piece trimmed, a CR
 added), so it suits the node prompt, chat and reading mail, not binary transfers (B1F/B2F compressed forwarding,
 YAPP). Tested against a stand-in that behaves like FreeDATA 0.18.2's interface; not yet with FreeDATA itself.
+
+## 6PACK TNCs
+
+A TNC2 (or clone) with 6PACK firmware, as the Linux kernel's `6pack` driver uses: **Ports → + 6PACK port**.
+The TNC sits on a serial port, usually 9600 baud 8N1; the node reaches it through a serial-to-TCP bridge in raw
+mode, for example ser2net on Linux:
+
+```
+4001:raw:0:/dev/ttyS0:9600 8DATABITS NONE 1STOPBIT
+```
+
+(or a COM-port-to-TCP program on Windows), then host and TCP port on the port page. The node looks for the TNC
+(0xE8 → 0xE9), answers its status bytes (and looks again if they stop for 3 s), packs frames six bits a byte
+with the checksum, and does the channel access itself as 6PACK expects: it waits for a clear channel (the TNC's
+DCD), then sends with the port's persistence and slot time. TX delay goes to the TNC with each frame.
+Everything else (AX.25, NET/ROM, NODES, digipeating, beacons) is as on a KISS port.
+
+Not done: more than one channel on a TNC (6PACK's ring of TNCs), and full duplex.
 
 ## Pactor I (PK-232MBX)
 

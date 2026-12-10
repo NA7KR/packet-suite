@@ -37,7 +37,7 @@ import { bus } from './bus';
 export { RANGES, StatsArchive, maskMysql, unmaskMysql } from '@na7kr/packet-common/dist/stats';
 export type { Range } from '@na7kr/packet-common/dist/stats';
 
-const KIND: Record<string, string> = { axudp: 'AXUDP', 'kiss-tcp': 'RF', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor' };
+const KIND: Record<string, string> = { axudp: 'AXUDP', 'kiss-tcp': 'RF', sixpack: 'RF', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor' };
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
 export interface NodeStatsResult {
