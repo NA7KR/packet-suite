@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, Feld Hell): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, MFSK16/32, Feld Hell): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -35,6 +35,9 @@
  *
  * THOR, as fldigi sends it: a preamble (16 symbols, then CR STX CR), the text, NULs while waiting
  * for more, and CR EOT CR with NULs that push the last text through the other side's decoder.
+ *
+ * MFSK16 and MFSK32, as fldigi sends them: zero bits and CR STX CR, the text, fldigi's idle while
+ * waiting, CR EOT CR and zero bits that push the last text through the other side's decoder.
  *
  * Feld Hell paints the text (three dots first and last, as fldigi); the carrier is off while waiting.
  *
@@ -54,12 +57,13 @@ import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, 
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM, CwDemodulator, CwModulator, dotMs } from './cw';
 import { THOR_DEFAULT, ThorDemodulator, ThorModulator } from './thor';
 import { HellDemodulator, HellModulator } from './hell';
+import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
   mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, contestiaPreset: CONTESTIA_DEFAULT, contestiaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
-  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, hellHz: 1000,
+  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, hellHz: 1000, mfskSpeed: MFSK_DEFAULT, mfskHz: 1500,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -107,6 +111,8 @@ export class RttyEngine extends EventEmitter {
   private thor: ThorDemodulator;
   private thorMod: ThorModulator | null = null;
   private hell: HellDemodulator;
+  private mfsk: MfskDemodulator;
+  private mfskMod: MfskModulator | null = null;
   private hellMod: HellModulator | null = null;
   private sinceRow = 0;
   private ring = new Int16Array(4096);
@@ -130,6 +136,7 @@ export class RttyEngine extends EventEmitter {
     this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.cw = new CwDemodulator({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.thor = new ThorDemodulator({ speed: s.thorSpeed ?? THOR_DEFAULT, centerHz: s.thorHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.mfsk = new MfskDemodulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.hell = new HellDemodulator({ centerHz: s.hellHz ?? 1000, squelch: s.squelch }, (col, q) => this.emit('hell', col, q));
     this.jtty = new JttyDemodulator({ centerHz: s.jttyHz ?? 1500 }, f => {
       const q = this.jtty.quality;
@@ -148,8 +155,9 @@ export class RttyEngine extends EventEmitter {
   private isCw() { return this.mode() === 'CW'; }
   private isThor() { return this.mode() === 'THOR'; }
   private isHell() { return this.mode() === 'HELL'; }
+  private isMfsk() { return this.mode() === 'MFSK'; }
   private get quality() {
-    return this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+    return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -212,6 +220,8 @@ export class RttyEngine extends EventEmitter {
     this.thorMod?.set({ centerHz: s.thorHz ?? 1500, level: this.d.txLevel() });
     this.hell.set({ centerHz: s.hellHz ?? 1000, squelch: s.squelch });
     this.hellMod?.set({ centerHz: s.hellHz ?? 1000, level: this.d.txLevel() });
+    this.mfsk.set({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch });
+    this.mfskMod?.set({ centerHz: s.mfskHz ?? 1500, level: this.d.txLevel() });
     this.changed();
   }
 
@@ -219,7 +229,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isHell() ? this.hell : this.isThor() ? this.thor : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -291,6 +301,7 @@ export class RttyEngine extends EventEmitter {
     this.cwMod = null;
     this.thorMod = null;
     this.hellMod = null;
+    this.mfskMod = null;
     this.cwEcho = '';
     this.jttyTx = false;
   }
@@ -313,6 +324,9 @@ export class RttyEngine extends EventEmitter {
     this.thorMod = this.isThor()
       ? new ThorModulator({ speed: s.thorSpeed ?? THOR_DEFAULT, centerHz: s.thorHz ?? 1500 }, RATE_OUT, this.d.txLevel())
       : null;
+    this.mfskMod = this.isMfsk()
+      ? new MfskModulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500 }, RATE_OUT, this.d.txLevel())
+      : null;
     this.hellMod = this.isHell() ? new HellModulator({ centerHz: s.hellHz ?? 1000 }, RATE_OUT, this.d.txLevel()) : null;
     this.jttyTx = this.isJtty();
     this.figs = { figs: false };
@@ -330,6 +344,9 @@ export class RttyEngine extends EventEmitter {
     this.aheadUntil = this.now() + 150;
     if (this.jttyTx) {
       // JTTY needs no preamble: every frame starts with its own sync
+    } else if (this.mfskMod) {
+      // zero bits the other side's receiver syncs on, then CR STX CR
+      this.queueAudio(this.mfskMod.preamble(), '');
     } else if (this.hellMod) {
       // three dots, as fldigi starts
       this.queueAudio(this.hellMod.preamble(), '');
@@ -387,6 +404,21 @@ export class RttyEngine extends EventEmitter {
           const last = i === p.frames.length - 1;
           this.queueAudio(jttyWave([f], f0, RATE_OUT, this.d.txLevel()), frameText(p.atoms[i], last) + (last ? '\n' : ''));
         });
+        continue;
+      }
+      if (this.mfskMod) {
+        const mm = this.mfskMod;
+        if (this.queue) {
+          // about 5 symbols per average character: a few at a time, so typing ahead joins in
+          const n = Math.max(1, Math.floor(300 / ((5 / mm.baud) * 1000)));
+          const take = this.queue.slice(0, n);
+          this.queue = this.queue.slice(n);
+          this.queueAudio(mm.text(take), take);
+          this.changed();
+          continue;
+        }
+        if (this.endAfterQueue) { void this.finish(); return; }
+        this.queueAudio(mm.idle(), '');                     // nothing typed: fldigi's idle
         continue;
       }
       if (this.hellMod) {
@@ -489,6 +521,9 @@ export class RttyEngine extends EventEmitter {
     this.pump = null;
     if (this.jttyTx) {
       // nothing to add: the last frame ends with its own ramp
+    } else if (this.mfskMod) {
+      // CR EOT CR, and zero bits that push the last text through the other side's decoder
+      this.queueAudio(this.mfskMod.postamble(), '');
     } else if (this.hellMod) {
       // three dots and a space, as fldigi ends
       this.queueAudio(this.hellMod.postamble(), '');

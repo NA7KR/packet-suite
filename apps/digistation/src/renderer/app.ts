@@ -1287,7 +1287,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 to PSK250, QPSK31 · QPSK63, Olivia, Contestia, JTTY, CW, THOR and Feld Hell.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 to PSK250, QPSK31 · QPSK63, Olivia, Contestia, JTTY, CW, THOR, MFSK16 · MFSK32 and Feld Hell.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
@@ -1376,6 +1376,7 @@ async function boot() {
   $('#open-jtty').onclick = () => openRtty('JTTY');
   $('#open-cw').onclick = () => openRtty('CW');
   $('#open-thor').onclick = () => openRtty('THOR');
+  $('#open-mfsk').onclick = () => openRtty('MFSK');
   $('#open-hell').onclick = () => openRtty('HELL');
   api.onFt8(e => {
     if (e.type !== 'status') return;

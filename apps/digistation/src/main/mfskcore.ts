@@ -70,8 +70,9 @@ export class VariDecoder {
       this.sh = 1;
       return VARI_DECODE.get(code) ?? -1;
     }
-    // a run of 1s longer than any code: start over
-    if (this.sh > 0x7fffffff >>> 8) this.sh = 1;
+    // longer than any code (a run of 1s, or fldigi's idle: a 1 and 32 zeros): drop it, as fldigi's 32-bit
+    // register does when the bits shift out; the next 1 then ends an empty code, which prints nothing
+    if (this.sh > 0x7fffffff >>> 8) this.sh = 0;
     return null;
   }
   reset() { this.sh = 1; }
