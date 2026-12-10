@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia, JTTY): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia, JTTY, CW): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -33,6 +33,9 @@
  * spaces. Nothing is sent while a line is being typed, and the transmission ends when no ended line is
  * waiting.
  *
+ * CW keys a tone on and off (Morse at the set speed) and stays quiet, key up, while waiting for more
+ * text; the transmitter stays on until RX.
+ *
  * Transmitting keeps about 0.8 s of audio queued ahead in the sound card: the typed text while there
  * is some, LTRS "diddles" while waiting for more, so the other station stays in step. "<RX>" in the
  * text, or the RX button, ends the transmission once everything typed so far has gone out. Each
@@ -43,11 +46,13 @@ import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
 import { PskDemodulator, PskModulator } from './psk';
 import { OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
 import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, type ExchangeProfile } from './jtty';
+import { CW_DEFAULT_HZ, CW_DEFAULT_WPM, CwDemodulator, CwModulator, dotMs } from './cw';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
   mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
+  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -88,6 +93,9 @@ export class RttyEngine extends EventEmitter {
   private oliviaMod: OliviaModulator | null = null;
   private jtty: JttyDemodulator;
   private jttyTx = false;
+  private cw: CwDemodulator;
+  private cwMod: CwModulator | null = null;
+  private cwEcho = '';
   private sinceRow = 0;
   private ring = new Int16Array(4096);
   private total = 0;
@@ -107,6 +115,7 @@ export class RttyEngine extends EventEmitter {
     this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
     this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.cw = new CwDemodulator({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.jtty = new JttyDemodulator({ centerHz: s.jttyHz ?? 1500 }, f => {
       const q = this.jtty.quality;
       for (const ch of f.text) this.emit('rx', ch, q);
@@ -119,8 +128,9 @@ export class RttyEngine extends EventEmitter {
   private isPsk() { const m = this.mode(); return m === 'PSK31' || m === 'PSK63'; }
   private isOlivia() { return this.mode() === 'OLIVIA'; }
   private isJtty() { return this.mode() === 'JTTY'; }
+  private isCw() { return this.mode() === 'CW'; }
   private get quality() {
-    return this.isJtty() ? this.jtty.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+    return this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality :this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -132,6 +142,7 @@ export class RttyEngine extends EventEmitter {
       afcHz: this.isPsk() ? Math.round(this.psk.offsetHz * 10) / 10 : undefined,
       jttySnr: this.isJtty() && this.jtty.lastSnr > -99 ? this.jtty.lastSnr : undefined,
       jttyHz: this.isJtty() && this.jtty.lastHz ? Math.round(this.jtty.lastHz) : undefined,
+      cwWpm: this.isCw() && this.running && this.cw.heard ? this.cw.wpm : undefined,
     };
   }
 
@@ -174,6 +185,8 @@ export class RttyEngine extends EventEmitter {
     this.olivia.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch });
     this.oliviaMod?.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, level: this.d.txLevel() });
     this.jtty.set({ centerHz: s.jttyHz ?? 1500 });
+    this.cw.set({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, squelch: s.squelch });
+    this.cwMod?.set({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, level: this.d.txLevel() });
     this.changed();
   }
 
@@ -181,7 +194,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isJtty() ? this.jtty : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isCw() ? this.cw : this.isJtty() ? this.jtty :this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -250,6 +263,8 @@ export class RttyEngine extends EventEmitter {
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
     this.pskMod = null;
     this.oliviaMod = null;
+    this.cwMod = null;
+    this.cwEcho = '';
     this.jttyTx = false;
   }
 
@@ -262,6 +277,9 @@ export class RttyEngine extends EventEmitter {
       : null;
     this.oliviaMod = this.isOlivia()
       ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())
+      : null;
+    this.cwMod = this.isCw()
+      ? new CwModulator({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM }, RATE_OUT, this.d.txLevel())
       : null;
     this.jttyTx = this.isJtty();
     this.figs = { figs: false };
@@ -279,6 +297,9 @@ export class RttyEngine extends EventEmitter {
     this.aheadUntil = this.now() + 150;
     if (this.jttyTx) {
       // JTTY needs no preamble: every frame starts with its own sync
+    } else if (this.cwMod) {
+      // a moment key up while the radio switches to transmit
+      this.queueAudio(this.cwMod.silence(100), '');
     } else if (this.pskMod) {
       // about a second of reversals, so the other side's receiver finds the timing before the text
       this.queueAudio(this.pskMod.idle(Math.round(this.pskMod.baud)), '');
@@ -327,6 +348,23 @@ export class RttyEngine extends EventEmitter {
           const last = i === p.frames.length - 1;
           this.queueAudio(jttyWave([f], f0, RATE_OUT, this.d.txLevel()), frameText(p.atoms[i], last) + (last ? '\n' : ''));
         });
+        continue;
+      }
+      if (this.cwMod) {
+        const cm = this.cwMod;
+        if (this.queue) {
+          // an average character with its gap is about 12 dots: a few at a time, so typing ahead joins in
+          const n = Math.max(1, Math.floor(300 / (12 * dotMs(cm.wpm))));
+          const take = this.queue.slice(0, n);
+          this.queue = this.queue.slice(n);
+          const w = cm.text(take);
+          // a character that keys nothing (a second space, one Morse has no code for) is echoed with the next one
+          if (w.length) { this.queueAudio(w, this.cwEcho + take); this.cwEcho = ''; } else this.cwEcho += take;
+          this.changed();
+          continue;
+        }
+        if (this.endAfterQueue) { void this.finish(); return; }
+        this.queueAudio(cm.silence(250), '');                 // nothing typed: key up
         continue;
       }
       if (om) {
@@ -383,6 +421,9 @@ export class RttyEngine extends EventEmitter {
     this.pump = null;
     if (this.jttyTx) {
       // nothing to add: the last frame ends with its own ramp
+    } else if (this.cwMod) {
+      // the last character already ends with its gap, key up; trailing spaces are echoed with it
+      if (this.cwEcho) { this.queueAudio(this.cwMod.silence(1), this.cwEcho); this.cwEcho = ''; }
     } else if (this.oliviaMod) {
       // a NUL block, so the last text block is confirmed, and the faded end of the last symbol
       this.queueAudio(this.oliviaMod.block([]), '');

@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **CW (Morse)** on the keyboard screen, with its own sidebar entry: type or use the F1–F8 macros and DigiStation keys a tone through the sound card (sent on USB, like PSK; 700 Hz unless you click elsewhere on the waterfall), at 5 to 40 WPM picked in the toolbar. Prosigns are typed as `<AR>` `<SK>` `<KN>` `<BT>` `<BK>`. The decoder prints CW at the tone you clicked, follows the other station's speed on its own (shown beside the tone), and the squelch keeps noise off the screen. QSOs are logged as mode CW at the dial plus the tone. Checked against DigiStation's own transmitter only, down to about −6 dB SNR in 3 kHz; not yet on the air.
+
 ## 0.1.19 — 2026-12-08
 
 ### Added

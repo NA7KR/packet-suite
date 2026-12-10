@@ -1286,7 +1286,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 · PSK63 and Olivia.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 · PSK63, Olivia, JTTY and CW.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
@@ -1371,6 +1371,7 @@ async function boot() {
   $('#open-psk').onclick = () => openRtty((settings.rtty?.mode ?? 'RTTY') === 'PSK63' ? 'PSK63' : 'PSK31');
   $('#open-olivia').onclick = () => openRtty('OLIVIA');
   $('#open-jtty').onclick = () => openRtty('JTTY');
+  $('#open-cw').onclick = () => openRtty('CW');
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;
