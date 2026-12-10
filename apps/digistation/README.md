@@ -2,8 +2,8 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, JTTY and CW, and an optional **web interface**. More modes
-(Contestia, MFSK, THOR, Hell) are planned.
+HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, MFSK16 / MFSK32 and Feld Hell,
+and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
 `Documents/Packet Terminal` folder and `packet-terminal.adi` over to the new name.
@@ -55,13 +55,21 @@ within about ±6 Hz; the two lines show the band edges. Typing ahead, TX / RX / 
 logging (ADIF mode OLIVIA, submode `OLIVIA 16/500`) work as for PSK. Olivia is slow: a block of 4 characters
 (16/500) takes 2 seconds, and the first text comes about 4 seconds after the other station starts, because the
 receiver waits for three blocks before it trusts a lock.
-`src/main/olivia.ts` is the modem, written from the published draft specification: 64-symbol blocks, each
-character a 64-element Walsh vector scrambled with the 64-bit code and interleaved over the symbols, Gray-coded
-tones with Hann-shaped, half-overlapping symbols; on receive a correlation against every tone four times per symbol,
-soft bits, a fast Hadamard transform, and a search over the block edges. In the tests 16/500 copies down to about
--14 dB SNR in 3 kHz (8/250 a little better). **Not yet checked against fldigi or any other Olivia program, or on the
-air**: the bit orders and constants follow the draft, and the tests only show that this transmitter and receiver
-agree with each other. If a real Olivia station prints garbage, that is the first thing to look at.
+`src/main/olivia.ts` is the modem: 64-symbol blocks, each character a 64-element Walsh vector scrambled with the
+64-bit code and interleaved over the symbols, Gray-coded tones with Hann-shaped, half-overlapping symbols; on receive
+a correlation against every tone four times per symbol, soft bits, a fast Hadamard transform, and a search over the
+block edges. In the tests 16/500 copies down to about -14 dB SNR in 3 kHz (8/250 a little better). Since 0.1.21 the
+block coding is checked against a copy of fldigi's encoder (`src/include/jalocha/pj_mfsk.h`): the tones of every
+block are the same. Not yet tried on the air.
+
+## Contestia
+
+**Contestia** (under *Digital*) is Olivia's faster sibling: the same tones and screen, with 32-symbol blocks and
+6-bit characters (capitals, figures and a few signs; lower case goes out as capitals), so twice the characters a
+second for a little less sensitivity. Speeds 4/125, 4/250, 8/250 (the default), 8/500, 16/500, 16/1000 and 32/1000.
+QSOs log as ADIF mode CONTESTI (ADIF has no Contestia submodes, so the speed is not logged). The modem is
+`olivia.ts` with fldigi's Contestia constants: its 32-bit scrambling code rotated 5 bits a vector and its character
+table, checked against the copy of fldigi's encoder. In the tests 8/250 copies at -12 dB SNR in 3 kHz.
 
 ## CW
 
@@ -73,6 +81,34 @@ speed on its own (shown beside the tone) and the squelch keeps noise off the scr
 plus the tone. `src/main/cw.ts` is the modem: PARIS timing with 5 ms raised-cosine edges; on receive a mix down at
 the tone, a third-of-a-dot average, noise and signal levels with 60/40 % thresholds, and dot length following the
 sender. Checked against DigiStation's own transmitter only, down to about -6 dB SNR in 3 kHz; not yet on the air.
+
+## THOR
+
+**THOR** (under *Digital*) is fldigi's IFK+ keyboard mode: 18 tones, each symbol a step of 2 to 17 tones from the
+last, so the receiver only needs the steps and does not mind drift or tuning a few tones off. The text goes through
+MFSK varicode, a K = 7 convolutional code and an interleaver, so it copies through noise and fading. THOR4 to
+THOR22 in the toolbar (THOR16 is the usual one; the fast K = 15 modes are not here). QSOs log as ADIF mode THOR with
+submode THOR16 and so on. `src/main/thor.ts` and `mfskcore.ts` are written out from fldigi's `thor.cxx`; the
+receiver reads a copy of fldigi's transmitter written from that source, and our transmitter sends the same audio.
+In the tests THOR16 copies at -12 dB SNR in 3 kHz, THOR22 at -10, THOR8 at -14. Not yet tried on the air.
+
+## MFSK16 and MFSK32
+
+**MFSK** (under *Digital*) is fldigi's MFSK16 and MFSK32: 16 tones one baud apart (about 250 and 500 Hz wide), the
+same varicode, code and interleaver as THOR. Click the middle of the signal; the receiver finds the 16 tones itself
+within about 3 tones of the click (it snaps to the steady tone a transmission starts with, then follows the
+signal). QSOs log as ADIF mode MFSK with submode MFSK16 or MFSK32. `src/main/mfsk.ts` is written out from fldigi's
+`mfsk.cxx`; our transmitter's audio matches a copy of fldigi's written from that source, and the receiver reads it.
+In the tests MFSK16 copies at -10 dB SNR in 3 kHz, MFSK32 at -8. Pictures (fldigi's MFSK image mode) are not
+supported. Not yet tried on the air.
+
+## Feld Hell
+
+**Feld Hell** (under *Digital*) paints the text instead of coding it: each character is columns of dots, the
+carrier keyed on and off 245 times a second, and the received picture scrolls in a strip above the text, each
+column painted twice one above the other (a station whose clock runs a little fast or slow prints sloping, and one
+of the two copies stays readable). You read it by eye; nothing is decoded to text. What you type goes out in
+fldigi's 7x7 font. QSOs log as ADIF mode HELL. `src/main/hell.ts` is written from fldigi's `feld.cxx`.
 
 ## Logging
 
