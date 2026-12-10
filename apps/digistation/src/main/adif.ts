@@ -70,7 +70,7 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
 }
 
 /** the keyboard screen's modes (Olivia is logged as "OLIVIA 16/500"): not WSJT-X modes */
-const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+$/.test(m) || /^OLIVIA/.test(m);
+const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+$/.test(m) || /^OLIVIA/.test(m) || m === 'CW';
 
 /** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
 export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {
