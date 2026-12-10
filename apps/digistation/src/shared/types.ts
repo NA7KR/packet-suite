@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW' | 'THOR';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -204,6 +204,8 @@ export interface RttySettings {
   thorSpeed?: string;
   /** THOR: audio frequency of the middle of the signal, Hz */
   thorHz?: number;
+  /** Feld Hell: audio frequency of the carrier, Hz */
+  hellHz?: number;
   /** JTTY: audio frequency of the middle of the signal (its four tones span 125 Hz), Hz */
   jttyHz?: number;
   /** JTTY: how contest exchanges are packed: as plain text, or ARRL Field Day / RTTY Roundup (default unknown) */
@@ -258,6 +260,8 @@ export type RttyEvent =
   | { type: 'sent'; text: string }
   | { type: 'tx-end' }
   | { type: 'spectrum'; row: string }
+  /** Feld Hell: received columns of 14 dots (0 … 255, the bottom dot first), base64 */
+  | { type: 'hell'; cols: string }
   | { type: 'notice'; text: string; level?: 'info' | 'error' };
 
 export interface RttyQso {

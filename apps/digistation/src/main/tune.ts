@@ -60,7 +60,7 @@ export function tunePlan(freqKHz: number, spotMode: string): TunePlan {
       return { hz: dial, mode: 'DATA', digi: best ? digi : undefined, note: `${khz(dial)} ${m} (data)` };
     }
     case 'RTTY': return { hz, mode: 'LSB', rtty: true, note: `${khz(hz)} RTTY` };
-    case 'DIGI': case 'PSK': case 'PSK31': case 'PSK63': case 'PSK125': case 'PSK250': case 'QPSK31': case 'QPSK63': case 'OLIVIA': case 'JTTY': case 'THOR': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
+    case 'DIGI': case 'PSK': case 'PSK31': case 'PSK63': case 'PSK125': case 'PSK250': case 'QPSK31': case 'QPSK63': case 'OLIVIA': case 'JTTY': case 'THOR': case 'HELL': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
     case 'FM': return { hz, mode: 'FM', note: `${khz(hz)} FM` };
     case 'AM': return { hz, mode: 'AM', note: `${khz(hz)} AM` };
     default: return { hz, note: khz(hz) };

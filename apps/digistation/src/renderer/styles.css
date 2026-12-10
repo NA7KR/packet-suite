@@ -638,6 +638,12 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.thor .wf-tone.mark, .rtty-view.thor .wf-tone.space { border-left: 2px solid #f472b6; }
 .rtty-view.thor .wf-tone.mark::after { content: 'THOR'; color: #f472b6; }
 .rtty-view.thor .wf-tone.space::after { content: ''; }
+.profile .kind.hell { color: #a3e635; background: color-mix(in srgb, #a3e635 13%, transparent); }
+.rtty-view.hell .wf-tone.mark, .rtty-view.hell .wf-tone.space { border-left: 2px solid #a3e635; }
+.rtty-view.hell .wf-tone.mark::after { content: 'Hell'; color: #a3e635; }
+.rtty-view.hell .wf-tone.space::after { content: ''; }
+.hell-strip { display: block; width: 100%; height: 84px; image-rendering: pixelated; background: #05070f; border-bottom: 1px solid var(--border, #1e293b); }
+.hell-strip[hidden] { display: none; }
 
 /* Settings → Clock */
 .clock-line { font-weight: 600; }
