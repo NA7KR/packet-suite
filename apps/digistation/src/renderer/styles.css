@@ -642,6 +642,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.thor .wf-tone.mark, .rtty-view.thor .wf-tone.space { border-left: 2px solid #f472b6; }
 .rtty-view.thor .wf-tone.mark::after { content: 'THOR'; color: #f472b6; }
 .rtty-view.thor .wf-tone.space::after { content: ''; }
+.profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
+.rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
+.rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }
+.rtty-view.mfsk .wf-tone.space::after { content: ''; }
 .profile .kind.hell { color: #a3e635; background: color-mix(in srgb, #a3e635 13%, transparent); }
 .rtty-view.hell .wf-tone.mark, .rtty-view.hell .wf-tone.space { border-left: 2px solid #a3e635; }
 .rtty-view.hell .wf-tone.mark::after { content: 'Hell'; color: #a3e635; }

@@ -182,12 +182,15 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
 export const THOR_KEYBOARD_SPEEDS = ['THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22'] as const;
 export const THOR_BW_HZ: Record<string, number> = { THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6 };
+export const MFSK_KEYBOARD_SPEEDS = ['MFSK16', 'MFSK32'] as const;
+/** the 16 tones, half a tone outside the lowest and the highest */
+export const MFSK_BW_HZ: Record<string, number> = { MFSK16: 250, MFSK32: 500 };
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
@@ -208,6 +211,10 @@ export interface RttySettings {
   thorSpeed?: string;
   /** THOR: audio frequency of the middle of the signal, Hz */
   thorHz?: number;
+  /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
+  mfskSpeed?: string;
+  /** MFSK: audio frequency of the middle of the signal, Hz */
+  mfskHz?: number;
   /** Feld Hell: audio frequency of the carrier, Hz */
   hellHz?: number;
   /** JTTY: audio frequency of the middle of the signal (its four tones span 125 Hz), Hz */
@@ -387,7 +394,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}`;
   name?: string;
   qth?: string;
   notes?: string;
