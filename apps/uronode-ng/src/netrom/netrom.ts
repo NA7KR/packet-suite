@@ -663,8 +663,8 @@ export class NetRom extends EventEmitter {
     if (!this.cfg.netrom.enabled) return;
     for (const nb of this.neighbours.values()) {
       if (!this.inp3Port(nb)) continue;
-      // a neighbour only heard in NODES isn't called just to measure it; a configured one is
-      if (!this.linkUp(nb) && !nb.locked && !nb.inp3) continue;
+      // measured: neighbours with a link, configured ones, and ones heard (NODES, a link in) on this port
+      if (!this.linkUp(nb) && !nb.locked && !nb.inp3 && !nb.lastHeard) continue;
       if (nb.rttSent) {
         nb.rttMissed = (nb.rttMissed ?? 0) + 1;
         if (nb.rttMissed >= 3 && nb.inp3) this.inp3Lost(nb, 'no answer to L3RTT');
