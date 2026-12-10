@@ -38,9 +38,9 @@ function dateTime(ms: number) {
 
 /** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it);
  * JTTY is MFSK with submode JTTY (as WSJT-X logs it);
- * PSK31 / PSK63 are PSK with the speed as submode (ADIF 3); "OLIVIA 16/500" is OLIVIA with that as its submode. */
+ * PSK31 … PSK250 and QPSK31 / QPSK63 are PSK with that as submode (ADIF 3); "OLIVIA 16/500" is OLIVIA with that as its submode. */
 const modeFields = (m: string) => (m === 'FT4' || m === 'JTTY' ? field('mode', 'MFSK') + field('submode', m)
-  : /^PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m)
+  : /^Q?PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m)
     : /^OLIVIA \d+\/\d+$/.test(m) ? field('mode', 'OLIVIA') + field('submode', m) : field('mode', m));
 
 export function adifRecord(q: Ft8Qso): string {
@@ -70,7 +70,7 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
 }
 
 /** the keyboard screen's modes (Olivia is logged as "OLIVIA 16/500"): not WSJT-X modes */
-const isKeyboard = (m: string) => m === 'RTTY' || m === 'PSK31' || m === 'PSK63' || /^OLIVIA/.test(m);
+const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+$/.test(m) || /^OLIVIA/.test(m);
 
 /** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
 export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {

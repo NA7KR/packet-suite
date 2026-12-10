@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
+import { PSK_KEYBOARD_MODES } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -285,7 +286,7 @@ const RTTY_ID = 'rtty';
 let rttyScreen: ReturnType<typeof createRttyView> | null = null;
 let rttyOpen = false;
 
-/** The keyboard screen (RTTY, PSK31, PSK63, Olivia); `mode` switches it, as the sidebar entries do. */
+/** The keyboard screen (RTTY, PSK and QPSK, Olivia); `mode` switches it, as the sidebar entries do. */
 function openRtty(mode?: KeyboardMode) {
   rttyScreen ??= createRttyView(api, () => settings, closeRtty, () => activate(RTTY_ID));
   if (mode) void rttyScreen.setMode(mode);
@@ -1286,7 +1287,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 · PSK63 and Olivia.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 to PSK250, QPSK31 · QPSK63 and Olivia.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),
@@ -1368,7 +1369,8 @@ async function boot() {
 
   $('#open-ft8').onclick = () => openFt8();
   $('#open-rtty').onclick = () => openRtty('RTTY');
-  $('#open-psk').onclick = () => openRtty((settings.rtty?.mode ?? 'RTTY') === 'PSK63' ? 'PSK63' : 'PSK31');
+  // the PSK speed used last (PSK31 the first time)
+  $('#open-psk').onclick = () => { const m = settings.rtty?.mode; openRtty(m && (PSK_KEYBOARD_MODES as readonly string[]).includes(m) ? m : 'PSK31'); };
   $('#open-olivia').onclick = () => openRtty('OLIVIA');
   $('#open-jtty').onclick = () => openRtty('JTTY');
   api.onFt8(e => {

@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31, PSK63, Olivia, JTTY): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, JTTY): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -40,7 +40,7 @@
  */
 import { EventEmitter } from 'node:events';
 import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
-import { PskDemodulator, PskModulator } from './psk';
+import { PskDemodulator, PskModulator, isPskMode } from './psk';
 import { OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
 import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, type ExchangeProfile } from './jtty';
 import { spectrumRow } from './ft8';
@@ -116,7 +116,8 @@ export class RttyEngine extends EventEmitter {
   }
 
   private mode(): KeyboardMode { return ({ ...RTTY_DEFAULTS, ...this.d.settings() }).mode ?? 'RTTY'; }
-  private isPsk() { const m = this.mode(); return m === 'PSK31' || m === 'PSK63'; }
+  private isPsk() { return isPskMode(this.mode()); }
+  private pskMode() { const m = this.mode(); return isPskMode(m) ? m : 'PSK31'; }
   private isOlivia() { return this.mode() === 'OLIVIA'; }
   private isJtty() { return this.mode() === 'JTTY'; }
   private get quality() {
@@ -167,7 +168,7 @@ export class RttyEngine extends EventEmitter {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos });
     this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, level: this.d.txLevel() });
-    const pm = s.mode === 'PSK63' ? 'PSK63' : 'PSK31';
+    const pm = this.pskMode();
     this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch });
     // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
     this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
@@ -258,7 +259,7 @@ export class RttyEngine extends EventEmitter {
     const psk = this.isPsk();
     this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse }, RATE_OUT, this.d.txLevel());
     this.pskMod = psk
-      ? new PskModulator({ mode: s.mode === 'PSK63' ? 'PSK63' : 'PSK31', centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
+      ? new PskModulator({ mode: this.pskMode(), centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
       : null;
     this.oliviaMod = this.isOlivia()
       ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())
@@ -388,9 +389,9 @@ export class RttyEngine extends EventEmitter {
       this.queueAudio(this.oliviaMod.block([]), '');
       this.queueAudio(this.oliviaMod.flush(), '');
     } else if (this.pskMod) {
-      // a few reversals to end the last character, then steady carrier fading out
-      this.queueAudio(this.pskMod.idle(4), '');
-      this.queueAudio(PskModulator.fadeOut(this.pskMod.carrier(Math.round(this.pskMod.baud / 2)), RATE_OUT), '');
+      // BPSK: a few reversals to end the last character, then steady carrier fading out;
+      // QPSK: zeros that push the last character through the other side's decoder
+      this.queueAudio(this.pskMod.postamble(), '');
     } else {
       const tail = this.mod.wave([31]);
       const mark = RttyModulator.fadeOut(this.mod.wave([], 120), RATE_OUT);

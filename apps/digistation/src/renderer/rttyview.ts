@@ -17,11 +17,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31, PSK63, Olivia): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
+import { PSK_KEYBOARD_MODES } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
@@ -46,7 +47,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
   const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m);
-  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', 'PSK31', 'PSK63', 'OLIVIA', 'JTTY'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'JTTY'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
   const oliviaSel = h('select', { class: 'band', title: 'Olivia speed: tones / bandwidth in Hz. Both stations must use the same. More tones and a wider band are faster; fewer and narrower are better in noise.' },
     ...['8/250', '8/500', '16/500', '16/1000', '32/1000'].map(p => h('option', { value: p }, `Olivia ${p}`))) as HTMLSelectElement;
   const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK or Olivia starts (they are sent on USB)' },
@@ -263,7 +264,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const mode = s.mode ?? 'RTTY';
     const olivia = mode === 'OLIVIA';
     const jtty = mode === 'JTTY';
-    const psk = mode !== 'RTTY';           // PSK31, PSK63 and Olivia: a signal at one audio frequency
+    const psk = mode !== 'RTTY';           // PSK, QPSK and Olivia: a signal at one audio frequency
     modeSel.value = mode;
     pskSideSel.value = s.pskSideband ?? 'USB';
     oliviaSel.value = s.oliviaPreset ?? '16/500';

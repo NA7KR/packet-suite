@@ -34,6 +34,8 @@ test('ADIF record has what a logbook needs', () => {
     + '<band:3>20m <freq:9>14.075500 <station_callsign:5>NA7KR <my_gridsquare:4>CN84 <eor>');
   assert.match(adifRecord({ ...qso, mode: 'FT4' }), /<mode:4>MFSK <submode:3>FT4 /);
   assert.match(adifRecord({ ...qso, mode: 'PSK31' }), /<mode:3>PSK <submode:5>PSK31 /);
+  assert.match(adifRecord({ ...qso, mode: 'PSK250' }), /<mode:3>PSK <submode:6>PSK250 /);
+  assert.match(adifRecord({ ...qso, mode: 'QPSK31' }), /<mode:3>PSK <submode:6>QPSK31 /);
   assert.match(adifRecord({ ...qso, mode: 'OLIVIA 16/500' }), /<mode:6>OLIVIA <submode:13>OLIVIA 16\/500 /);
   assert.equal(bandOf(7_074_000), '40m');
   assert.equal(bandOf(50_313_000), '6m');

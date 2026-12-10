@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * PSK31 and PSK63 (BPSK, G3PLX): Varicode characters, each followed by "00".
+ * PSK31, PSK63, PSK125 and PSK250 (BPSK, G3PLX): Varicode characters, each followed by "00".
  *   bit 0       the carrier's phase reverses (180°) during the symbol
  *   bit 1       the phase stays as it is
  *   shaping     a reversal is a cosine-shaped dip of the amplitude through zero over one symbol,
@@ -27,6 +27,13 @@
  * Receiving: mix the carrier down, filter, find the symbol timing from where the amplitude peaks,
  * read each symbol's phase against the one before (differential, so the absolute phase doesn't matter)
  * and keep the carrier in tune with an AFC from the squared phase change.
+ *
+ * QPSK31 and QPSK63 (G3PLX) send the same Varicode bits through a rate-1/2 convolutional code
+ * (K = 5, polynomials 0x17 and 0x19), one data bit per symbol: the code's two bits pick a phase
+ * change of 0°, 90°, 180° or 270°. Idle zeros still come out as reversals. The receiver weighs
+ * each phase change against the four and a Viterbi decoder finds the most likely bits, about 40
+ * bits behind the signal. The mapping is fldigi's for USB (psk.cxx tx_carriers, rx_qpsk), so
+ * the two can work each other.
  */
 
 // ---------------------------------------------------------------- Varicode
@@ -100,16 +107,82 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export type PskMode = 'PSK31' | 'PSK63';
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5 };
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
+export type PskMode = typeof PSK_MODES[number];
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, QPSK31: 31.25, QPSK63: 62.5 };
+export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
+export const isQpsk = (m: PskMode) => m.startsWith('Q');
 
 export interface PskParams { mode: PskMode; centerHz: number }
 
-/** BPSK with cosine-shaped reversals, chunk by chunk with continuous carrier and timing. */
+// ---------------------------------------------------------------- QPSK code
+
+/** constraint length and polynomials of the QPSK convolutional code (fldigi psk.cxx K, POLY1, POLY2) */
+const QK = 5, POLY1 = 0x17, POLY2 = 0x19;
+const parity = (x: number) => { let p = 0; while (x) { p ^= x & 1; x >>= 1; } return p; };
+/** the code's two bits for each value of the shift register (newest bit lowest), as fldigi's encoder */
+export const QPSK_OUT = Array.from({ length: 1 << QK }, (_, s) => parity(s & POLY1) | (parity(s & POLY2) << 1));
+/**
+ * The phase change each code value makes, as a multiplier of the carrier (cos, sin), on USB:
+ * fldigi turns code value c into (4 - c) & 3 and that into 180°, 270°, 0° or 90°.
+ */
+export const QPSK_TURN: ReadonlyArray<readonly [number, number]> = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+
+/** Bits to code values: one per bit, from a 5-bit shift register. */
+export class QpskEncoder {
+  private reg = 0;
+  encode(bit: number) { this.reg = ((this.reg << 1) | (bit ? 1 : 0)) & ((1 << QK) - 1); return QPSK_OUT[this.reg]; }
+}
+
+/** how many bits the Viterbi decoder holds before it decides (≥ 5 constraint lengths) */
+export const QPSK_DELAY = 40;
+
+/**
+ * Soft-decision Viterbi decoder for that code (16 states, register exchange). Each push gives the
+ * likelihood of the four code values for one symbol and returns the bit decided QPSK_DELAY symbols
+ * ago, or -1 while it fills.
+ */
+export class QpskViterbi {
+  private metric = new Float64Array(1 << (QK - 1));
+  private next = new Float64Array(1 << (QK - 1));
+  private paths: Uint8Array[] = Array.from({ length: 1 << (QK - 1) }, () => new Uint8Array(QPSK_DELAY));
+  private spare: Uint8Array[] = Array.from({ length: 1 << (QK - 1) }, () => new Uint8Array(QPSK_DELAY));
+  private filled = 0;
+
+  push(m: ArrayLike<number>): number {
+    const N = 1 << (QK - 1);
+    for (let n = 0; n < N; n++) {
+      // the register after this bit is s (5 bits): s & 15 is the new state, s >> 1 the old one
+      const s0 = n, s1 = n + N;
+      const m0 = this.metric[s0 >> 1] + m[QPSK_OUT[s0]];
+      const m1 = this.metric[s1 >> 1] + m[QPSK_OUT[s1]];
+      const from = m0 >= m1 ? s0 >> 1 : s1 >> 1;
+      this.next[n] = Math.max(m0, m1);
+      // the path into state n: the old state's path moved one place, then this bit (n's lowest)
+      const dst = this.spare[n], src = this.paths[from];
+      dst.set(src.subarray(1));
+      dst[QPSK_DELAY - 1] = n & 1;
+    }
+    [this.paths, this.spare] = [this.spare, this.paths];
+    [this.metric, this.next] = [this.next, this.metric];
+    let best = 0;
+    for (let n = 1; n < N; n++) if (this.metric[n] > this.metric[best]) best = n;
+    const top = this.metric[best];
+    for (let n = 0; n < N; n++) this.metric[n] -= top;           // keep the numbers small
+    // the path holds the last QPSK_DELAY bits: its oldest is the bit decided now
+    if (this.filled < QPSK_DELAY - 1) { this.filled++; return -1; }
+    return this.paths[best][0];
+  }
+
+  reset() { this.metric.fill(0); for (const p of this.paths) p.fill(0); this.filled = 0; }
+}
+
+/** BPSK / QPSK with cosine-shaped phase changes, chunk by chunk with continuous carrier and timing. */
 export class PskModulator {
   private phase = 0;
-  private sign = 1;          // the carrier's current polarity
+  private re = 1; private im = 0;   // the carrier's current phase, as fldigi's prevsymbol
   private carry = 0;
+  private enc = new QpskEncoder();
   constructor(private p: PskParams, private rate = 48000, private level = 0.5) {}
 
   set(p: Partial<PskParams> & { level?: number }) {
@@ -119,26 +192,33 @@ export class PskModulator {
   }
 
   get baud() { return PSK_BAUD[this.p.mode]; }
+  get qpsk() { return isQpsk(this.p.mode); }
 
-  /** Audio for these bits (0 = reversal). */
+  /** Audio for these data bits (BPSK: 0 = reversal; QPSK: through the code, 0s idle as reversals). */
   bits(bits: number[]): Float32Array {
+    return this.turns(bits.map(b => this.qpsk ? QPSK_TURN[this.enc.encode(b)] : b ? QPSK_TURN[2] : QPSK_TURN[0]));
+  }
+
+  /** Audio for these phase changes, each a (cos, sin) multiplier of the carrier. */
+  private turns(turns: ReadonlyArray<readonly [number, number]>): Float32Array {
     const spb = this.rate / this.baud;
-    const lens = bits.map(() => { const exact = spb + this.carry; const n = Math.floor(exact); this.carry = exact - n; return n; });
+    const lens = turns.map(() => { const exact = spb + this.carry; const n = Math.floor(exact); this.carry = exact - n; return n; });
     const out = new Float32Array(lens.reduce((a, b) => a + b, 0));
     const step = (2 * Math.PI * this.p.centerHz) / this.rate;
     let k = 0;
-    bits.forEach((b, i) => {
+    turns.forEach(([tc, ts], i) => {
       const n = lens[i];
-      const from = this.sign, to = b ? this.sign : -this.sign;
+      const fr = this.re, fi = this.im;
+      const tr = fr * tc - fi * ts, ti = fr * ts + fi * tc;
       for (let j = 0; j < n; j++) {
-        // amplitude goes from `from` to `to` along half a cosine: through zero at mid-symbol on a reversal
+        // from the old phase to the new along half a cosine: through zero mid-symbol on a reversal
         const w = 0.5 - 0.5 * Math.cos((Math.PI * (j + 0.5)) / n);
-        const a = from * (1 - w) + to * w;
-        out[k++] = this.level * a * Math.sin(this.phase);
+        const a = fr * (1 - w) + tr * w, b = fi * (1 - w) + ti * w;
+        out[k++] = this.level * (a * Math.cos(this.phase) + b * Math.sin(this.phase));   // as fldigi
         this.phase += step;
       }
       this.phase %= 2 * Math.PI;
-      this.sign = to;
+      this.re = tr; this.im = ti;
     });
     return out;
   }
@@ -146,8 +226,20 @@ export class PskModulator {
   text(t: string) { return this.bits(encodeVaricode(t)); }
   /** reversals: preamble and the idle between typed characters */
   idle(symbols: number) { return this.bits(new Array(symbols).fill(0)); }
-  /** steady carrier: postamble */
-  carrier(symbols: number) { return this.bits(new Array(symbols).fill(1)); }
+  /** steady carrier (no phase changes) */
+  carrier(symbols: number) { return this.turns(new Array(symbols).fill(QPSK_TURN[2])); }
+  /**
+   * The end of a transmission, faded out. BPSK: a few reversals to end the last character, then
+   * steady carrier, as fldigi. QPSK: zeros through the code (fldigi sends 32), which push the last
+   * character out of the other side's decoder.
+   */
+  postamble(): Float32Array {
+    if (this.qpsk) return PskModulator.fadeOut(this.idle(Math.max(32, QPSK_DELAY + 8)), this.rate);
+    const a = this.idle(4), b = PskModulator.fadeOut(this.carrier(Math.round(this.baud / 2)), this.rate);
+    const out = new Float32Array(a.length + b.length);
+    out.set(a); out.set(b, a.length);
+    return out;
+  }
 
   /** Ramp the last few ms down to silence (key-up without a click). */
   static fadeOut(w: Float32Array, rate = 48000, ms = 20) {
@@ -206,6 +298,13 @@ export class PskDemodulator {
   private mag = new Float64Array(SPS);   // average amplitude by position after the read point
   private prevI = 0; private prevQ = 0;
   private varicode = new VaricodeDecoder();
+  private viterbi = new QpskViterbi();
+  /** QPSK: each symbol in the decoder, as its match (cosine) to the four code values, to check the bits decided */
+  private held = new Float64Array(QPSK_DELAY * 4);
+  private hi = 0;
+  private reenc = new QpskEncoder();
+  private match = 0.6;
+  private level = 0;             // average size of the phase-change vectors (QPSK soft decisions)
   private qual = 0;
   private outside = false;       // the last search put the carrier past the AFC range: print nothing
   // coarse search: recent baseband (before the filter), to find the signal's centre while not locked
@@ -243,7 +342,12 @@ export class PskDemodulator {
     this.outside = false;
     this.qual = this.quality = 0;
     this.varicode.reset();
+    this.viterbi.reset();
+    this.held.fill(0); this.hi = 0; this.level = 0; this.reenc = new QpskEncoder(); this.match = 0.6;
   }
+
+  /** phases per symbol: 2 for BPSK, 4 for QPSK (the power that takes the data out) */
+  private get order() { return isQpsk(this.o.mode) ? 4 : 2; }
 
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -296,25 +400,54 @@ export class PskDemodulator {
     const im = Q * this.prevI - I * this.prevQ;
     this.prevI = I; this.prevQ = Q;
     const m = Math.hypot(re, im);
-    if (m === 0) return;
-    const bit = re > 0 ? 1 : 0;
-    // squared phase change takes the data out: what is left is tuning error (and noise)
-    const c2 = (re * re - im * im) / (m * m), s2 = (2 * re * im) / (m * m);
-    // its cosine averages 1 for a clean signal and 0 for noise
-    this.qual = this.qual * 0.9 + c2 * 0.1;
-    this.quality = Math.max(0, this.qual);
+    const qpsk = this.order === 4;
+    if (m === 0) { if (qpsk) this.decodeQpsk([0, 0, 0, 0], [0, 0, 0, 0]); return; }   // silence: keep the decoder moving
+    // the phase change to the power of the order (2 or 4) takes the data out: what is left is
+    // tuning error (and noise). BPSK: its cosine averages 1 for a clean signal and 0 for noise. QPSK:
+    // too noisy for that on weak signals; the quality comes from the decoded bits (decodeQpsk)
+    const ph = Math.atan2(im, re) * this.order;
+    const cN = Math.cos(ph), sN = Math.sin(ph);
+    if (!qpsk) { this.qual = this.qual * 0.9 + cN * 0.1; this.quality = Math.max(0, this.qual); }
     if (this.o.afcHz > 0 && this.qual > 0.3) {
-      const err = Math.atan2(s2, c2) / 2;                               // radians per symbol
+      const err = Math.atan2(sN, cN) / this.order;                      // radians per symbol
       const hz = err * PSK_BAUD[this.o.mode] / (2 * Math.PI);
       this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, this.afc + hz * 0.1));
     }
     // look for the signal's centre near the set frequency: every 8 symbols while not locked, and every
-    // 32 when locked, because half a baud off (15.6 Hz at PSK31) every symbol turns 180° more and the
-    // squared phase looks perfectly clean: only the spectrum shows that the carrier is elsewhere
+    // 32 when locked, because half a baud off (15.6 Hz at PSK31; a quarter for QPSK) every symbol turns
+    // a whole step more and the phase looks perfectly clean: only the spectrum shows the carrier is elsewhere
     if (this.o.afcHz > 0 && this.ringFill === SEARCH_N && ++this.symbols % (this.qual < 0.5 ? 8 : 32) === 0) this.search(this.qual >= 0.5);
-    const ch = this.varicode.push(bit);
+    if (qpsk) {
+      // how well this phase change matches each code value's (fldigi's carrier is our conjugate, so
+      // their (cos, sin) turn is our (re, -im)), scaled by the signal's usual size
+      this.level = this.level ? this.level * 0.98 + m * 0.02 : m;
+      const match = QPSK_TURN.map(([tc, ts]) => re * tc - im * ts);
+      this.decodeQpsk(match.map(x => x / this.level), match.map(x => x / m));
+      return;
+    }
+    const ch = this.varicode.push(re > 0 ? 1 : 0);
     // below 0.25 it is noise, or the first symbols before the filter and timing have settled
     if (ch && !this.outside && this.qual >= Math.max(0.25, this.o.squelch)) this.onChar(ch, this.qual);
+  }
+
+  /**
+   * QPSK: one symbol into the Viterbi decoder; the bit it decides (from QPSK_DELAY symbols ago) into
+   * Varicode. The quality: that bit through the code again gives the phase change that symbol should
+   * have had; how well the one received matched it, over about 20 symbols, is the quality (1 clean,
+   * about 0 noise). Characters print from 0.3 up (BPSK: 0.25), as noise reaches about 0.25 now and then.
+   */
+  private decodeQpsk(metrics: number[], cosines: number[]) {
+    this.held.set(cosines, this.hi * 4);
+    this.hi = (this.hi + 1) % QPSK_DELAY;
+    const bit = this.viterbi.push(metrics);
+    if (bit < 0) return;
+    // the oldest symbol held (the slot written next) is the one this bit was sent in
+    // the decoder picks the path that fits best, so noise still matches about 0.6: count from there
+    this.match = this.match * 0.95 + this.held[this.hi * 4 + this.reenc.encode(bit)] * 0.05;
+    this.qual = (this.match - 0.6) / 0.4;
+    this.quality = Math.max(0, this.qual);
+    const ch = this.varicode.push(bit);
+    if (ch && !this.outside && this.qual >= Math.max(0.3, this.o.squelch)) this.onChar(ch, this.qual);
   }
 
   /**
@@ -357,12 +490,14 @@ export class PskDemodulator {
     };
     let c = centre(-reach, reach);
     c = centre(c - baud, c + baud);
-    // locked: the phase loop is the fine tuning; move only for a real miss (a half-baud alias)
-    if (Math.abs(c) < (locked ? baud / 4 : df / 2)) { this.outside = false; return; }
+    // locked: the phase loop is the fine tuning; move only for a real miss (an alias: half a baud for
+    // BPSK, a quarter for QPSK)
+    const half = baud / (2 * this.order);
+    if (Math.abs(c) < (locked ? half : df / 2)) { this.outside = false; return; }
     const want = this.afc + c;
     this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, want));
     // a signal further off than the AFC reaches can still look locked (an alias): keep it off the screen
-    this.outside = Math.abs(want - this.afc) > baud / 4;
+    this.outside = Math.abs(want - this.afc) > half;
     this.ringFill = 0;                                     // what is in the ring was mixed with the old tuning
   }
 }

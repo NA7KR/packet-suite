@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31, PSK63 and Olivia, and an optional **web interface**. More modes (JTTY, THOR, Hell, CW) are
+HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63 and Olivia, and an optional **web interface**. More modes (JTTY, THOR, Hell, CW) are
 planned.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -34,13 +34,17 @@ Logbook, World Radio League). `src/main/rtty.ts` is the modem (Baudot, continuou
 start-bit framing); `test-fixtures/minimodem-rtty-45.wav` (made by minimodem 0.24) is decoded in the tests, and
 minimodem decodes DigiStation's transmit. `npx electron scripts/rtty-test.js` drives the real screen end to end.
 
-## PSK31 and PSK63
+## PSK and QPSK
 
-**PSK31 · PSK63** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25 or 62.5 baud with Varicode,
-waterfall click-to-tune with AFC (±25 Hz), squelch, the same macros and logging (ADIF mode PSK, submode PSK31/PSK63).
+**PSK · QPSK** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25, 62.5, 125 or 250 baud
+(PSK31, PSK63, PSK125, PSK250) and QPSK31 / QPSK63, with Varicode, waterfall click-to-tune with AFC (±25 Hz),
+squelch, the same macros and logging (ADIF mode PSK, submode PSK31 … QPSK63). QPSK puts the bits through fldigi's
+rate-1/2 K=5 convolutional code (0x17, 0x19) as 4 phase changes; the receiver has a soft-decision Viterbi decoder
+(40 bits deep) and takes its quality from how well the decoded bits, coded again, fit the symbols received.
 `src/main/psk.ts` is the modem: raised-cosine reversals on transmit; on receive an NCO mix, decimation, a windowed-sinc
 filter, symbol timing from the amplitude dips, differential phase decisions, a squared-phase AFC and a spectral
-search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests.
+search that also catches a half-baud false lock. PSK31 copies to about -10 dB SNR in 3 kHz in the tests, QPSK31 fully at -9 dB and partly to -12 dB;
+a test checks QPSK against fldigi's transmitter written out from its source.
 `npx electron scripts/psk-test.js` drives the real screen end to end. Not yet checked against fldigi or on the air.
 
 ## Olivia

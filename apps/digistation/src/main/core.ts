@@ -50,6 +50,7 @@ import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
 import { OLIVIA_DEFAULT, OLIVIA_PRESETS, oliviaShape, type OliviaPreset } from './olivia';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
+import { PSK_KEYBOARD_MODES } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
@@ -438,7 +439,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || q.mode === 'PSK31' || q.mode === 'PSK63' || q.mode.startsWith('OLIVIA') || q.mode === 'JTTY';
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode === 'JTTY';
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -498,7 +499,7 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', 'PSK31', 'PSK63', 'OLIVIA', 'JTTY'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'JTTY'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
     next.jttyHz = Math.min(3137, Math.max(263, Math.round(Number(next.jttyHz) || cur.jttyHz || 1500)));
     if (!['unknown', 'field-day', 'rtty-roundup'].includes(next.jttyProfile ?? '')) next.jttyProfile = cur.jttyProfile ?? 'unknown';

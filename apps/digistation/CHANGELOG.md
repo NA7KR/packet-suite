@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **PSK125, PSK250, QPSK31 and QPSK63** on the PSK keyboard screen, in its mode list beside PSK31 and PSK63; the sidebar entry is now *PSK · QPSK* and opens the speed used last. PSK125 and PSK250 are the faster BPSK speeds (the signal is 250 and 500 Hz wide). QPSK sends the same text with error correction (fldigi's code: 4 phases, a Viterbi decoder on receive), so it copies through noise that garbles PSK at the same speed; the text shows about 1.3 s (QPSK31) behind the signal while the decoder makes up its mind. Its meter and squelch go by how well the decoded text fits the signal. QSOs log as mode PSK with submode PSK125, PSK250, QPSK31 or QPSK63. Checked against a copy of fldigi's QPSK transmitter written from its source and against DigiStation's own transmitter (QPSK31 copies fully at −9 dB SNR in 3 kHz); not yet against fldigi itself or on the air.
+
 ## 0.1.19 — 2026-12-08
 
 ### Added

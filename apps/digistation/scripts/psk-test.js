@@ -17,10 +17,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * End-to-end test of PSK31 on the keyboard screen in the real app: a PSK31 recording through
+ * End-to-end test of PSK on the keyboard screen in the real app: a PSK31 recording (or the speed in
+ * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63) through
  * Chromium's fake microphone (made here, with noise, 8 Hz off where we click, so the AFC has to pull
  * in), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and a fake World Radio League API.
  *   npm run build && npx electron scripts/psk-test.js [screenshot folder]
+ *   (PowerShell: $env:PSK_MODE='QPSK31'; npx electron scripts/psk-test.js)
  */
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
@@ -43,11 +45,13 @@ async function waitFor(fn, ms = 20000) {
 }
 const fail = m => { console.error('PSK FAIL: ' + m); app.exit(1); };
 
-// ---- the recording: K1ABC calling CQ on PSK31 at 1508 Hz, a little noise, looping
-const { PskModulator } = require('../dist/main/psk.js');
+// ---- the recording: K1ABC calling CQ at 1508 Hz, a little noise, looping
+const { PskModulator, isPskMode } = require('../dist/main/psk.js');
+const MODE = process.env.PSK_MODE || 'PSK31';
+if (!isPskMode(MODE)) throw new Error('PSK_MODE: ' + MODE);
 const TEXT = 'cq cq cq de K1ABC K1ABC K1ABC pse k\n';
-const mod = new PskModulator({ mode: 'PSK31', centerHz: 1508 }, 48000, 0.3);
-const parts = [mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), PskModulator.fadeOut(mod.carrier(16), 48000)];
+const mod = new PskModulator({ mode: MODE, centerHz: 1508 }, 48000, 0.3);
+const parts = [mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), mod.postamble()];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
 pcm.write('RIFF', 0); pcm.writeUInt32LE(36 + n * 2, 4); pcm.write('WAVEfmt ', 8); pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);
@@ -111,6 +115,11 @@ app.whenReady().then(async () => {
   await waitFor(() => js(`!!document.querySelector('#open-psk')?.onclick`));
   await js(`document.querySelector('#open-psk').click()`);
   if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === 'PSK31' && document.querySelector('.rtty-view').classList.contains('psk')`)))) return fail('the sidebar entry did not open PSK31');
+  if (MODE !== 'PSK31') {
+    // the speed from the mode list
+    await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = '${MODE}'; s.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === '${MODE}'`)))) return fail('the mode list did not switch to ' + MODE);
+  }
   await js(`document.querySelector('.rtty-view .toolbar button.primary').click()`);   // Start
   if (!(await waitFor(() => radio.mode === 'USB', 8000))) return fail('radio not set to USB on start: ' + radio.log.join(' | '));
   // click 1500 Hz on the waterfall: 8 Hz below the signal
@@ -139,7 +148,7 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 3; i++) { try { await sleep(800); fs.writeFileSync(path.join(shots, name), (await w.webContents.capturePage()).toPNG()); return; } catch { /* the capture sometimes fails once */ } }
     console.log(`(screenshot ${name} skipped)`);
   };
-  await shot('psk.png');
+  await shot(`${MODE.toLowerCase()}.png`);
 
   // log it: ADIF file, HRD (UDP) and World Radio League
   await js(`(() => { const ins = document.querySelectorAll('.rtty-view .rtty-qso input'); ins[3].value = 'BOB'; ins[4].value = 'BOSTON MA'; ins[5].value = 'NAQP'; })()`);
@@ -147,20 +156,20 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => hrd.length && wrl.length, 10000))) return fail(`not logged everywhere (HRD ${hrd.length}, WRL ${wrl.length})`);
   const adif = fs.readFileSync(path.join(tmp, 'data', 'Logs', 'digistation.adi'), 'utf8');
   const last = adif.trim().split('\n').pop();
-  if (!/<call:5>K1ABC .*<mode:3>PSK <submode:5>PSK31 .*<band:3>20m .*<name:3>BOB /.test(adif)) return fail('ADIF: ' + last);
+  if (!new RegExp(`<call:5>K1ABC .*<mode:3>PSK <submode:${MODE.length}>${MODE} .*<band:3>20m .*<name:3>BOB `).test(adif)) return fail('ADIF: ' + last);
   // dial 14.082 + about 1508 Hz audio, on USB
   const f = /<freq:\d+>([\d.]+)/.exec(last);
   if (!f || Math.abs(Number(f[1]) - 14.083508) > 0.000005) return fail('ADIF frequency: ' + last);
-  if (!/<submode:5>PSK31/.test(hrd[0])) return fail('HRD: ' + hrd[0]);
+  if (!hrd[0].includes(`<submode:${MODE.length}>${MODE}`)) return fail('HRD: ' + hrd[0]);
   const c = wrl[0].body;
-  if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== 'PSK31' || c.band !== '20m' || c.name !== 'BOB') return fail('WRL: ' + JSON.stringify(wrl[0]));
-  console.log(`log OK — ADIF (PSK / PSK31), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+  if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== MODE || c.band !== '20m' || c.name !== 'BOB') return fail('WRL: ' + JSON.stringify(wrl[0]));
+  console.log(`log OK — ADIF (PSK / ${MODE}), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
 
   // back to RTTY from the mode list: the radio goes to LSB, the PSK controls go away
   await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = 'RTTY'; s.dispatchEvent(new Event('change')); })()`);
   if (!(await waitFor(() => radio.mode === 'LSB', 8000))) return fail('radio not set to LSB for RTTY: ' + radio.log.slice(-6).join(' | '));
   if (!(await waitFor(() => js(`!document.querySelector('.rtty-view').classList.contains('psk') && document.querySelector('.rtty-view .toolbar b').textContent === 'RTTY'`)))) return fail('screen did not switch to RTTY');
-  console.log('mode switch OK — PSK31 → RTTY, radio USB → LSB');
-  console.log('PSK OK');
+  console.log(`mode switch OK — ${MODE} → RTTY, radio USB → LSB`);
+  console.log(`${MODE} OK`);
   app.exit(0);
 }).catch(e => fail(e.stack || e));
