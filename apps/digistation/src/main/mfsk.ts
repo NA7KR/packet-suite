@@ -34,29 +34,31 @@
  */
 import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './mfskcore';
 
-export const MFSK_SPEEDS = ['MFSK16', 'MFSK32'] as const;
+export const MFSK_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
 export type MfskSpeed = typeof MFSK_SPEEDS[number];
 export const MFSK_DEFAULT: MfskSpeed = 'MFSK16';
-export const MFSK_TONES = 16;
 
-export interface MfskShape { rate: number; symlen: number; baud: number; spacing: number; bw: number }
+export interface MfskShape { rate: number; symlen: number; baud: number; spacing: number; bw: number; tones: number; bits: number; depth: number; preamble: number }
 
-/** fldigi's sample rate and symbol length */
-const RAW: Record<MfskSpeed, [number, number]> = { MFSK16: [8000, 512], MFSK32: [8000, 256] };
+/** fldigi's sample rate, symbol length, tones, bits per symbol, interleaver depth and preamble (bits) */
+const RAW: Record<MfskSpeed, [number, number, number, number, number, number]> = {
+  MFSK4: [8000, 2048, 32, 5, 5, 107], MFSK8: [8000, 1024, 32, 5, 5, 107], MFSK11: [11025, 1024, 16, 4, 10, 107],
+  MFSK16: [8000, 512, 16, 4, 10, 107], MFSK22: [11025, 512, 16, 4, 10, 107], MFSK31: [8000, 256, 8, 3, 10, 107],
+  MFSK32: [8000, 256, 16, 4, 10, 107], MFSK64: [8000, 128, 16, 4, 10, 180], MFSK128: [8000, 64, 16, 4, 20, 214],
+};
 
 export function isMfskSpeed(s: unknown): s is MfskSpeed { return MFSK_SPEEDS.includes(s as MfskSpeed); }
 
-/** bw: from the lowest tone to the highest, as fldigi gives it (15 tone spacings) */
+/** bw: from the lowest tone to the highest, as fldigi gives it (tones − 1 spacings) */
 export function mfskShape(speed: string): MfskShape {
-  const [rate, symlen] = RAW[isMfskSpeed(speed) ? speed : MFSK_DEFAULT];
+  const [rate, symlen, tones, bits, depth, preamble] = RAW[isMfskSpeed(speed) ? speed : MFSK_DEFAULT];
   const baud = rate / symlen;
-  return { rate, symlen, baud, spacing: baud, bw: (MFSK_TONES - 1) * baud };
+  return { rate, symlen, baud, spacing: baud, bw: (tones - 1) * baud, tones, bits, depth, preamble };
 }
 
 const gray = (x: number) => x ^ (x >> 1);
-const ungray = (g: number) => { let x = g; x ^= x >> 2; x ^= x >> 1; return x & 15; };
+const ungray = (g: number) => { let x = g; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1; return x; };
 const CHAR_STX = 2, CHAR_EOT = 4;
-const PREAMBLE = 107;
 
 export interface MfskParams { speed: string; centerHz: number }
 
@@ -64,7 +66,7 @@ export class MfskModulator {
   private shape: MfskShape;
   private center: number;
   private enc = new ConvEncoder();
-  private inlv = new Interleaver(4, 10, true);
+  private inlv: Interleaver;
   private phase = 0;
   private bitsIn = 0;
   private reg = 0;
@@ -73,6 +75,7 @@ export class MfskModulator {
   constructor(p: MfskParams, readonly rate: number, private level = 0.5) {
     this.shape = mfskShape(p.speed);
     this.center = p.centerHz;
+    this.inlv = new Interleaver(this.shape.bits, this.shape.depth, true);
   }
   get baud() { return this.shape.baud; }
   set(p: Partial<MfskParams> & { level?: number }) {
@@ -83,7 +86,7 @@ export class MfskModulator {
 
   private symbol(sym: number) {
     const s = this.shape;
-    const f = this.center - s.bw / 2 + gray(sym & 15) * s.spacing;
+    const f = this.center - s.bw / 2 + gray(sym & (s.tones - 1)) * s.spacing;
     const inc = (2 * Math.PI * f) / this.rate;
     this.due += (this.rate * s.symlen) / s.rate;
     const n = Math.floor(this.due);
@@ -98,7 +101,7 @@ export class MfskModulator {
     const data = this.enc.encode(b);
     for (let i = 0; i < 2; i++) {
       this.reg = (this.reg << 1) | ((data >> i) & 1);
-      if (++this.bitsIn === 4) {
+      if (++this.bitsIn === this.shape.bits) {
         const sym = this.inlv.bits(this.reg);
         if (send) this.symbol(sym);
         this.bitsIn = 0;
@@ -111,8 +114,8 @@ export class MfskModulator {
   /** the start of a transmission: zero bits (the receiver's sync), then CR STX CR */
   preamble(): Float32Array {
     // fldigi fills its interleaver with coded zeros first (and sends none of it)
-    for (let k = 0; k < PREAMBLE; k++) this.bit(0, false);
-    for (let i = 0; i < Math.floor(PREAMBLE / 3); i++) this.bit(0);
+    for (let k = 0; k < this.shape.preamble; k++) this.bit(0, false);
+    for (let i = 0; i < Math.floor(this.shape.preamble / 3); i++) this.bit(0);
     this.char(13); this.char(CHAR_STX); this.char(13);
     return this.take();
   }
@@ -136,7 +139,7 @@ export class MfskModulator {
   postamble(): Float32Array {
     this.char(13); this.char(CHAR_EOT); this.char(13);
     this.bit(1);
-    for (let i = 0; i < PREAMBLE; i++) this.bit(0);
+    for (let i = 0; i < this.shape.preamble; i++) this.bit(0);
     const w = this.take();
     const fade = Math.min(w.length, Math.round(this.rate * 0.01));
     for (let i = 0; i < fade; i++) w[w.length - 1 - i] *= i / fade;
@@ -172,22 +175,29 @@ export class MfskDemodulator {
   private pp = 0;
   private clock = 0;
   private energy!: Float64Array; // average energy of each bin (AFC)
+  private held!: Float64Array;   // magnitudes averaged over a few symbols (the preamble's steady tone)
   private at = 0;                // the bin of tone 0 (AFC)
   ratio = 0;
   private nSym = 0;
   private zeroRun = 0;
   private steady = 0;
   private afcFrom = 16;
+  private locked = false;        // a preamble has put the tones in place: the AFC only follows drift
+  private guard = 0;             // symbols after a preamble while a steady tone inside the tones is data
   private lastTop = -9;
   private inTx = false;
   private quiet = 0;
   private inlv = new Interleaver(4, 10, false);
-  private vit = new SoftViterbi();
+  // two decoders, one for each way the coded bits can pair up (needed when a symbol holds an odd number
+  // of bits, as fldigi: the one that fits better prints)
+  private vit = [new SoftViterbi(), new SoftViterbi()];
+  private fit = [0, 0];
   private pair: number[] = [];
+  private nIn = 0;
   private vari = new VariDecoder();
   quality = 0;
   heard = false;
-  /** the audio frequency the receiver has settled on (the middle of the 16 tones), Hz */
+  /** the audio frequency the receiver has settled on (the middle of the tones), Hz */
   get centerHz() { return this.center + ((this.at - EXTRA * PATHS) / PATHS) * this.shape.spacing; }
 
   constructor(o: MfskDemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
@@ -208,7 +218,8 @@ export class MfskDemodulator {
     this.symExact = (RATE_IN * s.symlen) / s.rate;
     const N = this.N = Math.round(this.symExact);
     const binHz = RATE_IN / N;
-    this.bins = MFSK_TONES + 2 * EXTRA;
+    this.bins = s.tones + 2 * EXTRA;
+    this.inlv = new Interleaver(s.bits, s.depth, false);
     this.nb = this.bins * PATHS;
     this.cosT = new Float64Array(N);
     this.sinT = new Float64Array(N);
@@ -224,6 +235,7 @@ export class MfskDemodulator {
     for (let p = 0; p < PATHS; p++) this.phInc[p] = (2 * Math.PI * (f0 + (p / PATHS) * binHz)) / RATE_IN;
     this.pipe = new Float32Array(this.nb);
     this.energy = new Float64Array(this.nb);
+    this.held = new Float64Array(this.nb);
     this.at = EXTRA * PATHS;
     this.acc = new Float64Array(N);
     this.since = this.off = 0;
@@ -232,6 +244,8 @@ export class MfskDemodulator {
     this.ratio = this.nSym = this.zeroRun = this.quiet = this.steady = 0;
     this.lastTop = -9;
     this.afcFrom = 16;
+    this.guard = 0;
+    this.locked = false;
     this.inTx = false;
     this.flushDecoder();
     this.waitStx = 0;
@@ -282,51 +296,70 @@ export class MfskDemodulator {
     const a = 1 / Math.min(this.nSym, 48);
     for (let i = 0; i < nb; i++) this.energy[i] += a * (this.pipe[i] * this.pipe[i] - this.energy[i]);
     if (this.nSym >= this.afcFrom) {
-      const sum = (o: number) => { let t = 0; for (let k = 0; k < MFSK_TONES; k++) t += this.energy[o + k * P]; return t; };
+      const sum = (o: number) => { let t = 0; for (let k = 0; k < this.shape.tones; k++) t += this.energy[o + k * P]; return t; };
       let best = this.at, bestSum = sum(this.at);
       const cur = bestSum;
-      for (let o = 0; o + (MFSK_TONES - 1) * P < nb; o++) { const v = sum(o); if (v > bestSum) { bestSum = v; best = o; } }
+      // locked: within two fifths of a tone (early in a transmission the data has not used every tone yet,
+      // so a grid a few tones off can hold as much energy as the right one)
+      const lo = this.locked ? Math.max(0, this.at - 2) : 0, hi = this.locked ? this.at + 2 : nb;
+      for (let o = lo; o <= hi && o + (this.shape.tones - 1) * P < nb; o++) { const v = sum(o); if (v > bestSum) { bestSum = v; best = o; } }
       if (best !== this.at && bestSum > cur * 1.03) this.at = best;
     }
     // the preamble is one steady tone, the lowest: outside a transmission, a tone that stays put for
     // 4 symbols is taken as tone 0 (the energy average alone cannot tell where a single tone belongs)
+    // on the spectrum averaged over the last few symbols: a held tone stands out of noise, changing data does not
+    // (noise alone: the peak reaches 2.6 times the average for a symbol, and never 2.2 for 3 symbols running)
     let top = 0, topAt = 0, all = 0;
-    for (let i = 0; i < nb; i++) { all += this.pipe[i]; if (this.pipe[i] > top) { top = this.pipe[i]; topAt = i; } }
-    this.steady = Math.abs(topAt - this.lastTop) <= 1 && top > 3 * (all / nb) && top > 1e-3 ? this.steady + 1 : 0;
+    for (let i = 0; i < nb; i++) {
+      const v = this.held[i] += 0.4 * (this.pipe[i] - this.held[i]);
+      all += v; if (v > top) { top = v; topAt = i; }
+    }
+    this.steady = Math.abs(topAt - this.lastTop) <= 1 && top > 2.4 * (all / nb) && top > 1e-3 ? this.steady + 1 : 0;
     this.lastTop = topAt;
-    if (this.steady >= 4 && !this.inTx) {
-      this.at = Math.max(0, Math.min(nb - 1 - (MFSK_TONES - 1) * P, topAt));
+    // until the STX is through the deinterleaver and the decoder (MFSK128: over 80 symbols), the data can
+    // hold one tone for 4 symbols too: then a steady tone among the tones is not the preamble
+    if (this.guard > 0) this.guard--;
+    const inside = topAt >= this.at - 2 && topAt <= this.at + (this.shape.tones - 1) * P + 2;
+    if (this.steady >= 4 && !this.inTx && !(this.guard > 0 && inside && Math.abs(topAt - this.at) > 2)) {
+      this.at = Math.max(0, Math.min(nb - 1 - (this.shape.tones - 1) * P, topAt));
+      this.guard = this.shape.depth * (this.shape.bits - 1) + 60;
+      this.locked = true;
       // start the average afresh, and leave the tones where they are until the data has run a while
       this.energy.fill(0);
       this.nSym = 0;
       this.afcFrom = 40;
     }
-    const m = new Float64Array(MFSK_TONES);
+    const m = new Float64Array(this.shape.tones);
     let sum = 0, max = 0, hard = 0;
-    for (let t = 0; t < MFSK_TONES; t++) {
+    for (let t = 0; t < this.shape.tones; t++) {
       m[t] = this.pipe[this.at + t * P];
       sum += m[t];
       if (m[t] > max) { max = m[t]; hard = t; }
     }
-    const rest = Math.max(1e-10, (sum - max) / (MFSK_TONES - 1));
+    const rest = Math.max(1e-10, (sum - max) / (this.shape.tones - 1));
     // signal to noise: the strongest tone against the rest, averaged. Noise alone stays under 2.4 (0.15
     // here); 3.3 (0.5, the default squelch) is about where copy ends: MFSK16 at −13 dB, MFSK32 at −10
-    this.ratio += (max / rest - this.ratio) / Math.max(1, Math.min(this.nSym, 16));
+    // (digital silence: no signal at all)
+    this.ratio += ((sum < 1e-6 ? 1 : max / rest) - this.ratio) / Math.max(1, Math.min(this.nSym, 16));
     this.quality = Math.max(0, Math.min(1, (this.ratio - 2) / 2.6));
-    const burst = max / Math.max(1e-10, sum / MFSK_TONES) < 1.2;
+    // digital silence leaves only rounding residue in the DFTs: no signal, not full-strength soft bits
+    const burst = sum < 1e-6 || max / Math.max(1e-10, sum / this.shape.tones) < 1.2;
     this.quiet = this.quality < 0.2 ? this.quiet + 1 : 0;
-    if (this.quiet > 40) this.inTx = false;
+    if (this.quiet > 40) { this.inTx = false; this.locked = false; }
 
     // the preamble is the lowest tone, over and over: start afresh (not in the middle of a transmission,
     // where fldigi's idle can do the same)
     this.zeroRun = hard === 0 && !burst ? this.zeroRun + 1 : 0;
-    if (this.zeroRun === 8 && !this.inTx) { this.flushDecoder(); this.waitStx = 8 }
+    // the deinterleaver as the sender's: full of coded zeros (MFSK128's is deeper than what is left of the
+    // preamble by now, so starting it empty prints junk)
+    if (this.zeroRun === 8 && !this.inTx) { this.flushDecoder(); this.inlv.fill(0); this.waitStx = 8; this.locked = true; }
 
     // fldigi's soft bits: every tone votes for its Gray code's bits; the strongest tone twice
-    const b = [0, 0, 0, 0];
-    for (let t = 0; t < MFSK_TONES; t++) {
+    const nbit = this.shape.bits;
+    const b = new Array<number>(nbit).fill(0);
+    for (let t = 0; t < this.shape.tones; t++) {
       const j = ungray(t), w = t === hard ? 2 * m[t] : m[t];
-      for (let k = 0; k < 4; k++) b[k] += j & (1 << (3 - k)) ? w : -w;
+      for (let k = 0; k < nbit; k++) b[k] += j & (1 << (nbit - 1 - k)) ? w : -w;
     }
     const punct = burst || (this.squelch > 0 && this.quality < this.squelch);
     const sy = b.map(v => (punct ? 128 : Math.max(0, Math.min(255, Math.round(128 + (v / Math.max(sum, 1e-10)) * 256)))));
@@ -337,19 +370,28 @@ export class MfskDemodulator {
 
   private flushDecoder() {
     this.inlv.flush();
-    this.vit.reset();
+    for (const v of this.vit) v.reset();
+    this.fit = [0, 0];
     this.pair = [];
+    this.nIn = 0;
+    this.ended = false;
     this.vari.reset();
   }
   private waitStx = 0;
 
   private pairUp(v: number) {
     this.pair.push(v);
+    if (this.pair.length > 2) this.pair.shift();
+    const k = this.nIn++ & 1;          // 1: a pair that starts on an even bit, 0: on an odd one
     if (this.pair.length < 2) return;
+    const odd = this.shape.bits & 1;
+    if (!odd && !k) return;              // an even number of bits per symbol: pairs never straddle
     const [a, b] = this.pair;
-    this.pair = [];
-    const bit = this.vit.decode(a, b);
+    const dec = this.vit[k];
+    const bit = dec.decode(a, b);
+    this.fit[k] += (dec.cost - this.fit[k]) / 50;
     if (bit < 0) return;
+    if (odd && this.fit[k] > this.fit[k ^ 1]) return;
     const ch = this.vari.bit(bit);
     if (ch === null || ch < 0) return;
     this.char(ch);
@@ -362,8 +404,15 @@ export class MfskDemodulator {
     if (this.waitStx > 0) { this.waitStx = c === 2 ? 0 : this.waitStx - 1; return; }
     if (this.squelch > 0 && this.quality < this.squelch) return;
     if (c === 0) return;
-    if (c === 2) { this.pendCr = false; return; }
-    if (c === 4) { this.pendCr = false; this.afterEot = true; return; }
+    if (c === 2) { this.pendCr = false; this.ended = false; return; }
+    if (c === 4) { this.pendCr = false; this.afterEot = true; this.ended = true; return; }
+    // after the end of a transmission, nothing until the next one: its STX, or a clear signal (the decoder
+    // draining into silence or noise makes stray characters)
+    if (this.ended) {
+      if (c === 13 && this.afterEot) { this.afterEot = false; return; }   // the CR after EOT
+      if (this.quality < 0.3) return;
+      this.ended = false;
+    }
     if (c === 13) {
       if (this.afterEot) { this.afterEot = false; return; }
       if (this.pendCr) this.out('\n');
@@ -379,6 +428,7 @@ export class MfskDemodulator {
   }
   private pendCr = false;
   private afterEot = false;
+  private ended = false;
   private out(ch: string) { this.heard = true; this.onChar(ch, this.quality); }
 
   /** symbol timing as THOR's: move the decisions to where the strongest bin peaks within the symbol */
@@ -387,7 +437,9 @@ export class MfskDemodulator {
   private off = 0;
   private timing(burst: boolean) {
     const N = this.N;
-    if (burst || this.quality < 0.3) return;
+    // a held tone (the preamble) has no tone changes to time from
+    // just after a preamble the signal is there for sure: follow it before the quality has built up
+    if (burst || (this.quality < 0.3 && this.guard === 0) || this.steady > 0) return;
     let best = -1, at = 0;
     for (let i = 0; i < N; i++) if (this.acc[i] > best) { best = this.acc[i]; at = i; }
     let e = ((at - this.off) % N + N) % N;

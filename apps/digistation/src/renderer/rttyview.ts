@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK16/32, Feld Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK, Feld Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
@@ -58,14 +58,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     ...['8/250', '8/500', '16/500', '16/1000', '32/1000'].map(p => h('option', { value: p }, `Olivia ${p}`))) as HTMLSelectElement;
   const contestiaSel = h('select', { class: 'band', title: 'Contestia speed: tones / bandwidth in Hz. Both stations must use the same. Capitals, figures and a few signs only.' },
     ...['4/125', '4/250', '8/250', '8/500', '16/500', '16/1000', '32/1000'].map(p => h('option', { value: p }, `Contestia ${p}`))) as HTMLSelectElement;
-  const thorSel = h('select', { class: 'band', title: 'THOR speed. Both stations must use the same. THOR16 is the usual one; slower speeds are narrower and copy weaker signals, THOR22 is the fastest.' },
-    ...THOR_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, p))) as HTMLSelectElement;
+  const thorName = (p: string) => (p === 'THOR-M' ? 'THOR Micro' : p.includes('X') ? `THOR ${p.slice(4).replace('X', 'x')}` : p);
+  const thorSel = h('select', { class: 'band', title: 'THOR speed. Both stations must use the same. THOR16 is the usual one; slower speeds are narrower and copy weaker signals (Micro: 2 baud, 36 Hz wide, for the low bands). THOR 25x4, 50x1, 50x2 and 100 are fast modes with a stronger code, 0.9 to 1.8 kHz wide.' },
+    ...THOR_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, thorName(p)))) as HTMLSelectElement;
   const domName = (p: string) => (p === 'DOM-M' ? 'DominoEX Micro' : `DominoEX ${p.slice(3)}`);
   const dominoSel = h('select', { class: 'band', title: 'DominoEX speed. Both stations must use the same. DominoEX 11 and 16 are the usual ones; slower speeds are narrower and copy weaker signals; Micro (2 baud, 36 Hz wide) is for very weak signals on the low bands.' },
     ...DOMINO_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, domName(p)))) as HTMLSelectElement;
   const mt63Sel = h('select', { class: 'band', title: 'MT63 width and interleave. Both stations must use the same. MT63-1000 long is the usual one (EmComm nets); long interleave copies through deeper fades but takes longer to start printing (about 6 s at 1000 Hz). Changing the width puts the signal back at fldigi\'s place: the lowest carrier at 500 Hz.' },
     ...MT63_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, mt63Name(p)))) as HTMLSelectElement;
-  const mfskSel = h('select', { class: 'band', title: 'MFSK speed. Both stations must use the same. MFSK16 is the usual one and copies weaker signals; MFSK32 is twice as fast.' },
+  const mfskSel = h('select', { class: 'band', title: 'MFSK speed. Both stations must use the same. MFSK16 is the usual one; the slower speeds copy weaker signals, the faster ones send more (MFSK64 is 1 kHz wide, MFSK128 2 kHz). MFSK4 and MFSK8 use 32 tones, MFSK31 8.' },
     ...MFSK_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, p))) as HTMLSelectElement;
   const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, MFSK, Feld Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
     h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
@@ -334,7 +335,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     mt63Sel.value = s.mt63Speed ?? 'MT63-1KL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
-    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? 'Feld Hell' : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? (s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : mode;
+    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? 'Feld Hell' : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     pskSideSel.hidden = !psk;

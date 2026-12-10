@@ -24,8 +24,10 @@
  *    receiver only needs the difference between two tones: it does not care where the signal is
  *    within a few tones, and drift does not matter;
  *  - the text in MFSK varicode, through the K = 7 convolutional code and fldigi's interleaver (4 × 4,
- *    10 deep); THOR4 … THOR22 here (fldigi's K = 15 fast modes are not);
- *  - a transmission: 16 symbols of 0 and a NUL, then CR STX CR, the text, CR EOT CR and 4 NULs.
+ *    10 deep; Micro 4 deep); the fast modes 25x4, 50x1, 50x2 and 100 use fldigi's K = 15 code and a
+ *    50-deep interleaver;
+ *  - a transmission: 16 symbols of 0 and a NUL, then CR STX CR, the text, CR EOT CR and 4 NULs (the
+ *    fast modes: 40; Micro: CR only, no STX and EOT).
  *
  * Receive (12 kHz audio): sliding DFTs one symbol long, at 5 points per tone spacing ("paths"), over
  * the 18 tones and 9 more on each side; at each symbol the strongest bin is the tone, its difference
@@ -33,37 +35,43 @@
  */
 import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './mfskcore';
 
-export const THOR_SPEEDS = ['THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22'] as const;
+export const THOR_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
 export type ThorSpeed = typeof THOR_SPEEDS[number];
 export const THOR_DEFAULT: ThorSpeed = 'THOR16';
 export const THOR_TONES = 18;
 
-export interface ThorShape { rate: number; symlen: number; spaced: number; baud: number; spacing: number; bw: number }
+export interface ThorShape { rate: number; symlen: number; spaced: number; baud: number; spacing: number; bw: number; depth: number; flush: number; k15: boolean; micro: boolean }
 
-/** fldigi's sample rate, symbol length and tone spacing (in tone widths) for each speed */
-const RAW: Record<ThorSpeed, [number, number, number]> = {
-  THOR4: [8000, 2048, 2], THOR5: [11025, 2048, 2], THOR8: [8000, 1024, 2],
-  THOR11: [11025, 1024, 1], THOR16: [8000, 512, 1], THOR22: [11025, 512, 1],
+/** fldigi's sample rate, symbol length, tone spacing (in tone widths), interleaver depth and flush (NULs) */
+const RAW: Record<ThorSpeed, [number, number, number, number, number]> = {
+  'THOR-M': [8000, 4000, 1, 4, 4], THOR4: [8000, 2048, 2, 10, 4], THOR5: [11025, 2048, 2, 10, 4], THOR8: [8000, 1024, 2, 10, 4],
+  THOR11: [11025, 1024, 1, 10, 4], THOR16: [8000, 512, 1, 10, 4], THOR22: [11025, 512, 1, 10, 4],
+  THOR25X4: [8000, 320, 4, 50, 40], THOR50X1: [8000, 160, 1, 50, 40], THOR50X2: [8000, 160, 2, 50, 40], THOR100: [8000, 80, 1, 50, 40],
 };
+/** fldigi's K = 15 code (thor.h), for the fast modes */
+export const THOR_K15 = 15, THOR_K15_POLY1 = 0o44735, THOR_K15_POLY2 = 0o63057;
+
+/** what the screen calls a speed: "THOR16", "THOR Micro", "THOR 25x4" */
+export function thorName(s: string) { return s === 'THOR-M' ? 'THOR Micro' : s.includes('X') ? `THOR ${s.slice(4).replace('X', 'x')}` : s; }
 
 export function isThorSpeed(s: unknown): s is ThorSpeed { return THOR_SPEEDS.includes(s as ThorSpeed); }
 
 export function thorShape(speed: string): ThorShape {
-  const [rate, symlen, spaced] = RAW[isThorSpeed(speed) ? speed : THOR_DEFAULT];
+  const sp = isThorSpeed(speed) ? speed : THOR_DEFAULT;
+  const [rate, symlen, spaced, depth, flush] = RAW[sp];
   const baud = rate / symlen;
-  return { rate, symlen, spaced, baud, spacing: baud * spaced, bw: THOR_TONES * baud * spaced };
+  return { rate, symlen, spaced, baud, spacing: baud * spaced, bw: THOR_TONES * baud * spaced, depth, flush, k15: depth === 50, micro: sp === 'THOR-M' };
 }
 
 const CHAR_STX = 2, CHAR_EOT = 4;
-const FLUSH_NULS = 4;
 
 export interface ThorParams { speed: string; centerHz: number }
 
 export class ThorModulator {
   private shape: ThorShape;
   private center: number;
-  private enc = new ConvEncoder();
-  private inlv = new Interleaver(4, 10, true);
+  private enc: ConvEncoder;
+  private inlv: Interleaver;
   private prevTone = 0;
   private phase = 0;
   private bitsIn = 0;
@@ -73,6 +81,8 @@ export class ThorModulator {
   constructor(p: ThorParams, readonly rate: number, private level = 0.5) {
     this.shape = thorShape(p.speed);
     this.center = p.centerHz;
+    this.enc = this.shape.k15 ? new ConvEncoder(THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2) : new ConvEncoder();
+    this.inlv = new Interleaver(4, this.shape.depth, true);
   }
   get baud() { return this.shape.baud; }
   set(p: Partial<ThorParams> & { level?: number }) {
@@ -122,7 +132,8 @@ export class ThorModulator {
     }
     for (let j = 0; j < 16; j++) this.symbol(0);
     this.char(0);
-    this.char(13); this.char(CHAR_STX); this.char(13);
+    this.char(13);
+    if (!this.shape.micro) { this.char(CHAR_STX); this.char(13); }
     return this.take();
   }
   /** text (a new line goes out as CR LF) */
@@ -138,8 +149,13 @@ export class ThorModulator {
   idle(chars = 1): Float32Array { for (let i = 0; i < chars; i++) this.char(0); return this.take(); }
   /** the end: CR EOT CR and NULs that push the last text through the other side's decoder, then a fade */
   postamble(): Float32Array {
-    this.char(13); this.char(CHAR_EOT); this.char(13);
-    for (let i = 0; i < FLUSH_NULS + 4; i++) this.char(0);
+    this.char(13);
+    if (!this.shape.micro) { this.char(CHAR_EOT); this.char(13); }
+    // NULs (11 bits, 5½ symbols each) that cover the receiver's whole delay, the interleaver (3 × depth
+    // symbols) and the decoder's look-back, so the last text is decoded from what we sent, not from what
+    // follows (fldigi sends 4, 40 in the fast modes; more print nothing on either side)
+    const delay = 3 * this.shape.depth + (this.shape.k15 ? 90 : 23) + 8;
+    for (let i = 0; i < Math.max(this.shape.flush + 4, Math.ceil(delay / 5.5)); i++) this.char(0);
     const w = this.take();
     const fade = Math.min(w.length, Math.round(this.rate * 0.01));
     for (let i = 0; i < fade; i++) w[w.length - 1 - i] *= i / fade;
@@ -187,6 +203,7 @@ export class ThorDemodulator {
   private prevRawDoppler = 0;
   private inlv = new Interleaver(4, 10, false);
   private vit = new SoftViterbi();
+  private vitK15 = false;
   private pair: number[] = [];
   private vari = new VariDecoder();
   quality = 0;
@@ -213,8 +230,12 @@ export class ThorDemodulator {
     this.symExact = (RATE_IN * s.symlen) / s.rate;
     const N = this.N = Math.round(this.symExact);
     const binHz = RATE_IN / N;
-    this.klo = -EXTRA * s.spaced;
-    this.bins = (THOR_TONES + 2 * EXTRA) * s.spaced;
+    // tones searched each side: 9, fewer where that would go below 100 Hz (the wide fast modes)
+    const extra = Math.max(2, Math.min(EXTRA, Math.floor((this.center - s.bw / 2 - 100) / s.spacing)));
+    this.klo = -extra * s.spaced;
+    this.bins = (THOR_TONES + 2 * extra) * s.spaced;
+    this.inlv = new Interleaver(4, s.depth, false);
+    if (s.k15 !== this.vitK15) { this.vit = s.k15 ? new SoftViterbi(THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2, 15 * 12) : new SoftViterbi(); this.vitK15 = s.k15; }
     this.nb = this.bins * PATHS;
     this.cosT = new Float64Array(N);
     this.sinT = new Float64Array(N);
@@ -296,6 +317,8 @@ export class ThorDemodulator {
     const nb = this.nb, P = PATHS;
     let avg = 0;
     for (let i = 1; i < nb - 1; i++) avg += this.mag(0, i);
+    // digital silence leaves only rounding residue in the DFTs: that is no signal (see burst)
+    const silent = avg / (nb - 2) < 1e-6;
     avg = Math.max(1e-10, avg / (nb - 2));
     // the strongest bin, but not the last tone again (IFK+ never repeats a tone)
     let max = 0, cur = 0;
@@ -304,7 +327,7 @@ export class ThorDemodulator {
       const m = this.mag(0, i);
       if (m > max) { max = m; cur = i; }
     }
-    const burst = max / avg < 1.2;
+    const burst = silent || max / avg < 1.2;
     // signal to noise: this tone now, against the same bin a symbol ago (another tone then)
     const s = this.mag(0, cur), n = (THOR_TONES - 1) * this.mag(this.N, cur);
     // averages that settle fast at first, then as fldigi's (sig: 4 up, 20 down; noise: 64)
@@ -315,13 +338,14 @@ export class ThorDemodulator {
     this.metric = Math.max(0, Math.min(100, 6 * (s2n + 18.4)));
     this.quality = this.metric / 100;
 
-    this.softSymbol(cur, burst);
+    this.quietRun = burst ? this.quietRun + 1 : 0;
+    this.softSymbol(cur, burst, silent);
     this.timing(burst);
     this.prev2 = this.prev1;
     this.prev1 = cur;
   }
 
-  private softSymbol(cur: number, burst: boolean) {
+  private softSymbol(cur: number, burst: boolean, silent = false) {
     const P = PATHS, sp = this.shape.spaced;
     const diff = cur - this.prev1;
     let c = Math.floor(diff / P / sp + 0.5);
@@ -346,6 +370,7 @@ export class ThorDemodulator {
     if (outOfRange) { this.lastMag /= 2; this.nowMag = 0; nextMag /= 2; }
     if (this.squelch > 0 && this.quality < this.squelch) this.nowMag = 0;
     if (burst) { this.nowMag /= 16; nextMag /= 16; }
+    if (silent) { this.nowMag = 0; nextMag = 0; }   // nothing there: no say in the decoding at all
     this.lastMag *= this.lastDoppler;
     let one: number, zero: number;
     if (this.lastMag <= 0) { one = zero = 128; }
@@ -364,6 +389,14 @@ export class ThorDemodulator {
   }
 
   private zeros = 0;
+  /**
+   * Symbols with no signal in a row. A bit leaves the decoder half its look-back (in symbols) after the
+   * symbol it was sent in, and the interleaver spreads each symbol's bits over 3 × depth more: past the
+   * look-back plus one depth into the silence, too much of what comes out was never received (the end of
+   * the sender's flush, cut off: fldigi's Micro sends 4 NULs), so it is not printed.
+   */
+  private quietRun = 0;
+  private get delaySymbols() { return this.shape.depth + Math.floor(this.vit.delay / 2); }
 
   /** a transmission starts: empty the interleaver and the decoder, so nothing from before prints */
   private flush() {
@@ -396,7 +429,13 @@ export class ThorDemodulator {
    * A CR waits for the next character (CR LF is one new line), NULs (idle) print nothing.
    */
   private char(c: number) {
-    if (this.waitStx > 0) { this.waitStx = c === 2 ? 0 : this.waitStx - 1; return; }
+    if (this.quietRun > this.delaySymbols) return;
+    if (this.waitStx > 0) {
+      // Micro has no STX: its CR starts the text
+      if (this.shape.micro && c === 13) { this.waitStx = 0; this.pendCr = true; return; }
+      this.waitStx = c === 2 ? 0 : this.waitStx - 1;
+      return;
+    }
     if (this.squelch > 0 && this.quality < this.squelch) return;
     if (c === 0) return;
     if (c === 2) { this.pendCr = false; return; }

@@ -22,6 +22,7 @@
  * Logbook (UDP) and a fake World Radio League API. Clicks near the signal, answers with F2, logs as
  * MFSK / MFSK16.
  *   npm run build && npx electron scripts/mfsk-test.js [screenshot folder]
+ *   (another speed: $env:MFSK_SPEED='MFSK64' first)
  */
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
@@ -36,6 +37,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-mfsk-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
+/** the speed to test (default MFSK16) */
+const SPEED = process.env.MFSK_SPEED || 'MFSK16';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
@@ -47,7 +50,7 @@ const fail = m => { console.error('MFSK FAIL: ' + m); app.exit(1); };
 // ---- the recording: K1ABC calling CQ in MFSK16 at 1510 Hz, a little noise, looping
 const { MfskModulator } = require('../dist/main/mfsk.js');
 const TEXT = 'CQ CQ CQ DE K1ABC K1ABC K1ABC PSE K\n';
-const mod = new MfskModulator({ speed: 'MFSK16', centerHz: 1510 }, 48000, 0.3);
+const mod = new MfskModulator({ speed: SPEED, centerHz: 1510 }, 48000, 0.3);
 const parts = [new Float32Array(24000), mod.preamble(), mod.text(TEXT.repeat(3)), mod.postamble(), new Float32Array(24000)];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
@@ -99,7 +102,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [],
   ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, txLevel: 0.3, myGrid: 'CN84' },
   rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG, hamlibStart: false },
-  rtty: { mfskSpeed: 'MFSK16' },
+  rtty: { mfskSpeed: SPEED },
   logging: { hrd: true, hrdHost: '127.0.0.1', hrdPort: HRD, wrl: true, wrlKeyPlain: 'wrl_live_testkey' },
 }));
 
@@ -112,7 +115,7 @@ app.whenReady().then(async () => {
   const js = code => w.webContents.executeJavaScript(`(async () => { try { return await (${code.trim().startsWith('(') || code.trim().startsWith('[') || code.trim().startsWith('document') || code.trim().startsWith('!') || code.trim().startsWith('/') ? code : code}); } catch (e) { return 'ERR: ' + e.message + ' in ' + ${JSON.stringify('')} } })()`).then(v => { if (typeof v === 'string' && v.startsWith('ERR: ')) throw new Error(v + code.slice(0, 120)); return v; });
   await waitFor(() => js(`!!document.querySelector('#open-mfsk')?.onclick`));
   await js(`document.querySelector('#open-mfsk').click()`);
-  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === 'MFSK16'`)))) return fail('the sidebar entry did not open MFSK16');
+  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === ${JSON.stringify(SPEED)}`)))) return fail('the sidebar entry did not open ' + SPEED);
   await js(`document.querySelector('.rtty-view .toolbar button.primary').click()`);   // Start
   if (!(await waitFor(() => radio.mode === 'USB', 8000))) return fail('radio not set to USB on start: ' + radio.log.join(' | '));
   // click about 1500 Hz on the waterfall, near the middle of the signal at 1510
@@ -144,17 +147,17 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => hrd.length && wrl.length, 10000))) return fail(`not logged everywhere (HRD ${hrd.length}, WRL ${wrl.length})`);
   const adif = fs.readFileSync(path.join(tmp, 'data', 'Logs', 'digistation.adi'), 'utf8');
   const last = adif.trim().split('\n').pop();
-  if (!/<call:5>K1ABC .*<mode:4>MFSK <submode:6>MFSK16 .*<band:3>20m .*<name:3>BOB /.test(adif)) return fail('ADIF: ' + last);
+  if (!new RegExp(`<call:5>K1ABC .*<mode:4>MFSK <submode:${SPEED.length}>${SPEED} .*<band:3>20m .*<name:3>BOB `).test(adif)) return fail('ADIF: ' + last);
   if (!/<mode:4>MFSK/.test(hrd[0])) return fail('HRD: ' + hrd[0]);
   const c = wrl[0].body;
   if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== 'MFSK' || c.band !== '20m' || c.name !== 'BOB') return fail('WRL: ' + JSON.stringify(wrl[0]));
-  console.log(`log OK — ADIF (MFSK, MFSK16), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+  console.log(`log OK — ADIF (MFSK, ${SPEED}), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
 
   // back to RTTY from the mode list: the radio goes to LSB
   await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = 'RTTY'; s.dispatchEvent(new Event('change')); })()`);
   if (!(await waitFor(() => radio.mode === 'LSB', 8000))) return fail('radio not set to LSB for RTTY: ' + radio.log.slice(-6).join(' | '));
   if (!(await waitFor(() => js(`!document.querySelector('.rtty-view').classList.contains('psk') && document.querySelector('.rtty-view .toolbar b').textContent === 'RTTY'`)))) return fail('screen did not switch to RTTY');
-  console.log('mode switch OK — MFSK16 → RTTY, radio USB → LSB');
+  console.log(`mode switch OK — ${SPEED} → RTTY, radio USB → LSB`);
   console.log('MFSK OK');
   app.exit(0);
 }).catch(e => fail(e.stack || e));
