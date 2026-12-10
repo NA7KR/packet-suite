@@ -634,6 +634,10 @@ body.login-page, body.files-page { overflow: auto; }
 .profile .kind.cw { color: #fbbf24; background: color-mix(in srgb, #fbbf24 13%, transparent); }
 .rtty-view.cw .wf-tone.mark { border-left-color: #fbbf24; }
 .rtty-view.cw .wf-tone.mark::after { content: 'CW'; color: #fbbf24; }
+.profile .kind.thor { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
+.rtty-view.thor .wf-tone.mark, .rtty-view.thor .wf-tone.space { border-left: 2px solid #f472b6; }
+.rtty-view.thor .wf-tone.mark::after { content: 'THOR'; color: #f472b6; }
+.rtty-view.thor .wf-tone.space::after { content: ''; }
 
 /* Settings → Clock */
 .clock-line { font-weight: 600; }

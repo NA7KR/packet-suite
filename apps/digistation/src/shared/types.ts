@@ -182,9 +182,12 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW' | 'THOR';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
+/** THOR speeds and the width of each signal (18 tones), Hz */
+export const THOR_KEYBOARD_SPEEDS = ['THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22'] as const;
+export const THOR_BW_HZ: Record<string, number> = { THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6 };
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
@@ -197,6 +200,10 @@ export interface RttySettings {
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
   oliviaHz?: number;
+  /** THOR: speed, "THOR4" · "THOR5" · "THOR8" · "THOR11" · "THOR16" · "THOR22" (default THOR16) */
+  thorSpeed?: string;
+  /** THOR: audio frequency of the middle of the signal, Hz */
+  thorHz?: number;
   /** JTTY: audio frequency of the middle of the signal (its four tones span 125 Hz), Hz */
   jttyHz?: number;
   /** JTTY: how contest exchanges are packed: as plain text, or ARRL Field Day / RTTY Roundup (default unknown) */
@@ -372,7 +379,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `THOR${string}`;
   name?: string;
   qth?: string;
   notes?: string;
