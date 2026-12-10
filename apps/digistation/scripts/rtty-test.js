@@ -19,7 +19,8 @@
 /*
  * End-to-end test of the RTTY screen in the real app: an RTTY recording through Chromium's fake
  * microphone (made here, with noise), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and
- * a fake World Radio League API.
+ * a fake World Radio League API. Then picks 85 Hz, a custom 600 Hz shift and 300 baud from the lists.
+ * RTTY_BAUD and RTTY_SHIFT (any of fldigi's, or a custom shift) set the recording and the screen.
  *   npm run build && npx electron scripts/rtty-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -46,7 +47,8 @@ const fail = m => { console.error('RTTY FAIL: ' + m); app.exit(1); };
 // ---- the recording: K1ABC calling CQ at 1500 Hz center, a little noise, looping
 const { encodeBaudot, RttyModulator } = require('../dist/main/rtty.js');
 const TEXT = 'CQ CQ CQ DE K1ABC K1ABC K1ABC PSE K\n';
-const mod = new RttyModulator({ centerHz: 1500, shift: 170, baud: 45.45 }, 48000, 0.3);
+const BAUD = Number(process.env.RTTY_BAUD || 45.45), SHIFT = Number(process.env.RTTY_SHIFT || 170);
+const mod = new RttyModulator({ centerHz: 1500, shift: SHIFT, baud: BAUD }, 48000, 0.3);
 const parts = [mod.wave([], 500), mod.wave([31, 31, ...encodeBaudot(TEXT.repeat(4), { figs: false })]), mod.wave([], 500)];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
@@ -98,6 +100,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [],
   ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, txLevel: 0.3, myGrid: 'CN84' },
   rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG, hamlibStart: false },
+  rtty: { baud: BAUD, shift: SHIFT },
   logging: { hrd: true, hrdHost: '127.0.0.1', hrdPort: HRD, wrl: true, wrlKeyPlain: 'wrl_live_testkey' },
 }));
 
@@ -146,6 +149,23 @@ app.whenReady().then(async () => {
   const c = wrl[0].body;
   if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== 'RTTY' || c.band !== '20m' || c.name !== 'BOB' || c.notes !== 'NAQP') return fail('WRL: ' + JSON.stringify(wrl[0]));
   console.log(`log OK — ADIF, HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+
+  // the speed and shift lists: fldigi's values, and a custom shift
+  const saved = () => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).rtty ?? {};
+  const pick = (title, value) => js(`(() => { const s = [...document.querySelectorAll('.rtty-view .toolbar select')].find(x => x.title.startsWith(${JSON.stringify(title)})); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')); })()`);
+  const opts = await js(`[...document.querySelectorAll('.rtty-view .toolbar select')].find(x => x.title.startsWith('Shift')).options.length`);
+  if (opts !== 11) return fail('shift list has ' + opts + ' entries, not fldigi\'s 10 and Custom');
+  await pick('Shift', '85');
+  if (!(await waitFor(() => saved().shift === 85))) return fail('85 Hz not saved: ' + JSON.stringify(saved()));
+  if (await js(`!document.querySelector('.rtty-view input.custom-shift').hidden`)) return fail('custom box shown for 85 Hz');
+  await pick('Shift', 'custom');
+  if (!(await waitFor(() => js(`!document.querySelector('.rtty-view input.custom-shift').hidden`)))) return fail('custom box not shown');
+  await js(`(() => { const i = document.querySelector('.rtty-view input.custom-shift'); i.value = '600'; i.dispatchEvent(new Event('change')); i.blur(); })()`);
+  if (!(await waitFor(() => saved().shift === 600))) return fail('custom 600 Hz not saved: ' + JSON.stringify(saved()));
+  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .ft8-status').textContent.includes('600 Hz shift')`)))) return fail('status does not show 600 Hz: ' + (await js(`document.querySelector('.rtty-view .ft8-status').textContent`)));
+  await pick('Speed', '300');
+  if (!(await waitFor(() => saved().baud === 300))) return fail('300 baud not saved: ' + JSON.stringify(saved()));
+  console.log('lists OK — 85 Hz, custom 600 Hz (box shown, status shows it), 300 baud, all saved');
   console.log('RTTY OK');
   app.exit(0);
 }).catch(e => fail(e.stack || e));

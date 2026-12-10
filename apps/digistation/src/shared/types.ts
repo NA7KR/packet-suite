@@ -196,6 +196,9 @@ export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63
 /** Throb and ThrobX speeds, and the width of each signal (the tones and half a spacing either side), Hz */
 export const THROB_KEYBOARD_SPEEDS = ['THROB1', 'THROB2', 'THROB4', 'THROBX1', 'THROBX2', 'THROBX4'] as const;
 export const THROB_BW_HZ: Record<string, number> = { THROB1: 72, THROB2: 72, THROB4: 144, THROBX1: 85.9, THROBX2: 85.9, THROBX4: 171.9 };
+/** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */
+export const RTTY_BAUDS = [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300] as const;
+export const RTTY_SHIFTS = [23, 85, 160, 170, 182, 200, 240, 350, 425, 850] as const;
 /** Feld Hell and its variants, as fldigi names them, and how wide each is on the waterfall, Hz */
 export const HELL_KEYBOARD_MODES = ['FELDHELL', 'SLOWHELL', 'HELLX5', 'HELLX9', 'FSKH245', 'FSKH105', 'HELL80'] as const;
 export const HELL_WIDTH_HZ: Record<string, number> = { FELDHELL: 295, SLOWHELL: 35, HELLX5: 1470, HELLX9: 2645, FSKH245: 367.5, FSKH105: 300, HELL80: 790 };

@@ -28,11 +28,14 @@ runs it against a real FBB-NG (see the script for the settings).
 
 ## RTTY
 
-The **RTTY** screen (under *Digital*) receives and sends RTTY through the sound card: 45.45-100 baud, 170-850 Hz shift,
-normal or reverse, waterfall click-to-tune, squelch, type-ahead keyboard sending, F1-F8 macros, and logging (ADIF, HRD
+The **RTTY** screen (under *Digital*) receives and sends RTTY through the sound card at fldigi's speeds (45, 45.45, 50, 56, 75, 100,
+110, 150, 200 and 300 baud) and shifts (23, 85, 160, 170, 182, 200, 240, 350, 425 and 850 Hz, or any custom shift from
+20 to 1000 Hz), normal or reverse, waterfall click-to-tune, squelch, type-ahead keyboard sending, F1-F8 macros, and logging (ADIF, HRD
 Logbook, World Radio League). `src/main/rtty.ts` is the modem (Baudot, continuous-phase FSK, matched-filter receiver with
 start-bit framing); `test-fixtures/minimodem-rtty-45.wav` (made by minimodem 0.24) is decoded in the tests, and
-minimodem decodes DigiStation's transmit. `npx electron scripts/rtty-test.js` drives the real screen end to end.
+minimodem decodes DigiStation's transmit; fldigi's transmitter, written out from its `rtty.cxx`, sends the same tones and
+bit times as ours and decodes at every speed. In the tests (SNR in 3 kHz) 45.45 and 50 baud copy at about -6 dB, 75 and
+100 baud at -3 dB. `npx electron scripts/rtty-test.js` drives the real screen end to end.
 
 ## PSK and QPSK
 

@@ -19,6 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeBaudot, BaudotDecoder, RttyModulator, RttyDemodulator, RttyParams } from '../main/rtty';
+import { RTTY_BAUDS, RTTY_SHIFTS } from '../shared/types';
 
 const TEXT = 'CQ CQ DE NA7KR NA7KR K\nRST 599 5NN CN84 OR - TEST 73? $100 (QRP) 14.080 MHZ!\n';
 
@@ -159,4 +160,99 @@ test('decodes RTTY made by minimodem 0.24 (an independent implementation)', asyn
   let text = '';
   new RttyDemodulator({ centerHz: 2210, shift: 170, baud: 45.45 }, ch => { text += ch; }, rate).push(s);
   assert.equal(text, 'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789\nCQ DE NA7KR K\n');
+});
+
+// ---------------- fldigi's speeds and shifts, a custom shift, and fldigi's transmitter
+
+const SHORT = 'CQ DE K1ABC 599 73? $100\n';
+const errRate = (got: string, want: string) => {
+  const d = Array.from({ length: want.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= got.length; j++) d[0][j] = j;
+  for (let i = 1; i <= want.length; i++) for (let j = 1; j <= got.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (want[i - 1] === got[j - 1] ? 0 : 1));
+  return d[want.length][got.length] / want.length;
+};
+
+test('every one of fldigi\'s speeds (45 … 300 baud) with every one of its shifts (23 … 850 Hz) decodes exactly', () => {
+  assert.deepEqual([...RTTY_BAUDS], [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300]);
+  assert.deepEqual([...RTTY_SHIFTS], [23, 85, 160, 170, 182, 200, 240, 350, 425, 850]);
+  for (const baud of RTTY_BAUDS) {
+    for (const shift of RTTY_SHIFTS) {
+      const p = { centerHz: 1500, shift, baud };
+      assert.equal(decode(signal(SHORT, p), p).text, SHORT, `${baud} baud, ${shift} Hz`);
+    }
+  }
+});
+
+test('a custom shift (120 Hz, 600 Hz, 1000 Hz) decodes', () => {
+  for (const shift of [120, 600, 1000]) {
+    const p = { centerHz: 1600, shift, baud: 45.45 };
+    assert.equal(decode(signal(TEXT, p), p).text, TEXT, `${shift} Hz`);
+  }
+});
+
+test('weak signals (SNR in 3 kHz, three seeds): 45.45 and 50 baud at -6 dB, 75 and 100 baud at -3 dB, 300 baud at +6 dB', () => {
+  const cases: [number, number, number, number][] = [
+    // baud, shift, SNR, most errors allowed (mean)
+    [45.45, 170, -6, 0.05], [45.45, 85, -6, 0.08], [45.45, 850, -6, 0.05], [50, 170, -6, 0.05],
+    [75, 170, -3, 0.05], [100, 170, -3, 0.08], [100, 850, -3, 0.1], [300, 850, 6, 0.01],
+  ];
+  for (const [baud, shift, snrDb, most] of cases) {
+    const p = { centerHz: 1500, shift, baud };
+    let sum = 0;
+    for (const seed of [1, 2, 3]) {
+      const t = decode(signal(TEXT, p, { snrDb, seed }), p).text;
+      const i = t.indexOf('CQ');
+      sum += errRate((i < 0 ? t : t.slice(i)).slice(0, TEXT.length), TEXT);
+    }
+    assert.ok(sum / 3 <= most, `${baud} baud ${shift} Hz at ${snrDb} dB: ${((sum / 3) * 100).toFixed(1)} % errors`);
+  }
+});
+
+/**
+ * fldigi's RTTY transmitter as it is in its src/cw_rtty/rtty.cxx (the usual, unshaped one), written out
+ * separately: at its 8 kHz, symbollen = (int)(samplerate / baud + 0.5) and stoplen = (int)(1.5 · samplerate /
+ * baud + 0.5); send_char(): a start bit (0), the 5 bits from the lowest, then send_stop(); send_symbol(): mark (1)
+ * on txfreq + shift / 2, space on txfreq − shift / 2; nco(): the phase moves on, then cos(phase).
+ * Returns the audio and, for each sample, the phase and the step it used.
+ */
+function fldigiRtty(codes: number[], txfreq: number, shift: number, baud: number) {
+  const samplerate = 8000, symbollen = Math.trunc(samplerate / baud + 0.5), stoplen = Math.trunc((1.5 * samplerate) / baud + 0.5);
+  const TWOPI = 2 * Math.PI;
+  let phaseacc = 0;
+  const out: number[] = [], phase: number[] = [], step: number[] = [];
+  const nco = (freq: number) => { phaseacc += (TWOPI * freq) / samplerate; if (phaseacc > TWOPI) phaseacc -= TWOPI; phase.push(phaseacc); step.push((TWOPI * freq) / samplerate); return Math.cos(phaseacc); };
+  const sendSymbol = (symbol: number, len: number) => { const freq = symbol ? txfreq + shift / 2.0 : txfreq - shift / 2.0; for (let i = 0; i < len; i++) out.push(nco(freq)); };
+  const sendStop = () => { const freq = txfreq + shift / 2.0; for (let i = 0; i < stoplen; i++) out.push(nco(freq)); };
+  for (const c of codes) {
+    sendSymbol(0, symbollen);
+    for (let i = 0; i < 5; i++) sendSymbol((c >> i) & 1, symbollen);
+    sendStop();
+  }
+  return { out: Float64Array.from(out), phase, step };
+}
+
+test('fldigi\'s transmitter (written out from rtty.cxx): ours sends the same tones and bit times, and its audio decodes at every speed', () => {
+  const codes = [31, 31, ...encodeBaudot(SHORT, { figs: false })];
+  // fldigi puts mark on the upper tone: that is our "reverse"
+  for (const baud of [50, 100, 200]) {
+    for (const shift of [85, 170, 850]) {
+      const fl = fldigiRtty(codes, 1500, shift, baud);
+      const ours = new RttyModulator({ centerHz: 1500, shift, baud, reverse: true }, 8000, 1).wave(codes);
+      assert.equal(ours.length, fl.out.length, `${baud}/${shift} length`);
+      // ours is sin(phase) before the step, fldigi's cos(phase) after it: the same phase track
+      let diff = 0;
+      for (let i = 0; i < ours.length; i++) diff = Math.max(diff, Math.abs(ours[i] - Math.sin(fl.phase[i] - fl.step[i])));
+      assert.ok(diff < 1e-5, `${baud} baud ${shift} Hz: largest difference ${diff}`);
+    }
+  }
+  for (const baud of RTTY_BAUDS) {
+    const fl = fldigiRtty(codes, 1500, 170, baud).out;
+    // to 12 kHz, with mark before and after it
+    const k = 8000 / 12000, pad = 3000;
+    const x = new Float32Array(Math.floor(fl.length / k) + 2 * pad);
+    const markLead = new RttyModulator({ centerHz: 1500, shift: 170, baud, reverse: true }, 12000, 0.5).wave([], 250);
+    x.set(markLead, pad - markLead.length);
+    for (let i = 0; i < fl.length / k - 2; i++) { const t = i * k, j = Math.floor(t), a = t - j; x[pad + i] = 0.5 * (fl[j] * (1 - a) + fl[j + 1] * a); }
+    assert.equal(decode(x, { centerHz: 1500, shift: 170, baud, reverse: true }).text, SHORT, `${baud} baud from fldigi`);
+  }
 });

@@ -22,7 +22,7 @@
  * transmitting) and the macro keys F1–F8.
  */
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
-import { HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
+import { RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
@@ -92,8 +92,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const jttyProfSel = h('select', { class: 'band', title: 'JTTY contest exchange packing: both stations should use the same. Plain text works for everything; Field Day and RTTY Roundup send their exchanges in fewer frames.' },
     h('option', { value: 'unknown' }, 'JTTY: plain'), h('option', { value: 'field-day' }, 'JTTY: Field Day'), h('option', { value: 'rtty-roundup' }, 'JTTY: RTTY Roundup')) as HTMLSelectElement;
   jttyProfSel.onchange = () => set({ jttyProfile: jttyProfSel.value as RttySettings['jttyProfile'] });
-  const baudSel = h('select', { class: 'band', title: 'Speed, baud' }, ...[45.45, 50, 75, 100].map(b => h('option', { value: b }, `${b} Bd`))) as HTMLSelectElement;
-  const shiftSel = h('select', { class: 'band', title: 'Shift, Hz' }, ...[170, 200, 425, 850].map(s => h('option', { value: s }, `${s} Hz`))) as HTMLSelectElement;
+  const baudSel = h('select', { class: 'band', title: 'Speed, baud (45.45 is the usual amateur speed)' }, ...RTTY_BAUDS.map(b => h('option', { value: b }, `${b} Bd`))) as HTMLSelectElement;
+  const shiftSel = h('select', { class: 'band', title: 'Shift, Hz (170 is the usual amateur shift; Custom for any other)' },
+    ...RTTY_SHIFTS.map(s => h('option', { value: s }, `${s} Hz`)), h('option', { value: 'custom' }, 'Custom…')) as HTMLSelectElement;
+  const customShift = h('input', { type: 'number', min: 20, max: 1000, step: 1, class: 'custom-shift', title: 'Custom shift, Hz (20 to 1000)' }) as HTMLInputElement;
+  let customOpen = false;
   const sideSel = h('select', { class: 'band', title: 'Radio mode set when RTTY starts (and for tuning from the DX cluster)' },
     h('option', { value: 'LSB' }, 'LSB (normal)'), h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -105,7 +108,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   const set = async (p: Partial<RttySettings>) => { try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
   baudSel.onchange = () => set({ baud: Number(baudSel.value) });
-  shiftSel.onchange = () => set({ shift: Number(shiftSel.value) });
+  shiftSel.onchange = () => {
+    customOpen = shiftSel.value === 'custom';
+    if (customOpen) { render(); customShift.focus(); customShift.select(); } else void set({ shift: Number(shiftSel.value) });
+  };
+  customShift.onchange = () => { const v = Number(customShift.value); if (v >= 20 && v <= 1000) void set({ shift: Math.round(v) }); else render(); };
   sideSel.onchange = () => set({ sideband: sideSel.value as RttySettings['sideband'], reverse: sideSel.value === 'USB' || sideSel.value === 'DATA' });
   revBox.onchange = () => set({ reverse: revBox.checked });
   modeSel.onchange = () => set({ mode: modeSel.value as KeyboardMode });
@@ -274,7 +281,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, rx, qsoBar, macroBar,
@@ -323,7 +330,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const s = st.settings;
     startBtn.textContent = st.running ? 'Stop' : 'Start';
     startBtn.className = st.running ? '' : 'primary';
-    baudSel.value = String(s.baud); shiftSel.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
+    baudSel.value = String(s.baud);
+    const custom = customOpen || !(RTTY_SHIFTS as readonly number[]).includes(s.shift);
+    shiftSel.value = custom ? 'custom' : String(s.shift);
+    if (document.activeElement !== customShift) customShift.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
     squelch.value = String(s.squelch);
     const mode = s.mode ?? 'RTTY';
     const contestia = mode === 'CONTESTIA';
@@ -351,6 +361,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
+    customShift.hidden = psk || !custom;
     pskSideSel.hidden = !psk;
     oliviaSel.hidden = !olivia || contestia;
     contestiaSel.hidden = !contestia;
