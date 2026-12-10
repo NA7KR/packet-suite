@@ -182,14 +182,16 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'OLIVIA' | 'JTTY';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW';
+/** the keyboard screen's PSK speeds (BPSK and QPSK) */
+export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
   mode?: KeyboardMode;
   /** PSK: audio frequency of the carrier, Hz */
   pskHz?: number;
-  /** PSK and Olivia: radio mode to set when they start (both are sent on USB) */
+  /** PSK, Olivia, JTTY and CW: radio mode to set when they start (all are sent on USB) */
   pskSideband?: 'USB' | 'DATA' | 'leave';
   /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
   oliviaPreset?: string;
@@ -199,6 +201,10 @@ export interface RttySettings {
   jttyHz?: number;
   /** JTTY: how contest exchanges are packed: as plain text, or ARRL Field Day / RTTY Roundup (default unknown) */
   jttyProfile?: 'unknown' | 'field-day' | 'rtty-roundup';
+  /** CW: audio frequency of the tone, Hz (default 700) */
+  cwHz?: number;
+  /** CW: sending speed, words per minute (default 20); the receiver follows the other station's speed */
+  cwWpm?: number;
   /** audio frequency halfway between mark and space, Hz */
   centerHz: number;
   shift: number;
@@ -233,6 +239,8 @@ export interface RttyStatus {
   jttySnr?: number;
   /** JTTY: audio frequency of the last frame decoded, Hz */
   jttyHz?: number;
+  /** CW: the other station's speed as the receiver measures it, WPM */
+  cwWpm?: number;
   /** radio dial, Hz, when the radio says */
   dialHz?: number;
 }

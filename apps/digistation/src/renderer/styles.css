@@ -631,6 +631,9 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.jtty .wf-tone.mark, .rtty-view.jtty .wf-tone.space { border-left: 2px solid #2dd4bf; }
 .rtty-view.jtty .wf-tone.mark::after { content: 'JTTY'; color: #2dd4bf; }
 .rtty-view.jtty .wf-tone.space::after { content: ''; }
+.profile .kind.cw { color: #fbbf24; background: color-mix(in srgb, #fbbf24 13%, transparent); }
+.rtty-view.cw .wf-tone.mark { border-left-color: #fbbf24; }
+.rtty-view.cw .wf-tone.mark::after { content: 'CW'; color: #fbbf24; }
 
 /* Settings → Clock */
 .clock-line { font-weight: 600; }
