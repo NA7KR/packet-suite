@@ -22,6 +22,14 @@
  * forwarded between neighbours over AX.25 links with PID 0xCF, and
  * layer-4 circuits for users connecting node to node. Compatible with
  * BPQ32/LinBPQ, Xrouter, JNOS and the Linux kernel's netrom.
+ *
+ * INP3 (on ports where the sysop turns it on): every l3rttSec an L3RTT
+ * frame goes to each neighbour, which sends it straight back; the round
+ * trip is that link's time. Neighbours whose own L3RTT frames carry "$N"
+ * speak INP3 and get routing information frames (RIF: 0xFF, then per
+ * node call, hops, transport time in 10 ms units, options, 0x00). Their
+ * routes are kept with that time, plus the link's, and are preferred to
+ * quality-only routes. A time of 60000 (the horizon) says "gone".
  */
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -37,6 +45,59 @@ const OP_CONREQ = 1, OP_CONACK = 2, OP_DISREQ = 3, OP_DISACK = 4, OP_INFO = 5, O
 const CHOKE = 0x80, NAK = 0x40, MORE = 0x20;
 const MAX_DATA = 236;
 
+// ---------------------------------------------------------------- INP3 frames
+
+/** transport time meaning "unreachable" (10 ms units) */
+export const INP3_HORIZON = 60000;
+export const INP3_MAX_HOPS = 30;
+const RIF_MAX = 256;
+
+/** one routing information packet in a RIF */
+export interface Rip { call: string; hops: number; tt: number; alias: string }
+
+/** RIF frames (I-frame info, PID 0xCF): 0xFF, then RIPs, each frame at most 256 bytes. */
+export function encodeRif(rips: Rip[]): Buffer[] {
+  const out: Buffer[] = [];
+  let cur: Buffer[] = [Buffer.from([0xff])], len = 1;
+  for (const r of rips) {
+    const c = parseCall(r.call);
+    if (!c) continue;
+    const alias = r.alias ? Buffer.from(r.alias.toUpperCase().slice(0, 6), 'latin1') : Buffer.alloc(0);
+    const tt = Math.max(0, Math.min(INP3_HORIZON, Math.round(r.tt)));
+    const rip = Buffer.concat([
+      encodeAddr(c, false, false), Buffer.from([Math.min(255, r.hops), tt >> 8, tt & 0xff]),
+      alias.length ? Buffer.concat([Buffer.from([alias.length + 2, 0]), alias]) : Buffer.alloc(0),
+      Buffer.from([0]),
+    ]);
+    if (len + rip.length > RIF_MAX) { out.push(Buffer.concat(cur)); cur = [Buffer.from([0xff])]; len = 1; }
+    cur.push(rip); len += rip.length;
+  }
+  if (len > 1) out.push(Buffer.concat(cur));
+  return out;
+}
+
+/** The RIPs in a RIF; stops at anything that doesn't fit. */
+export function parseRif(b: Buffer): Rip[] {
+  const out: Rip[] = [];
+  if (!b.length || b[0] !== 0xff) return out;
+  let i = 1;
+  while (i + 10 <= b.length) {
+    const call = callStr(decodeAddr(b, i).a);
+    const hops = b[i + 7], tt = b.readUInt16BE(i + 8);
+    i += 10;
+    let alias = '';
+    while (i < b.length && b[i] !== 0) {
+      const ol = b[i];
+      if (ol < 2 || i + ol > b.length) return out;
+      if (b[i + 1] === 0) alias = b.subarray(i + 2, i + ol).toString('latin1').replace(/[\0 ]+$/, '').trim().toUpperCase();
+      i += ol;
+    }
+    i++; // the 0 that ends the options
+    out.push({ call, hops, tt, alias });
+  }
+  return out;
+}
+
 export interface Neighbour {
   key: string;
   port: string;
@@ -51,9 +112,21 @@ export interface Neighbour {
   lastHeard: number;
   /** the last link to this neighbour ended normally (DISC, idle close): its next "up" isn't logged */
   quietReopen?: boolean;
+  /** INP3: the neighbour said "$N" in its L3RTT, or sent us a RIF */
+  inp3?: boolean;
+  /** INP3: smoothed L3RTT round trip, ms */
+  rtt?: number;
+  /** INP3: when our last L3RTT went out and is still unanswered (0 = answered) */
+  rttSent?: number;
+  rttMissed?: number;
+  /** INP3: stopped calling this heard-only neighbour (lastHeard then); called again once heard again */
+  rttGaveUp?: number;
+  /** INP3: what we last told this neighbour, node call → transport time (10 ms) */
+  advertised?: Map<string, { tt: number; hops: number }>;
 }
 
-export interface Route { nb: string; quality: number; obs: number; locked: boolean }
+/** tt / hops: an INP3 route (transport time in 10 ms units, hops from us) */
+export interface Route { nb: string; quality: number; obs: number; locked: boolean; tt?: number; hops?: number }
 export interface Dest { call: string; alias: string; routes: Route[]; heard: number }
 
 // ---------------------------------------------------------------- layer 4 circuit
@@ -283,7 +356,8 @@ export class NetRom extends EventEmitter {
       let k = 0;
       for (const d of st.dests ?? []) {
         if (d.call === this.myCall || this.appFor(d.call)) continue;
-        const routes = (d.routes ?? []).filter((r: Route) => this.neighbours.has(r.nb));
+        // INP3 times are only good while the neighbour is measured: they come back with its next RIF
+        const routes = (d.routes ?? []).filter((r: Route) => this.neighbours.has(r.nb)).map((r: Route) => ({ nb: r.nb, quality: r.quality, obs: r.obs, locked: r.locked }));
         if (!routes.length || this.dests.has(d.call)) continue;
         this.dests.set(d.call, { ...d, routes });
         k++;
@@ -303,11 +377,13 @@ export class NetRom extends EventEmitter {
     this.timers.push(setTimeout(() => this.broadcast(), 15_000));
     this.timers.push(setInterval(() => { this.age(); this.broadcast(); this.saveState(); }, Math.max(1, this.cfg.netrom.nodesIntervalMin) * 60_000));
     this.timers.push(setInterval(() => this.idleLinks(), 60_000));
+    this.timers.push(setInterval(() => this.rttTick(), Math.max(1, this.cfg.netrom.l3rttSec || 60) * 1000));
   }
 
   stop() {
     for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
     this.timers = [];
+    if (this.rifTimer) { clearTimeout(this.rifTimer); this.rifTimer = null; }
     this.saveState();
     for (const c of [...this.circuits.values()]) c.close('node shutting down');
     for (const n of this.neighbours.values()) n.link?.disconnect();
@@ -378,7 +454,12 @@ export class NetRom extends EventEmitter {
     let r = d.routes.find(x => x.nb === nbKey);
     if (!r) { r = { nb: nbKey, quality, obs, locked: false }; d.routes.push(r); }
     if (!r.locked) { r.quality = quality; r.obs = obs; }
-    d.routes.sort((a, b) => b.quality - a.quality);
+    this.sortRoutes(d);
+  }
+
+  /** INP3 routes (by transport time) before quality-only ones (by quality); three kept */
+  private sortRoutes(d: Dest) {
+    d.routes.sort((a, b) => (a.tt === undefined ? 1 : 0) - (b.tt === undefined ? 1 : 0) || (a.tt ?? 0) - (b.tt ?? 0) || b.quality - a.quality);
     if (d.routes.length > 3) d.routes.length = 3;
   }
 
@@ -389,6 +470,7 @@ export class NetRom extends EventEmitter {
       if (!d.routes.length) this.dests.delete(k);
     }
     bus.emit('nodes:changed');
+    this.scheduleRif();
   }
 
   /** an application call of ours (NODES destination with its own call) */
@@ -517,6 +599,8 @@ export class NetRom extends EventEmitter {
       // links close when idle and open again when needed, many times a day: only a real loss is news
       nb.quietReopen = !linkLost(reason);
       if (!nb.quietReopen) bus.warn('netrom', `link to neighbour ${nb.call} on ${nb.port} lost: ${reason}`);
+      if (nb.inp3 && !nb.quietReopen) this.inp3Lost(nb, `link lost: ${reason}`);
+      else nb.advertised = undefined; // a new link starts with the whole table again
     });
     const q = nb.queue; nb.queue = [];
     for (const p of q) link.send(p, PID_NETROM);
@@ -555,20 +639,180 @@ export class NetRom extends EventEmitter {
     const limit = Date.now() - this.cfg.netrom.linkIdleMin * 60_000;
     for (const nb of this.neighbours.values()) {
       if (!nb.link || nb.lastUsed > limit || nb.link.lastActivity > limit) continue;
+      if (nb.inp3 && this.inp3Port(nb)) continue; // INP3 neighbour links stay up (L3RTT keeps them busy anyway)
       const used = [...this.circuits.values()].some(c => this.dests.get(c.remoteNode)?.routes[0]?.nb === nb.key);
       if (!used) { nb.link.disconnect(); }
     }
+  }
+
+  // ---------------------------------------------------------------- INP3
+
+  private rifTimer: NodeJS.Timeout | null = null;
+
+  /** INP3 is on for this neighbour's port */
+  inp3Port(nb: Neighbour): boolean {
+    const pc = this.cfg.ports.find(p => p.name === nb.port);
+    return !!(pc?.enabled && pc.inp3 && pc.quality > 0);
+  }
+
+  private linkUp(nb: Neighbour) { return !!nb.link && (nb.link.state === 'connected' || nb.link.state === 'recovery'); }
+
+  /** this neighbour link's time, 10 ms units (1 s until measured) */
+  private linkTt(nb: Neighbour) { return nb.rtt !== undefined ? Math.max(1, Math.round(nb.rtt / 10)) : 100; }
+
+  /** each l3rttSec: measure every INP3 neighbour, count the ones that stopped answering, pass on changes */
+  rttTick() {
+    if (!this.cfg.netrom.enabled) return;
+    for (const nb of this.neighbours.values()) {
+      if (!this.inp3Port(nb)) continue;
+      // measured: neighbours with a link, configured ones, and ones heard lately (NODES, a link in);
+      // one only heard that never answers isn't called again until it is heard again
+      if (!this.linkUp(nb) && !nb.locked && !nb.inp3) {
+        const lately = Date.now() - Math.max(1, this.cfg.netrom.nodesIntervalMin) * 2 * 60_000;
+        if (nb.lastHeard < lately || nb.rttGaveUp === nb.lastHeard) continue;
+        if ((nb.rttMissed ?? 0) >= 3) { nb.rttGaveUp = nb.lastHeard; nb.rttSent = 0; nb.rttMissed = 0; continue; }
+      }
+      if (nb.rttSent) {
+        nb.rttMissed = (nb.rttMissed ?? 0) + 1;
+        if (nb.rttMissed >= 3 && nb.inp3) this.inp3Lost(nb, 'no answer to L3RTT');
+        // a configured neighbour that is down: try every 10th time, not every minute
+        if (nb.rttMissed >= 3 && !this.linkUp(nb) && nb.rttMissed % 10) continue;
+      }
+      this.sendRtt(nb);
+    }
+    this.sendRifUpdates();
+  }
+
+  private sendRtt(nb: Neighbour) {
+    const me = parseCall(this.myCall), to = parseCall('L3RTT');
+    if (!me || !to) return;
+    const t = String(Date.now() % 1e9).padStart(10);
+    const text = `L3RTT:${t}${t}${t}${t} ${this.cfg.node.alias.padEnd(6)} LEVEL3_V2.1 URONode-NG $M${INP3_HORIZON} $N\r`;
+    nb.rttSent = Date.now();
+    this.toNeighbour(nb, Buffer.concat([encodeAddr(me, false, false), encodeAddr(to, false, true), Buffer.from([this.cfg.netrom.ttl, 0, 0, 0, 0, OP_INFO]), Buffer.from(text, 'latin1')]));
+  }
+
+  /** An L3RTT frame: ours coming back (a measurement), or a neighbour's, which goes straight back. */
+  private onL3rtt(nb: Neighbour, origin: string, pkt: Buffer) {
+    const text = pkt.subarray(20).toString('latin1');
+    if (origin === this.myCall) {
+      const m = /^L3RTT:\s*(\d+)/.exec(text);
+      if (!m) return;
+      const rtt = (Date.now() % 1e9 - Number(m[1]) + 1e9) % 1e9;
+      if (rtt > 300_000) return;
+      const first = nb.rtt === undefined;
+      nb.rtt = first ? rtt : Math.round((nb.rtt! * 7 + rtt) / 8);
+      nb.rttSent = 0; nb.rttMissed = 0;
+      // routes through a neighbour that answers stay fresh
+      for (const d of this.dests.values()) for (const r of d.routes) if (r.nb === nb.key && r.tt !== undefined && !r.locked) r.obs = this.cfg.netrom.obsInit;
+      if (first && nb.inp3 && this.inp3Port(nb)) this.sendRif(nb, true);
+      return;
+    }
+    this.toNeighbour(nb, Buffer.from(pkt));
+    if (this.inp3Port(nb) && text.includes('$N') && !nb.inp3) {
+      nb.inp3 = true;
+      bus.info('netrom', `neighbour ${nb.call} on ${nb.port} speaks INP3`);
+      if (nb.rtt !== undefined) this.sendRif(nb, true);
+    }
+  }
+
+  /** A routing information frame from an INP3 neighbour. */
+  private onRif(nb: Neighbour, pkt: Buffer) {
+    if (!this.inp3Port(nb)) return;
+    if (!nb.inp3) { nb.inp3 = true; bus.info('netrom', `neighbour ${nb.call} on ${nb.port} speaks INP3`); }
+    nb.lastHeard = Date.now();
+    const lt = this.linkTt(nb);
+    for (const r of parseRif(pkt)) {
+      if (r.call === this.myCall || this.appFor(r.call)) continue;
+      const tt = r.tt + lt, hops = r.hops + 1;
+      if (r.tt >= INP3_HORIZON || tt >= INP3_HORIZON || hops > INP3_MAX_HOPS) { this.dropInp3(r.call, nb.key); continue; }
+      this.setInp3Route(r.call, r.alias, nb, tt, hops);
+    }
+    if (!nb.advertised && nb.rtt !== undefined) this.sendRif(nb, true);
+    bus.emit('nodes:changed');
+    this.scheduleRif();
+  }
+
+  private setInp3Route(call: string, alias: string, nb: Neighbour, tt: number, hops: number) {
+    let d = this.dests.get(call);
+    if (!d) { d = { call, alias, routes: [], heard: Date.now() }; this.dests.set(call, d); }
+    if (alias) d.alias = alias;
+    d.heard = Date.now();
+    // a quality for NODES broadcasts to neighbours without INP3: the neighbour's, less a little per hop
+    const q = Math.max(this.cfg.netrom.minQuality, Math.floor(nb.quality * Math.pow(0.9, hops - 1)));
+    let r = d.routes.find(x => x.nb === nb.key);
+    if (!r) { r = { nb: nb.key, quality: q, obs: this.cfg.netrom.obsInit, locked: false }; d.routes.push(r); }
+    if (!r.locked) { r.quality = q; r.obs = this.cfg.netrom.obsInit; }
+    r.tt = tt; r.hops = hops;
+    this.sortRoutes(d);
+  }
+
+  private dropInp3(call: string, nbKey: string) {
+    const d = this.dests.get(call);
+    if (!d) return;
+    d.routes = d.routes.filter(r => r.locked || r.nb !== nbKey || r.tt === undefined);
+    if (!d.routes.length) this.dests.delete(call);
+  }
+
+  /** an INP3 neighbour gone (link lost, L3RTT unanswered): its routes go now, not hours later */
+  private inp3Lost(nb: Neighbour, why: string) {
+    nb.inp3 = false; nb.rtt = undefined; nb.rttSent = 0; nb.advertised = undefined;
+    for (const d of [...this.dests.values()]) for (const r of [...d.routes]) if (r.nb === nb.key && r.tt !== undefined) this.dropInp3(d.call, nb.key);
+    bus.warn('netrom', `INP3 neighbour ${nb.call} on ${nb.port}: ${why}, its routes are gone`);
+    bus.emit('nodes:changed');
+    this.scheduleRif();
+  }
+
+  /** what we tell one neighbour: ourselves, our application calls, our INP3 routes not through it */
+  private rifTable(nb: Neighbour): Map<string, Rip> {
+    const t = new Map<string, Rip>();
+    t.set(this.myCall, { call: this.myCall, hops: 0, tt: 0, alias: this.cfg.node.alias });
+    for (const a of this.cfg.applications ?? []) if (a.call) t.set(a.call.toUpperCase(), { call: a.call.toUpperCase(), hops: 0, tt: 0, alias: a.alias });
+    for (const d of this.dests.values()) {
+      const r = d.routes[0];
+      if (!r || r.tt === undefined || r.hops === undefined || r.nb === nb.key || r.hops >= INP3_MAX_HOPS || t.has(d.call)) continue;
+      t.set(d.call, { call: d.call, hops: r.hops, tt: r.tt, alias: d.alias });
+    }
+    return t;
+  }
+
+  /** Send a neighbour the whole table, or what changed since last time (gone = horizon). */
+  sendRif(nb: Neighbour, full: boolean) {
+    const table = this.rifTable(nb);
+    const adv = full || !nb.advertised ? new Map<string, { tt: number; hops: number }>() : nb.advertised;
+    const rips: Rip[] = [];
+    for (const [call, r] of table) {
+      const old = adv.get(call);
+      if (old && old.hops === r.hops && Math.abs(old.tt - r.tt) <= Math.max(5, old.tt / 10)) continue;
+      rips.push(r);
+      adv.set(call, { tt: r.tt, hops: r.hops });
+    }
+    for (const [call, old] of [...adv]) if (!table.has(call)) { rips.push({ call, hops: old.hops, tt: INP3_HORIZON, alias: '' }); adv.delete(call); }
+    nb.advertised = adv;
+    for (const f of encodeRif(rips)) this.toNeighbour(nb, f);
+  }
+
+  private sendRifUpdates() {
+    for (const nb of this.neighbours.values()) if (nb.inp3 && nb.rtt !== undefined && this.inp3Port(nb) && this.linkUp(nb)) this.sendRif(nb, false);
+  }
+
+  /** pass changes on soon, a few at once */
+  private scheduleRif() {
+    if (this.rifTimer) return;
+    this.rifTimer = setTimeout(() => { this.rifTimer = null; this.sendRifUpdates(); }, 2000);
   }
 
   // ---------------------------------------------------------------- layer 3 in
 
   private l3Received(nb: Neighbour, pkt: Buffer) {
     nb.lastUsed = Date.now();
+    if (pkt.length && pkt[0] === 0xff) { this.onRif(nb, pkt); return; }
     if (pkt.length < 20) return;
     const origin = callStr(decodeAddr(pkt, 0).a);
     const dest = callStr(decodeAddr(pkt, 7).a);
     const ttl = pkt[14];
-    if (dest === 'L3RTT' || origin === this.myCall) return;
+    if (dest === 'L3RTT') { this.onL3rtt(nb, origin, pkt); return; }
+    if (origin === this.myCall) return;
     // make sure we can answer: a node we hear traffic from is reachable through this neighbour
     if (!this.dests.has(origin) || !this.dests.get(origin)!.routes.length) {
       this.setRoute(origin, '', nb.key, Math.max(this.cfg.netrom.minQuality, Math.floor(nb.quality / 2)), this.cfg.netrom.obsInit);
@@ -655,7 +899,9 @@ export class NetRom extends EventEmitter {
     return [...this.dests.values()].map(d => {
       const r = d.routes[0];
       const nb = r && this.neighbours.get(r.nb);
-      return { call: d.call, alias: d.alias, quality: r?.quality ?? 0, obs: r?.obs ?? 0, via: nb?.call ?? '', port: nb?.port ?? '', routes: d.routes.length };
+      return { call: d.call, alias: d.alias, quality: r?.quality ?? 0, obs: r?.obs ?? 0, via: nb?.call ?? '', port: nb?.port ?? '', routes: d.routes.length,
+        /** INP3: transport time in ms and hops, when the best route has them */
+        time: r?.tt !== undefined ? r.tt * 10 : null, hops: r?.hops ?? null };
     }).sort((a, b) => (a.alias || a.call).localeCompare(b.alias || b.call));
   }
 
@@ -664,6 +910,7 @@ export class NetRom extends EventEmitter {
       port: n.port, call: n.call, quality: n.quality, locked: n.locked, link: n.link?.state ?? '',
       dests: [...this.dests.values()].filter(d => d.routes.some(r => r.nb === n.key)).length,
       lastHeard: n.lastHeard,
+      inp3: !!n.inp3 && this.inp3Port(n), rtt: n.rtt ?? null,
     }));
   }
 }

@@ -12,7 +12,7 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 |---|---|
 | Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). VARA and ARDOP ports can share one radio. **Telnet** for users (port 3694, as URONode). |
 | AX.25 | Its own layer 2 (v2.0, modulo 8): SABM/UA, I frames with a window, RR/RNR/REJ, T1 polling and retries, T3 keep-alive, DISC/DM, digipeater paths, and digipeating for the node call. PACLEN, MAXFRAME, FRACK and RETRIES are set per port. |
-| NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. |
+| NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. INP3 (L3RTT link times, RIF routing by time) per port, see below. |
 | Commands | `?` `Help` `Announce` `Bye`/`Quit`/`EXit` `Connect` `Telnet` `Escape` `Finger` `HOst` `Info` `INTerfaces` (`Ports`) `Jheard` (`MHeard`) `JLong` `Links` `MSg` `Nodes [<node>\|*]` `Ping` `Routes` `Sessions` `STatus` `Users` `Version` `Who`. The capital letters are what must be typed, as in URONode. |
 | Connect | `C <port> <call> [via <digis>]` (AX.25), `C <node or alias>` (NET/ROM), `C <name>` (a fixed link), `C <call>` (a station heard), `T <host> [port]`. `s` / `d` choose whether you come back to the node when the far end disconnects. Ctrl-T alone on a line drops the connection. AX.25 connects go out as your call with SSID 15-n, as the Linux node does (or as the node's call). |
 | Aliases | `Alias` commands from `uronode.conf`: e.g. `BBS` → `telnet 127.0.0.1 6300`. They can answer the far end's callsign prompt with your call, so FBB-NG and DXCluster-NG log you straight in. `%u` / `%U` / `%1` work as in URONode. |
@@ -67,6 +67,29 @@ ENDPORT
 
 On this side: **Ports → udp → Add peer**, with their node call, host and UDP port, and *Send NODES* on. Both ends then
 learn each other from the NODES broadcasts. To see them at once, use Nodes → *Broadcast NODES now*.
+
+### INP3
+
+INP3 replaces "quality" with measured time. Turn it on per port (**Ports → the port → NET/ROM → INP3**); the
+neighbour has to have it on too (in BPQ, the INP3 flag on that neighbour's `ROUTES:` line; in XRouter, INP3 on
+the neighbour or port; see their own documentation). Then:
+
+- Every 60 seconds (`netrom.l3rttSec` in uronode.json) the node sends each neighbour on that port an **L3RTT**
+  frame, which comes straight back; the round trip is the link's time. L3RTT frames from neighbours are sent
+  back the same way. A neighbour whose L3RTT says `$N` speaks INP3.
+- INP3 neighbours swap **routing information frames** (RIF): node call, alias, hops and transport time
+  (10 ms units). A node's time here is what the neighbour said plus the link's time. Changes go out a couple
+  of seconds after they happen, the whole table when a link comes up; nodes that went away are sent at the
+  horizon (600 s), so they disappear everywhere at once instead of hours later. Split horizon: a neighbour
+  isn't told about routes through itself.
+- Routes with a time are used before quality-only routes. **N <node>** and the Nodes page show the time and
+  hops, **R** and the Neighbours table the link time.
+- Three unanswered L3RTTs (or a lost link) and that neighbour's INP3 routes go.
+- NODES broadcasts carry on as before for neighbours without INP3; INP3 routes go in them with a quality
+  of the neighbour's quality less 10 % a hop.
+
+Not done: the IP address option in RIFs (read and skipped), and quality-only routes aren't turned into times
+for INP3 neighbours (they still have them from NODES).
 
 A BPQ BBS can forward to FBB-NG here either straight to the BBS's NET/ROM call (`C SALBBS`) or by connecting to
 the node first and then typing the BBS call (`C NA7KR-3`, then `C NA7KR-1`). In the second case the node answers

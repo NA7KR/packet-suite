@@ -85,6 +85,8 @@ export interface PortConfig {
   quality: number;
   /** send NODES broadcasts on this port */
   nodesBroadcast: boolean;
+  /** INP3 with NET/ROM neighbours on this port: L3RTT link times and routing information frames (BPQ, XRouter) */
+  inp3?: boolean;
   /** users may connect in on this port */
   users: boolean;
   /** act as a digipeater for our calls */
@@ -276,6 +278,8 @@ export interface Config {
     retries: number;
     /** minutes an idle NET/ROM neighbour link stays up */
     linkIdleMin: number;
+    /** INP3: seconds between L3RTT link-time measurements to neighbours on INP3 ports */
+    l3rttSec: number;
   };
   links: FixedLink[];
   aliases: Alias[];
@@ -325,7 +329,7 @@ export function defaultConfig(): Config {
         paclen: 128, maxframe: 2, frack: 4, retries: 10, quality: 192, nodesBroadcast: true, users: true, digipeat: true, beacon: '$A:$C node, connect for ?', beaconMin: 20,
       },
     ],
-    netrom: { enabled: true, nodesIntervalMin: 60, minQuality: 50, obsInit: 6, obsMinBroadcast: 3, ttl: 16, window: 4, timeoutSec: 120, retries: 3, linkIdleMin: 30 },
+    netrom: { enabled: true, nodesIntervalMin: 60, minQuality: 50, obsInit: 6, obsMinBroadcast: 3, ttl: 16, window: 4, timeoutSec: 120, retries: 3, linkIdleMin: 30, l3rttSec: 60 },
     links: [],
     aliases: [
       { name: 'BBS', minLen: 3, command: 'telnet 127.0.0.1 6300', sendCall: true, description: 'Mailbox (FBB-NG)' },

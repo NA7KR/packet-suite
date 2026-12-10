@@ -218,10 +218,10 @@ function doNodes(s: Session, args: string[]) {
     const d = nr.findDest(args[0]);
     if (!d) { s.say(`${s.prefix}No such node`); return; }
     s.say(`${s.prefix}Routes to: ${d.alias ? d.alias + ':' : ''}${d.call}`);
-    s.say('Which Qual Obs Port  Neighbour');
+    s.say('Which Qual Obs Port  Neighbour   INP3');
     d.routes.forEach((r, i) => {
       const nb = nr.neighbours.get(r.nb);
-      s.say(`${i === 0 ? '  >' : '   '}  ${lpad(r.quality, 4)} ${lpad(r.locked ? '!' : r.obs, 3)} ${pad(nb?.port ?? '', 5)} ${nb?.call ?? ''}`);
+      s.say(`${i === 0 ? '  >' : '   '}  ${lpad(r.quality, 4)} ${lpad(r.locked ? '!' : r.obs, 3)} ${pad(nb?.port ?? '', 5)} ${pad(nb?.call ?? '', 11)} ${r.tt !== undefined ? `${r.tt * 10} ms, ${r.hops} hop(s)` : ''}`.trimEnd());
     });
     return;
   }
@@ -240,8 +240,8 @@ function doRoutes(s: Session) {
   const r = s.node.netrom.routesList();
   s.say(`${s.prefix}${s.node.nodeId} Routes:`);
   if (!r.length) { s.say('  no NET/ROM neighbours yet'); return; }
-  s.say('Port  Neighbour   Qual Nodes Link');
-  for (const x of r) s.say(`${pad(x.port, 5)} ${pad(x.call, 11)} ${lpad(x.quality, 4)}${x.locked ? '!' : ' '}${lpad(x.dests, 5)} ${x.link || '-'}`);
+  s.say('Port  Neighbour   Qual Nodes Link        INP3');
+  for (const x of r) s.say(`${pad(x.port, 5)} ${pad(x.call, 11)} ${lpad(x.quality, 4)}${x.locked ? '!' : ' '}${lpad(x.dests, 5)} ${pad(x.link || '-', 11)} ${x.inp3 ? (x.rtt !== null ? `${x.rtt} ms` : 'yes') : '-'}`.trimEnd());
 }
 
 function doLinks(s: Session) {
