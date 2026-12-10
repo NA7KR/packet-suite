@@ -119,6 +119,8 @@ export interface Neighbour {
   /** INP3: when our last L3RTT went out and is still unanswered (0 = answered) */
   rttSent?: number;
   rttMissed?: number;
+  /** INP3: stopped calling this heard-only neighbour (lastHeard then); called again once heard again */
+  rttGaveUp?: number;
   /** INP3: what we last told this neighbour, node call → transport time (10 ms) */
   advertised?: Map<string, { tt: number; hops: number }>;
 }
@@ -663,8 +665,13 @@ export class NetRom extends EventEmitter {
     if (!this.cfg.netrom.enabled) return;
     for (const nb of this.neighbours.values()) {
       if (!this.inp3Port(nb)) continue;
-      // measured: neighbours with a link, configured ones, and ones heard (NODES, a link in) on this port
-      if (!this.linkUp(nb) && !nb.locked && !nb.inp3 && !nb.lastHeard) continue;
+      // measured: neighbours with a link, configured ones, and ones heard lately (NODES, a link in);
+      // one only heard that never answers isn't called again until it is heard again
+      if (!this.linkUp(nb) && !nb.locked && !nb.inp3) {
+        const lately = Date.now() - Math.max(1, this.cfg.netrom.nodesIntervalMin) * 2 * 60_000;
+        if (nb.lastHeard < lately || nb.rttGaveUp === nb.lastHeard) continue;
+        if ((nb.rttMissed ?? 0) >= 3) { nb.rttGaveUp = nb.lastHeard; nb.rttSent = 0; nb.rttMissed = 0; continue; }
+      }
       if (nb.rttSent) {
         nb.rttMissed = (nb.rttMissed ?? 0) + 1;
         if (nb.rttMissed >= 3 && nb.inp3) this.inp3Lost(nb, 'no answer to L3RTT');

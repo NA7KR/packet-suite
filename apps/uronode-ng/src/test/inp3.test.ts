@@ -138,3 +138,26 @@ test('INP3 without NODES broadcasts: A learns C (2 hops) through B, connects to 
   await until(() => !A.node.netrom.findDest('CCC'), 20000, 'A drops C after B\'s horizon RIP');
   assert.ok(A.node.netrom.findDest('BBB'), 'B itself is still there');
 });
+
+test('L3RTT goes to neighbours heard lately; one that never answers is left alone until heard again', async () => {
+  const { NetRom } = await import('../netrom/netrom');
+  const cfg = defaultConfig();
+  cfg.node.call = 'TEST-9';
+  cfg.ports = [{ ...cfg.ports[0], inp3: true }];
+  let calls = 0;
+  const nr = new NetRom(cfg, { connect: () => { calls++; return new Promise(() => {}); } } as any);
+  const mk = (call: string, lastHeard: number) => ({ key: `udp|${call}`, port: 'udp', call, digis: [], quality: 192, locked: false, link: null, connecting: false, queue: [], lastUsed: 0, lastHeard });
+  const fresh = mk('W1AW-3', Date.now() - 60_000), old = mk('N0CALL-3', Date.now() - 24 * 3600_000);
+  nr.neighbours.set(fresh.key, fresh);
+  nr.neighbours.set(old.key, old);
+  for (let i = 0; i < 6; i++) nr.rttTick();
+  assert.equal(calls, 1, 'one link attempt to the neighbour heard lately, none to the old one');
+  assert.equal((fresh as any).rttGaveUp, fresh.lastHeard, 'gave up after 3 unanswered');
+  assert.ok(!(old as any).rttSent);
+  const sentBefore = fresh.queue.length;
+  nr.rttTick();
+  assert.equal(fresh.queue.length, sentBefore, 'nothing more until heard again');
+  fresh.lastHeard = Date.now();
+  nr.rttTick();
+  assert.equal(fresh.queue.length, sentBefore + 1, 'heard again: measured again');
+});
