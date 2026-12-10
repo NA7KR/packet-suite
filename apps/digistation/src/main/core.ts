@@ -48,6 +48,7 @@ import { UpdateChecker } from './update';
 import { tunePlan } from './tune';
 import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
 import { OLIVIA_DEFAULT, OLIVIA_PRESETS, oliviaShape, type OliviaPreset } from './olivia';
+import { THOR_DEFAULT, isThorSpeed, thorShape } from './thor';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
@@ -440,7 +441,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode === 'JTTY' || q.mode === 'CW';
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR\d+$/.test(q.mode);
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -500,7 +501,7 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'JTTY', 'CW'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'JTTY', 'CW', 'THOR'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
@@ -511,8 +512,11 @@ export class Core extends EventEmitter {
     // the whole band has to fit between 200 and 3200 Hz
     const half = oliviaShape(next.oliviaPreset ?? OLIVIA_DEFAULT).bw / 2;
     next.oliviaHz = Math.min(3200 - half, Math.max(200 + half, Math.round(Number(next.oliviaHz) || cur.oliviaHz || 1500)));
-    // another mode, or another Olivia speed, while sending: stop sending first, it would change the signal mid-way
-    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset);
+    if (!isThorSpeed(next.thorSpeed)) next.thorSpeed = isThorSpeed(cur.thorSpeed) ? cur.thorSpeed : THOR_DEFAULT;
+    const thorHalf = thorShape(next.thorSpeed ?? THOR_DEFAULT).bw / 2;
+    next.thorHz = Math.min(3200 - thorHalf, Math.max(200 + thorHalf, Math.round(Number(next.thorHz) || cur.thorHz || 1500)));
+    // another mode, or another Olivia or THOR speed, while sending: stop sending first, it would change the signal mid-way
+    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed);
     // another mode while sending: stop sending first, it would change the signal mid-way
     if (modeChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
@@ -534,9 +538,10 @@ export class Core extends EventEmitter {
     const dial = this.rigDial ?? getSettings().ft8?.dialHz ?? 14_080_000;
     // LSB: the signal is below the dial; USB / data: above it. PSK is on USB.
     const kmode = rs.mode ?? 'RTTY';
-    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode;     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"
+    // ADIF: mode OLIVIA, submode "OLIVIA 16/500"; mode THOR, submode THOR16
+    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode;
     const psk = kmode !== 'RTTY';
-    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',
