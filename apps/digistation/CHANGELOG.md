@@ -15,6 +15,13 @@
     - THOR Micro at −19, 25x4 at −9, 50x1 and 50x2 at −5, THOR100 at −2;
     - QPSK125 at −3, PSK500 and QPSK500 at +3, PSK1000 at +6.
   - Our transmitters send the same audio as fldigi's transmitter written out from its source, now checked for MFSK31, MFSK4, MFSK11, MFSK128, THOR Micro, 25x4 and 100 as well.
+- **Throb and ThrobX** on the keyboard screen, with their own sidebar entry: Throb 1, 2 and 4 and ThrobX 1, 2 and 4 (Throb 2 by default), written out from fldigi's `throb.cxx`.
+  - Slow, narrow modes with no error correction. Each character is one symbol, a pair of tones (or one, in Throb) from 9 or 11 tones 8 Hz apart (16 Hz for Throb 4 and ThrobX 4).
+  - The receiver finds the preamble's centre tone up to 5 Hz off (Throb 2 and ThrobX 2: 2 Hz), then follows with fldigi's AFC.
+  - Each character waits two symbols before it prints, so noise and the end of a transmission leave no stray characters.
+  - QSOs log as ADIF mode THRB with submodes THROB1 … THROB4 and THRBX1 … THRBX4.
+  - In the tests (SNR in 3 kHz), Throb 1 and ThrobX 1 copy at −15 dB, Throb 2 and ThrobX 2 at −12, Throb 4 at −6 and ThrobX 4 at −5. Our transmitter sends the same audio as fldigi's transmitter written out from its source, and the receiver reads it.
+- **Credits:** CREDITS.md now names fldigi and gmfsk for the modems written out from their sources (THOR, MFSK, DominoEX, MT63, Throb, Feld Hell, QPSK).
 - **MFSK receiver:**
   - It no longer jumps several tones off early in a transmission. The data had not yet used every tone, so a shifted set of tones could look as strong as the right one. After the opening steady tone, the frequency tracking now only follows drift.
   - It finds that steady tone in weaker signals, and the symbol timing no longer wanders during it.

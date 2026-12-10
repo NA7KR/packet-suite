@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK4 to MFSK128 and Feld Hell,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, MFSK4 to MFSK128 and Feld Hell,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -121,6 +121,28 @@ text starts printing a few seconds after the other station starts (the interleav
 In the tests our transmitter's audio is the same as fldigi's transmitter math worked out directly, MT63-1000
 long copies at -5 dB SNR in 3 kHz, MT63-500 at -8, MT63-2000 at -2. 7-bit text only (fldigi's default). Not yet
 tried against fldigi itself or on the air.
+
+## Throb
+
+**Throb** and **ThrobX** (under *Digital*) are slow, narrow keyboard modes with no error correction. Each
+character is one symbol: a pair of tones, or in Throb a single one, from 9 tones (Throb) or 11 (ThrobX). Throb 1,
+2 and 4 and ThrobX 1, 2 and 4 send about 1, 2 or 4 characters a second; Throb 2 is the default. Throb 1 and 2
+are 72 Hz wide and Throb 4 144 Hz; ThrobX 1 and 2 are 86 Hz wide and ThrobX 4 172 Hz. Throb sends capitals,
+figures and a few signs (? @ - and new line after a shift symbol). ThrobX adds more signs, and the new line
+fldigi gave it. Lower case goes as capitals, and anything else as a space, as in fldigi.
+
+The tones are only 8 Hz apart, so click the middle of the signal within a few Hz. The receiver finds the
+preamble's centre tone up to 5 Hz off (Throb 2 and ThrobX 2: 2 Hz), then its AFC follows. The toolbar shows the
+signal-to-noise as fldigi does and how far the AFC has moved. QSOs log as ADIF mode THRB, submode THROB1 …
+THROB4 or THRBX1 … THRBX4. `src/main/throb.ts` is written out from fldigi's `throb.cxx`.
+
+In the tests our transmitter's audio is the same as fldigi's transmitter math worked out directly, and the
+receiver reads it. Copy at these SNRs in 3 kHz:
+- Throb 1 and ThrobX 1: -15 dB;
+- Throb 2 and ThrobX 2: -12 dB;
+- Throb 4: -6 dB, ThrobX 4: -5 dB.
+
+Not yet tried against fldigi itself or on the air.
 
 ## MFSK
 

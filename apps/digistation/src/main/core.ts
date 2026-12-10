@@ -50,6 +50,7 @@ import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
 import { CONTESTIA_DEFAULT, CONTESTIA_PRESETS, OLIVIA_DEFAULT, OLIVIA_PRESETS, oliviaShape, type ContestiaPreset, type OliviaPreset } from './olivia';
 import { THOR_DEFAULT, isThorSpeed, thorShape } from './thor';
 import { DOMINO_DEFAULT, dominoShape, isDominoSpeed } from './dominoex';
+import { THROB_DEFAULT, isThrobSpeed, throbShape } from './throb';
 import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
 import { HELL_BW } from './hell';
 import { MFSK_DEFAULT, isMfskSpeed, mfskShape } from './mfsk';
@@ -453,7 +454,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || q.mode === 'HELL' || /^MFSK\d+$/.test(q.mode);
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || /^THROBX?\d$/.test(q.mode) || q.mode === 'HELL' || /^MFSK\d+$/.test(q.mode);
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -513,7 +514,7 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
@@ -540,12 +541,15 @@ export class Core extends EventEmitter {
     const mt63Moved = next.mt63Speed !== (cur.mt63Speed ?? MT63_DEFAULT) && mt63Shape(next.mt63Speed).bw !== mt63Shape(cur.mt63Speed ?? MT63_DEFAULT).bw && next.mt63Hz === cur.mt63Hz;
     const mt63Half = mt63Shape(next.mt63Speed).bw / 2;
     next.mt63Hz = Math.min(3200 - mt63Half, Math.max(200 + mt63Half, Math.round((mt63Moved ? mt63DefaultHz(next.mt63Speed) : Number(next.mt63Hz) || cur.mt63Hz) || mt63DefaultHz(next.mt63Speed))));
+    if (!isThrobSpeed(next.throbSpeed)) next.throbSpeed = isThrobSpeed(cur.throbSpeed) ? cur.throbSpeed : THROB_DEFAULT;
+    const throbHalf = throbShape(next.throbSpeed ?? THROB_DEFAULT).bw / 2;
+    next.throbHz = Math.min(3200 - throbHalf, Math.max(200 + throbHalf, Math.round(Number(next.throbHz) || cur.throbHz || 1500)));
     if (!isMfskSpeed(next.mfskSpeed)) next.mfskSpeed = isMfskSpeed(cur.mfskSpeed) ? cur.mfskSpeed : MFSK_DEFAULT;
     const mfskHalf = (mfskShape(next.mfskSpeed ?? MFSK_DEFAULT).bw + mfskShape(next.mfskSpeed ?? MFSK_DEFAULT).spacing) / 2;
     next.mfskHz = Math.min(3200 - mfskHalf, Math.max(200 + mfskHalf, Math.round(Number(next.mfskHz) || cur.mfskHz || 1500)));
     next.hellHz = Math.min(3200 - HELL_BW / 2, Math.max(200 + HELL_BW / 2, Math.round(Number(next.hellHz) || cur.hellHz || 1000)));
     // another mode, or another Olivia or THOR speed, while sending: stop sending first, it would change the signal mid-way
-    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'CONTESTIA' && next.contestiaPreset !== cur.contestiaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed) || (next.mode === 'DOMINO' && next.dominoSpeed !== cur.dominoSpeed) || (next.mode === 'MT63' && (next.mt63Speed !== cur.mt63Speed || next.mt63Hz !== cur.mt63Hz)) || (next.mode === 'MFSK' && next.mfskSpeed !== cur.mfskSpeed);
+    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'CONTESTIA' && next.contestiaPreset !== cur.contestiaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed) || (next.mode === 'DOMINO' && next.dominoSpeed !== cur.dominoSpeed) || (next.mode === 'MT63' && (next.mt63Speed !== cur.mt63Speed || next.mt63Hz !== cur.mt63Hz)) || (next.mode === 'THROB' && next.throbSpeed !== cur.throbSpeed) || (next.mode === 'MFSK' && next.mfskSpeed !== cur.mfskSpeed);
     // another mode while sending: stop sending first, it would change the signal mid-way
     if (modeChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
@@ -568,9 +572,9 @@ export class Core extends EventEmitter {
     // LSB: the signal is below the dial; USB / data: above it. PSK is on USB.
     const kmode = rs.mode ?? 'RTTY';
     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"; mode THOR, submode THOR16; DominoEX is logged as DOM16 (mode DOMINO, submode DOM16)
-    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'CONTESTIA' ? `CONTESTIA ${rs.contestiaPreset ?? CONTESTIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode === 'DOMINO' ? `${rs.dominoSpeed ?? DOMINO_DEFAULT}` as `DOM${string}` : kmode === 'MT63' ? `${rs.mt63Speed ?? MT63_DEFAULT}` as `MT63-${string}` : kmode === 'MFSK' ? `${rs.mfskSpeed ?? MFSK_DEFAULT}` as `MFSK${string}` : kmode;
+    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'CONTESTIA' ? `CONTESTIA ${rs.contestiaPreset ?? CONTESTIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode === 'DOMINO' ? `${rs.dominoSpeed ?? DOMINO_DEFAULT}` as `DOM${string}` : kmode === 'MT63' ? `${rs.mt63Speed ?? MT63_DEFAULT}` as `MT63-${string}` : kmode === 'THROB' ? `${rs.throbSpeed ?? THROB_DEFAULT}` as `THROB${string}` : kmode === 'MFSK' ? `${rs.mfskSpeed ?? MFSK_DEFAULT}` as `MFSK${string}` : kmode;
     const psk = kmode !== 'RTTY';
-    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'THROB' ? (rs.throbHz ?? 1500) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',

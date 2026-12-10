@@ -52,6 +52,9 @@ test('Logging options: operator, dB reports in the comment, mode as RTTY', () =>
   const mt = logForm({ ...qso, mode: 'MT63-1KL', rstSent: '599', rstRcvd: '579' }, { hrd: false, hrdHost: '', hrdPort: 0, modeAsRtty: true, dbToComments: true });
   assert.equal(mt.mode, 'MT63-1KL');
   assert.equal(mt.notes, undefined);
+  const th = logForm({ ...qso, mode: 'THROBX2', rstSent: '599', rstRcvd: '579' }, { hrd: false, hrdHost: '', hrdPort: 0, modeAsRtty: true, dbToComments: true });
+  assert.equal(th.mode, 'THROBX2');
+  assert.equal(th.notes, undefined);
 });
 
 test('PSK Reporter: sender of a decode', () => {

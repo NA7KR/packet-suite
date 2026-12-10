@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, MFSK4 … MFSK128, Feld Hell): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, MFSK4 … MFSK128, Feld Hell): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -38,6 +38,9 @@
  *
  * DominoEX, as fldigi sends it: idles and CR STX CR, the text, idles (fldigi's secondary NUL) while
  * waiting, CR EOT CR and idles that push the last character out of the other side's decoder.
+ *
+ * Throb and ThrobX, as fldigi sends them: 4 idles, the text (idles while waiting), one idle and one more
+ * so the last character is clear of the key-up. No error correction.
  *
  * MT63, as fldigi sends it: NULs that fill the other side's deinterleaver, the text, NULs while waiting,
  * NULs that push the last text through the deinterleaver and a jam symbol that drops the other side's lock.
@@ -63,6 +66,7 @@ import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, 
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM, CwDemodulator, CwModulator, dotMs } from './cw';
 import { THOR_DEFAULT, ThorDemodulator, ThorModulator } from './thor';
 import { DOMINO_DEFAULT, DominoDemodulator, DominoModulator } from './dominoex';
+import { THROB_DEFAULT, ThrobDemodulator, ThrobModulator } from './throb';
 import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './mt63';
 import { HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
@@ -71,7 +75,7 @@ import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
   mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, contestiaPreset: CONTESTIA_DEFAULT, contestiaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
-  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, dominoSpeed: DOMINO_DEFAULT, dominoHz: 1500, mt63Speed: MT63_DEFAULT, mt63Hz: mt63DefaultHz(MT63_DEFAULT), hellHz: 1000, mfskSpeed: MFSK_DEFAULT, mfskHz: 1500,
+  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, dominoSpeed: DOMINO_DEFAULT, dominoHz: 1500, mt63Speed: MT63_DEFAULT, mt63Hz: mt63DefaultHz(MT63_DEFAULT), throbSpeed: THROB_DEFAULT, throbHz: 1500, hellHz: 1000, mfskSpeed: MFSK_DEFAULT, mfskHz: 1500,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -118,7 +122,8 @@ export class RttyEngine extends EventEmitter {
   private cwEcho = '';
   private thor: ThorDemodulator;
   /** THOR or DominoEX: the same way of sending (preamble, text, idle, postamble) */
-  private thorMod: ThorModulator | DominoModulator | Mt63Modulator | null = null;
+  private thorMod: ThorModulator | DominoModulator | Mt63Modulator | ThrobModulator | null = null;
+  private throb: ThrobDemodulator;
   private domino: DominoDemodulator;
   private mt63: Mt63Demodulator;
   private hell: HellDemodulator;
@@ -149,6 +154,7 @@ export class RttyEngine extends EventEmitter {
     this.thor = new ThorDemodulator({ speed: s.thorSpeed ?? THOR_DEFAULT, centerHz: s.thorHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.domino = new DominoDemodulator({ speed: s.dominoSpeed ?? DOMINO_DEFAULT, centerHz: s.dominoHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.mt63 = new Mt63Demodulator({ speed: s.mt63Speed ?? MT63_DEFAULT, centerHz: s.mt63Hz ?? mt63DefaultHz(MT63_DEFAULT), squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.throb = new ThrobDemodulator({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.mfsk = new MfskDemodulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.hell = new HellDemodulator({ centerHz: s.hellHz ?? 1000, squelch: s.squelch }, (col, q) => this.emit('hell', col, q));
     this.jtty = new JttyDemodulator({ centerHz: s.jttyHz ?? 1500 }, f => {
@@ -169,10 +175,11 @@ export class RttyEngine extends EventEmitter {
   private isThor() { return this.mode() === 'THOR'; }
   private isDomino() { return this.mode() === 'DOMINO'; }
   private isMt63() { return this.mode() === 'MT63'; }
+  private isThrob() { return this.mode() === 'THROB'; }
   private isHell() { return this.mode() === 'HELL'; }
   private isMfsk() { return this.mode() === 'MFSK'; }
   private get quality() {
-    return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isDomino() ? this.domino.quality : this.isMt63() ? this.mt63.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+    return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isDomino() ? this.domino.quality : this.isMt63() ? this.mt63.quality : this.isThrob() ? this.throb.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -186,6 +193,8 @@ export class RttyEngine extends EventEmitter {
       jttyHz: this.isJtty() && this.jtty.lastHz ? Math.round(this.jtty.lastHz) : undefined,
       cwWpm: this.isCw() && this.running && this.cw.heard ? this.cw.wpm : undefined,
       mt63Snr: this.isMt63() && this.running && this.mt63.heard ? Math.round(this.mt63.snrDb) : undefined,
+      throbSnr: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.snrDb) : undefined,
+      throbOffsetHz: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.offsetHz * 10) / 10 : undefined,
       mt63OffsetHz: this.isMt63() && this.running && this.mt63.heard ? Math.round(this.mt63.offsetHz * 10) / 10 : undefined,
     };
   }
@@ -238,7 +247,8 @@ export class RttyEngine extends EventEmitter {
     this.mt63.set({ speed: s.mt63Speed ?? MT63_DEFAULT, centerHz: s.mt63Hz ?? mt63DefaultHz(MT63_DEFAULT), squelch: s.squelch });
     // MT63's place is fixed for a transmission (its filters are made for it): only the level follows
     if (this.thorMod instanceof Mt63Modulator) this.thorMod.set({ level: this.d.txLevel() });
-    else this.thorMod?.set({ centerHz: (this.isDomino() ? s.dominoHz : s.thorHz) ?? 1500, level: this.d.txLevel() });
+    else this.thorMod?.set({ centerHz: (this.isDomino() ? s.dominoHz : this.isThrob() ? s.throbHz : s.thorHz) ?? 1500, level: this.d.txLevel() });
+    this.throb.set({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500, squelch: s.squelch });
     this.hell.set({ centerHz: s.hellHz ?? 1000, squelch: s.squelch });
     this.hellMod?.set({ centerHz: s.hellHz ?? 1000, level: this.d.txLevel() });
     this.mfsk.set({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch });
@@ -250,7 +260,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -320,6 +330,8 @@ export class RttyEngine extends EventEmitter {
     if (was && this.isDomino()) this.domino.reset();
     // MT63: its pipes hold what came before we transmitted
     if (was && this.isMt63()) this.mt63.reset();
+    // Throb has no error correction either
+    if (was && this.isThrob()) this.throb.reset();
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
     this.pskMod = null;
     this.oliviaMod = null;
@@ -352,7 +364,9 @@ export class RttyEngine extends EventEmitter {
         ? new DominoModulator({ speed: s.dominoSpeed ?? DOMINO_DEFAULT, centerHz: s.dominoHz ?? 1500 }, RATE_OUT, this.d.txLevel())
         : this.isMt63()
           ? new Mt63Modulator({ speed: s.mt63Speed ?? MT63_DEFAULT, centerHz: s.mt63Hz ?? mt63DefaultHz(MT63_DEFAULT) }, RATE_OUT, this.d.txLevel())
-          : null;
+          : this.isThrob()
+            ? new ThrobModulator({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500 }, RATE_OUT, this.d.txLevel())
+            : null;
     this.mfskMod = this.isMfsk()
       ? new MfskModulator({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500 }, RATE_OUT, this.d.txLevel())
       : null;
@@ -469,10 +483,10 @@ export class RttyEngine extends EventEmitter {
       if (this.thorMod) {
         const tm = this.thorMod;
         if (this.queue) {
-          // THOR: about 8 symbols per average character, DominoEX about 2: a few at a time, so typing ahead joins in
+          // THOR: about 8 symbols per average character, DominoEX about 2, Throb 1: a few at a time, so typing ahead joins in
           const n = tm instanceof Mt63Modulator
             ? Math.max(1, Math.floor(300 / tm.symbolMs))   // MT63: one symbol a character
-            : Math.max(1, Math.floor(300 / (((this.isDomino() ? 2 : 8) / tm.baud) * 1000)));
+            : Math.max(1, Math.floor(300 / (((this.isThrob() ? 1 : this.isDomino() ? 2 : 8) / tm.baud) * 1000)));
           const take = this.queue.slice(0, n);
           this.queue = this.queue.slice(n);
           this.queueAudio(tm.text(take), take);
@@ -588,6 +602,7 @@ export class RttyEngine extends EventEmitter {
     this.transmitting = false;
     if (this.isDomino()) this.domino.reset();
     if (this.isMt63()) this.mt63.reset();
+    if (this.isThrob()) this.throb.reset();
     await this.d.ptt(false).catch(() => undefined);
     this.emit('tx-end');
     this.changed();

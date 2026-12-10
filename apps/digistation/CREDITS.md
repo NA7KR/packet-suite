@@ -14,6 +14,15 @@ any later version (see `LICENSE`). It builds on the work below.
   Haruyasu Yoshizaki (1988), with comments translated by Haruhiko Okumura (1989), and adapted for FBB by
   Jean-Paul Roubelat F6FBB (1990).
 
+- **fldigi** (Dave Freese W1HKJ and the fldigi developers, GNU GPL version 3 or later): DigiStation's THOR, MFSK,
+  DominoEX, MT63, Throb, Feld Hell and QPSK modems are written out from fldigi's sources so that they work with
+  fldigi: `src/main/thor.ts` (`thor.cxx`, also by John Douyere VK2ETA and John Phelps KL4YFD), `mfsk.ts` and
+  `mfskcore.ts` (`mfsk.cxx`, `viterbi.cxx`, `interleave.cxx`, MFSK varicode), `dominoex.ts` (`dominoex.cxx`,
+  `dominovar.cxx`), `mt63.ts` (`mt63base.cxx`, `dsp.cxx`, `mt63.cxx` and their tables, from Pawel Jalocha SP9VRC's
+  MT63 code), `throb.ts` (`throb.cxx`, ThrobX by Joe Veldhuis KD8ATU), `hell.ts` (`feld.cxx`, its
+  7x7 font) and the QPSK code in `psk.ts` (`psk.cxx`). Much of this fldigi code was adapted from **gmfsk** by Tomi
+  Manninen OH2BNS (GNU GPL). Olivia and Contestia (`olivia.ts`) are our own code; a test checks Contestia against
+  fldigi's encoder.
 - **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's and decode list's country lookup; DigiStation downloads the latest monthly.
 - **LoTW user list** (`lotw-user-activity.csv`) from ARRL's Logbook of The World, downloaded monthly to mark LoTW users, as WSJT-X does.
 - **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).

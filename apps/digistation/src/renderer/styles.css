@@ -650,6 +650,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.mt63 .wf-tone.mark, .rtty-view.mt63 .wf-tone.space { border-left: 2px solid #a3e635; }
 .rtty-view.mt63 .wf-tone.mark::after { content: 'MT63'; color: #a3e635; }
 .rtty-view.mt63 .wf-tone.space::after { content: ''; }
+.profile .kind.throb { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
+.rtty-view.throb .wf-tone.mark, .rtty-view.throb .wf-tone.space { border-left: 2px solid #f472b6; }
+.rtty-view.throb .wf-tone.mark::after { content: 'Throb'; color: #f472b6; }
+.rtty-view.throb .wf-tone.space::after { content: ''; }
 .profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }
