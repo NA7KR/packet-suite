@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.1.21 — 2026-12-10
+
+### Added
+- **THOR** (fldigi's IFK+ mode) on the keyboard screen, with its own sidebar entry: THOR4 to THOR22 in the toolbar (THOR16 is the usual one). 18 tones where only the step from one tone to the next counts, so drift and tuning a few tones off do not matter, and error correction (MFSK varicode, a K = 7 code and an interleaver) for noise and fading. fldigi's preamble and CR STX CR … CR EOT CR framing; a transmission prints as a new line and the text. QSOs log as mode THOR with submode THOR16 and so on. Written out from fldigi's source: the receiver reads a copy of fldigi's transmitter and ours sends the same audio. THOR16 copies at −12 dB SNR in 3 kHz in the tests. The fast K = 15 THOR modes are not included.
+- **MFSK16 and MFSK32** on the keyboard screen, with their own sidebar entry *MFSK*: 16 tones, the same error correction as THOR. The receiver finds the tones itself within about 3 tones of where you click. QSOs log as mode MFSK with submode MFSK16 or MFSK32. Written out from fldigi's source (our transmitter's audio matches a copy of fldigi's); MFSK16 copies at −10 dB, MFSK32 at −8 dB in the tests. Pictures are not supported.
+- **Contestia** on the keyboard screen, with its own sidebar entry: Olivia's faster sibling, twice the characters a second with the same tones, capitals and figures only. Speeds 4/125 to 32/1000 (8/250 by default). QSOs log as mode CONTESTI. Checked against a copy of fldigi's encoder; 8/250 copies at −12 dB in the tests.
+- **Feld Hell** on the keyboard screen, with its own sidebar entry: the text is painted, not coded. The received picture scrolls in a strip above the text, each column twice one above the other, and you read it by eye; what you type goes out in fldigi's 7x7 font. QSOs log as mode HELL.
+
+### Fixed
+- **Olivia now works with fldigi**: about half of the characters were sent and received wrongly against fldigi, because fldigi's Walsh code has a sign the draft specification does not show. The block coding is now checked against a copy of fldigi's encoder. Olivia between two DigiStations was not affected.
+
+None of the new modes have been tried on the air yet.
+
 ## 0.1.20 — 2026-12-10
 
 ### Added
