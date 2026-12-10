@@ -22,7 +22,7 @@
  * transmitting) and the macro keys F1–F8.
  */
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
-import { DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
+import { HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
@@ -46,7 +46,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
-  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Feld Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m);
+  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m);
   /** fldigi's MT63 names: MT63-1KL is MT63 1000 Hz wide, long interleave */
   const mt63Name = (p: string) => p.replace('-1K', '-1000').replace('-2K', '-2000').replace(/S$/, ' short').replace(/L$/, ' long');
   const mt63Bw = (p: string) => (p.startsWith('MT63-500') ? 500 : p.startsWith('MT63-2K') ? 2000 : 1000);
@@ -70,6 +70,9 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const throbName = (p: string) => (p.startsWith('THROBX') ? `ThrobX ${p.slice(6)}` : `Throb ${p.slice(5)}`);
   const throbSel = h('select', { class: 'band', title: 'Throb speed. Both stations must use the same. Throb 1, 2 and 4 send about 1, 2 or 4 characters a second; Both send capitals only; ThrobX has more signs (# " + ; : ! and others). Throb 4 and ThrobX 4 are twice as wide. Slower copies weaker signals.' },
     ...THROB_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, throbName(p)))) as HTMLSelectElement;
+  const hellName = (m: string) => ({ FELDHELL: 'Feld Hell', SLOWHELL: 'Slow Hell', HELLX5: 'Feld Hell X5', HELLX9: 'Feld Hell X9', FSKH245: 'FSK Hell-245', FSKH105: 'FSK Hell-105', HELL80: 'Hell 80' } as Record<string, string>)[m] ?? 'Feld Hell';
+  const hellSel = h('select', { class: 'band', title: 'Hell mode. Both stations must use the same. Feld Hell keys the carrier on and off; Slow Hell is 8 times slower, X5 and X9 5 and 9 times faster (X9 is 2.6 kHz wide); FSK Hell-245 and -105 and Hell 80 send two tones' },
+    ...HELL_KEYBOARD_MODES.map(m => h('option', { value: m }, hellName(m)))) as HTMLSelectElement;
   const mfskSel = h('select', { class: 'band', title: 'MFSK speed. Both stations must use the same. MFSK16 is the usual one; the slower speeds copy weaker signals, the faster ones send more (MFSK64 is 1 kHz wide, MFSK128 2 kHz). MFSK4 and MFSK8 use 32 tones, MFSK31 8.' },
     ...MFSK_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, p))) as HTMLSelectElement;
   const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, Throb, MFSK, Feld Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
@@ -113,6 +116,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   dominoSel.onchange = () => set({ dominoSpeed: dominoSel.value });
   mt63Sel.onchange = () => set({ mt63Speed: mt63Sel.value });
   throbSel.onchange = () => set({ throbSpeed: throbSel.value });
+  hellSel.onchange = () => set({ hellMode: hellSel.value, ...(hellSel.value === 'HELLX9' ? { hellHz: 1700 } : {}) });
   mfskSel.onchange = () => set({ mfskSpeed: mfskSel.value });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
   startBtn.onclick = async () => {
@@ -270,7 +274,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, rx, qsoBar, macroBar,
@@ -341,9 +345,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     dominoSel.value = s.dominoSpeed ?? 'DOM11';
     mt63Sel.value = s.mt63Speed ?? 'MT63-1KL';
     throbSel.value = s.throbSpeed ?? 'THROB2';
+    hellSel.value = s.hellMode ?? 'FELDHELL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
-    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? 'Feld Hell' : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : mode;
+    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     pskSideSel.hidden = !psk;
@@ -353,6 +358,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     dominoSel.hidden = !domino;
     mt63Sel.hidden = !mt63;
     throbSel.hidden = !throb;
+    hellSel.hidden = !hell;
     mfskSel.hidden = !mfsk;
     jttyProfSel.hidden = !jtty;
     wpmSel.hidden = !cw;
@@ -400,15 +406,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The MFSK signal, Hz (click the waterfall on its middle; the receiver finds the tones within a few tones)';
     } else if (hell) {
-      // the carrier, and the edges of the signal (about 300 Hz)
-      const mid = s.hellHz ?? 1000;
-      markLine.style.left = `${((mid - 150) / WF_MAX_HZ) * 100}%`;
-      markLine.title = 'Lower edge of the Feld Hell signal';
+      // the carrier (FSK: between the two tones), and the edges of the signal
+      const hm = s.hellMode ?? 'FELDHELL', mid = s.hellHz ?? 1000, half = (HELL_WIDTH_HZ[hm] ?? 295) / 2, name = hellName(hm);
+      markLine.style.left = `${((mid - half) / WF_MAX_HZ) * 100}%`;
+      markLine.title = `Lower edge of the ${name} signal`;
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + 150) / WF_MAX_HZ) * 100}%`;
-      spaceLine.title = 'Upper edge of the Feld Hell signal';
+      spaceLine.style.left = `${((mid + half) / WF_MAX_HZ) * 100}%`;
+      spaceLine.title = `Upper edge of the ${name} signal`;
       freqText.textContent = `${Math.round(mid)} Hz`;
-      freqText.title = 'Feld Hell: the carrier, Hz (click the waterfall on the middle of the signal)';
+      freqText.title = `${name}: the ${/^(FSK|HELL80)/.test(hm) ? 'middle between the two tones' : 'carrier'}, Hz (click the waterfall on the middle of the signal)`;
     } else if (thor) {
       // the 18 tones: the band edges, half a tone spacing outside the lowest and the highest
       const bw = THOR_BW_HZ[s.thorSpeed ?? 'THOR16'] ?? 281.3;
@@ -491,7 +497,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? 'a Feld Hell' : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
+      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`

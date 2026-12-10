@@ -21,6 +21,12 @@
   - Each character waits two symbols before it prints, so noise and the end of a transmission leave no stray characters.
   - QSOs log as ADIF mode THRB with submodes THROB1 … THROB4 and THRBX1 … THRBX4.
   - In the tests (SNR in 3 kHz), Throb 1 and ThrobX 1 copy at −15 dB, Throb 2 and ThrobX 2 at −12, Throb 4 at −6 and ThrobX 4 at −5. Our transmitter sends the same audio as fldigi's transmitter written out from its source, and the receiver reads it.
+- **Hell variants** on the Hell screen (the sidebar entry is now *Hell*), from fldigi's `feld.cxx`: Slow Hell, Feld Hell X5 and X9, FSK Hell-245, FSK Hell-105 and Hell 80, picked from a list next to the mode (Feld Hell stays the default).
+  - Slow Hell is 8 times slower than Feld Hell; X5 and X9 are 5 and 9 times faster, keyed hard (X9 is 2.6 kHz wide, so it sits around 1700 Hz). FSK Hell-245, FSK Hell-105 and Hell 80 send two tones 122.5, 55 or 300 Hz apart, a dot on the lower one.
+  - Feld Hell's edges are now shaped over 4 ms, as fldigi does, not over a whole dot.
+  - The signal meter now measures how much of the power is inside the receive filter, so noise alone stays low in every variant.
+  - QSOs log as ADIF mode HELL; the variants with submodes SLOWHELL, HELLX5, HELLX9, FSKHELL, HFSK and HELL80 (ADIF 3.1).
+  - In the tests at −3 dB SNR (3 kHz), 70 % (X9) to 95 % (FSK Hell-105) of the dots come back right. Each variant sends the same audio as fldigi's transmitter written out from its source.
 - **Credits:** CREDITS.md now names fldigi and gmfsk for the modems written out from their sources (THOR, MFSK, DominoEX, MT63, Throb, Feld Hell, QPSK).
 - **MFSK receiver:**
   - It no longer jumps several tones off early in a transmission. The data had not yet used every tone, so a shifted set of tones could look as strong as the right one. After the opening steady tone, the frequency tracking now only follows drift.
