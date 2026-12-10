@@ -19,11 +19,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OLIVIA_PRESETS, OliviaDemodulator, OliviaModulator, oliviaChars, oliviaDecodeBlock, oliviaEncodeBlock, oliviaShape,
+  CONTESTIA_PRESETS, OLIVIA_PRESETS, OliviaDemodulator, contestiaChar, contestiaCode, OliviaModulator, oliviaChars, oliviaDecodeBlock, oliviaEncodeBlock, oliviaShape,
 } from '../main/olivia';
 
-// These tests prove that our transmitter and receiver agree with each other (and how they cope with noise,
-// timing and tuning). They do not prove interoperability with fldigi or another Olivia program.
+// Most of these tests prove that our transmitter and receiver agree with each other (and how they cope with
+// noise, timing and tuning). The first one checks the block coding against a copy of fldigi's encoder.
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
 
@@ -34,10 +34,10 @@ function rng(seed: number) {
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 
 /** Our transmitter, the way the engine sends: two blocks of NULs, the text, a NUL block, the faded tail; 12 kHz out. */
-function signal(text: string, o: { preset?: string; snrDb?: number; centerHz?: number; lead?: number; seed?: number; trail?: number } = {}) {
+function signal(text: string, o: { preset?: string; snrDb?: number; centerHz?: number; lead?: number; seed?: number; trail?: number; contestia?: boolean } = {}) {
   const preset = o.preset ?? '16/500';
-  const mod = new OliviaModulator({ preset, centerHz: o.centerHz ?? 1500 }, 48000, 0.5);
-  const chars = oliviaChars(text);
+  const mod = new OliviaModulator({ preset, centerHz: o.centerHz ?? 1500, contestia: o.contestia }, 48000, 0.5);
+  const chars = oliviaChars(text, o.contestia);
   const parts: Float32Array[] = [mod.block([]), mod.block([])];
   for (let i = 0; i < chars.length; i += mod.bps) parts.push(mod.block(chars.slice(i, i + mod.bps)));
   parts.push(mod.block([]), mod.flush());
@@ -57,9 +57,9 @@ function signal(text: string, o: { preset?: string; snrDb?: number; centerHz?: n
   return out;
 }
 
-function decode(audio: Float32Array, o: { preset?: string; centerHz?: number; squelch?: number } = {}) {
+function decode(audio: Float32Array, o: { preset?: string; centerHz?: number; squelch?: number; contestia?: boolean } = {}) {
   let text = '';
-  const d = new OliviaDemodulator({ preset: o.preset ?? '16/500', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0 }, ch => { text += ch; });
+  const d = new OliviaDemodulator({ preset: o.preset ?? '16/500', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0, contestia: o.contestia }, ch => { text += ch; });
   for (let i = 0; i < audio.length; i += 480) d.push(audio.subarray(i, i + 480));
   return { text, locked: d.isLocked, quality: d.quality };
 }
@@ -77,6 +77,64 @@ function score(got: string, want: string) {
   }
   return prev[want.length] / Math.max(got.length, want.length);
 }
+
+/** fldigi's MFSK_Encoder::EncodeBlock (pj_mfsk.h), written out: the bits of each symbol before Gray coding */
+function fldigiBlock(chars: number[], bps: number, contestia: boolean) {
+  const N = contestia ? 32 : 64, code = contestia ? 0xEDB88320n : 0xE257E6D0291574ECn, shift = contestia ? 5 : 13;
+  const out = new Array<number>(N).fill(0);
+  for (let fb = 0; fb < bps; fb++) {
+    const c = chars[fb] & (2 * N - 1);
+    const buf = new Array<number>(N).fill(0);
+    if (c < N) buf[c] = 1; else buf[c - N] = -1;
+    // IFHT
+    for (let st = N / 2; st; st >>= 1) for (let p = 0; p < N; p += 2 * st) for (let q = p; q - p < st; q++) { const a = buf[q], b = buf[q + st]; buf[q] = a - b; buf[q + st] = a + b; }
+    let cb = (fb * shift) & (N - 1);
+    for (let t = 0; t < N; t++) { if ((code >> BigInt(cb)) & 1n) buf[t] = -buf[t]; cb = (cb + 1) & (N - 1); }
+    let rot = 0;
+    for (let t = 0; t < N; t++) { if (buf[t] < 0) out[t] |= 1 << ((fb + rot) % bps); rot = (rot + 1) % bps; }
+  }
+  return out;
+}
+
+test('block coding: the same tones as fldigi\'s encoder, Olivia and Contestia', () => {
+  const r = rng(5), gray = (x: number) => x ^ (x >> 1);
+  for (const contestia of [false, true]) {
+    for (let k = 0; k < 300; k++) {
+      const bps = [2, 3, 4, 5][k % 4];
+      const chars = Array.from({ length: bps }, () => Math.floor(r() * (contestia ? 64 : 128)));
+      assert.deepEqual(oliviaEncodeBlock(chars, bps, contestia), fldigiBlock(chars, bps, contestia).map(gray), `${contestia} ${chars}`);
+    }
+  }
+});
+
+test('Contestia: fldigi\'s character table both ways (capitals; space 59, CR 60; new line sent as CR)', () => {
+  assert.equal(contestiaCode('A'.charCodeAt(0)), 33);
+  assert.equal(contestiaCode('a'.charCodeAt(0)), 33);
+  assert.equal(contestiaCode(32), 59);
+  assert.equal(contestiaCode(13), 60);
+  assert.equal(contestiaCode('~'.charCodeAt(0)), '?'.charCodeAt(0) - 32);
+  for (let c = 33; c <= 90; c++) assert.equal(contestiaChar(contestiaCode(c)), c);
+  assert.deepEqual(oliviaChars('ok 73\n', true), [47, 43, 59, 23, 19, 60]);
+});
+
+test('Contestia: every speed copies clean, 8/250 at −12 dB SNR; text comes out in capitals', () => {
+  const T = 'cq cq de k1abc k1abc pse k\nur 599 tu 73\n';
+  for (const p of CONTESTIA_PRESETS) {
+    const r = decode(signal(T, { preset: p, contestia: true }), { preset: p, contestia: true });
+    assert.equal(r.text, T.toUpperCase(), p);
+  }
+  const weak = decode(signal(T, { preset: '8/250', contestia: true, snrDb: -12, seed: 3 }), { preset: '8/250', contestia: true });
+  assert.ok(score(weak.text, T.toUpperCase()) > 0.95, JSON.stringify(weak.text));
+});
+
+test('Contestia: noise alone prints nothing; an Olivia signal is not taken for Contestia', () => {
+  const r = rng(12);
+  const x = new Float32Array(12000 * 90);
+  for (let i = 0; i < x.length; i++) x[i] = 0.2 * gauss(r);
+  assert.equal(decode(x, { preset: '8/250', contestia: true }).text, '');
+  const o = decode(signal(TEXT, { preset: '8/250' }), { preset: '8/250', contestia: true });
+  assert.equal(o.text.replace(/[^\x20-\x7e]/g, '').length, 0, JSON.stringify(o.text));
+});
 
 test('shapes: tones, bits per symbol and tone spacing of the presets', () => {
   assert.deepEqual(oliviaShape('16/500'), { tones: 16, bw: 500, bps: 4, spacing: 31.25 });
@@ -219,5 +277,29 @@ test('engine: sends blocks in Olivia mode, echoes what went out, keys down after
   for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
   const r = decode(x, { preset: '8/250', centerHz: 1400 });
   assert.equal(r.text, 'CQ DE NA7KR\n');
+  eng.stop();
+});
+
+test('engine: Contestia mode sends 32-symbol blocks that decode as Contestia', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'CONTESTIA' as const, contestiaPreset: '8/250', contestiaHz: 1300 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de n0call\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4) + 24000);
+  for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
+  assert.equal(decode(x, { preset: '8/250', centerHz: 1300, contestia: true }).text, 'CQ DE N0CALL\n');
+  assert.equal(decode(x, { preset: '8/250', centerHz: 1300 }).text, '');
   eng.stop();
 });
