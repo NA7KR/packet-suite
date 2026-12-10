@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, MFSK16 / MFSK32 and Feld Hell,
+HRD logging, RTTY, PSK31 to PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MFSK16 / MFSK32 and Feld Hell,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -91,6 +91,18 @@ THOR22 in the toolbar (THOR16 is the usual one; the fast K = 15 modes are not he
 submode THOR16 and so on. `src/main/thor.ts` and `mfskcore.ts` are written out from fldigi's `thor.cxx`; the
 receiver reads a copy of fldigi's transmitter written from that source, and our transmitter sends the same audio.
 In the tests THOR16 copies at -12 dB SNR in 3 kHz, THOR22 at -10, THOR8 at -14. Not yet tried on the air.
+
+## DominoEX
+
+**DominoEX** (under *Digital*) is fldigi's IFK+ mode without error correction: the same 18 tones as THOR, each
+symbol a step of 2 to 17 tones, and each character 1 to 3 of those steps in DominoEX's own varicode, so it types
+fast and the text comes out at once. DominoEX Micro, 4, 5, 8, 11, 16 and 22 in the toolbar (11 and 16 are the usual
+ones; Micro is 2 baud and 36 Hz wide). QSOs log as ADIF mode DOMINO with submode DOM11, DOM-M and so on.
+`src/main/dominoex.ts` is written out from fldigi's `dominoex.cxx` and `dominovar.cxx`; the receiver reads a copy
+of fldigi's transmitter written from that source, and our transmitter sends the same audio (we send 4 idle
+characters at the start where fldigi sends one, so the other side has its timing before the text). fldigi's
+secondary text and its optional MultiPSK FEC are not supported. In the tests DominoEX 16 copies at -10 dB SNR in
+3 kHz, DominoEX 11 at -12, DominoEX 4 at -14. Not yet tried on the air.
 
 ## MFSK16 and MFSK32
 

@@ -33,6 +33,7 @@ test('a spot becomes a dial frequency and a radio mode', () => {
   assert.deepEqual([tunePlan(14080, 'RTTY').mode, tunePlan(14080, 'RTTY').rtty], ['LSB', true]);
   assert.deepEqual([tunePlan(14070, 'OLIVIA').mode, tunePlan(14070, 'PSK63').mode], ['DATA', 'DATA']);
   assert.equal(tunePlan(14070, 'THOR').mode, 'DATA');
+  assert.equal(tunePlan(14070, 'DOMINO').mode, 'DATA');
   assert.equal(tunePlan(14070, 'HELL').mode, 'DATA');
   assert.equal(tunePlan(14070, 'MFSK').mode, 'DATA');
   assert.equal(tunePlan(14070, 'CONTESTIA').mode, 'DATA');
