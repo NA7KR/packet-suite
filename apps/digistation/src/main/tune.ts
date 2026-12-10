@@ -60,7 +60,7 @@ export function tunePlan(freqKHz: number, spotMode: string): TunePlan {
       return { hz: dial, mode: 'DATA', digi: best ? digi : undefined, note: `${khz(dial)} ${m} (data)` };
     }
     case 'RTTY': return { hz, mode: 'LSB', rtty: true, note: `${khz(hz)} RTTY` };
-    case 'DIGI': case 'PSK': case 'PSK31': case 'PSK63': case 'PSK125': case 'PSK250': case 'PSK500': case 'PSK1000': case 'QPSK31': case 'QPSK63': case 'QPSK125': case 'QPSK250': case 'QPSK500': case 'OLIVIA': case 'CONTESTIA': case 'JTTY': case 'THOR': case 'DOMINO': case 'MT63': case 'THROB': case 'THRB': case 'HELL': case 'SLOWHELL': case 'HELLX5': case 'HELLX9': case 'FSKHELL': case 'HFSK': case 'HELL80': case 'MFSK': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
+    case 'DIGI': case 'PSK': case 'PSK31': case 'PSK63': case 'PSK125': case 'PSK250': case 'PSK500': case 'PSK1000': case 'QPSK31': case 'QPSK63': case 'QPSK125': case 'QPSK250': case 'QPSK500': case 'OLIVIA': case 'CONTESTIA': case 'JTTY': case 'THOR': case 'DOMINO': case 'MT63': case 'THROB': case 'THRB': case 'FSQ': case 'FSQCALL': case 'HELL': case 'SLOWHELL': case 'HELLX5': case 'HELLX9': case 'FSKHELL': case 'HFSK': case 'HELL80': case 'MFSK': return { hz, mode: 'DATA', note: `${khz(hz)} data` };
     case 'FM': return { hz, mode: 'FM', note: `${khz(hz)} FM` };
     case 'AM': return { hz, mode: 'AM', note: `${khz(hz)} AM` };
     default: return { hz, note: khz(hz) };

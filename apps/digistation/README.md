@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -146,6 +146,20 @@ receiver reads it. Copy at these SNRs in 3 kHz:
 - Throb 4: -6 dB, ThrobX 4: -5 dB.
 
 Not yet tried against fldigi itself or on the air.
+
+## FSQ
+
+**FSQ** (under *Digital*) is fldigi's FSQ (FSQCALL), a chat mode: 33 tones 8.79 Hz apart (290 Hz wide), each
+symbol a step up of one to 32 tones from the last, so the receiver needs no timing and copies through some
+fading. FSQ 1.5, 2, 3, 4.5 (fldigi's usual one) and 6 baud; lower case and space take one symbol, capitals and
+figures two. Every transmission starts with your call, ':' and a CRC-8 of the call as two hex digits, then the
+text, then fldigi's end mark, as fldigi sends in directed mode. The receiver checks the CRC and prints the header
+as `K1ABC: `, and the toolbar shows the last station heard and fldigi's signal-to-noise. To direct a message,
+type the call first (`allcall` for everyone). fldigi's automatic replies to directed commands (`?`, `*`, `#` …)
+and FSQ pictures are not included. FSQ has no AFC: click within about 4 Hz of the middle. QSOs log as ADIF mode
+MFSK with submode FSQCALL. `src/main/fsq.ts` is written from fldigi's `fsq.cxx`; our transmitter sends the same
+audio as fldigi's, written out from its source. In the tests (SNR in 3 kHz) every speed copies at -10 dB with the
+squelch at its default, and FSQ 4.5 at -13 dB with it off; a minute of noise prints nothing.
 
 ## MFSK
 
