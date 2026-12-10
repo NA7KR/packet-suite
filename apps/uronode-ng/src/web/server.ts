@@ -177,7 +177,9 @@ export class WebConsole {
   }
 
   private maskedConfig(): Config {
-    return maskMysql(JSON.parse(JSON.stringify(this.node.cfg)) as Config);
+    const c = maskMysql(JSON.parse(JSON.stringify(this.node.cfg)) as Config);
+    if (c.aprs?.igate) c.aprs.igate.passcode = c.aprs.igate.passcode ? MASK : '';
+    return c;
   }
 
   // ------------------------------------------------------------ helpers
@@ -315,6 +317,7 @@ export class WebConsole {
     // ---------------- anyone signed in
     if (p === '/api/nodes') return this.json(res, 200, { nodes: n.netrom.nodesList(), routes: n.netrom.routesList() });
     if (p === '/api/heard') return this.json(res, 200, st.heardList().slice(0, 500));
+    if (p === '/api/aprs') return this.json(res, 200, { status: n.aprs.status(), home: n.cfg.node.locator, positions: n.aprs.positionsList().slice(0, 2000) });
     if (p === '/api/stats') {
       const r = (url.searchParams.get('range') ?? 'day') as Range;
       if (!RANGES.includes(r)) return this.json(res, 400, { error: 'range must be day, week, month, year or years' });
@@ -345,6 +348,8 @@ export class WebConsole {
       if (m === 'POST') {
         const next = (await this.body(req)) as Config;
         unmaskMysql(next, n.cfg.mysql);
+        // the APRS-IS passcode is never sent to the browser: the mask (or nothing) keeps the old one
+        if (next.aprs?.igate && (next.aprs.igate.passcode === MASK || next.aprs.igate.passcode === undefined)) next.aprs.igate.passcode = n.cfg.aprs?.igate?.passcode ?? '';
         const before = n.cfg;
         const needRestart = before.node.call !== next.node?.call || before.node.alias !== next.node?.alias
           || JSON.stringify(before.telnet) !== JSON.stringify(next.telnet) || JSON.stringify(before.web) !== JSON.stringify(next.web);
@@ -364,6 +369,7 @@ export class WebConsole {
       return this.json(res, r.code, r.body);
     }
 
+    if (p === '/api/aprs/beacon' && m === 'POST') { n.aprs.beaconNow(); return this.json(res, 200, { ok: true }); }
     if (p === '/api/nodes/broadcast' && m === 'POST') { n.netrom.broadcast(); return this.json(res, 200, { ok: true }); }
 
     if (p === '/api/restart' && m === 'POST') {

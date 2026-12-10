@@ -44,6 +44,8 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
   private mine = new Set<string>();
   /** decides whether an incoming SABM is answered (UA) or refused (DM) */
   acceptCall: (port: Port, from: string, to: string) => boolean = () => true;
+  /** APRS (set while it runs): sees every UI frame with no layer 3; true = it digipeated the frame */
+  aprs: ((port: Port, f: Frame) => boolean) | null = null;
 
   constructor(private store: Store) { super(); }
 
@@ -67,18 +69,19 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
 
   // ---------------------------------------------------------------- out
 
-  sendFrame(port: Port, f: Frame) {
+  /** broadcast: send to every AXUDP peer that takes broadcasts (APRS); default = UI to NODES, ID, BEACON, ... */
+  sendFrame(port: Port, f: Frame, broadcast?: boolean) {
     const raw = encode(f);
     const next = f.digis.find(d => !d.h);
-    const broadcast = f.type === 'UI' && !next && ['NODES', 'ID', 'BEACON', 'CQ', 'MAIL', 'QST'].includes(f.dest.call);
+    broadcast ??= f.type === 'UI' && !next && ['NODES', 'ID', 'BEACON', 'CQ', 'MAIL', 'QST'].includes(f.dest.call);
     port.send(raw, callStr(next ?? f.dest), broadcast);
     this.monitor(port, 'tx', f);
   }
 
-  sendUI(port: Port, from: string, to: string, pid: number, info: Buffer, digis: string[] = []) {
+  sendUI(port: Port, from: string, to: string, pid: number, info: Buffer, digis: string[] = [], broadcast?: boolean) {
     const s = parseCall(from), d = parseCall(to);
     if (!s || !d) return;
-    this.sendFrame(port, { dest: d, src: s, digis: digis.map(x => ({ ...parseCall(x)!, h: false })).filter(x => x.call), cmd: true, type: 'UI', pf: false, ns: 0, nr: 0, pid, info });
+    this.sendFrame(port, { dest: d, src: s, digis: digis.map(x => ({ ...parseCall(x)!, h: false })).filter(x => x.call), cmd: true, type: 'UI', pf: false, ns: 0, nr: 0, pid, info }, broadcast);
   }
 
   /** Open a link from `local` to `remote` on a port; resolves when connected. */
@@ -133,6 +136,8 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
     const via = f.digis.map(d => callStr(d) + (d.h ? '*' : '')).join(',');
     if (!lastRepeated) this.store.hear(port.name, src, dest, via, f.pid === 0xcf && dest === 'NODES' ? 'node' : undefined);
     else this.store.hear(port.name, callStr(lastRepeated), 'digi', '', undefined);
+
+    if (f.type === 'UI' && f.pid === PID_NONE && this.aprs?.(port, f)) return;
 
     if (next) {
       // still being digipeated: is it us?

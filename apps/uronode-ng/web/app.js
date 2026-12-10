@@ -180,8 +180,8 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', terminal: 'Terminal', nodes: 'NET/ROM nodes & routes', heard: 'Heard', sessions: 'Sessions & links',
-  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats' };
-const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account']);
+  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS' };
+const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account', 'aprs']);
 const isSysop = () => !!S.me?.sysop;
 
 function go(v) { if (location.hash !== '#/' + v) location.hash = '#/' + v; else render(); }
@@ -378,6 +378,121 @@ VIEWS.heard = async view => {
   actions(h('select', { onchange: e => { port = e.target.value; draw(); } }, h('option', { value: '' }, 'All ports'), ports.map(p => h('option', { value: p }, p))));
   view.replaceChildren(card(`Heard (${rows.length})`, box));
 };
+
+// ------------------------------------------------------------------ APRS
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+
+/** stations around the node: distance and bearing from the node's locator, the farthest at the edge */
+function aprsPlot(rows) {
+  const pts = rows.filter(r => r.km !== null && r.bearing !== null);
+  const W = 360, R = 160, c = W / 2;
+  const far = Math.max(5, ...pts.map(r => r.km));
+  const step = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000].find(x => x * 2 >= far / 2) || 5000;
+  const max = Math.ceil(far / step) * step;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${W}`, class: 'aprs-plot', role: 'img' });
+  for (let k = step; k <= max; k += step) {
+    const r = k / max * R;
+    svg.append(svgEl('circle', { cx: c, cy: c, r, fill: 'none', stroke: 'var(--line)' }), svgEl('text', { x: c + 3, y: c - r - 2, 'font-size': 10, fill: 'var(--muted)' }, `${k} km`));
+  }
+  for (const r of pts) {
+    const t = r.bearing * Math.PI / 180, d = r.km / max * R;
+    const x = c + d * Math.sin(t), y = c - d * Math.cos(t);
+    svg.append(svgEl('circle', { cx: x, cy: y, r: 4, fill: r.via === 'APRS-IS' ? 'var(--muted)' : 'var(--accent)' }, svgEl('title', {}, `${r.call} ${r.km} km ${r.bearing}° · ${r.comment}`)),
+      svgEl('text', { x: x + 6, y: y + 3, 'font-size': 10, fill: 'var(--text)' }, r.call));
+  }
+  svg.append(svgEl('circle', { cx: c, cy: c, r: 5, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2 }));
+  return h('div', { style: { maxWidth: '480px', margin: '0 auto' } }, svg);
+}
+
+VIEWS.aprs = async view => {
+  const data = await get('/api/aprs');
+  const st = data.status;
+  let via = '';
+  const box = h('div');
+  const draw = () => {
+    const rows = data.positions.filter(r => !via || r.via === via);
+    box.replaceChildren(rows.length ? aprsPlot(rows) : null, table([
+      { t: 'Call', cls: 'call', f: r => r.call },
+      { t: 'Symbol', cls: 'mono', f: r => r.symbol },
+      { t: 'Locator', cls: 'mono', f: r => r.locator },
+      { t: 'Lat / lon', cls: 'mono muted', f: r => `${r.lat.toFixed(4)} ${r.lon.toFixed(4)}` },
+      { t: 'km', num: true, f: r => r.km ?? '' },
+      { t: 'Bearing', num: true, f: r => r.bearing === null ? '' : `${r.bearing}°` },
+      { t: 'Comment', f: r => r.from ? `${r.comment} (object from ${r.from})` : r.comment },
+      { t: 'Heard on', f: r => r.via },
+      { t: 'Path', cls: 'muted', f: r => r.path },
+      { t: 'Last', f: r => ago(r.last) },
+      { t: 'Count', num: true, f: r => r.count },
+    ], rows, null, st.enabled ? 'No positions heard yet.' : 'APRS is off. The sysop switches it on below.'));
+  };
+  draw();
+  const vias = [...new Set(data.positions.map(r => r.via))];
+  actions(h('select', { onchange: e => { via = e.target.value; draw(); } }, h('option', { value: '' }, 'Everywhere'), vias.map(v => h('option', { value: v }, v))));
+  const ig = st.igate;
+  const statusCard = card('APRS', h('div', { class: 'card-body' }, h('div', { class: 'kv' },
+    h('b', {}, 'State'), h('span', {}, st.enabled ? `on as ${st.call}` : 'off'),
+    h('b', {}, 'iGate'), h('span', {}, ig.enabled ? `${ig.state}${ig.server ? ' · ' + ig.server : ''}${ig.detail ? ' · ' + ig.detail : ''}` : 'off'),
+    h('b', {}, 'Ports'), h('span', {}, st.ports.map(p => `${p.name}${p.up ? '' : ' (down)'}: digi ${p.digi}${p.igate ? ', RF→IS' : ''}${p.isToRf ? ', IS→RF' : ''}`).join(' · ') || 'none'),
+    h('b', {}, 'Counts'), h('span', {}, `heard ${st.counts.heard} · digipeated ${st.counts.digipeated} · RF→IS ${st.counts.rfToIs} · IS→RF ${st.counts.isToRf} · from IS ${st.counts.fromIs} · beacons ${st.counts.beacons}`))),
+    isSysop() && st.enabled ? h('button', { class: 'btn small', onclick: guard(async () => { await api('POST', '/api/aprs/beacon', {}); toast('Beacons sent'); }) }, 'Beacon now') : null);
+  const parts = [statusCard, card(`Positions heard (${data.positions.length})`, box)];
+  if (isSysop()) parts.push(await aprsSettings());
+  view.replaceChildren(...parts);
+};
+
+async function aprsSettings() {
+  const cfg = await get('/api/config');
+  const a = cfg.aprs;
+  const radioPorts = cfg.ports.filter(p => p.kind === 'axudp' || p.kind === 'kiss-tcp').map(p => p.name);
+  for (const n of radioPorts) if (!a.ports.some(p => p.name === n)) a.ports.push({ name: n, digi: 'off', maxHops: 2, igate: false, isToRf: false, _new: true });
+  const portsBox = h('div'), beaconsBox = h('div');
+  const sec = (title, ...kids) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } }, h('b', { class: 'full' }, title), ...kids);
+  const drawPorts = () => portsBox.replaceChildren(...a.ports.filter(p => radioPorts.includes(p.name)).map(p => sec(`Port ${p.name}`,
+    field(p, 'digi', 'Digipeater', 'select', [['off', 'Off'], ['fillin', 'Fill-in (WIDE1-1 and its own call)'], ['wide', 'Wide (WIDE1-1 and WIDEn-N)']]),
+    field(p, 'maxHops', 'Largest WIDEn-N repeated (wide)', 'number'),
+    field(p, 'igate', 'iGate what is heard here to APRS-IS', 'check'),
+    field(p, 'isToRf', 'Send APRS-IS messages for local stations here', 'check'))));
+  const newBeacon = () => ({ enabled: true, kind: 'station', name: '', lat: null, lon: null, symbol: '/#', comment: 'URONode-NG', everyMin: 30, ports: radioPorts.slice(0, 1), path: 'WIDE2-1', toIs: true });
+  const drawBeacons = () => beaconsBox.replaceChildren(...a.beacons.map((b, i) => sec(`Beacon ${i + 1}`,
+    field(b, 'enabled', 'On', 'check'), field(b, 'kind', 'What', 'select', [['station', 'This station'], ['object', 'An object (repeater, net, event)']]),
+    field(b, 'name', 'Object name (up to 9 characters)'), field(b, 'symbol', 'Symbol (table + code: /# digi, I& iGate, /r repeater)'),
+    h('label', {}, 'Latitude (decimal, empty = node locator)', h('input', { value: b.lat ?? '', oninput: e => { b.lat = e.target.value.trim() === '' ? null : Number(e.target.value); } })),
+    h('label', {}, 'Longitude (decimal, west negative)', h('input', { value: b.lon ?? '', oninput: e => { b.lon = e.target.value.trim() === '' ? null : Number(e.target.value); } })),
+    field(b, 'comment', 'Comment'), field(b, 'everyMin', 'Every (minutes, at least 10 on RF please)', 'number'),
+    field(b, 'ports', 'RF ports (names)', 'list'), field(b, 'path', 'RF path (e.g. WIDE2-1, empty = direct)'),
+    field(b, 'toIs', 'Also to APRS-IS', 'check'),
+    h('div', {}, h('button', { class: 'btn small danger', onclick: () => { a.beacons.splice(i, 1); drawBeacons(); } }, 'Remove beacon')))),
+    h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { a.beacons.push(newBeacon()); drawBeacons(); } }, '+ Add beacon')));
+  drawPorts(); drawBeacons();
+  return card('APRS settings', h('div', {},
+    h('div', { class: 'card-body form-grid' },
+      field(a, 'enabled', 'APRS on', 'check'), field(a, 'call', 'APRS call (empty = the node call)'),
+      field(a, 'dupeSec', 'Seconds a packet counts as a duplicate', 'number'),
+      field(a.positions, 'fromIs', 'Also list positions APRS-IS sends (needs a filter)', 'check'), field(a.positions, 'keepHours', 'Keep positions (hours)', 'number'),
+      h('div', { class: 'muted full' }, 'The digipeater follows the New-N rules: WIDE1-1 (fill-in) and WIDEn-N up to the number set, traced (the node call is put in the path), the same packet never twice in the duplicate time. APRS runs on KISS and AXUDP ports.')),
+    portsBox,
+    sec('iGate (APRS-IS)',
+      field(a.igate, 'enabled', 'Connect to APRS-IS', 'check'), field(a.igate, 'server', 'Server (rotate.aprs2.net, noam.aprs2.net, euro.aprs2.net …)'),
+      field(a.igate, 'port', 'Port (14580)', 'number'), field(a.igate, 'passcode', 'Passcode for the APRS call', 'password'),
+      field(a.igate, 'filter', 'Server filter (e.g. r/45.0/-123.0/50; empty = messages for local stations only)'),
+      field(a.igate, 'isToRfPath', 'Path for messages sent to RF'), field(a.igate, 'localMin', 'A station is local if heard on RF in the last (minutes)', 'number'),
+      h('div', { class: 'muted full' }, 'Without a right passcode the node logs in receive only and sends nothing to APRS-IS. Packets with TCPIP, TCPXX, NOGATE or RFONLY in the path are not gated, nor generic queries. Messages from APRS-IS go to RF only for stations heard on RF lately (and not when the sender is on RF too), at most 6 a minute.')),
+    beaconsBox,
+    h('div', { class: 'card-body actions' }, h('button', { class: 'btn primary', onclick: guard(async () => {
+      a.call = String(a.call || '').trim().toUpperCase();
+      a.ports = a.ports.filter(p => !p._new || p.digi !== 'off' || p.igate || p.isToRf).map(({ _new, ...p }) => ({ ...p, maxHops: Number(p.maxHops) || 2 }));
+      for (const b of a.beacons) if (b.kind === 'object' && !String(b.name || '').trim()) throw new Error('An object beacon needs a name.');
+      await saveConfig(cfg);
+      render();
+    }) }, 'Save APRS settings'))));
+}
 
 // ------------------------------------------------------------------ sessions
 
