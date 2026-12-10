@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'QPSK31' | 'QPSK63' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'QPSK31', 'QPSK63'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -200,6 +200,10 @@ export interface RttySettings {
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
   oliviaHz?: number;
+  /** Contestia: tones / bandwidth, "4/125" … "32/1000" (default 8/250) */
+  contestiaPreset?: string;
+  /** Contestia: audio frequency of the middle of the band, Hz */
+  contestiaHz?: number;
   /** THOR: speed, "THOR4" · "THOR5" · "THOR8" · "THOR11" · "THOR16" · "THOR22" (default THOR16) */
   thorSpeed?: string;
   /** THOR: audio frequency of the middle of the signal, Hz */
@@ -383,7 +387,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `THOR${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}`;
   name?: string;
   qth?: string;
   notes?: string;

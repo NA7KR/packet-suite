@@ -627,6 +627,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.olivia .wf-tone.mark, .rtty-view.olivia .wf-tone.space { border-left: 2px solid #c084fc; }
 .rtty-view.olivia .wf-tone.mark::after { content: 'Olivia'; color: #c084fc; }
 .rtty-view.olivia .wf-tone.space::after { content: ''; }
+.profile .kind.contestia { color: #f59e0b; background: color-mix(in srgb, #f59e0b 13%, transparent); }
+.rtty-view.contestia .wf-tone.mark, .rtty-view.contestia .wf-tone.space { border-left: 2px solid #f59e0b; }
+.rtty-view.contestia .wf-tone.mark::after { content: 'Contestia'; color: #f59e0b; }
+.rtty-view.contestia .wf-tone.space::after { content: ''; }
 .profile .kind.jtty { color: #2dd4bf; background: color-mix(in srgb, #2dd4bf 13%, transparent); }
 .rtty-view.jtty .wf-tone.mark, .rtty-view.jtty .wf-tone.space { border-left: 2px solid #2dd4bf; }
 .rtty-view.jtty .wf-tone.mark::after { content: 'JTTY'; color: #2dd4bf; }

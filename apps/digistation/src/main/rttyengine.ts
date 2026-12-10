@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, JTTY, CW, THOR, Feld Hell): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, Feld Hell): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -26,7 +26,7 @@
  * Olivia sends whole blocks (64 symbols, one character per bit of a symbol: 4 for 16/500, about 2 s):
  * two blocks of NULs first so the other receiver finds the block edges, then whatever is typed (a block
  * with fewer characters is filled up with NULs), NUL blocks while waiting, and one NUL block and the
- * faded tail at the end.
+ * faded tail at the end. Contestia the same, with its 32-symbol blocks.
  *
  * JTTY sends whole lines: a line goes out once it is ended (Enter, the end of a macro line, or RX),
  * packed into the fewest frames (1.9 s each, at most 16 = 80 characters); a longer line is split at
@@ -49,7 +49,7 @@
 import { EventEmitter } from 'node:events';
 import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
 import { PskDemodulator, PskModulator, isPskMode } from './psk';
-import { OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
+import { CONTESTIA_DEFAULT, OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
 import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, type ExchangeProfile } from './jtty';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM, CwDemodulator, CwModulator, dotMs } from './cw';
 import { THOR_DEFAULT, ThorDemodulator, ThorModulator } from './thor';
@@ -58,7 +58,7 @@ import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
-  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
+  mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, contestiaPreset: CONTESTIA_DEFAULT, contestiaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
   cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, hellHz: 1000,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
@@ -97,6 +97,7 @@ export class RttyEngine extends EventEmitter {
   private psk: PskDemodulator;
   private pskMod: PskModulator | null = null;
   private olivia: OliviaDemodulator;
+  private contestia: OliviaDemodulator;
   private oliviaMod: OliviaModulator | null = null;
   private jtty: JttyDemodulator;
   private jttyTx = false;
@@ -125,6 +126,7 @@ export class RttyEngine extends EventEmitter {
     const s = { ...RTTY_DEFAULTS, ...d.settings() };
     this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
     this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.contestia = new OliviaDemodulator({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, squelch: s.squelch, contestia: true }, (ch, q) => this.emit('rx', ch, q));
     this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.cw = new CwDemodulator({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.thor = new ThorDemodulator({ speed: s.thorSpeed ?? THOR_DEFAULT, centerHz: s.thorHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
@@ -141,12 +143,13 @@ export class RttyEngine extends EventEmitter {
   private isPsk() { return isPskMode(this.mode()); }
   private pskMode() { const m = this.mode(); return isPskMode(m) ? m : 'PSK31'; }
   private isOlivia() { return this.mode() === 'OLIVIA'; }
+  private isContestia() { return this.mode() === 'CONTESTIA'; }
   private isJtty() { return this.mode() === 'JTTY'; }
   private isCw() { return this.mode() === 'CW'; }
   private isThor() { return this.mode() === 'THOR'; }
   private isHell() { return this.mode() === 'HELL'; }
   private get quality() {
-    return this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality :this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+    return this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -199,7 +202,9 @@ export class RttyEngine extends EventEmitter {
     // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
     this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
     this.olivia.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch });
-    this.oliviaMod?.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, level: this.d.txLevel() });
+    this.contestia.set({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, squelch: s.squelch });
+    if (this.isContestia()) this.oliviaMod?.set({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, level: this.d.txLevel(), contestia: true });
+    else this.oliviaMod?.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, level: this.d.txLevel(), contestia: false });
     this.jtty.set({ centerHz: s.jttyHz ?? 1500 });
     this.cw.set({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, squelch: s.squelch });
     this.cwMod?.set({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM, level: this.d.txLevel() });
@@ -214,7 +219,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isHell() ? this.hell : this.isThor() ? this.thor : this.isCw() ? this.cw : this.isJtty() ? this.jtty :this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isHell() ? this.hell : this.isThor() ? this.thor : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -299,7 +304,9 @@ export class RttyEngine extends EventEmitter {
       : null;
     this.oliviaMod = this.isOlivia()
       ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())
-      : null;
+      : this.isContestia()
+        ? new OliviaModulator({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, contestia: true }, RATE_OUT, this.d.txLevel())
+        : null;
     this.cwMod = this.isCw()
       ? new CwModulator({ centerHz: s.cwHz ?? CW_DEFAULT_HZ, wpm: s.cwWpm ?? CW_DEFAULT_WPM }, RATE_OUT, this.d.txLevel())
       : null;
@@ -433,7 +440,7 @@ export class RttyEngine extends EventEmitter {
           // one block: as many characters as the mode has bits per symbol, the rest of the block is NULs
           const codes: number[] = [];
           let used = 0;
-          while (used < this.queue.length && codes.length < om.bps) codes.push(...oliviaChars(this.queue[used++]));
+          while (used < this.queue.length && codes.length < om.bps) codes.push(...oliviaChars(this.queue[used++], this.isContestia()));
           const take = this.queue.slice(0, used);
           this.queue = this.queue.slice(used);
           this.queueAudio(om.block(codes), take);

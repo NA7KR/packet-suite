@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, JTTY, CW, THOR, Feld Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK250, QPSK31, QPSK63, Olivia, Contestia, JTTY, CW, THOR, Feld Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
@@ -46,20 +46,23 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
-  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'HELL' ? 'Feld Hell' : m);
-  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'JTTY', 'CW', 'THOR', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
+  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Feld Hell' : m);
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
   const wpmSel = h('select', { class: 'band', title: 'CW sending speed, words per minute. The receiver follows the other station\'s speed on its own.' },
     ...[5, 8, 10, 12, 13, 15, 18, 20, 22, 25, 28, 30, 35, 40].map(w => h('option', { value: w }, `${w} WPM`))) as HTMLSelectElement;
   wpmSel.onchange = () => set({ cwWpm: Number(wpmSel.value) });
   const oliviaSel = h('select', { class: 'band', title: 'Olivia speed: tones / bandwidth in Hz. Both stations must use the same. More tones and a wider band are faster; fewer and narrower are better in noise.' },
     ...['8/250', '8/500', '16/500', '16/1000', '32/1000'].map(p => h('option', { value: p }, `Olivia ${p}`))) as HTMLSelectElement;
+  const contestiaSel = h('select', { class: 'band', title: 'Contestia speed: tones / bandwidth in Hz. Both stations must use the same. Capitals, figures and a few signs only.' },
+    ...['4/125', '4/250', '8/250', '8/500', '16/500', '16/1000', '32/1000'].map(p => h('option', { value: p }, `Contestia ${p}`))) as HTMLSelectElement;
   const thorSel = h('select', { class: 'band', title: 'THOR speed. Both stations must use the same. THOR16 is the usual one; slower speeds are narrower and copy weaker signals, THOR22 is the fastest.' },
     ...THOR_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, p))) as HTMLSelectElement;
-  const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, THOR, Feld Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
+  const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, Feld Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
     h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   /** PSK and Olivia: one signal at one audio frequency, no mark/space */
   const isPsk = () => (rs().mode ?? 'RTTY') !== 'RTTY';
   const isOlivia = () => rs().mode === 'OLIVIA';
+  const isContestia = () => rs().mode === 'CONTESTIA';
   const isJtty = () => rs().mode === 'JTTY';
   const isCw = () => rs().mode === 'CW';
   const isThor = () => rs().mode === 'THOR';
@@ -86,6 +89,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   modeSel.onchange = () => set({ mode: modeSel.value as KeyboardMode });
   pskSideSel.onchange = () => set({ pskSideband: pskSideSel.value as RttySettings['pskSideband'] });
   oliviaSel.onchange = () => set({ oliviaPreset: oliviaSel.value });
+  contestiaSel.onchange = () => set({ contestiaPreset: contestiaSel.value });
   thorSel.onchange = () => set({ thorSpeed: thorSel.value });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
   startBtn.onclick = async () => {
@@ -105,7 +109,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   canvas.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    void set(isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } :isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
+    void set(isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
   });
   const drawRow = (b64: string) => {
     const bin = atob(b64);
@@ -243,7 +247,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, thorSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, rx, qsoBar, macroBar,
@@ -295,7 +299,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     baudSel.value = String(s.baud); shiftSel.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
     squelch.value = String(s.squelch);
     const mode = s.mode ?? 'RTTY';
-    const olivia = mode === 'OLIVIA';
+    const contestia = mode === 'CONTESTIA';
+    const olivia = mode === 'OLIVIA' || contestia;
     const jtty = mode === 'JTTY';
     const cw = mode === 'CW';
     const thor = mode === 'THOR';
@@ -304,13 +309,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     modeSel.value = mode;
     pskSideSel.value = s.pskSideband ?? 'USB';
     oliviaSel.value = s.oliviaPreset ?? '16/500';
+    contestiaSel.value = s.contestiaPreset ?? '8/250';
     thorSel.value = s.thorSpeed ?? 'THOR16';
     hellCanvas.hidden = !hell;
-    const shown = hell ? 'Feld Hell' : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? (s.thorSpeed ?? 'THOR16') : mode;
+    const shown = hell ? 'Feld Hell' : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? (s.thorSpeed ?? 'THOR16') : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     pskSideSel.hidden = !psk;
-    oliviaSel.hidden = !olivia;
+    oliviaSel.hidden = !olivia || contestia;
+    contestiaSel.hidden = !contestia;
     thorSel.hidden = !thor;
     jttyProfSel.hidden = !jtty;
     wpmSel.hidden = !cw;
@@ -320,7 +327,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     jttyProfSel.value = s.jttyProfile ?? 'unknown';
     view.classList.toggle('jtty', jtty);
     view.classList.toggle('psk', psk);
-    view.classList.toggle('olivia', olivia);
+    view.classList.toggle('olivia', olivia && !contestia);
+    view.classList.toggle('contestia', contestia);
     view.classList.toggle('cw', cw);
     view.classList.toggle('thor', thor);
     view.classList.toggle('hell', hell);
@@ -364,15 +372,16 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       freqText.title = 'The THOR signal, Hz (click the waterfall on its middle)';
     } else if (olivia) {
       // the band edges: the lowest and the highest tone, half a tone spacing outside
-      const bw = Number((s.oliviaPreset ?? '16/500').split('/')[1]);
-      const mid = s.oliviaHz ?? 1500;
+      const name = contestia ? 'Contestia' : 'Olivia';
+      const bw = Number((contestia ? s.contestiaPreset ?? '8/250' : s.oliviaPreset ?? '16/500').split('/')[1]);
+      const mid = contestia ? s.contestiaHz ?? 1500 : s.oliviaHz ?? 1500;
       markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
-      markLine.title = 'Lower edge of the Olivia band';
+      markLine.title = `Lower edge of the ${name} band`;
       spaceLine.hidden = false;
       spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
-      spaceLine.title = 'Upper edge of the Olivia band';
+      spaceLine.title = `Upper edge of the ${name} band`;
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
-      freqText.title = 'The Olivia band, Hz (click the waterfall on the middle of the signal)';
+      freqText.title = `The ${name} band, Hz (click the waterfall on the middle of the signal)`;
     } else if (psk) {
       const hz = (s.pskHz ?? 1500) + (st.afcHz ?? 0);
       markLine.style.left = `${(hz / WF_MAX_HZ) * 100}%`;
@@ -398,7 +407,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : hell ? 'a Feld Hell' : thor ? 'a THOR' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
+      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : hell ? 'a Feld Hell' : thor ? 'a THOR' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
