@@ -2,6 +2,51 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.26 — pre-release beta — 2026-12-10
+
+### New
+- **URONode-NG: APRS.** A new **APRS** page in the node's side menu (everything off until the sysop switches it
+  on). Per KISS or AXUDP port: a **digipeater** (*Fill-in* repeats `WIDE1-1` and the node's call; *Wide* also
+  `WIDEn-N` up to the largest n you set), New-N rules, traced, with duplicate checking. An **iGate** to APRS-IS
+  (`rotate.aprs2.net` or a regional server, with the APRS call and its passcode; without a passcode it logs in
+  receive only), per port: what is heard there goes to APRS-IS, and optionally APRS-IS messages for stations heard
+  there lately go back out on RF. **Beacons** for the station or objects (a repeater, a net) on chosen ports and/or
+  APRS-IS. **Positions heard** (plain, compressed, Mic-E, objects, items) with locator, distance and bearing, on a
+  small plot around the node and in a table.
+- **URONode-NG: Winlink RMS gateway.** A new **Winlink** page makes the node a Winlink RMS gateway for packet,
+  VARA, ARDOP and Pactor users: a station running Winlink Express, Pat or another client connects to the gateway
+  call (e.g. `N0CALL-10`), the node does the CMS's secure gateway login with the gateway call's Winlink password,
+  then passes the user's own B2F session through unchanged. Channel details (frequency, mode, power, antenna,
+  hours, service code) are on the page; with a Winlink web-service key the node reports the channel hourly. You
+  need a Winlink account and gateway authorisation for the gateway call first: the steps are on the page and in
+  the node's README. Off until switched on.
+- **URONode-NG: FreeDATA ports.** FreeDATA (a free HF modem) has a socket interface modelled on VARA's: add a
+  port with **Ports → + FreeDATA port** (or choose FreeDATA as a VARA port's program). One session at a time; text
+  only for now (the node prompt, chat, reading mail), not binary forwarding, because FreeDATA's interface passes
+  text a piece at a time.
+- **URONode-NG: INP3 for NET/ROM.** Tick **INP3** on a port (Ports → Edit → NET/ROM) to swap measured link times
+  with BPQ and XRouter neighbours that have INP3 on too: L3RTT every 60 s, routing information (RIF) with transport
+  time and hops, changes sent within seconds and lost nodes dropped everywhere at once. Routes with a time are
+  used before quality-only routes; **N <node>**, **R**, the Nodes page and the Neighbours table show the times.
+  Off by default.
+- **URONode-NG: 6PACK TNCs.** **Ports → + 6PACK port** drives a TNC2 (or clone) with 6PACK firmware through a
+  serial-to-TCP bridge (e.g. ser2net in raw mode): finds the TNC, packs frames with the checksum, and does the
+  channel access itself (DCD, persistence, slot time, TX delay), as the Linux kernel's 6pack driver does.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 69, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe), each feature on its own and then all five
+  together: APRS positions and digipeating between the stations over AXUDP, beacons, iGate sign-in to APRS-IS
+  (receive only); Winlink gateway against a stand-in CMS (secure login checked against the published test values of
+  an open Winlink client); FreeDATA against a stand-in for FreeDATA 0.18.2's socket interface; INP3 between the two nodes (both
+  saw each other speak INP3, routes with times); 6PACK through a stand-in radio between the two nodes (connect,
+  commands, NODES heard).
+
+### Known issues
+- Not yet tried against the real thing: the Winlink CMS, FreeDATA itself, INP3 with BPQ or XRouter, and a real
+  6PACK TNC. Reports welcome.
+- APRS: the node's destination is `APZURN` (experimental) until a tocall is registered.
+
 ## 0.1.25 — pre-release beta — 2026-12-08
 
 ### New
