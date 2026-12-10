@@ -156,7 +156,7 @@ export class Node extends EventEmitter {
       if (app) { void this.runApp(ch, app); return; }
       if (this.shuttingDown || !pc.users) { ch.writeLine(`${this.nodeId}} This port is for node links only.`); ch.disconnect(); return; }
       if (this.sessions.size >= this.cfg.limits.maxUsers) { ch.writeLine(`${this.nodeId}} Sorry, the node is full. Try later.`); ch.disconnect(); return; }
-      void this.runSession(ch, 'ax25', `${pc.name} (${pc.kind === 'ardop' ? 'ARDOP' : pc.kind === 'pk232' ? 'Pactor' : 'VARA'})${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
+      void this.runSession(ch, 'ax25', `${pc.name} (${pc.kind === 'ardop' ? 'ARDOP' : pc.kind === 'pk232' ? 'Pactor' : pc.varaMode === 'freedata' ? 'FreeDATA' : 'VARA'})${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
     });
     // ports on the same radio take turns: while one has a session, the others stop listening and calling
     v.on('active', (on: boolean) => {
