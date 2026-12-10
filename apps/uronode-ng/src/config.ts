@@ -42,7 +42,7 @@ export interface PortConfig {
   /** short name used in commands: "Connect udp N0CALL" */
   name: string;
   enabled: boolean;
-  kind: 'axudp' | 'kiss-tcp' | 'vara' | 'ardop' | 'pk232';
+  kind: 'axudp' | 'kiss-tcp' | 'sixpack' | 'vara' | 'ardop' | 'pk232';
   description: string;
   /** axudp: local UDP port to listen on (BPQ's default is 10093) */
   udpPort?: number;
@@ -53,6 +53,12 @@ export interface PortConfig {
   tcpPort?: number;
   /** KISS channel (radio port) on that TNC */
   channel?: number;
+  /** sixpack (a 6PACK TNC behind a serial-to-TCP bridge at host + tcpPort; the node does the channel access): ms the TNC keys up before data (default 250) */
+  txDelay?: number;
+  /** sixpack: p-persistence, 0-255 (default 63) */
+  persist?: number;
+  /** sixpack: slot time, ms (default 100) */
+  slotTime?: number;
   /** vara: host + tcpPort are VARA's command port (8300); its data port is dataPort, or command port + 1 */
   dataPort?: number;
   /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem) / Data2G (free HF modem), both VARA-compatible, or FreeDATA (free HF modem; its socket interface, command port 9000) */

@@ -29,6 +29,7 @@ import { NetRom, NrCircuit } from './netrom/netrom';
 import { Port } from './transports/port';
 import { AxudpPort } from './transports/axudp';
 import { KissTcpPort } from './transports/kiss';
+import { SixpackPort } from './transports/sixpack';
 import { VaraPort, VaraIncoming } from './transports/vara';
 import { ArdopPort } from './transports/ardop';
 import { Pk232Port } from './transports/pk232';
@@ -114,7 +115,7 @@ export class Node extends EventEmitter {
     for (const pc of this.cfg.ports) {
       if (!pc.enabled) continue;
       if (pc.kind === 'vara' || pc.kind === 'ardop' || pc.kind === 'pk232') { this.startVara(pc); continue; }
-      const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : new KissTcpPort(pc);
+      const p: Port = pc.kind === 'axudp' ? new AxudpPort(pc) : pc.kind === 'sixpack' ? new SixpackPort(pc) : new KissTcpPort(pc);
       this.stack.addPort(p);
       // a port that comes up (or back) after the start-up broadcast tells its neighbours about us at once
       p.on('up', () => this.netrom.broadcastPort(p));
