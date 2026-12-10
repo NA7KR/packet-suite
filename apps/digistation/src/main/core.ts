@@ -511,7 +511,8 @@ export class Core extends EventEmitter {
     const cur = { ...RTTY_DEFAULTS, ...s.rtty };
     const next: RttySettings = { ...cur, ...p };
     next.centerHz = Math.min(3000, Math.max(300, Math.round(Number(next.centerHz) || cur.centerHz)));
-    next.shift = Math.min(1000, Math.max(50, Number(next.shift) || cur.shift));
+    // 23 Hz is fldigi's narrowest shift; a custom one can be anything up to 1000 Hz
+    next.shift = Math.min(1000, Math.max(20, Math.round(Number(next.shift) || cur.shift)));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
     if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;

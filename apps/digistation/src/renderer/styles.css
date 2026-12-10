@@ -465,6 +465,7 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .rtty-rx .tx { color: #fbbf24; }
 .rtty-view .toolbar label.check { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .rtty-view .toolbar input[type=range] { width: 110px; }
+.rtty-view .toolbar input.custom-shift { width: 70px; }
 .rtty-qso { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--border); background: var(--panel); }
 .rtty-macros { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-top: 1px solid var(--border); }
 .rtty-macros button { font-size: 12px; padding: 4px 9px; }
