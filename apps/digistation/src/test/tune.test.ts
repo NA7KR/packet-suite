@@ -35,6 +35,8 @@ test('a spot becomes a dial frequency and a radio mode', () => {
   assert.equal(tunePlan(14070, 'THOR').mode, 'DATA');
   assert.equal(tunePlan(14070, 'DOMINO').mode, 'DATA');
   assert.equal(tunePlan(14070, 'MT63').mode, 'DATA');
+  assert.equal(tunePlan(14070, 'THROB').mode, 'DATA');
+  assert.equal(tunePlan(14070, 'THRB').mode, 'DATA');
   assert.equal(tunePlan(14070, 'HELL').mode, 'DATA');
   assert.equal(tunePlan(14070, 'MFSK').mode, 'DATA');
   for (const m of ['PSK500', 'PSK1000', 'QPSK125', 'QPSK250', 'QPSK500']) assert.equal(tunePlan(14070, m).mode, 'DATA', m);

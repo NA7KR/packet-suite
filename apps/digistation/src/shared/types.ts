@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -193,6 +193,9 @@ export const DOMINO_KEYBOARD_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11',
 export const DOMINO_BW_HZ: Record<string, number> = { 'DOM-M': 36, DOM4: 140.6, DOM5: 193.8, DOM8: 281.3, DOM11: 193.8, DOM16: 281.3, DOM22: 387.6 };
 /** MT63 speeds (bandwidth 500 / 1000 / 2000 Hz, short or long interleave), as fldigi names them */
 export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63-1KL', 'MT63-2KS', 'MT63-2KL'] as const;
+/** Throb and ThrobX speeds, and the width of each signal (the tones and half a spacing either side), Hz */
+export const THROB_KEYBOARD_SPEEDS = ['THROB1', 'THROB2', 'THROB4', 'THROBX1', 'THROBX2', 'THROBX4'] as const;
+export const THROB_BW_HZ: Record<string, number> = { THROB1: 72, THROB2: 72, THROB4: 144, THROBX1: 85.9, THROBX2: 85.9, THROBX4: 171.9 };
 export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
 /** the tones, half a tone outside the lowest and the highest */
 export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000 };
@@ -224,6 +227,10 @@ export interface RttySettings {
   mt63Speed?: string;
   /** MT63: audio frequency of the middle of the signal, Hz (fldigi's default: the lowest carrier at 500 Hz) */
   mt63Hz?: number;
+  /** Throb: speed, "THROB1" … "THROB4", "THROBX1" … "THROBX4" (default THROB2) */
+  throbSpeed?: string;
+  /** Throb: audio frequency of the middle of the signal, Hz */
+  throbHz?: number;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -276,6 +283,10 @@ export interface RttyStatus {
   cwWpm?: number;
   /** MT63: the FEC's signal-to-noise, dB (as fldigi shows it), once something was heard */
   mt63Snr?: number;
+  /** Throb: signal to noise as fldigi shows it, dB, once something was heard */
+  throbSnr?: number;
+  /** Throb: how far the AFC has moved from where we listen, Hz */
+  throbOffsetHz?: number;
   /** MT63: how far the signal is from where we listen, Hz */
   mt63OffsetHz?: number;
   /** radio dial, Hz, when the radio says */
@@ -411,7 +422,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}`;
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}`;
   name?: string;
   qth?: string;
   notes?: string;
