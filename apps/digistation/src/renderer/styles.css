@@ -646,6 +646,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.domino .wf-tone.mark, .rtty-view.domino .wf-tone.space { border-left: 2px solid #fb7185; }
 .rtty-view.domino .wf-tone.mark::after { content: 'DominoEX'; color: #fb7185; }
 .rtty-view.domino .wf-tone.space::after { content: ''; }
+.profile .kind.mt63 { color: #a3e635; background: color-mix(in srgb, #a3e635 13%, transparent); }
+.rtty-view.mt63 .wf-tone.mark, .rtty-view.mt63 .wf-tone.space { border-left: 2px solid #a3e635; }
+.rtty-view.mt63 .wf-tone.mark::after { content: 'MT63'; color: #a3e635; }
+.rtty-view.mt63 .wf-tone.space::after { content: ''; }
 .profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }
