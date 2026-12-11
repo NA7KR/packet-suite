@@ -10,7 +10,7 @@ Node.js runs. A **web sysop console** replaces editing `/etc/ax25/*.conf` by han
 
 | URONode | URONode-NG |
 |---|---|
-| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **6PACK** TNCs through a serial-to-TCP bridge. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). VARA and ARDOP ports can share one radio. **Telnet** for users (port 3694, as URONode). |
+| Ports | **AXUDP** links to other nodes over the internet: BPQ32/LinBPQ, Xrouter, JNOS, ax25ipd in UDP mode (BPQ's default port 10093). Peers by host name or IP, or "dynamic", where the address is learned from their frames. **KISS over TCP** for radios: Direwolf (8001), SoundModem / QtSoundModem, LinBPQ's KISS server. **6PACK** TNCs through a serial-to-TCP bridge. **VARA** HF and FM through the VARA program's TCP ports (8300/8301), with PTT through HRD Rig Control or Hamlib rigctld for VARA HF. **ARDOP** through ardopcf (8515/8516). HF modem and packet ports can share one radio, tuned on a channel schedule. **Telnet** for users (port 3694, as URONode). |
 | AX.25 | Its own layer 2 (v2.0, modulo 8): SABM/UA, I frames with a window, RR/RNR/REJ, T1 polling and retries, T3 keep-alive, DISC/DM, digipeater paths, and digipeating for the node call. PACLEN, MAXFRAME, FRACK and RETRIES are set per port. |
 | NET/ROM | NODES broadcasts (send and receive, 11 entries a frame, obsolescence counts, split horizon), up to 3 routes per node, neighbours with fixed quality, layer 3 forwarding with TTL, and layer 4 circuits (connect, window, acks, retries, disconnect). Neighbour links come up when needed and drop when idle. INP3 (L3RTT link times, RIF routing by time) per port, see below. |
 | Commands | `?` `Help` `Announce` `Bye`/`Quit`/`EXit` `Connect` `Telnet` `Escape` `Finger` `HOst` `Info` `INTerfaces` (`Ports`) `Jheard` (`MHeard`) `JLong` `Links` `MSg` `Nodes [<node>\|*]` `Ping` `Routes` `Sessions` `STatus` `Users` `Version` `Who`. The capital letters are what must be typed, as in URONode. |
@@ -204,11 +204,29 @@ PK-232.
 
 ## One radio, several modems
 
-VARA HF, ARDOP and a PK-232 can all share one radio and its sound card (Windows lets both programs use it). Give both ports
-the same **Radio** name. Both listen; when one has a session or is calling out, the others send `LISTEN OFF` and
-refuse `C` ("the radio is in use by port hf"), so only one transmits, and they listen again when it ends. A station
-that gets in on the other modem in the moment before that is dropped. For two modems really at the same time,
-use a second radio with its own sound card.
+VARA HF, ARDOP, FreeDATA, a PK-232 and **HF packet** (300 baud through Direwolf / SoundModem on a KISS port, or a
+6PACK TNC) can all share one radio and its sound card. Give their ports the same **Radio** name. They all listen at
+once; the first one a station connects to gets the radio, so **the station that calls picks the mode**. While one
+port has a session or is calling out, the modem ports send `LISTEN OFF` and refuse `C` ("the radio is in use by port
+hf"), and the packet ports send nothing at all (no answer to a connect request, no beacons, no NODES); all listen
+again when it ends. A station that gets in on another modem in the moment before that is dropped. Any AX.25 link on
+the packet port holds the radio, NET/ROM neighbour links too, so on HF set NET/ROM quality 0 there or keep the link
+idle time short. For two modems really at the same time, use a second radio with its own sound card.
+
+**Sound card.** Every modem must hear the same radio audio. On Windows open Sound settings → the radio's sound card
+(input and output) → Properties → Advanced and untick *Allow applications to take exclusive control of this device*,
+or the first program to open it locks out the others. On Linux use ALSA `dsnoop` / `dmix`, PulseAudio or PipeWire.
+
+### Radios page: tuning and channel schedule
+
+**Radios** lists each shared radio: which port has it, the channel it is on and the frequency set. It can tune the
+radio through **HRD Rig Control** (7809) or **Hamlib rigctld** (4532; rigctld can also set the mode, e.g. `PKTUSB`)
+on a schedule of **channels**: a dial frequency in kHz, the ports that listen there (empty = all), UTC hours (empty =
+all day; `22:00`–`06:00` runs over midnight) and days. Ports not listed for the channel the radio is on don't listen
+or send. When more than one channel is on at the same time the radio **scans** them, *dwell* seconds each (default
+60). It never moves while a port has a session or a station is calling (VARA/ARDOP `PENDING`), and stays a full dwell
+after a session ends. `C <port> <call>` first tunes the radio to that port's channel (the one on now, else its first).
+With *Tune with: nothing* the schedule still decides which ports listen, for a radio set by hand.
 
 ## APRS
 

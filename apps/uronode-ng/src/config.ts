@@ -63,7 +63,7 @@ export interface PortConfig {
   dataPort?: number;
   /** vara: which VARA program (FM for VHF/UHF, HF, SAT for QO-100), or Mercury (Rhizomatica's free HF modem) / Data2G (free HF modem), both VARA-compatible, or FreeDATA (free HF modem; its socket interface, command port 9000) */
   varaMode?: 'fm' | 'hf' | 'sat' | 'mercury' | 'data2g' | 'freedata';
-  /** vara / ardop ports with the same radio name share one radio: while one has a session the others don't listen or call */
+  /** HF ports (VARA, ARDOP, FreeDATA, Pactor, KISS / 6PACK packet) with the same radio name share one radio: while one has a session the others don't listen, call or send; the Radios page tunes it */
   radio?: string;
   /** pk232: the Pactor call (MYPTCALL); empty = the node call */
   pactorCall?: string;
@@ -100,6 +100,37 @@ export interface PortConfig {
   /** ID beacon text sent every beaconMin minutes (0 = none) */
   beacon: string;
   beaconMin: number;
+}
+
+/** One line of a radio's schedule: a dial frequency, the ports that listen there, and when. */
+export interface RadioChannel {
+  enabled: boolean;
+  /** shown on the Radios and Ports pages, e.g. "30 m packet" */
+  label: string;
+  /** dial frequency, kHz (e.g. 10147.3) */
+  freqKhz: number;
+  /** ports that listen on this channel (empty = every port on the radio) */
+  ports: string[];
+  /** UTC days, 0 = Sunday (empty = every day) */
+  days: number[];
+  /** UTC "HH:MM"; from = to (or both empty) = all day; to before from = over midnight */
+  from: string;
+  to: string;
+}
+
+/** A radio that HF ports share (their Ports → Radio name): how to tune it and its channel schedule. */
+export interface RadioConfig {
+  name: string;
+  /** how the node tunes it: none = never (one fixed frequency), hrd = HRD Rig Control, rigctld = Hamlib */
+  rigKind: 'none' | 'hrd' | 'rigctld';
+  rigHost: string;
+  /** 0 = 7809 HRD, 4532 rigctld */
+  rigPort: number;
+  /** rigctld only: mode set with each frequency (e.g. PKTUSB, USB; empty = leave it) */
+  rigMode: string;
+  /** seconds on each channel when more than one is on the schedule at once (scanning) */
+  dwellSec: number;
+  channels: RadioChannel[];
 }
 
 /** A fixed AX.25 destination users can reach by name ("Connect W7XYZ" or an alias). */
@@ -306,6 +337,8 @@ export interface Config {
   aprs: AprsConfig;
   /** Winlink RMS gateway */
   winlink: WinlinkConfig;
+  /** shared HF radios: rig control and channel schedules (ports join one with Ports → Radio) */
+  radios: RadioConfig[];
 }
 
 export function defaultConfig(): Config {
@@ -351,6 +384,7 @@ export function defaultConfig(): Config {
     mysql: defaultMysql('uronode'),
     aprs: defaultAprs(),
     winlink: defaultWinlink(),
+    radios: [],
   };
 }
 
@@ -392,6 +426,13 @@ export class ConfigStore {
     a.call = (a.call ?? '').trim().toUpperCase();
     for (const p of a.ports ?? []) p.name = p.name.trim().toLowerCase();
     for (const b of a.beacons ?? []) b.ports = (b.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
+    for (const p of c.ports) if (p.radio) p.radio = p.radio.trim();
+    c.radios = (c.radios ?? []).filter(r => r && String(r.name ?? '').trim());
+    for (const r of c.radios) {
+      r.name = r.name.trim();
+      r.channels = (r.channels ?? []).filter(ch => ch && Number(ch.freqKhz) > 0);
+      for (const ch of r.channels) ch.ports = (ch.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
+    }
     c.winlink.call = (c.winlink.call ?? '').trim().toUpperCase();
     c.winlink.ports = (c.winlink.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
     for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }

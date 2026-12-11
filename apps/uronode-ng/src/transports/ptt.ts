@@ -40,6 +40,10 @@ export interface Ptt {
   start(): void;
   stop(): void;
   set(on: boolean): Promise<void>;
+  /** Tune the radio (Radios page: channel schedule). Rejects when it can't. */
+  setFreq(hz: number): Promise<void>;
+  /** Set the radio's mode by name (rigctld: USB, PKTUSB, ...; HRD: not supported). */
+  setMode(mode: string): Promise<void>;
 }
 
 /** Runs request/reply exchanges on one socket in order. */
@@ -61,7 +65,7 @@ abstract class TcpPtt implements Ptt {
   private retry: NodeJS.Timeout | null = null;
   private warned = false;
 
-  constructor(protected who: string, protected host: string, protected port: number) {}
+  constructor(protected who: string, protected host: string, protected port: number, protected role = 'keying') {}
 
   detail() { return `${this.kind === 'hrd' ? 'HRD' : 'rigctld'} ${this.host}:${this.port}${this.up ? '' : ' (not connected)'}`; }
 
@@ -78,6 +82,18 @@ abstract class TcpPtt implements Ptt {
   protected abstract onData(d: Buffer): void;
   protected abstract hello(): Promise<void>;
   protected abstract key(on: boolean): Promise<void>;
+  protected abstract freq(hz: number): Promise<void>;
+  protected abstract mode(mode: string): Promise<void>;
+
+  async setFreq(hz: number) {
+    if (!this.up) throw new Error(`${this.detail()}`);
+    await this.freq(Math.round(hz));
+  }
+
+  async setMode(mode: string) {
+    if (!this.up) throw new Error(`${this.detail()}`);
+    await this.mode(mode);
+  }
 
   private open() {
     if (this.stopped || this.sock) return;
@@ -89,12 +105,12 @@ abstract class TcpPtt implements Ptt {
       this.hello().then(() => {
         this.up = true;
         this.warned = false;
-        bus.info('ptt', `${this.who}: keying through ${this.detail()}`);
+        bus.info('ptt', `${this.who}: ${this.role} through ${this.detail()}`);
         bus.emit('ports:changed');
       }).catch(e => { bus.warn('ptt', `${this.who}: ${this.kind}: ${(e as Error).message}`); s.destroy(); });
     });
     s.on('error', e => {
-      if (!this.warned) bus.warn('ptt', `${this.who}: cannot reach ${this.kind === 'hrd' ? 'HRD' : 'rigctld'} at ${this.host}:${this.port} (${(e as NodeJS.ErrnoException).code ?? e.message}); the radio can't be keyed until it answers`);
+      if (!this.warned) bus.warn('ptt', `${this.who}: cannot reach ${this.kind === 'hrd' ? 'HRD' : 'rigctld'} at ${this.host}:${this.port} (${(e as NodeJS.ErrnoException).code ?? e.message}); ${this.role === 'keying' ? "the radio can't be keyed" : 'the radio is not tuned'} until it answers`);
       this.warned = true;
     });
     s.on('close', () => {
@@ -179,6 +195,14 @@ export class HrdPtt extends TcpPtt {
     const r = await this.cmd(`set button-select ${this.txButton.replace(/ /g, '~')} ${on ? 1 : 0}`);
     if (r.toUpperCase() !== 'OK') throw new Error(`HRD answered "${r || 'nothing'}"`);
   }
+
+  /** the command WSJT-X tunes with */
+  protected async freq(hz: number) {
+    const r = await this.cmd(`set frequency-hz ${hz}`);
+    if (r.toUpperCase() !== 'OK') throw new Error(`HRD answered "${r || 'nothing'}"`);
+  }
+
+  protected async mode(_mode: string) { throw new Error('HRD: set the mode on the radio (only rigctld can set it from here)'); }
 }
 
 // ---------------------------------------------------------------- Hamlib rigctld
@@ -214,10 +238,21 @@ export class RigctldPtt extends TcpPtt {
     const r = await this.cmd(`T ${on ? 1 : 0}`);
     if (r !== 'RPRT 0') throw new Error(`rigctld answered "${r}"`);
   }
+
+  protected async freq(hz: number) {
+    const r = await this.cmd(`F ${hz}`);
+    if (r !== 'RPRT 0') throw new Error(`rigctld answered "${r}"`);
+  }
+
+  /** passband 0 = the radio's default for the mode */
+  protected async mode(mode: string) {
+    const r = await this.cmd(`M ${mode.trim().toUpperCase()} 0`);
+    if (r !== 'RPRT 0') throw new Error(`rigctld answered "${r}"`);
+  }
 }
 
-export function makePtt(who: string, kind: PttKind | undefined, host: string | undefined, port: number | undefined): Ptt | null {
-  if (kind === 'hrd') return new HrdPtt(who, host || '127.0.0.1', port || 7809);
-  if (kind === 'rigctld') return new RigctldPtt(who, host || '127.0.0.1', port || 4532);
+export function makePtt(who: string, kind: PttKind | undefined, host: string | undefined, port: number | undefined, role = 'keying'): Ptt | null {
+  if (kind === 'hrd') return new HrdPtt(who, host || '127.0.0.1', port || 7809, role);
+  if (kind === 'rigctld') return new RigctldPtt(who, host || '127.0.0.1', port || 4532, role);
   return null;
 }
