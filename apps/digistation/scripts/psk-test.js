@@ -155,7 +155,7 @@ app.whenReady().then(async () => {
   const shot = async name => {
     if (!shots) return;
     fs.mkdirSync(shots, { recursive: true });
-    for (let i = 0; i < 3; i++) { try { await sleep(800); fs.writeFileSync(path.join(shots, name), (await w.webContents.capturePage()).toPNG()); return; } catch { /* the capture sometimes fails once */ } }
+    for (let i = 0; i < 3; i++) { try { w.show(); w.focus(); w.webContents.invalidate(); await sleep(800); fs.writeFileSync(path.join(shots, name), (await w.webContents.capturePage()).toPNG()); return; } catch { /* the capture sometimes fails once */ } }
     console.log(`(screenshot ${name} skipped)`);
   };
   await shot(`${MODE.toLowerCase()}.png`);
@@ -180,6 +180,47 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => radio.mode === 'LSB', 8000))) return fail('radio not set to LSB for RTTY: ' + radio.log.slice(-6).join(' | '));
   if (!(await waitFor(() => js(`!document.querySelector('.rtty-view').classList.contains('psk') && document.querySelector('.rtty-view .toolbar b').textContent === 'RTTY'`)))) return fail('screen did not switch to RTTY');
   console.log(`mode switch OK — ${MODE} → RTTY, radio USB → LSB`);
+
+  // Settings → Modes: the sidebar is A to Z; untick Olivia and it leaves the sidebar and the mode list; back again
+  const names = await js(`[...document.getElementById('open-ft8').parentElement.children].filter(li => !li.hidden).map(li => li.querySelector('.name').textContent)`);
+  const sorted = [...names].sort((x, y) => x.localeCompare(y, 'en', { sensitivity: 'base' }));
+  if (names.length !== 17 || names.join('|') !== sorted.join('|')) return fail('sidebar not A to Z (17 modes): ' + names.join(', '));
+  const setOlivia = async on => {
+    await js(`document.getElementById('open-settings').click()`);
+    await waitFor(() => js(`!!document.querySelector('#settings-dialog[open] .tab-btn')`));
+    await js(`[...document.querySelectorAll('#settings-dialog .tab-btn')].find(b => b.textContent === 'Modes').click()`);
+    await js(`(() => { const l = [...document.querySelectorAll('#settings-dialog label.check')].find(l => l.textContent === 'Olivia'); const c = l.querySelector('input'); c.checked = ${on}; })()`);
+    if (!on) await shot('settings-modes.png');
+    await js(`document.querySelector('#settings-dialog button[type=submit]').click()`);
+    await waitFor(() => js(`!document.querySelector('#settings-dialog[open]')`));
+  };
+  await setOlivia(false);
+  if (!(await waitFor(() => js(`document.getElementById('open-olivia').hidden`), 8000))) return fail('Olivia not hidden in the sidebar: ' + JSON.stringify((await js(`window.packet.getSettings()`)).hiddenModes));
+  if (!(await waitFor(() => js(`[...document.querySelector('.rtty-view .toolbar select').options].find(o => o.value === 'OLIVIA').hidden`), 8000))) return fail('Olivia not hidden in the mode list');
+  if (JSON.stringify((await js(`window.packet.getSettings()`)).hiddenModes) !== '["olivia"]') return fail('hiddenModes not saved');
+  await setOlivia(true);
+  if (!(await waitFor(() => js(`!document.getElementById('open-olivia').hidden`), 8000))) return fail('Olivia not shown again');
+  await shot('sidebar-modes.png');
+  // Top: RTTY and PSK first (A to Z), then the rest A to Z, in the sidebar and the mode list; then back
+  const setTop = async on => {
+    await js(`document.getElementById('open-settings').click()`);
+    await waitFor(() => js(`!!document.querySelector('#settings-dialog[open] .tab-btn')`));
+    await js(`[...document.querySelectorAll('#settings-dialog .tab-btn')].find(b => b.textContent === 'Modes').click()`);
+    await js(`[...document.querySelectorAll('#settings-dialog input[title^="Keep "]')].filter(c => /^Keep (RTTY|PSK)/.test(c.title)).forEach(c => { c.checked = ${on}; })`);
+    if (on) await shot('settings-top.png');
+    await js(`document.querySelector('#settings-dialog button[type=submit]').click()`);
+    await waitFor(() => js(`!document.querySelector('#settings-dialog[open]')`));
+  };
+  await setTop(true);
+  const topNames = await js(`[...document.getElementById('open-ft8').parentElement.children].map(li => li.querySelector('.name').textContent)`);
+  const rest = topNames.slice(2), restSorted = [...rest].sort((x, y) => x.localeCompare(y, 'en', { sensitivity: 'base' }));
+  if (!/^PSK/.test(topNames[0]) || topNames[1] !== 'RTTY' || rest.join('|') !== restSorted.join('|')) return fail('Top: sidebar ' + topNames.join(', '));
+  const firstOpts = await js(`[...document.querySelector('.rtty-view .toolbar select').options].map(o => o.value)`);
+  if (firstOpts[0] !== 'PSK31' || !firstOpts.indexOf('RTTY') || firstOpts[firstOpts.indexOf('RTTY') - 1] === 'CW') return fail('Top: mode list ' + firstOpts.slice(0, 5).join(', '));
+  await shot('sidebar-top.png');
+  await setTop(false);
+  if (!(await waitFor(async () => (await js(`document.getElementById('open-ft8').parentElement.firstElementChild.id`)) === 'open-contestia', 8000))) return fail('Top: not back to A to Z');
+  console.log('modes OK — sidebar A to Z, Olivia hidden from the sidebar and the mode list, then shown again; RTTY and PSK kept at the top, then back');
   console.log(`${MODE} OK`);
   app.exit(0);
 }).catch(e => fail(e.stack || e));

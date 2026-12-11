@@ -301,6 +301,14 @@ X5 72 % and X9 70 %. Every variant sends the same audio as fldigi's transmitter 
 `npx electron scripts/hell-test.js` drives the real screen end to end; `HELL_MODE` picks a variant (SLOWHELL takes
 about 5 minutes).
 
+## Choosing the modes in the sidebar
+
+The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode
+from the sidebar and the keyboard screen's mode list; all are shown at first. A hidden mode still works from a macro,
+the DX cluster or a saved setting, and the mode in use always stays in the list. Tick **Top** to keep a mode at the
+top: those come first, A to Z, then the rest, A to Z, in the sidebar and in the mode list. "Show all" and "Hide all"
+set every first box at once.
+
 ## Logging
 
 Every QSO goes to `Documents/DigiStation/Logs/digistation.adi`; optionally also to **HRD Logbook** (its QSO

@@ -24,11 +24,12 @@
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
+import { MODE_FAMILIES, modeFamily, orderedModes } from '../shared/types.js';
 import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
 
-export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; setMode(m: KeyboardMode): Promise<void> }
+export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; setMode(m: KeyboardMode): Promise<void>; refresh(): void }
 
 const CALL_RE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]{1,4})?$/;
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -57,7 +58,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   /** fldigi's MT63 names: MT63-1KL is MT63 1000 Hz wide, long interleave */
   const mt63Name = (p: string) => p.replace('-1K', '-1000').replace('-2K', '-2000').replace(/S$/, ' short').replace(/L$/, ' long');
   const mt63Bw = (p: string) => (p.startsWith('MT63-500') ? 500 : p.startsWith('MT63-2K') ? 2000 : 1000);
-  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'MFSK', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...MODE_FAMILIES.flatMap(f => f.modes).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
   const wpmSel = h('select', { class: 'band', title: 'CW sending speed, words per minute. The receiver follows the other station\'s speed on its own.' },
     ...[5, 8, 10, 12, 13, 15, 18, 20, 22, 25, 28, 30, 35, 40].map(w => h('option', { value: w }, `${w} WPM`))) as HTMLSelectElement;
   wpmSel.onchange = () => set({ cwWpm: Number(wpmSel.value) });
@@ -421,6 +422,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const hell = mode === 'HELL';
     const mfsk = mode === 'MFSK';
     const psk = mode !== 'RTTY';           // PSK, QPSK, Olivia, JTTY, CW and THOR: a signal at one audio frequency
+    // Settings → Modes: those kept at the top first, A to Z, then the rest; hidden ones left out (the one in use stays)
+    const hiddenFam = new Set(settings().hiddenModes ?? []);
+    const byValue = new Map([...modeSel.options].map(o => [o.value, o]));
+    for (const f of orderedModes(settings().topModes)) for (const m of f.modes) { const o = byValue.get(m); if (o) modeSel.appendChild(o); }
+    for (const o of modeSel.options) o.hidden = o.value !== mode && hiddenFam.has(modeFamily(o.value) ?? '');
     modeSel.value = mode;
     pskSideSel.value = s.pskSideband ?? 'USB';
     oliviaSel.value = s.oliviaPreset ?? '16/500';
@@ -683,6 +689,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   return {
     tab, view,
+    /** the app's settings changed (Settings → Modes): draw again */
+    refresh() { render(); },
     async shown() {
       if (!loaded) { loaded = true; st = await api.rttyStatus(); render(); }
       txBox.focus();

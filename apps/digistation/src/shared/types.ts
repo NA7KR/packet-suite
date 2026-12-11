@@ -91,6 +91,10 @@ export interface Settings {
   theme: 'dark' | 'light' | 'system';
   fontSize: number;
   auto7plus: boolean;
+  /** modes hidden from the sidebar and the keyboard screen's mode list (MODE_FAMILIES ids); none by default */
+  hiddenModes?: string[];
+  /** modes kept at the top of the sidebar and the mode list (MODE_FAMILIES ids), A to Z, before the rest */
+  topModes?: string[];
   /** take files the other side sends with YAPP (FBB: YD) into Downloads; default on */
   yappAuto?: boolean;
   linesPerPart: number;
@@ -185,6 +189,38 @@ export interface RttyMacro { label: string; text: string }
 export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | '8PSK125F' | '8PSK125FL' | '8PSK250F' | '8PSK250FL' | '8PSK500F' | '8PSK1000F' | '8PSK1200F' | 'PSK63RC4' | 'PSK63RC5' | 'PSK63RC10' | 'PSK63RC20' | 'PSK63RC32' | 'PSK125RC4' | 'PSK125RC5' | 'PSK125RC10' | 'PSK125RC12' | 'PSK125RC16' | 'PSK250RC2' | 'PSK250RC3' | 'PSK250RC5' | 'PSK250RC6' | 'PSK250RC7' | 'PSK500RC2' | 'PSK500RC3' | 'PSK500RC4' | 'PSK800RC2' | 'PSK1000RC2' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX';
 /** the keyboard screen's PSK speeds (BPSK, QPSK, fldigi's robust PSK-R and its 8PSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
+
+/**
+ * The modes as the sidebar lists them, A to Z by name: each its sidebar entry (id open-<id>) and the keyboard
+ * modes it covers (none for the WSJT-X screen). Settings → Modes hides any of them (Settings.hiddenModes).
+ */
+export interface ModeFamily { id: string; name: string; modes: readonly KeyboardMode[] }
+export const MODE_FAMILIES: readonly ModeFamily[] = ([
+  { id: 'ft8', name: 'FT8 · WSJT-X modes', modes: [] },
+  { id: 'rtty', name: 'RTTY', modes: ['RTTY'] },
+  { id: 'psk', name: 'PSK · QPSK · 8PSK', modes: PSK_KEYBOARD_MODES },
+  { id: 'olivia', name: 'Olivia', modes: ['OLIVIA'] },
+  { id: 'contestia', name: 'Contestia', modes: ['CONTESTIA'] },
+  { id: 'jtty', name: 'JTTY', modes: ['JTTY'] },
+  { id: 'cw', name: 'CW', modes: ['CW'] },
+  { id: 'thor', name: 'THOR', modes: ['THOR'] },
+  { id: 'domino', name: 'DominoEX', modes: ['DOMINO'] },
+  { id: 'mt63', name: 'MT63', modes: ['MT63'] },
+  { id: 'throb', name: 'Throb', modes: ['THROB'] },
+  { id: 'fsq', name: 'FSQ', modes: ['FSQ'] },
+  { id: 'ifkp', name: 'IFKP', modes: ['IFKP'] },
+  { id: 'navtex', name: 'NAVTEX', modes: ['NAVTEX'] },
+  { id: 'wefax', name: 'WEFAX', modes: ['WEFAX'] },
+  { id: 'mfsk', name: 'MFSK', modes: ['MFSK'] },
+  { id: 'hell', name: 'Hell', modes: ['HELL'] },
+] as ModeFamily[]).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+/** the modes in the order the sidebar and the mode list show them: those kept at the top A to Z, then the rest A to Z */
+export const orderedModes = (top?: readonly string[]): ModeFamily[] => {
+  const t = new Set(top ?? []);
+  return [...MODE_FAMILIES.filter(f => t.has(f.id)), ...MODE_FAMILIES.filter(f => !t.has(f.id))];
+};
+/** the family (sidebar entry) a keyboard mode belongs to */
+export const modeFamily = (m: string) => MODE_FAMILIES.find(f => (f.modes as readonly string[]).includes(m))?.id;
 /** THOR speeds and the width of each signal (18 tones), Hz */
 export const THOR_KEYBOARD_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
 export const THOR_BW_HZ: Record<string, number> = { 'THOR-M': 36, THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6, THOR25X4: 1800, THOR50X1: 900, THOR50X2: 1800, THOR100: 1800 };
