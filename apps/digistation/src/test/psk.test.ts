@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_BAUD } from '../main/psk';
+import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_BAUD, PSK8_PILOT_DB } from '../main/psk';
 import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
@@ -818,4 +818,56 @@ test('engine: 8PSK500F keys up with fldigi\'s preamble, sends, echoes, keys down
   for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
   assert.equal(decode(x, { mode: '8PSK500F', centerHz: 1500 }).text, 'cq de N0CALL pse k\n');
   eng.stop();
+});
+
+// ---------------------------------------------------------------- 8PSK pilot tone
+
+test('8PSK pilot: sent as fldigi sends it (one baud below, 30 dB down, the sum divided by 1 + its level)', () => {
+  const a = 10 ** (PSK8_PILOT_DB / 20);
+  for (const mode of ['8PSK125', '8PSK500F', '8PSK1200F'] as PskMode[]) {
+    const plain = new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5), pil = new PskModulator({ mode, centerHz: 1500, pilot: true }, 12000, 0.5);
+    const x = plain.preamble(), y = pil.preamble();
+    assert.equal(x.length, y.length);
+    let diff = 0;
+    const step = (2 * Math.PI * (1500 - PSK_BAUD[mode])) / 12000;
+    for (let i = 0; i < x.length; i++) diff = Math.max(diff, Math.abs(y[i] * (1 + a) - x[i] - 0.5 * a * Math.cos(((step * i) % (2 * Math.PI)))));
+    assert.ok(diff < 1e-4, `${mode}: largest difference ${diff}`);
+  }
+  // only 8PSK carries it
+  const q = new PskModulator({ mode: 'PSK250R', centerHz: 1500, pilot: true }, 12000, 0.5).preamble();
+  const r = new PskModulator({ mode: 'PSK250R', centerHz: 1500 }, 12000, 0.5).preamble();
+  assert.deepEqual(Array.from(q.slice(0, 500)), Array.from(r.slice(0, 500)));
+});
+
+test('8PSK pilot: the receiver tunes on it, noise leaves the tuning alone, and pilot signals decode exactly', () => {
+  // the pilot measurement alone (the phase loop would also chase a lone tone): the pilot 3 Hz high, in noise,
+  // retunes onto it within a few seconds; noise alone does not move it
+  for (const mode of ['8PSK250', '8PSK125F'] as PskMode[]) {
+    const r = rng(4), x = new Float32Array(12000 * 6);
+    const f = 1500 - PSK_BAUD[mode] + 3;
+    for (let i = 0; i < x.length; i++) x[i] = 0.05 * Math.cos((2 * Math.PI * f * i) / 12000) + 0.05 * gauss(r);
+    const d = new PskDemodulator({ mode, centerHz: 1500, squelch: 0, pilot: true }, () => undefined);
+    const pilotOnly = (dm: PskDemodulator, a: Float32Array) => { for (let i = 0; i < a.length; i += 480) (dm as unknown as { pilotAfc(s: Float32Array, k: number): void }).pilotAfc(a.subarray(i, i + 480), 1); };
+    pilotOnly(d, x);
+    assert.ok(Math.abs(d.offsetHz - 3) <= 0.5, `${mode}: tuned ${d.offsetHz}`);
+    const n = new Float32Array(12000 * 6), r2 = rng(5);
+    for (let i = 0; i < n.length; i++) n[i] = 0.3 * gauss(r2);
+    const d2 = new PskDemodulator({ mode, centerHz: 1500, squelch: 0, pilot: true }, () => undefined);
+    pilotOnly(d2, n);
+    assert.equal(d2.offsetHz, 0, `${mode} noise: tuned ${d2.offsetHz}`);
+  }
+  for (const mode of ['8PSK125', '8PSK250', '8PSK1000', '8PSK250F', '8PSK1200F'] as PskMode[]) {
+    for (const off of [0, 5, -11]) {
+      for (const rx of [true, false]) {
+        const mod = new PskModulator({ mode, centerHz: 1500 + off, pilot: true }, 12000, 0.5);
+        const parts = [new Float32Array(3000), mod.preamble(), mod.text(RTEXT), mod.postamble(), new Float32Array(6000)];
+        const x = new Float32Array(parts.reduce((a, b) => a + b.length, 0));
+        let k = 0; for (const p of parts) { x.set(p, k); k += p.length; }
+        let text = '';
+        const d = new PskDemodulator({ mode, centerHz: 1500, squelch: 0, pilot: rx }, ch => { text += ch; });
+        for (let i = 0; i < x.length; i += 480) d.push(x.subarray(i, i + 480));
+        assert.equal(text, RTEXT, `${mode} ${off} Hz off, pilot ${rx ? 'on' : 'off'} here`);
+      }
+    }
+  }
 });

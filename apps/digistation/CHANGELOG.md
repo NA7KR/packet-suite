@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **8PSK pilot tone**: a "Pilot" box in the toolbar for the 8PSK modes (off by default, as in fldigi) sends fldigi's pilot, a weak carrier one baud below the signal, 30 dB down. fldigi's 8PSK tunes itself only on that pilot (with its pilot option on), so turn it on when working fldigi.
+  - With it on we also tune on the pilot as fldigi does (its strongest 1 Hz bin around where it should be, the same twice running), and only when it stands well clear, so a signal without a pilot, or noise, leaves the tuning alone. Our phase AFC already pulls in without it.
+  - It takes about 3% of the transmit power; in the tests copy is the same with or without it, and a receiver with the box off reads a signal that carries it. Not yet tried against fldigi itself or on the air.
 - **PSK63RC4 … PSK1000RC2**, fldigi's multi-carrier PSK-R, all twenty, in the PSK speed list: 2 to 32 PSK-R carriers 1.4 baud apart, the coded symbols going to the carriers in turn, so 2 to 32 times the text speed for a stronger signal.
   - In the tests PSK63RC5 and PSK250RC2 copy at 0 dB SNR in 3 kHz, PSK125RC4 at +3, PSK500RC4 and PSK1000RC2 at +9, PSK125RC16 and PSK63RC32 at +9 to +12; noise alone prints nothing.
   - The widest (PSK63RC32, PSK125RC16, PSK500RC4, PSK1000RC2) fill most of a 3 kHz passband, so they tune only a little either side of 1500 to 1600 Hz.
@@ -10,7 +13,7 @@
 - **8PSK125, 8PSK250, 8PSK500 and 8PSK1000**, fldigi's 8PSK without error correction, in the PSK speed list: eight phases, three bits a symbol, so three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second).
   - In the tests 8PSK125 and 8PSK250 copy at +9 dB SNR in 3 kHz, 8PSK500 at about +12 and 8PSK1000 at +15; noise alone prints nothing.
   - As in fldigi, a transmission starts with reversals and ends with a steady carrier, which turns the receiver off.
-  - Logged as ADIF mode PSK with submode 8PSK125 … 8PSK1000. Our transmitter sends what fldigi's sends, written out from its source. fldigi's pilot tone is not sent. Not yet tried against fldigi itself or on the air.
+  - Logged as ADIF mode PSK with submode 8PSK125 … 8PSK1000. Our transmitter sends what fldigi's sends, written out from its source. Not yet tried against fldigi itself or on the air.
 - **8PSK125F, 8PSK125FL, 8PSK250F, 8PSK250FL, 8PSK500F, 8PSK1000F and 8PSK1200F**, fldigi's 8PSK with error correction, in the PSK speed list: a rate-1/2 code (K=16, K=13, or PSK-R's K=7) and a long interleaver, punctured to 2/3 at 500F and up.
   - In the tests 8PSK125F and 125FL copy at +3 dB SNR in 3 kHz, 250F and 250FL at +6, 500F at +9, 1000F and 1200F at +12; noise alone prints nothing. The text shows one interleaver's length (about 2 s at 125 baud) after it is sent.
   - The receiver uses fldigi's soft bits and prints while the signal's SNR says one is there. 8PSK250F's K=16 decoder takes about a third of a CPU core while listening.

@@ -87,8 +87,7 @@ at +15). The text is MFSK's Varicode. As fldigi, a transmission starts with a ru
 steady carrier, which turns the receiver off; between the two the receiver prints while the signal stays clean, and
 noise alone prints nothing. 15 Hz off tune turns 8PSK125 almost one phase step a symbol, so its AFC pulls in about
 ±10 Hz and steps back when the preamble shows it is an eighth of a baud off. A test checks that we send what fldigi's
-transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode 8PSK125 … 8PSK1000. fldigi's
-optional pilot tone is not sent.
+transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode 8PSK125 … 8PSK1000.
 
 **8PSK125F, 8PSK125FL, 8PSK250F, 8PSK250FL, 8PSK500F, 8PSK1000F and 8PSK1200F** are fldigi's 8PSK with error
 correction: a rate-1/2 code (K=16 for F, K=13 for FL and 500F, the K=7 PSK-R code for 1000F and 1200F) and a long
@@ -102,6 +101,15 @@ noise alone prints nothing. 8PSK1200F (16000 / 13 baud) is received at fldigi's 
 decoder is the heaviest thing here: 8PSK250F takes about a third of one CPU core while it listens. A test checks
 that we send what fldigi's transmitter, written out from `psk.cxx`, sends, and reads its whole transmission. Logged
 as ADIF PSK with submode 8PSK125F … 8PSK1200F.
+
+**Pilot** (in the toolbar for the 8PSK modes, off by default as in fldigi) sends fldigi's pilot tone: a weak
+carrier one baud below the signal, 30 dB down, added and the sum divided by 1 + its level as fldigi does. fldigi's
+8PSK tunes itself only on that pilot, with its own pilot option on, so turn it on when working fldigi. With it on, we
+also tune on the pilot as fldigi does: eleven 1 Hz bins around where it should be, over a second, retuning when the
+strongest is the same twice running and well above the rest (so a signal with no pilot, or noise, leaves the tuning
+alone). Our 8PSK phase AFC already pulls in without it, so here the pilot mostly helps the other station. It takes
+about 3% of the transmit power; in the tests copy is the same with it or without it, and a receiver with the box
+off reads a signal that carries it.
 
 ## Olivia
 

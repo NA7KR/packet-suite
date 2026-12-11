@@ -136,6 +136,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const sideSel = h('select', { class: 'band', title: 'Radio mode set when RTTY starts (and for tuning from the DX cluster)' },
     h('option', { value: 'LSB' }, 'LSB (normal)'), h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const pilotBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const squelch = h('input', { type: 'range', min: 0, max: 0.9, step: 0.05, title: 'Squelch: hide noise' }) as HTMLInputElement;
   const meterBar = h('i');
   const meter = h('div', { class: 'level', title: 'How clear the signal is: tune for the longest bar' }, h('div', { class: 'lvl-bar' }, meterBar), h('span', { class: 'lvl-text' }, 'signal'));
@@ -154,6 +155,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   customShift.onchange = () => { const v = Number(customShift.value); if (v >= 20 && v <= 1000) void set({ shift: Math.round(v) }); else render(); };
   sideSel.onchange = () => set({ sideband: sideSel.value as RttySettings['sideband'], reverse: sideSel.value === 'USB' || sideSel.value === 'DATA' });
   revBox.onchange = () => set({ reverse: revBox.checked });
+  pilotBox.onchange = () => set({ pskPilot: pilotBox.checked });
   modeSel.onchange = () => set({ mode: modeSel.value as KeyboardMode });
   pskSideSel.onchange = () => set({ pskSideband: pskSideSel.value as RttySettings['pskSideband'] });
   oliviaSel.onchange = () => set({ oliviaPreset: oliviaSel.value });
@@ -345,10 +347,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   abortBtn.onclick = () => void api.rttyAbort();
 
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
+  const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
-      revLabel,
+      revLabel, pilotLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
@@ -440,6 +443,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     customShift.hidden = psk || !custom;
     bitsSel.hidden = psk; stopSel.hidden = psk; paritySel.hidden = psk || (s.rttyBits ?? 5) === 5;
     pskSideSel.hidden = !psk;
+    pilotLabel.hidden = !mode.startsWith('8PSK');
+    pilotBox.checked = !!s.pskPilot;
     oliviaSel.hidden = !olivia || contestia;
     contestiaSel.hidden = !contestia;
     thorSel.hidden = !thor;
