@@ -22,9 +22,10 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   tuned through a stand-in for Hamlib rigctld: frequency and mode set for each channel, scanning between two
   channels, the port that is not on the channel shown as not listening / not sending.
 - Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.26.
+- On the air (2026-12-11): VARA FM and Direwolf (packet) sharing one VHF radio and its sound card worked.
 
 ### Known issues
-- Not yet tried with a real radio, Direwolf, VARA HF or ardopcf taking turns on the air. Reports welcome.
+- On HF not yet tried on the air (Direwolf 300 bd, VARA HF and ardopcf taking turns). Reports welcome.
 - HRD Rig Control tunes the frequency but the node can't set the mode through it; set the mode on the radio, or use
   rigctld.
 - A NET/ROM link on the HF packet port holds the radio while it is up: set NET/ROM quality 0 on that port.
