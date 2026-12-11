@@ -219,6 +219,16 @@ export const orderedModes = (top?: readonly string[]): ModeFamily[] => {
   const t = new Set(top ?? []);
   return [...MODE_FAMILIES.filter(f => t.has(f.id)), ...MODE_FAMILIES.filter(f => !t.has(f.id))];
 };
+/** the setting that holds a keyboard mode's audio frequency (the middle of the signal), as RSID gives it */
+export function modeHzKey(m: KeyboardMode): keyof RttySettings | null {
+  if (m === 'RTTY') return 'centerHz';
+  if ((PSK_KEYBOARD_MODES as readonly string[]).includes(m)) return 'pskHz';
+  const k: Partial<Record<KeyboardMode, keyof RttySettings>> = {
+    OLIVIA: 'oliviaHz', CONTESTIA: 'contestiaHz', JTTY: 'jttyHz', CW: 'cwHz', THOR: 'thorHz', DOMINO: 'dominoHz', MT63: 'mt63Hz', THROB: 'throbHz',
+    FSQ: 'fsqHz', IFKP: 'ifkpHz', NAVTEX: 'navtexHz', WEFAX: 'wefaxHz', HELL: 'hellHz', MFSK: 'mfskHz',
+  };
+  return k[m] ?? null;
+}
 /** the family (sidebar entry) a keyboard mode belongs to */
 export const modeFamily = (m: string) => MODE_FAMILIES.find(f => (f.modes as readonly string[]).includes(m))?.id;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -264,6 +274,11 @@ export interface RttySettings {
   pskSideband?: 'USB' | 'DATA' | 'leave';
   /** 8PSK: send fldigi's pilot tone (one baud below the carrier, 30 dB down) and tune on it (default off, as fldigi) */
   pskPilot?: boolean;
+  /** RSID (fldigi's mode ID) heard on receive: 'off', 'show' what it is and where (default), or 'switch' to
+   *  that mode and frequency (if we have it, even if the mode is hidden in Settings → Modes) */
+  rsidRx?: 'off' | 'show' | 'switch';
+  /** send RSID at the start of each transmission (default off, as fldigi), so fldigi users see the mode */
+  rsidTx?: boolean;
   /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
@@ -408,7 +423,30 @@ export type RttyEvent =
   | { type: 'hell'; cols: string }
   /** WEFAX: picture lines (`width` grey bytes each, base64), the first being line `first` of the picture */
   | { type: 'wefax'; width: number; first: number; rows: string }
-  | { type: 'notice'; text: string; level?: 'info' | 'error' };
+  | { type: 'notice'; text: string; level?: 'info' | 'error' }
+  /** a detector (RSID, …) heard something */
+  | { type: 'detect'; detection: Detection };
+
+/**
+ * What a detector heard: RSID now; SSTV's VIS code, packet and others later. `mode` and `settings` are set
+ * when we have that mode, so the screen can switch to it; otherwise it can only say what it is.
+ */
+export interface Detection {
+  /** which detector: 'rsid' */
+  source: string;
+  /** what it is, for people: "Olivia 8/250", "Packet 300 Bd" */
+  label: string;
+  /** audio frequency of the middle of the signal, Hz */
+  hz: number;
+  at: number;
+  mode?: KeyboardMode;
+  /** the settings that go with it (speed, preset, …) */
+  settings?: Partial<RttySettings>;
+  /** heard upside down (LSB) */
+  reverse?: boolean;
+  /** RSID's end of transmission */
+  eot?: boolean;
+}
 
 export interface RttyQso {
   call: string;

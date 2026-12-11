@@ -21,10 +21,10 @@
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
-import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
+import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
-import { MODE_FAMILIES, modeFamily, orderedModes } from '../shared/types.js';
+import { MODE_FAMILIES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
 import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
@@ -138,6 +138,14 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     h('option', { value: 'LSB' }, 'LSB (normal)'), h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const pilotBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  // RSID, fldigi's mode ID: listen for it (show what it is, or switch to it), and send it
+  const rxidSel = h('select', { class: 'band', title: "RSID (fldigi's mode ID) heard: show which mode it is and where, or switch to it" },
+    h('option', { value: 'off' }, 'RxID off'), h('option', { value: 'show' }, 'RxID'), h('option', { value: 'switch' }, 'RxID + switch')) as HTMLSelectElement;
+  const txidBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const detectText = h('span');
+  const detectGo = h('button', { class: 'small' }, 'Switch') as HTMLButtonElement;
+  const detectBar = h('div', { class: 'ft8-status note rsid-bar', hidden: true }, detectText, ' ', detectGo,
+    h('button', { class: 'small', title: 'Close', onclick: () => { detectBar.hidden = true; } }, '×'));
   const squelch = h('input', { type: 'range', min: 0, max: 0.9, step: 0.05, title: 'Squelch: hide noise' }) as HTMLInputElement;
   const meterBar = h('i');
   const meter = h('div', { class: 'level', title: 'How clear the signal is: tune for the longest bar' }, h('div', { class: 'lvl-bar' }, meterBar), h('span', { class: 'lvl-text' }, 'signal'));
@@ -157,6 +165,25 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   sideSel.onchange = () => set({ sideband: sideSel.value as RttySettings['sideband'], reverse: sideSel.value === 'USB' || sideSel.value === 'DATA' });
   revBox.onchange = () => set({ reverse: revBox.checked });
   pilotBox.onchange = () => set({ pskPilot: pilotBox.checked });
+  rxidSel.onchange = () => set({ rsidRx: rxidSel.value as RttySettings['rsidRx'] });
+  txidBox.onchange = () => set({ rsidTx: txidBox.checked });
+  /** go to what a detector found: its mode, speed and frequency (a hidden mode too) */
+  const goTo = (d: Detection) => {
+    if (!d.mode) return;
+    const key = modeHzKey(d.mode);
+    void set({ mode: d.mode, ...(d.settings ?? {}), ...(key ? { [key]: Math.round(d.hz) } : {}) });
+  };
+  const detected = (d: Detection) => {
+    if (d.eot) return;
+    const t = new Date(d.at), when = `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}:${String(t.getUTCSeconds()).padStart(2, '0')}Z`;
+    const what = `RSID ${when}: ${d.label} at ${Math.round(d.hz)} Hz`;
+    const auto = (rs().rsidRx ?? 'show') === 'switch' && !!d.mode && !st?.transmitting;
+    detectText.textContent = !d.mode ? `${what} (not a mode DigiStation has)` : auto ? `${what}: switched to it` : what;
+    detectGo.hidden = !d.mode || auto;
+    detectGo.onclick = () => { goTo(d); detectBar.hidden = true; };
+    detectBar.hidden = false;
+    if (auto) goTo(d);
+  };
   modeSel.onchange = () => set({ mode: modeSel.value as KeyboardMode });
   pskSideSel.onchange = () => set({ pskSideband: pskSideSel.value as RttySettings['pskSideband'] });
   oliviaSel.onchange = () => set({ oliviaPreset: oliviaSel.value });
@@ -348,13 +375,14 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   abortBtn.onclick = () => void api.rttyAbort();
 
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
+  const txidLabel = h('label', { class: 'check', title: "Send RSID (fldigi's mode ID) at the start of each transmission, so fldigi users see the mode. Off by default, as in fldigi; some speeds have none" }, txidBox, 'TxID');
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
-      revLabel, pilotLabel,
+      revLabel, pilotLabel, rxidSel, txidLabel,
       sqlLabel, meter, freqText),
-    statusLine, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
+    statusLine, detectBar, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
@@ -451,6 +479,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     pskSideSel.hidden = !psk;
     pilotLabel.hidden = !mode.startsWith('8PSK');
     pilotBox.checked = !!s.pskPilot;
+    rxidSel.value = s.rsidRx ?? 'show';
+    txidBox.checked = !!s.rsidTx;
+    // modes that cannot send, or have no RSID
+    txidLabel.hidden = ['NAVTEX', 'WEFAX', 'JTTY', 'FSQ'].includes(mode);
     oliviaSel.hidden = !olivia || contestia;
     contestiaSel.hidden = !contestia;
     thorSel.hidden = !thor;
@@ -674,6 +706,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'hell': drawHell(e.cols); break;
       case 'wefax': drawWefax(e.width, e.first, e.rows); break;
       case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
+      case 'detect': detected(e.detection); break;
     }
   });
   setInterval(async () => {
