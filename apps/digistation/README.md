@@ -210,7 +210,10 @@ within about 3 tones of the click (it snaps to the steady tone a transmission st
 signal). QSOs log as ADIF mode MFSK with submode MFSK16, MFSK64 and so on. `src/main/mfsk.ts` is written out from fldigi's
 `mfsk.cxx`; our transmitter's audio matches a copy of fldigi's written from that source, and the receiver reads it.
 In the tests MFSK4 copies at -18 dB SNR in 3 kHz, MFSK8 and MFSK11 at -14, MFSK16 at -12, MFSK22, MFSK31 and
-MFSK32 at -10, MFSK64 at -6, MFSK128 at -2. The long-interleave MFSK64L and MFSK128L are not included. Pictures (fldigi's MFSK image mode) are not
+MFSK32 at -10, MFSK64 at -6, MFSK128 at -2.
+MFSK64L and MFSK128L are fldigi's long-interleave versions of MFSK64 and MFSK128 (interleaver 400 and 800 deep):
+the text shows about 20 s after it is sent, and a fade of up to a couple of seconds is put right (in the tests they
+come through 2 s with no signal, and copy at -7 and -4 dB). Pictures (fldigi's MFSK image mode) are not
 supported. Not yet tried on the air.
 
 ## Hell

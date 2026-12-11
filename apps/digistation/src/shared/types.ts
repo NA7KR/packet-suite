@@ -215,9 +215,9 @@ export const HELL_KEYBOARD_MODES = ['FELDHELL', 'SLOWHELL', 'HELLX5', 'HELLX9', 
 export const HELL_WIDTH_HZ: Record<string, number> = { FELDHELL: 295, SLOWHELL: 35, HELLX5: 1470, HELLX9: 2645, FSKH245: 367.5, FSKH105: 300, HELL80: 790 };
 /** what a Hell QSO is logged as: HELL for Feld Hell, else the ADIF 3.1 submode of HELL */
 export const HELL_LOG_MODE: Record<string, string> = { FELDHELL: 'HELL', SLOWHELL: 'SLOWHELL', HELLX5: 'HELLX5', HELLX9: 'HELLX9', FSKH245: 'FSKHELL', FSKH105: 'HFSK', HELL80: 'HELL80' };
-export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
+export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128', 'MFSK64L', 'MFSK128L'] as const;
 /** the tones, half a tone outside the lowest and the highest */
-export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000 };
+export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000, MFSK64L: 1000, MFSK128L: 2000 };
 
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */

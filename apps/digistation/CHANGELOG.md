@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **MFSK64L and MFSK128L**, fldigi's long-interleave MFSK: the same tones as MFSK64 and MFSK128 with an interleaver 40 times deeper (400 and 800), so a fade or a burst of noise up to a couple of seconds is put right. The text shows about 20 s after it is sent. In the tests both come through 2 s with no signal at all, where MFSK64 and MFSK128 lose part of the text; in steady noise MFSK64L copies at −7 dB SNR in 3 kHz and MFSK128L at −4 (1 to 2 dB better than the short ones). Logged as ADIF mode MFSK with submode MFSK64L or MFSK128L. Our transmitter sends the same audio as fldigi's, written out from its source.
+
 ## 0.1.22 — 2026-12-11
 
 ### Added

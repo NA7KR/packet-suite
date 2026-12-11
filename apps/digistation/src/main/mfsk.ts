@@ -34,7 +34,8 @@
  */
 import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './mfskcore';
 
-export const MFSK_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128'] as const;
+/** MFSK64L and MFSK128L: MFSK64 and MFSK128 with fldigi's long interleaver (400 and 800 deep) and preamble (2500 and 5000 bits) */
+export const MFSK_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128', 'MFSK64L', 'MFSK128L'] as const;
 export type MfskSpeed = typeof MFSK_SPEEDS[number];
 export const MFSK_DEFAULT: MfskSpeed = 'MFSK16';
 
@@ -45,6 +46,8 @@ const RAW: Record<MfskSpeed, [number, number, number, number, number, number]> =
   MFSK4: [8000, 2048, 32, 5, 5, 107], MFSK8: [8000, 1024, 32, 5, 5, 107], MFSK11: [11025, 1024, 16, 4, 10, 107],
   MFSK16: [8000, 512, 16, 4, 10, 107], MFSK22: [11025, 512, 16, 4, 10, 107], MFSK31: [8000, 256, 8, 3, 10, 107],
   MFSK32: [8000, 256, 16, 4, 10, 107], MFSK64: [8000, 128, 16, 4, 10, 180], MFSK128: [8000, 64, 16, 4, 20, 214],
+  // the long-interleave ones: the same tones, 40 times deeper (MFSK64L: about 25 s from the air to the screen)
+  MFSK64L: [8000, 128, 16, 4, 400, 2500], MFSK128L: [8000, 64, 16, 4, 800, 5000],
 };
 
 export function isMfskSpeed(s: unknown): s is MfskSpeed { return MFSK_SPEEDS.includes(s as MfskSpeed); }
@@ -249,6 +252,7 @@ export class MfskDemodulator {
     this.inTx = false;
     this.flushDecoder();
     this.waitStx = 0;
+    this.sinceFill = 1e9;
     this.quality = 0;
     this.heard = false;
   }
@@ -295,7 +299,10 @@ export class MfskDemodulator {
     this.nSym++;
     const a = 1 / Math.min(this.nSym, 48);
     for (let i = 0; i < nb; i++) this.energy[i] += a * (this.pipe[i] * this.pipe[i] - this.energy[i]);
-    if (this.nSym >= this.afcFrom) {
+    // the long modes: from the preamble until the STX is out of the interleaver (MFSK128L: some 20 s) nearly
+    // everything is on the lowest tone, which tells the AFC nothing: the tones stay where the preamble put them
+    const hold = this.locked && !this.inTx && this.shape.preamble > 1000;
+    if (this.nSym >= this.afcFrom && !hold) {
       const sum = (o: number) => { let t = 0; for (let k = 0; k < this.shape.tones; k++) t += this.energy[o + k * P]; return t; };
       let best = this.at, bestSum = sum(this.at);
       const cur = bestSum;
@@ -320,9 +327,13 @@ export class MfskDemodulator {
     // hold one tone for 4 symbols too: then a steady tone among the tones is not the preamble
     if (this.guard > 0) this.guard--;
     const inside = topAt >= this.at - 2 && topAt <= this.at + (this.shape.tones - 1) * P + 2;
-    if (this.steady >= 4 && !this.inTx && !(this.guard > 0 && inside && Math.abs(topAt - this.at) > 2)) {
+    // (the long modes: the lowest tone holds for 4 symbols again and again until the STX is out: no moving
+    // the tones to it, even by a bin, while the guard runs)
+    const long = this.shape.preamble > 1000;
+    if (this.steady >= 4 && !this.inTx && !(this.guard > 0 && inside && (long || Math.abs(topAt - this.at) > 2))) {
       this.at = Math.max(0, Math.min(nb - 1 - (this.shape.tones - 1) * P, topAt));
-      this.guard = this.shape.depth * (this.shape.bits - 1) + 60;
+      // the long modes: the rest of the preamble (a sixth of its bits in symbols) and the whole interleaver
+      this.guard = this.shape.preamble > 1000 ? this.shape.depth * this.shape.bits + this.shape.preamble / 6 + 60 : this.shape.depth * (this.shape.bits - 1) + 60;
       this.locked = true;
       // start the average afresh, and leave the tones where they are until the data has run a while
       this.energy.fill(0);
@@ -345,14 +356,24 @@ export class MfskDemodulator {
     // digital silence leaves only rounding residue in the DFTs: no signal, not full-strength soft bits
     const burst = sum < 1e-6 || max / Math.max(1e-10, sum / this.shape.tones) < 1.2;
     this.quiet = this.quality < 0.2 ? this.quiet + 1 : 0;
-    if (this.quiet > 40) { this.inTx = false; this.locked = false; }
+    // (the long modes are for fades: a transmission ends after 3 s of nothing, not 40 symbols)
+    if (this.quiet > (this.shape.preamble > 1000 ? 3 * this.shape.baud : 40)) { this.inTx = false; this.locked = false; }
 
     // the preamble is the lowest tone, over and over: start afresh (not in the middle of a transmission,
     // where fldigi's idle can do the same)
     this.zeroRun = hard === 0 && !burst ? this.zeroRun + 1 : 0;
     // the deinterleaver as the sender's: full of coded zeros (MFSK128's is deeper than what is left of the
     // preamble by now, so starting it empty prints junk)
-    if (this.zeroRun === 8 && !this.inTx) { this.flushDecoder(); this.inlv.fill(0); this.waitStx = 8; this.locked = true; }
+    // Once started, not again until the STX has come or a whole interleaver's length has gone by: in the long
+    // modes (MFSK64L: 1600 symbols) the data runs on the lowest tone for 8 symbols now and then while the
+    // preamble's zeros are still coming out of the sender's interleaver, and starting afresh would lose it.
+    this.sinceFill++;
+    // (the long modes' preamble is hundreds of symbols on the lowest tone: within an interleaver's length of
+    // starting, they wait for 32 in a row)
+    const fresh = this.sinceFill > this.shape.depth * this.shape.bits + 100;
+    if (this.zeroRun === (this.shape.preamble > 1000 && !fresh ? 32 : 8) && !this.inTx && (this.waitStx === 0 || fresh)) {
+      this.flushDecoder(); this.inlv.fill(0); this.waitStx = 8; this.locked = true; this.sinceFill = 0;
+    }
 
     // fldigi's soft bits: every tone votes for its Gray code's bits; the strongest tone twice
     const nbit = this.shape.bits;
@@ -378,6 +399,7 @@ export class MfskDemodulator {
     this.vari.reset();
   }
   private waitStx = 0;
+  private sinceFill = 1e9;
 
   private pairUp(v: number) {
     this.pair.push(v);
@@ -444,7 +466,11 @@ export class MfskDemodulator {
     for (let i = 0; i < N; i++) if (this.acc[i] > best) { best = this.acc[i]; at = i; }
     let e = ((at - this.off) % N + N) % N;
     if (e > N / 2) e -= N;
-    const d = Math.round(Math.abs(e) > N / 8 ? 0.8 * e : 0.2 * e);
+    // the long modes: most of what is on the air is the preamble's and postamble's zeros coming through the
+    // interleaver, with few tone changes to time from, so small steps only (a big jump on noise puts every
+    // symbol after it off)
+    const slow = this.shape.preamble > 1000 && this.locked;
+    const d = slow ? Math.max(-1, Math.min(1, Math.round(0.2 * e))) : Math.round(Math.abs(e) > N / 8 ? 0.8 * e : 0.2 * e);
     if (!d) return;
     this.clock += d;
     this.off = ((this.off + d) % N + N) % N;

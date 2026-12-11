@@ -73,7 +73,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const hellName = (m: string) => ({ FELDHELL: 'Feld Hell', SLOWHELL: 'Slow Hell', HELLX5: 'Feld Hell X5', HELLX9: 'Feld Hell X9', FSKH245: 'FSK Hell-245', FSKH105: 'FSK Hell-105', HELL80: 'Hell 80' } as Record<string, string>)[m] ?? 'Feld Hell';
   const hellSel = h('select', { class: 'band', title: 'Hell mode. Both stations must use the same. Feld Hell keys the carrier on and off; Slow Hell is 8 times slower, X5 and X9 5 and 9 times faster (X9 is 2.6 kHz wide); FSK Hell-245 and -105 and Hell 80 send two tones' },
     ...HELL_KEYBOARD_MODES.map(m => h('option', { value: m }, hellName(m)))) as HTMLSelectElement;
-  const mfskSel = h('select', { class: 'band', title: 'MFSK speed. Both stations must use the same. MFSK16 is the usual one; the slower speeds copy weaker signals, the faster ones send more (MFSK64 is 1 kHz wide, MFSK128 2 kHz). MFSK4 and MFSK8 use 32 tones, MFSK31 8.' },
+  const mfskSel = h('select', { class: 'band', title: 'MFSK speed. Both stations must use the same. MFSK16 is the usual one; the slower speeds copy weaker signals, the faster ones send more (MFSK64 is 1 kHz wide, MFSK128 2 kHz). MFSK64L and MFSK128L are the same with a long interleave: they ride out fades of a couple of seconds, and the text shows about 20 s after it is sent. MFSK4 and MFSK8 use 32 tones, MFSK31 8.' },
     ...MFSK_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, p))) as HTMLSelectElement;
   /** "FSQ 4.5" */
   const fsqName = (p: string) => p.replace('FSQ-', 'FSQ ');
