@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK-R (one carrier or several), 8PSK, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -492,7 +492,7 @@ export class RttyEngine extends EventEmitter {
     const pm = this.pskMod;
     const om = this.oliviaMod;
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
-    const charMs = pm ? ((pm.pskr ? 20 : pm.psk8fec ? 8 : pm.psk8 ? 4 : 9) / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
+    const charMs = pm ? ((pm.pskr ? 20 / pm.carriers : pm.psk8fec ? 8 : pm.psk8 ? 4 : 9) / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
       if (this.jttyTx) {
         const line = this.takeJttyLine();

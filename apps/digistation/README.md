@@ -67,7 +67,18 @@ with a preamble through the code and ends with a run of 1s; the text shows a sec
 receiver prints nothing for one interleaver's length after a signal appears or after a transmission ends. The
 receiver pairs the symbols both ways and prints from the decoder that fits better, as fldigi does. A test checks
 that we send what fldigi's transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode
-PSK125R … PSK1000R. fldigi's multi-carrier PSK-R (PSK63RC4 and others) is not included.
+PSK125R … PSK1000R.
+
+**PSK63RC4 … PSK1000RC2** are fldigi's multi-carrier PSK-R, all twenty of them (PSK63RC4, RC5, RC10, RC20, RC32;
+PSK125RC4, RC5, RC10, RC12, RC16; PSK250RC2, RC3, RC5, RC6, RC7; PSK500RC2, RC3, RC4; PSK800RC2; PSK1000RC2): 2 to 32
+PSK-R carriers 1.4 baud apart, centred on the frequency, the coded symbols going to the carriers in turn, so the
+text goes that many times faster for a stronger signal. In the tests PSK63RC5 and PSK250RC2 copy at 0 dB, PSK125RC4
+at +3, PSK500RC4 and PSK1000RC2 at +9, PSK125RC16 and PSK63RC32 at +9 to +12; noise alone prints nothing. The widest
+(PSK63RC32, PSK125RC16, PSK500RC4, PSK1000RC2) fill most of a 3 kHz passband, so they tune only a little either side
+of 1500 to 1600 Hz. A test checks that we
+send what fldigi's transmitter, written out from `psk.cxx`, sends, and that its whole transmission reads back. One
+difference: at the end, where fldigi sends a few 0 bits to fill the last group of carriers (which loses the last
+character, in fldigi's receiver too), we send 1s. Logged as ADIF PSK with submode PSK63RC4 … PSK1000RC2.
 
 **8PSK125, 8PSK250, 8PSK500 and 8PSK1000** are fldigi's 8PSK without error correction: eight phases, so three
 bits a symbol and three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second),

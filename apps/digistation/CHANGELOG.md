@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **PSK63RC4 … PSK1000RC2**, fldigi's multi-carrier PSK-R, all twenty, in the PSK speed list: 2 to 32 PSK-R carriers 1.4 baud apart, the coded symbols going to the carriers in turn, so 2 to 32 times the text speed for a stronger signal.
+  - In the tests PSK63RC5 and PSK250RC2 copy at 0 dB SNR in 3 kHz, PSK125RC4 at +3, PSK500RC4 and PSK1000RC2 at +9, PSK125RC16 and PSK63RC32 at +9 to +12; noise alone prints nothing.
+  - The widest (PSK63RC32, PSK125RC16, PSK500RC4, PSK1000RC2) fill most of a 3 kHz passband, so they tune only a little either side of 1500 to 1600 Hz.
+  - Logged as ADIF mode PSK with submode PSK63RC4 … PSK1000RC2. Our transmitter sends what fldigi's sends, written out from its source, and its whole transmission reads back. At the end we send 1s where fldigi sends a few 0 bits to fill the last group of carriers (those lose the last character, in fldigi too). Not yet tried against fldigi itself or on the air.
 - **8PSK125, 8PSK250, 8PSK500 and 8PSK1000**, fldigi's 8PSK without error correction, in the PSK speed list: eight phases, three bits a symbol, so three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second).
   - In the tests 8PSK125 and 8PSK250 copy at +9 dB SNR in 3 kHz, 8PSK500 at about +12 and 8PSK1000 at +15; noise alone prints nothing.
   - As in fldigi, a transmission starts with reversals and ends with a steady carrier, which turns the receiver off.
@@ -14,7 +18,7 @@
 - **PSK125R, PSK250R, PSK500R and PSK1000R**, fldigi's robust PSK (as used by PSKmail), in the PSK speed list. These are BPSK at the same speeds with MFSK's Varicode, a K=7 error-correcting code and an interleaver: half the text speed, for copy about 3 dB further into the noise and through short fades.
   - In the tests PSK125R copies at −6 dB SNR in 3 kHz (plain PSK125 needs −3), PSK250R at −3, PSK500R at 0 and PSK1000R at +3. PSK250R comes through 0.2 s with no signal, where PSK250 loses text.
   - As in fldigi, a transmission starts with a preamble through the code and ends with a run of 1s. The text shows a second or so after it is sent, and noise alone prints nothing.
-  - Logged as ADIF mode PSK with submode PSK125R … PSK1000R. Our transmitter sends what fldigi's sends, written out from its source. fldigi's multi-carrier versions are not included. Not yet tried against fldigi itself or on the air.
+  - Logged as ADIF mode PSK with submode PSK125R … PSK1000R. Our transmitter sends what fldigi's sends, written out from its source. Not yet tried against fldigi itself or on the air.
 - **MFSK64L and MFSK128L**, fldigi's long-interleave MFSK: the same tones as MFSK64 and MFSK128 with an interleaver 40 times deeper (400 and 800), so a fade or a burst of noise up to a couple of seconds is put right. The text shows about 20 s after it is sent. In the tests both come through 2 s with no signal at all, where MFSK64 and MFSK128 lose part of the text; in steady noise MFSK64L copies at −7 dB SNR in 3 kHz and MFSK128L at −4 (1 to 2 dB better than the short ones). Logged as ADIF mode MFSK with submode MFSK64L or MFSK128L. Our transmitter sends the same audio as fldigi's, written out from its source.
 - **RTTY: 7 or 8 data bits, a parity bit and 1, 1.5 or 2 stop bits**, as in fldigi's RTTY settings, in the RTTY toolbar. 5 bits is Baudot as before and stays the default (no parity, 1.5 stop bits); 7 and 8 bits send plain ASCII, lower case and all, with NUL as the idle. The parity bit (even, odd, zero or one, with fldigi's names; 7 and 8 bits only) drops a character whose parity is wrong, so less noise reaches the screen. The status line shows the framing when it is not the usual one. Both stations must use the same. In the tests fldigi's transmitter at these settings, written out from its source, sends the same audio as ours, and its audio decodes.
 
