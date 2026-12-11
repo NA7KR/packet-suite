@@ -940,6 +940,7 @@ export class PskDemodulator {
       const a = this.afc + ((n1 >= 14 ? 1 : -1) * ALIAS8_SIGN * PSK_BAUD[this.o.mode]) / 8;
       this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, a));
       this.last8 = [];
+      this.fecRehold();
       return;
     }
     this.good8 = this.qual > 0.4 ? this.good8 + 1 : 0;
@@ -999,6 +1000,15 @@ export class PskDemodulator {
       this.fecSoft(none ? 128 : v > 128 ? v - err : v + err, sh);
     }
     if (sh.punct) this.fecSoft(128, sh);
+  }
+
+  /** 8PSK with FEC, after the step back on the preamble (tuned an alias off): what came in before was read
+   * off tune, so if the gate is still holding it starts again, and nothing prints until that has gone through
+   * (about half a phase step off, 8 Hz at 125 baud, the gate opened before the step and the hold ran out on
+   * junk). Not for the search's steps: on a weak signal the text before one is often still good */
+  private fecRehold() {
+    const fx = this.frx;
+    if (fx && fx.on && fx.hold > 0) { const sh = PSK8F_SHAPE[this.o.mode]; fx.hold = FEC8_HOLD * sh.depth + fecDelay(sh); }
   }
 
   /** 8PSK with FEC: a signal (its preamble, or a good fit for a while); nothing prints until what came

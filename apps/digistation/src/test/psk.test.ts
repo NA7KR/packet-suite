@@ -871,3 +871,16 @@ test('8PSK pilot: the receiver tunes on it, noise leaves the tuning alone, and p
     }
   }
 });
+
+test('8PSK with FEC: half a phase step off (8 Hz at 125 baud) prints the text and no junk while the tuning settles', () => {
+  // (main printed 4 to 15 junk characters at most of these; with the pilot at exactly -8 Hz it still can)
+  for (const [mode, pilot] of [['8PSK125F', false], ['8PSK125FL', false], ['8PSK125F', true], ['8PSK125FL', true]] as [PskMode, boolean][]) {
+    for (const off of pilot ? [8, -8.4, 8.4, -8.6] : [-8, 8, -8.4, 8.4, -8.6]) {
+      const mod = new PskModulator({ mode, centerHz: 1500 + off, pilot }, 12000, 0.5);
+      const parts = [new Float32Array(3000), mod.preamble(), mod.text(RTEXT), mod.postamble(), new Float32Array(6000)];
+      const x = new Float32Array(parts.reduce((a, b) => a + b.length, 0));
+      let k = 0; for (const p of parts) { x.set(p, k); k += p.length; }
+      assert.equal(decode(x, { mode }).text, RTEXT, `${mode} ${off} Hz off${pilot ? ', pilot' : ''}`);
+    }
+  }
+});
