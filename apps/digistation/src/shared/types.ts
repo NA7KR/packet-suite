@@ -182,9 +182,9 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX';
-/** the keyboard screen's PSK speeds (BPSK, QPSK, and fldigi's robust PSK-R) */
-export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX';
+/** the keyboard screen's PSK speeds (BPSK, QPSK, fldigi's robust PSK-R and its 8PSK) */
+export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
 export const THOR_KEYBOARD_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
 export const THOR_BW_HZ: Record<string, number> = { 'THOR-M': 36, THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6, THOR25X4: 1800, THOR50X1: 900, THOR50X2: 1800, THOR100: 1800 };

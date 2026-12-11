@@ -69,6 +69,16 @@ receiver pairs the symbols both ways and prints from the decoder that fits bette
 that we send what fldigi's transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode
 PSK125R … PSK1000R. fldigi's multi-carrier PSK-R (PSK63RC4 and others) is not included.
 
+**8PSK125, 8PSK250, 8PSK500 and 8PSK1000** are fldigi's 8PSK without error correction: eight phases, so three
+bits a symbol and three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second),
+at the cost of a stronger signal (in the tests 8PSK125 and 8PSK250 copy at +9 dB, 8PSK500 at about +12, 8PSK1000
+at +15). The text is MFSK's Varicode. As fldigi, a transmission starts with a run of reversals and ends with a
+steady carrier, which turns the receiver off; between the two the receiver prints while the signal stays clean, and
+noise alone prints nothing. 15 Hz off tune turns 8PSK125 almost one phase step a symbol, so its AFC pulls in about
+±10 Hz and steps back when the preamble shows it is an eighth of a baud off. A test checks that we send what fldigi's
+transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode 8PSK125 … 8PSK1000. fldigi's
+optional pilot tone is not sent, and its 8PSK modes with error correction (8PSK125F and the rest) are not included yet.
+
 ## Olivia
 
 **Olivia** (under *Digital*) opens the keyboard screen in Olivia MFSK: 8/250, 8/500, 16/500, 16/1000 or 32/1000

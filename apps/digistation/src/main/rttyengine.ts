@@ -492,7 +492,7 @@ export class RttyEngine extends EventEmitter {
     const pm = this.pskMod;
     const om = this.oliviaMod;
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
-    const charMs = pm ? ((pm.pskr ? 20 : 9) / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
+    const charMs = pm ? ((pm.pskr ? 20 : pm.psk8 ? 4 : 9) / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
       if (this.jttyTx) {
         const line = this.takeJttyLine();

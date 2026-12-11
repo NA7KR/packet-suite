@@ -109,9 +109,9 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000'] as const;
 export type PskMode = typeof PSK_MODES[number];
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000 };
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
 export const isQpsk = (m: PskMode) => m.startsWith('Q');
 
@@ -123,6 +123,20 @@ export const isQpsk = (m: PskMode) => m.startsWith('Q');
  * the idle a NUL, a 1 and 32 zeros, the end 1 1 pairs.
  */
 export const isPskr = (m: PskMode) => m.endsWith('R');
+
+/**
+ * 8PSK without error correction (fldigi's 8PSK125 … 8PSK1000, psk.cxx with _disablefec): three bits a symbol,
+ * MFSK's Varicode packed lowest bit first (tx_bit()), symbol s a phase change of 180° + 45° × s (fldigi's
+ * 16-PSK table at 2s); the receiver takes 180° off and reads the nearest eighth (rx_symbol()). The preamble
+ * is a run of symbol 0 (reversals) and a NUL, the idle a NUL, a 1 and 32 zeros, the end three NULs and a
+ * steady carrier (symbol 4). fldigi's optional pilot tone is not sent.
+ */
+export const is8psk = (m: PskMode) => m.startsWith('8PSK');
+/** fldigi's DCD length: the preamble's symbols */
+export const PSK8_DCD: Record<string, number> = { '8PSK125': 128, '8PSK250': 256, '8PSK500': 512, '8PSK1000': 1024 };
+/** which way the AFC moves for a preamble read as 1s (measured: a signal above the receiver reads as 7s) */
+const ALIAS8_SIGN = -1;
+const turn8 = (s: number): readonly [number, number] => [Math.cos(Math.PI + (s * Math.PI) / 4), Math.sin(Math.PI + (s * Math.PI) / 4)];
 /** fldigi's interleaver depth and DCD length (preamble bits) */
 export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
   PSK125R: { depth: 40, dcd: 128 }, PSK250R: { depth: 80, dcd: 256 }, PSK500R: { depth: 160, dcd: 512 }, PSK1000R: { depth: 160, dcd: 512 },
@@ -198,6 +212,8 @@ export class PskModulator {
   /** PSK-R: the code and interleaver (fldigi clears both at each preamble) */
   private renc = new ConvEncoder();
   private rinlv: Interleaver | null = null;
+  /** 8PSK: bits waiting to fill a symbol (fldigi's xpsk_sym, bitcount) */
+  private acc = 0; private accN = 0;
   private re = 1; private im = 0;   // the carrier's current phase, as fldigi's prevsymbol
   private carry = 0;
   private enc = new QpskEncoder();
@@ -213,6 +229,32 @@ export class PskModulator {
   get baud() { return PSK_BAUD[this.p.mode]; }
   get qpsk() { return isQpsk(this.p.mode); }
   get pskr() { return isPskr(this.p.mode); }
+  get psk8() { return is8psk(this.p.mode); }
+
+  // ---- 8PSK: three data bits a symbol, the first in the lowest place
+  private sym8(bits: number[]): Float32Array {
+    const turns: (readonly [number, number])[] = [];
+    for (const b of bits) {
+      this.acc |= (b ? 1 : 0) << this.accN++;
+      if (this.accN === 3) { turns.push(turn8(this.acc)); this.acc = this.accN = 0; }
+    }
+    return this.turns(turns);
+  }
+  private codes(t: string): number[] {
+    // MFSK's Varicode, a new line as CR LF; past Latin-1 as ?
+    const codes: number[] = [];
+    for (const ch of t.replace(/\r\n?|\n/g, '\n')) {
+      if (ch === '\n') { codes.push(13, 10); continue; }
+      const c = ch.charCodeAt(0);
+      codes.push(c > 255 ? 63 : c);
+    }
+    return codes;
+  }
+  private join(parts: Float32Array[]) {
+    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
+    return out;
+  }
 
   // ---- PSK-R: data bits through the code and interleaver, two BPSK symbols each
   private inlv() { return (this.rinlv ??= new Interleaver(2, PSKR_SHAPE[this.p.mode].depth, true)); }
@@ -229,8 +271,12 @@ export class PskModulator {
   private static readonly RIDLE = [...variBits(0), 1, ...new Array(32).fill(0)];
   private bpsk(bits: number[]) { return this.turns(bits.map(b => (b ? QPSK_TURN[2] : QPSK_TURN[0]))); }
 
-  /** the start of a transmission: about a second of reversals (BPSK, QPSK); PSK-R: fldigi's preamble */
+  /** the start of a transmission: about a second of reversals (BPSK, QPSK); PSK-R and 8PSK: fldigi's preamble */
   preamble(): Float32Array {
+    if (this.psk8) {
+      this.acc = this.accN = 0;
+      return this.join([this.turns(new Array(PSK8_DCD[this.p.mode]).fill(turn8(0))), this.sym8(this.rchars([0]))]);
+    }
     if (!this.pskr) return this.idle(Math.round(this.baud));
     this.renc = new ConvEncoder();
     this.inlv().flush();
@@ -269,18 +315,17 @@ export class PskModulator {
   }
 
   text(t: string) {
+    if (this.psk8) return this.sym8(this.rchars(this.codes(t)));
     if (!this.pskr) return this.bits(encodeVaricode(t));
-    // MFSK's Varicode, a new line as CR LF; past Latin-1 as ?
-    const codes: number[] = [];
-    for (const ch of t.replace(/\r\n?|\n/g, '\n')) {
-      if (ch === '\n') { codes.push(13, 10); continue; }
-      const c = ch.charCodeAt(0);
-      codes.push(c > 255 ? 63 : c);
-    }
-    return this.bpsk(this.rbits(this.rchars(codes)));
+    return this.bpsk(this.rbits(this.rchars(this.codes(t))));
   }
   /** reversals: preamble and the idle between typed characters (PSK-R: fldigi's idle, at least this many symbols) */
   idle(symbols: number) {
+    if (this.psk8) {
+      const data: number[] = [];
+      while (data.length < symbols * 3) data.push(...PskModulator.RIDLE);
+      return this.sym8(data);
+    }
     if (!this.pskr) return this.bits(new Array(symbols).fill(0));
     const data: number[] = [];
     while (data.length * 2 < symbols) data.push(...PskModulator.RIDLE);
@@ -295,6 +340,8 @@ export class PskModulator {
    */
   postamble(): Float32Array {
     if (this.qpsk) return PskModulator.fadeOut(this.idle(Math.max(32, QPSK_DELAY + 8)), this.rate);
+    // 8PSK: three NULs (fldigi's tx_flush), then 97 steady-carrier symbols
+    if (this.psk8) return PskModulator.fadeOut(this.join([this.sym8(this.rchars([0, 0, 0])), this.turns(new Array(97).fill(turn8(4)))]), this.rate);
     // PSK-R: 1 1 pairs through the code (fldigi's tx_flush), which push the last character out of the
     // interleaver and the other side's decoder
     if (this.pskr) return PskModulator.fadeOut(this.bpsk(this.rbits(new Array(PSKR_SHAPE[this.p.mode].dcd).fill(1))), this.rate);
@@ -375,6 +422,20 @@ export class PskDemodulator {
   private ringI = new Float64Array(SEARCH_N); private ringQ = new Float64Array(SEARCH_N);
   private ringPos = 0; private ringFill = 0;
   private symbols = 0;
+  /** 8PSK: MFSK Varicode, and fldigi's DCD from the symbols (on: a run of 0s, the preamble; off: a run of 4s, the end) */
+  private vari8 = new VariDecoder();
+  private last8: number[] = [];
+  private good8 = 0;
+  private dcd8 = false;
+  /** 8PSK: the end (a run of 4s) was seen: nothing until a new preamble or the signal goes and comes back */
+  private ended8 = false;
+  /** 8PSK: the locked search's misses in a row (signed) */
+  private miss8 = 0;
+  /** 8PSK: symbols in a row with the quality low */
+  private low8 = 0;
+  private lock8 = false;
+  /** 8PSK: spaces held back (the end's steady carrier reads as spaces) until a character follows */
+  private spaces8 = '';
   /** PSK-R: per pairing of the symbols (fldigi's dec and dec2), the deinterleaver, decoder and Varicode */
   private rx: { inlv: Interleaver[]; vit: SoftViterbi[]; vari: VariDecoder[]; fit: number[]; prev: number; state: number; amp: number; slow: number; on: boolean; hold: number; ones: number[] } | null = null;
   /** PSK-R: how well the better pairing's decoder fits the symbols (about 0.35 for noise … 1 clean) */
@@ -421,10 +482,11 @@ export class PskDemodulator {
       fit: [255, 255], prev: 128, state: 0, amp: 0, slow: 0, on: false, hold: 0, ones: [0, 0],
     };
     this.fecFit = 0;
+    this.vari8.reset(); this.last8 = []; this.good8 = 0; this.low8 = 0; this.lock8 = false; this.dcd8 = false; this.ended8 = false; this.spaces8 = '';
   }
 
-  /** phases per symbol: 2 for BPSK, 4 for QPSK (the power that takes the data out) */
-  private get order() { return isQpsk(this.o.mode) ? 4 : 2; }
+  /** phases per symbol: 2 for BPSK, 4 for QPSK, 8 for 8PSK (the power that takes the data out) */
+  private get order() { return isQpsk(this.o.mode) ? 4 : is8psk(this.o.mode) ? 8 : 2; }
 
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -495,8 +557,16 @@ export class PskDemodulator {
     // look for the signal's centre near the set frequency: every 8 symbols while not locked, and every
     // 32 when locked, because half a baud off (15.6 Hz at PSK31; a quarter for QPSK) every symbol turns
     // a whole step more and the phase looks perfectly clean: only the spectrum shows the carrier is elsewhere
-    if (this.o.afcHz > 0 && this.ringFill === SEARCH_N && ++this.symbols % (this.qual < 0.5 ? 8 : 32) === 0) this.search(this.qual >= 0.5);
+    if (this.o.afcHz > 0 && this.ringFill === SEARCH_N && ++this.symbols % (this.qual < 0.5 ? 8 : 32) === 0) this.search(this.order === 8 ? this.lock8 : this.qual >= 0.5);
     if (this.rx) { this.pskrSymbol(re, im, I * I + Q * Q); return; }
+    if (this.order === 8) {
+      // 8PSK's quality dips a lot on a weak signal: locked after a clean run, unlocked only after a long low
+      this.low8 = this.qual < 0.25 ? this.low8 + 1 : 0;
+      if (this.good8 >= 24) this.lock8 = true;
+      if (this.low8 >= 256) this.lock8 = false;
+      this.psk8Symbol(re, im);
+      return;
+    }
     if (qpsk) {
       // how well this phase change matches each code value's (fldigi's carrier is our conjugate, so
       // their (cos, sin) turn is our (re, -im)), scaled by the signal's usual size
@@ -508,6 +578,41 @@ export class PskDemodulator {
     const ch = this.varicode.push(re > 0 ? 1 : 0);
     // below 0.25 it is noise, or the first symbols before the filter and timing have settled
     if (ch && !this.outside && this.qual >= Math.max(0.25, this.o.squelch)) this.onChar(ch, this.qual);
+  }
+
+  /** 8PSK: the nearest eighth of the phase change, 180° off (fldigi's rx_symbol with _disablefec), lowest bit first */
+  private psk8Symbol(re: number, im: number) {
+    // (our mix is the conjugate of fldigi's: its phase change is our -im)
+    let phase = Math.atan2(-im, re) - Math.PI;
+    if (phase < 0) phase += 2 * Math.PI;
+    const sym = Math.round(phase / (Math.PI / 4)) & 7;
+    // the last 16 symbols: the preamble is (nearly) all 0s, the end (nearly) all 4s; counted, so a few
+    // symbols lost in noise do not hide them (the idle's 32 zero bits make only about 10 0s)
+    this.last8.push(sym);
+    if (this.last8.length > 16) this.last8.shift();
+    const n0 = this.last8.filter(x => x === 0).length, n4 = this.last8.slice(-10).filter(x => x === 4).length;
+    // the preamble read as a run of 1s or 7s: tuned an eighth of a baud off, where every symbol turns one
+    // step more and still looks clean; step back at once
+    const n1 = this.last8.filter(x => x === 1).length, n7 = this.last8.filter(x => x === 7).length;
+    if ((n1 >= 14 || n7 >= 14) && this.o.afcHz > 0 && this.qual > 0.3) {
+      const a = this.afc + ((n1 >= 14 ? 1 : -1) * ALIAS8_SIGN * PSK_BAUD[this.o.mode]) / 8;
+      this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, a));
+      this.last8 = [];
+      return;
+    }
+    if (n0 >= 14 && this.qual > 0.3) { this.dcd8 = true; this.ended8 = false; }
+    if (n4 >= 8 && !this.ended8) { this.dcd8 = false; this.ended8 = true; this.spaces8 = ''; }
+    // otherwise a signal that stays clean for a while (noise only now and then looks clean)
+    this.good8 = this.qual > 0.4 ? this.good8 + 1 : 0;
+    if (this.low8 >= 32) { this.dcd8 = false; this.ended8 = false; this.spaces8 = ''; }
+    else if (this.good8 >= 24 && !this.ended8) this.dcd8 = true;
+    for (let i = 0; i < 3; i++) {
+      const c = this.vari8.bit((sym >> i) & 1);
+      if (c === null || c <= 0 || c === 13 || !this.dcd8 || this.outside || this.qual < this.o.squelch) continue;
+      const ch = c === 10 ? '\n' : c === 9 ? '\t' : c < 32 || c === 127 || (c >= 128 && c < 160) ? '' : String.fromCharCode(c);
+      if (ch === ' ') { this.spaces8 += ch; continue; }
+      if (ch) { if (this.spaces8) { this.onChar(this.spaces8, this.qual); this.spaces8 = ''; } this.onChar(ch, this.qual); }
+    }
   }
 
   /**
@@ -619,8 +724,15 @@ export class PskDemodulator {
     c = centre(c - baud, c + baud);
     // locked: the phase loop is the fine tuning; move only for a real miss (an alias: half a baud for
     // BPSK, a quarter for QPSK)
-    const half = baud / (2 * this.order);
-    if (Math.abs(c) < (locked ? half : df / 2)) { this.outside = false; return; }
+    // (8PSK: an eighth of a baud turns every symbol one step; its spectrum is noisier, so only a clear miss)
+    const half = this.order === 8 ? (0.75 * baud) / 8 : baud / (2 * this.order);
+    if (Math.abs(c) < (locked ? half : df / 2)) { this.outside = false; this.miss8 = 0; return; }
+    // 8PSK, locked: three misses in a row the same way before it moves (one is often noise)
+    if (locked && this.order === 8) {
+      this.miss8 = Math.sign(c) === Math.sign(this.miss8) ? this.miss8 + Math.sign(c) : Math.sign(c);
+      if (Math.abs(this.miss8) < 3) { this.outside = false; return; }
+      this.miss8 = 0;
+    }
     const want = this.afc + c;
     this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, want));
     // a signal further off than the AFC reaches can still look locked (an alias): keep it off the screen

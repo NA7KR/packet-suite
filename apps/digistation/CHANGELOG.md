@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **8PSK125, 8PSK250, 8PSK500 and 8PSK1000**, fldigi's 8PSK without error correction, in the PSK speed list: eight phases, three bits a symbol, so three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second).
+  - In the tests 8PSK125 and 8PSK250 copy at +9 dB SNR in 3 kHz, 8PSK500 at about +12 and 8PSK1000 at +15; noise alone prints nothing.
+  - As in fldigi, a transmission starts with reversals and ends with a steady carrier, which turns the receiver off.
+  - Logged as ADIF mode PSK with submode 8PSK125 … 8PSK1000. Our transmitter sends what fldigi's sends, written out from its source. fldigi's pilot tone and its 8PSK modes with error correction are not included. Not yet tried against fldigi itself or on the air.
 - **PSK125R, PSK250R, PSK500R and PSK1000R**, fldigi's robust PSK (as used by PSKmail), in the PSK speed list. These are BPSK at the same speeds with MFSK's Varicode, a K=7 error-correcting code and an interleaver: half the text speed, for copy about 3 dB further into the noise and through short fades.
   - In the tests PSK125R copies at −6 dB SNR in 3 kHz (plain PSK125 needs −3), PSK250R at −3, PSK500R at 0 and PSK1000R at +3. PSK250R comes through 0.2 s with no signal, where PSK250 loses text.
   - As in fldigi, a transmission starts with a preamble through the code and ends with a run of 1s. The text shows a second or so after it is sent, and noise alone prints nothing.
