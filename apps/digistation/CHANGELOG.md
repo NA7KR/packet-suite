@@ -26,6 +26,7 @@
 - **RTTY: 7 or 8 data bits, a parity bit and 1, 1.5 or 2 stop bits**, as in fldigi's RTTY settings, in the RTTY toolbar. 5 bits is Baudot as before and stays the default (no parity, 1.5 stop bits); 7 and 8 bits send plain ASCII, lower case and all, with NUL as the idle. The parity bit (even, odd, zero or one, with fldigi's names; 7 and 8 bits only) drops a character whose parity is wrong, so less noise reaches the screen. The status line shows the framing when it is not the usual one. Both stations must use the same. In the tests fldigi's transmitter at these settings, written out from its source, sends the same audio as ours, and its audio decodes.
 
 ### Fixed
+- **8PSK125F and 8PSK125FL:** a signal about 8 Hz off tune (half a phase step a symbol) no longer prints a few junk characters before the text. The receiver now waits again after its tuning steps back on the preamble. With the pilot tone on, exactly −8 Hz can still print some.
 - **MFSK receiver:** after a very long run of bits with no character in it, the next character is no longer read from the middle of a code (it could print a stray space).
 
 ### Testing
