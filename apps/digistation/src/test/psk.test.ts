@@ -18,7 +18,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT } from '../main/psk';
+import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE } from '../main/psk';
+import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
 
@@ -305,4 +306,166 @@ test('engine: QPSK31 and PSK250 key up, send, echo, key down after <RX>, and dec
     assert.equal(decode(x, { mode, centerHz: 1300 }).text, 'CQ DE N0CALL\n', mode);
     eng.stop();
   }
+});
+
+// ---------------------------------------------------------------- PSK-R
+
+const RTEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Bob, QTH Salem OR (FN42) 73! [test] ~ok? 100% @14.070\n';
+const R_MODES = ['PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
+
+/** a PSK-R transmission as the engine sends it: fldigi's preamble, the text with an idle in the middle, the end */
+function rsignal(text: string, o: Sig & { gap?: [number, number] } = {}) {
+  const mode = o.mode ?? 'PSK125R';
+  const mod = new PskModulator({ mode, centerHz: (o.centerHz ?? 1500) + (o.offsetHz ?? 0) }, 12000, 0.5);
+  const h = Math.floor(text.length / 2);
+  const parts = [mod.preamble(), mod.text(text.slice(0, h)), mod.idle(40), mod.text(text.slice(h)), mod.postamble()];
+  const lead = o.lead ?? 3000;
+  const out = new Float32Array(parts.reduce((n, a) => n + a.length, 0) + lead + 6000);
+  let k = lead;
+  for (const a of parts) { out.set(a, k); k += a.length; }
+  // the signal gone (a fade) from this sample for this many
+  if (o.gap) out.fill(0, o.gap[0], o.gap[0] + o.gap[1]);
+  if (o.snrDb !== undefined) {
+    const r = rng(o.seed ?? 1);
+    const sigma = Math.sqrt((0.125 / 10 ** (o.snrDb / 10)) * 2);
+    for (let i = 0; i < out.length; i++) out[i] += sigma * gauss(r);
+  }
+  return out;
+}
+
+test('PSK125R … PSK1000R (fldigi\'s robust PSK): clean signal decodes exactly, any timing, anywhere in the passband, tuned a little off', () => {
+  for (const mode of R_MODES) {
+    for (const centerHz of mode === 'PSK1000R' ? [1500, 1800] : [900, 1500, 2300]) {
+      assert.equal(decode(rsignal(RTEXT, { mode, centerHz }), { mode, centerHz }).text, RTEXT, `${mode} at ${centerHz} Hz`);
+    }
+    for (const lead of [37, 555, 1001]) assert.equal(decode(rsignal(RTEXT, { mode, lead }), { mode }).text, RTEXT, `${mode} lead ${lead}`);
+    for (const off of [-12, 9]) assert.equal(decode(rsignal(RTEXT, { mode, offsetHz: off }), { mode }).text, RTEXT, `${mode} ${off} Hz off`);
+  }
+});
+
+test('PSK-R: weak signals copy 3 dB below plain BPSK at the same speed (PSK125R at -6 dB … PSK1000R at +3), and noise alone prints nothing', () => {
+  const at = (mode: PskMode, snrDb: number, sig = rsignal) => [1, 2, 3].map(seed => score(decode(sig(RTEXT, { mode, snrDb, seed }), { mode }).text, RTEXT));
+  for (const [mode, snr] of [['PSK125R', -6], ['PSK250R', -3], ['PSK500R', 0], ['PSK1000R', 3]] as const) {
+    for (const sc of at(mode, snr)) assert.ok(sc > 0.9, `${mode} at ${snr} dB: ${sc.toFixed(3)}`);
+  }
+  // plain PSK125 at -6 dB loses much more of the text
+  const plain = at('PSK125', -6, signal);
+  assert.ok(plain.every(sc => sc < 0.9), `PSK125 at -6 dB: ${plain.map(x => x.toFixed(3))}`);
+  for (const mode of R_MODES) {
+    for (const seed of [1, 2]) {
+      const r = rng(seed), x = new Float32Array(12000 * 15);
+      for (let i = 0; i < x.length; i++) x[i] = 0.3 * gauss(r);
+      const got = decode(x, { mode });
+      assert.equal(got.text, '', `${mode} noise ${seed}`);
+      assert.ok(got.quality < 0.2, `${mode} noise meter ${got.quality.toFixed(2)}`);
+    }
+    // the end of a transmission with noise after it: the text and nothing more
+    const sig = rsignal(RTEXT, { mode, snrDb: 6 });
+    const tail = new Float32Array(sig.length + 12000 * 8);
+    tail.set(sig);
+    const r = rng(9);
+    for (let i = sig.length; i < tail.length; i++) tail[i] = Math.sqrt((0.125 / 10 ** 0.6) * 2) * gauss(r);
+    assert.equal(decode(tail, { mode }).text, RTEXT, `${mode}: noise after the end`);
+  }
+});
+
+test('PSK-R: the interleaver carries the text through a fade (0.2 s with no signal at PSK250R; PSK250 loses some)', () => {
+  // the signal gone for 0.2 s (50 symbols), well into the text
+  const gap: [number, number] = [3000 + 12000 * 3, 2400];
+  assert.equal(decode(rsignal(RTEXT, { mode: 'PSK250R', gap, snrDb: 10 }), { mode: 'PSK250R' }).text, RTEXT);
+  const plain = new PskModulator({ mode: 'PSK250', centerHz: 1500 }, 12000, 0.5);
+  const x = signal(RTEXT + RTEXT, { mode: 'PSK250', snrDb: 10 });
+  x.fill(0, 6000, 6000 + 2400);
+  assert.ok(!decode(x, { mode: 'PSK250' }).text.startsWith(RTEXT), 'PSK250 came through the fade');
+  assert.ok(plain.baud === 250);
+});
+
+/**
+ * fldigi's PSK-R transmitter (psk.cxx), written out: tx_process(): clearbits(), then preamble / 2 times
+ * tx_bit(1), tx_bit(0), and tx_char(0); tx_char(): varienc() (MFSK's Varicode); tx_bit(): bitshreg =
+ * enc->encode(bit), Txinlv->bits(&bitshreg) (interleave.cxx, size 2), then tx_symbol((bitshreg & 1) << 1) and
+ * tx_symbol(bitshreg & 2): a 2 is no phase change, a 0 a reversal; tx_flush(): dcdbits / 2 times tx_bit(1)
+ * twice. Gives the BPSK bits (1 = no change) in the order they are sent.
+ */
+function fldigiPskr(mode: string, text: string) {
+  const { depth, dcd } = PSKR_SHAPE[mode];
+  const par = (x: number) => { let p = 0; while (x) { p ^= x & 1; x >>= 1; } return p; };
+  let reg = 0;
+  const encode = (bit: number) => { reg = ((reg << 1) | bit) & 0x7f; return par(reg & 0x6d) | (par(reg & 0x4f) << 1); };
+  const size = 2, tab = new Uint8Array(size * size * depth);
+  const at = (k: number, i: number, j: number) => size * size * k + size * i + j;
+  const inlvSymbols = (sy: number[]) => {
+    for (let k = 0; k < depth; k++) {
+      for (let i = 0; i < size; i++) for (let j = 0; j < size - 1; j++) tab[at(k, i, j)] = tab[at(k, i, j + 1)];
+      for (let i = 0; i < size; i++) tab[at(k, i, size - 1)] = sy[i];
+      for (let i = 0; i < size; i++) sy[i] = tab[at(k, i, size - i - 1)];
+    }
+  };
+  const inlvBits = (v: number) => { const sy = [(v >> 1) & 1, v & 1]; inlvSymbols(sy); return (sy[0] << 1) | sy[1]; };
+  const out: number[] = [];
+  const txBit = (bit: number) => { const b = inlvBits(encode(bit)); out.push((b & 1) << 1 ? 1 : 0, b & 2 ? 1 : 0); };
+  const txChar = (c: number) => { for (const b of variBits(c)) txBit(b); };
+  for (let i = 0; i < dcd / 2; i++) { txBit(1); txBit(0); }
+  txChar(0);
+  for (const ch of text.replace(/\n/g, '\r\n')) txChar(ch.charCodeAt(0));
+  for (let i = 0; i < dcd / 2; i++) { txBit(1); txBit(1); }
+  return out;
+}
+
+test('PSK-R: sends what fldigi\'s transmitter sends (written out from psk.cxx), and reads it', () => {
+  for (const mode of R_MODES) {
+    const plain = mode.slice(0, -1) as PskMode;
+    const bits = fldigiPskr(mode, RTEXT);
+    // ours, preamble + text + end, against the same BPSK bits through the plain modulator (same speed and shape)
+    const ours = new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5);
+    const a = [ours.preamble(), ours.text(RTEXT)];
+    const pm = new PskModulator({ mode: plain, centerHz: 1500 }, 12000, 0.5);
+    const want = pm.bits(bits.slice(0, bits.length - PSKR_SHAPE[mode].dcd * 2));
+    const got = new Float32Array(a[0].length + a[1].length); got.set(a[0]); got.set(a[1], a[0].length);
+    assert.equal(got.length, want.length, mode);
+    let diff = 0;
+    for (let i = 0; i < got.length; i++) diff = Math.max(diff, Math.abs(got[i] - want[i]));
+    assert.ok(diff < 1e-6, `${mode}: largest difference ${diff}`);
+    // and fldigi's whole transmission (with its end) reads back
+    const x = new Float32Array(3000 + bits.length * 12000 / pm.baud + 6000);
+    x.set(new PskModulator({ mode: plain, centerHz: 1500 }, 12000, 0.5).bits(bits), 3000);
+    assert.equal(decode(x, { mode }).text, RTEXT, `${mode} from fldigi`);
+  }
+});
+
+test('MFSK Varicode: a long run of bits cut anywhere, then a NUL and text, prints only the text', () => {
+  // the PSK-R preamble decodes as 1 0 1 0 …, which overflows the register; where the cut falls must not matter
+  for (let n = 0; n < 40; n++) {
+    const v = new VariDecoder();
+    const bits = [...Array.from({ length: 60 + n }, (_, i) => (i & 1 ? 0 : 1)), ...variBits(0), ...variBits(67), ...variBits(81), ...variBits(32)];
+    let got = '';
+    for (const b of bits) { const c = v.bit(b); if (c !== null && c > 0) got += String.fromCharCode(c); }
+    assert.equal(got, 'CQ', `after ${60 + n} bits`);
+  }
+});
+
+test('engine: PSK250R keys up with fldigi\'s preamble, sends, echoes, keys down after <RX>, and decodes', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'PSK250R' as const, pskHz: 1300 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de N0CALL pse k\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(echo, 'cq de N0CALL pse k\n');
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4) + 6000);
+  for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
+  assert.equal(decode(x, { mode: 'PSK250R', centerHz: 1300 }).text, 'cq de N0CALL pse k\n');
+  eng.stop();
 });

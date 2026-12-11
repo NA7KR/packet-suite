@@ -62,20 +62,25 @@ export function variBits(c: number): number[] {
 /** decoded bits to characters (-1 for a code that is not in the table) */
 export class VariDecoder {
   private sh = 1;
+  /** a code overflowed: the cut can fall inside a code, so the code that ends at the next real "001" is dropped */
+  private lost = false;
   /** add a bit; returns a character code when one ends, else null */
   bit(b: number): number | null {
     this.sh = ((this.sh << 1) | (b ? 1 : 0)) >>> 0;
     if ((this.sh & 7) === 1) {
       const code = this.sh >>> 1;
       this.sh = 1;
+      if (this.lost) { this.lost = false; return -1; }
       return VARI_DECODE.get(code) ?? -1;
     }
     // longer than any code (a run of 1s, or fldigi's idle: a 1 and 32 zeros): drop it, as fldigi's 32-bit
     // register does when the bits shift out; the next 1 then ends an empty code, which prints nothing
-    if (this.sh > 0x7fffffff >>> 8) this.sh = 0;
+    // (the register keeps its last two bits, so only two real zeros and a 1 end a code, even across the cut;
+    // the rest of a code cut in two, such as the 100 at the end of a NUL, would otherwise read as a character)
+    if (this.sh > 0x7fffffff >>> 8) { this.sh = 4 | (this.sh & 3); this.lost = true; }
     return null;
   }
-  reset() { this.sh = 1; }
+  reset() { this.sh = 1; this.lost = false; }
 }
 
 const parity = (x: number) => { x ^= x >> 16; x ^= x >> 8; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1; return x & 1; };

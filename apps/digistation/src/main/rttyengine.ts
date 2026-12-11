@@ -461,7 +461,7 @@ export class RttyEngine extends EventEmitter {
       this.queueAudio(this.cwMod.silence(100), '');
     } else if (this.pskMod) {
       // about a second of reversals, so the other side's receiver finds the timing before the text
-      this.queueAudio(this.pskMod.idle(Math.round(this.pskMod.baud)), '');
+      this.queueAudio(this.pskMod.preamble(), '');
     } else if (this.oliviaMod) {
       // two blocks of NULs, so the other side's receiver finds the block edges before the text
       this.queueAudio(this.oliviaMod.block([]), '');
@@ -492,7 +492,7 @@ export class RttyEngine extends EventEmitter {
     const pm = this.pskMod;
     const om = this.oliviaMod;
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
-    const charMs = pm ? (9 / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
+    const charMs = pm ? ((pm.pskr ? 20 : 9) / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
       if (this.jttyTx) {
         const line = this.takeJttyLine();
