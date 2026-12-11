@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **Choose the modes you see:** Settings → Modes has two boxes for each mode.
+  - Untick the first to hide that mode from the sidebar and the keyboard screen's mode list. All are shown at first, and "Show all" or "Hide all" set them at once. A hidden mode still works from a macro, the DX cluster or a saved setting.
+  - Tick **Top** to keep a mode at the top: those come first, A to Z, then the rest A to Z.
+  - The sidebar and the mode list are now sorted A to Z.
 - **8PSK pilot tone**: a "Pilot" box in the toolbar for the 8PSK modes (off by default, as in fldigi) sends fldigi's pilot, a weak carrier one baud below the signal, 30 dB down. fldigi's 8PSK tunes itself only on that pilot (with its pilot option on), so turn it on when working fldigi.
   - With it on we also tune on the pilot as fldigi does (its strongest 1 Hz bin around where it should be, the same twice running), and only when it stands well clear, so a signal without a pilot, or noise, leaves the tuning alone. Our phase AFC already pulls in without it.
   - It takes about 3% of the transmit power; in the tests copy is the same with or without it, and a receiver with the box off reads a signal that carries it. Not yet tried against fldigi itself or on the air.

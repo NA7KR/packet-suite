@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
-import { PSK_KEYBOARD_MODES } from '../shared/types.js';
+import { PSK_KEYBOARD_MODES, MODE_FAMILIES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
 declare global { interface Window { packet: PacketApi } }
@@ -76,7 +76,22 @@ const MAX_NODES = 6000;
 
 // ---------------------------------------------------------------- sidebar
 
+/** the sidebar's modes: those kept at the top A to Z, then the rest A to Z, without those hidden (Settings → Modes) */
+function applyModeList() {
+  const first = document.getElementById('open-ft8');
+  const list = first?.parentElement;
+  if (!list) return;
+  const hidden = new Set(settings.hiddenModes ?? []);
+  for (const f of orderedModes(settings.topModes)) {
+    const li = document.getElementById(`open-${f.id}`);
+    if (!li) continue;
+    list.appendChild(li);
+    li.hidden = hidden.has(f.id);
+  }
+}
+
 function renderProfiles() {
+  applyModeList();
   const ul = $('#profiles');
   ul.replaceChildren(...settings.profiles.map(p =>
     h('li', { class: 'profile', title: p.kind === 'dxcluster' ? 'Open in its own window' : 'Open',
@@ -1144,6 +1159,21 @@ async function editSettings() {
 
   // Settings in tabs; each section's first heading becomes the tab name (headings further down stay).
   const noTitle = (els: (Node | null)[]) => els.filter((e, i) => !(i === 0 && e instanceof HTMLElement && e.classList.contains('section-title')));
+  // Modes: which show in the sidebar and the keyboard screen's mode list (all by default)
+  const hiddenNow = new Set(s.hiddenModes ?? []);
+  const modeChecks = new Map(MODE_FAMILIES.map(f => [f.id, h('input', { type: 'checkbox', checked: !hiddenNow.has(f.id) }) as HTMLInputElement]));
+  const topNow = new Set(s.topModes ?? []);
+  const topChecks = new Map(MODE_FAMILIES.map(f => [f.id, h('input', { type: 'checkbox', checked: topNow.has(f.id), title: `Keep ${f.name} at the top` }) as HTMLInputElement]));
+  const modesSection: (HTMLElement | null)[] = [
+    h('div', { class: 'full note' }, "Untick a mode to hide it from the sidebar and the keyboard screen's mode list; all are shown at first. A hidden mode still works from a macro, the DX cluster or a saved setting. Tick Top to keep a mode at the top: those come first, A to Z, then the rest, A to Z."),
+    // A to Z down the first column, then the second
+    h('div', { class: 'full', style: 'columns: 2; column-gap: 24px' }, ...MODE_FAMILIES.map(f => h('div', { style: 'display: flex; align-items: center; gap: 12px; margin: 0 0 8px; break-inside: avoid' },
+      h('label', { class: 'check', style: 'flex: 1' }, modeChecks.get(f.id)!, f.name),
+      h('label', { class: 'check note' }, topChecks.get(f.id)!, 'Top')))),
+    h('div', { class: 'full row' },
+      h('button', { type: 'button', onclick: () => { for (const c of modeChecks.values()) c.checked = true; } }, 'Show all'),
+      h('button', { type: 'button', onclick: () => { for (const c of modeChecks.values()) c.checked = false; } }, 'Hide all')),
+  ];
   const tabDefs: [string, string, (Node | null)[]][] = [
     ['general', 'General', [
       field('My callsign', mycall, '', 'Used for AGW and KISS connections, 7PLUS and the digital modes'),
@@ -1166,6 +1196,7 @@ async function editSettings() {
       field('Text after each part', foot, 'full'),
       field('Template', preset, 'full')]],
     ['digital', 'Digital modes', noTitle(digiSection)],
+    ['modes', 'Modes', modesSection],
     ['radio', 'Radio', noTitle(rigSection)],
     ['logging', 'Logging', noTitle(logSection)],
     ['reporting', 'Reporting', noTitle(reportSection)],
@@ -1214,6 +1245,10 @@ async function editSettings() {
     s.sevenPlusHead = head.value;
     s.sevenPlusFoot = foot.value;
     s.dataDir = dataDir.value;
+    const hiddenModes = MODE_FAMILIES.filter(f => !modeChecks.get(f.id)!.checked).map(f => f.id);
+    s.hiddenModes = hiddenModes.length ? hiddenModes : undefined;
+    const topModes = MODE_FAMILIES.filter(f => topChecks.get(f.id)!.checked).map(f => f.id);
+    s.topModes = topModes.length ? topModes : undefined;
     s.ft8 = {
       ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
@@ -1249,6 +1284,7 @@ async function editSettings() {
     }
     settings = await api.saveSettings(s);
     renderProfiles();
+    rttyScreen?.refresh();
     dlg.close();
     toast('Settings saved', 'ok');
     if (!api.isWeb && settings.web?.enabled) {
