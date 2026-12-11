@@ -20,7 +20,8 @@
  * End-to-end test of Feld Hell (or HELL_MODE: SLOWHELL, HELLX5, HELLX9, FSKH245, FSKH105, HELL80) on the
  * keyboard screen in the real app: a recording of K1ABC calling CQ at 1000 Hz (Hell X9: 1700), through Chromium's fake microphone, a fake rigctld for PTT and mode, a fake
  * HRD Logbook (UDP) and a fake World Radio League API. Checks the picture strip is painted, answers
- * with F2, logs as HELL (the variants with their submode), switches the Hell mode list.
+ * with F2, logs as HELL (the variants with their submode), switches the Hell mode list. The waits grow with how
+ * slow the mode is: Slow Hell (8 times slower than Feld Hell) takes about 5 minutes.
  *   npm run build && npx electron scripts/hell-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -45,13 +46,15 @@ async function waitFor(fn, ms = 20000) {
 const fail = m => { console.error('HELL FAIL: ' + m); app.exit(1); };
 
 // ---- the recording: K1ABC calling CQ in Feld Hell at 1000 Hz, a little noise, looping
-const { HellModulator, hellName } = require('../dist/main/hell.js');
+const { HellModulator, hellName, hellShape } = require('../dist/main/hell.js');
 const { HELL_LOG_MODE } = require('../dist/shared/types.js');
 const HM = process.env.HELL_MODE || 'FELDHELL';
 const HZ = HM === 'HELLX9' ? 1700 : 1000;
 const OTHER = HM === 'FSKH245' ? 'HELL80' : 'FSKH245';
 const LOGMODE = HELL_LOG_MODE[HM];
 const TEXT = 'CQ CQ DE K1ABC K1ABC K ';
+/** how many times slower than Feld Hell: the waits for the picture and the transmission grow by this */
+const SLOW = Math.max(1, 17.5 / hellShape(HM).colRate);
 const mod = new HellModulator({ centerHz: HZ, mode: HM }, 48000, 0.3);
 const parts = [new Float32Array(24000), mod.preamble(), mod.text(TEXT.repeat(2)), mod.postamble(), new Float32Array(24000)];
 const n = parts.reduce((a, b) => a + b.length, 0);
@@ -127,15 +130,15 @@ app.whenReady().then(async () => {
   const lit = `(() => { const c = document.querySelector('.rtty-view canvas.hell-strip'); if (!c || c.hidden) return 0;
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 150) n++; return n; })()`;
-  if (!(await waitFor(async () => (await js(lit)) > 3000, 40000))) return fail('the picture strip was not painted: ' + (await js(lit)) + ' bright dots');
+  if (!(await waitFor(async () => (await js(lit)) > 3000, 40000 * SLOW))) return fail('the picture strip was not painted: ' + (await js(lit)) + ' bright dots');
   console.log('receive OK — the picture strip is painted (' + (await js(lit)) + ' bright dots)');
 
   // grab the call with a double-click, answer with F2, back to receive
   await js(`(() => { const c = document.querySelector('.rtty-view .rtty-qso input'); c.value = 'K1ABC'; c.dispatchEvent(new Event('input')); })()`);
   await js(`document.querySelectorAll('.rtty-macros button')[1].click()`);   // F2 Answer
   if (!(await waitFor(() => radio.ptt.includes(true), 8000))) return fail('PTT not keyed');
-  if (!(await waitFor(() => js(`[...document.querySelectorAll('.rtty-rx .tx')].map(s => s.textContent).join('').includes('DE NA7KR')`), 40000))) return fail('sent text not echoed');
-  if (!(await waitFor(() => radio.ptt.at(-1) === false, 60000))) return fail('PTT not released after <RX>: ' + JSON.stringify(radio.ptt));
+  if (!(await waitFor(() => js(`[...document.querySelectorAll('.rtty-rx .tx')].map(s => s.textContent).join('').includes('DE NA7KR')`), 40000 * SLOW))) return fail('sent text not echoed');
+  if (!(await waitFor(() => radio.ptt.at(-1) === false, 60000 * SLOW))) return fail('PTT not released after <RX>: ' + JSON.stringify(radio.ptt));
   console.log('transmit OK — F2 answered K1ABC, PTT on then off after <RX>, sent text echoed');
   const shot = async name => {
     if (!shots) return;
