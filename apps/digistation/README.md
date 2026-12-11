@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -186,6 +186,19 @@ next `ZCZC`. *SITOR-B* prints the text as it comes. The squelch does nothing her
 has found the characters and their copies. Logs as ADIF mode TOR with submode NAVTEX or SITORB.
 `src/main/navtex.ts` is written from fldigi's `navtex.cxx` (its AFC, station list and message log are not
 included). In the tests (SNR in 3 kHz) a message reads whole at -5 dB, and two minutes of noise print nothing.
+
+## WEFAX
+
+**WEFAX** (under *Digital*) receives HF weather fax charts: FM on a 1900 Hz audio carrier, black 1500 Hz and white
+2300 Hz, IOC 576 (1809 pixels a line, what almost every station sends) or IOC 288 (904), 120 lines a minute (or 60,
+90, 100, 180, 240). It is receive only. Put the dial 1.9 kHz below the station's frequency, USB, and click the
+middle of the signal. A picture starts by itself after APT start,
+is lined up on the phasing lines, shows on the screen line by line, and ends at APT stop (or after 3000 lines);
+each one is saved as a PNG in the data folder's `WEFAX` folder, named by the time, and the toolbar shows the
+state, the lines so far and the last file. Logs as ADIF mode FAX. `src/main/wefax.ts` is written from fldigi's
+`wefax.cxx` (its AFC, slant correction, colour faxes and manual start are not included). In the tests a chart
+comes through lined up to within a pixel at every IOC and speed, and at 5 dB SNR (3 kHz) it still starts and
+lines up; two minutes of noise start nothing.
 
 ## MFSK
 

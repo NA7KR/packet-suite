@@ -17,12 +17,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
-import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
+import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
@@ -46,11 +46,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
-  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m === 'FSQ' ? 'FSQ' : m === 'IFKP' ? 'IFKP' : m === 'NAVTEX' ? 'NAVTEX' : m);
+  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m === 'FSQ' ? 'FSQ' : m === 'IFKP' ? 'IFKP' : m === 'NAVTEX' ? 'NAVTEX' : m === 'WEFAX' ? 'WEFAX' : m);
   /** fldigi's MT63 names: MT63-1KL is MT63 1000 Hz wide, long interleave */
   const mt63Name = (p: string) => p.replace('-1K', '-1000').replace('-2K', '-2000').replace(/S$/, ' short').replace(/L$/, ' long');
   const mt63Bw = (p: string) => (p.startsWith('MT63-500') ? 500 : p.startsWith('MT63-2K') ? 2000 : 1000);
-  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'MFSK', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'MFSK', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
   const wpmSel = h('select', { class: 'band', title: 'CW sending speed, words per minute. The receiver follows the other station\'s speed on its own.' },
     ...[5, 8, 10, 12, 13, 15, 18, 20, 22, 25, 28, 30, 35, 40].map(w => h('option', { value: w }, `${w} WPM`))) as HTMLSelectElement;
   wpmSel.onchange = () => set({ cwWpm: Number(wpmSel.value) });
@@ -87,6 +87,12 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const navtexName = (m: string) => (m === 'SITORB' ? 'SITOR-B' : 'NAVTEX');
   const navtexSel = h('select', { class: 'band', title: 'NAVTEX: messages between ZCZC and NNNN, their header shown above. SITOR-B: the same signal, the text as it comes. Receive only: on 518 kHz or 490 kHz put the dial 1 kHz lower, USB, and the signal at 1000 Hz' },
     ...NAVTEX_KEYBOARD_MODES.map(m => h('option', { value: m }, navtexName(m)))) as HTMLSelectElement;
+  /** "WEFAX IOC 576" */
+  const wefaxName = (m: string) => (m === 'WEFAX288' ? 'WEFAX IOC 288' : 'WEFAX IOC 576');
+  const wefaxSel = h('select', { class: 'band', title: 'WEFAX index of cooperation: 576 (1809 pixels a line) is what almost every station sends; 288 (904) is rare. Receive only: put the dial 1.9 kHz below the station\'s frequency, USB' },
+    ...WEFAX_KEYBOARD_MODES.map(m => h('option', { value: m }, m === 'WEFAX288' ? 'IOC 288' : 'IOC 576'))) as HTMLSelectElement;
+  const lpmSel = h('select', { class: 'band', title: 'WEFAX lines a minute: 120 for almost every chart' },
+    ...WEFAX_KEYBOARD_LPMS.map(n => h('option', { value: String(n) }, `${n} lpm`))) as HTMLSelectElement;
   const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, Throb, FSQ, IFKP, MFSK, Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
     h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   /** PSK and Olivia: one signal at one audio frequency, no mark/space */
@@ -102,6 +108,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const isFsq = () => rs().mode === 'FSQ';
   const isIfkp = () => rs().mode === 'IFKP';
   const isNavtex = () => rs().mode === 'NAVTEX';
+  const isWefax = () => rs().mode === 'WEFAX';
   const isHell = () => rs().mode === 'HELL';
   const isMfsk = () => rs().mode === 'MFSK';
   const jttyProfSel = h('select', { class: 'band', title: 'JTTY contest exchange packing: both stations should use the same. Plain text works for everything; Field Day and RTTY Roundup send their exchanges in fewer frames.' },
@@ -141,6 +148,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   fsqSel.onchange = () => set({ fsqSpeed: fsqSel.value });
   ifkpSel.onchange = () => set({ ifkpSpeed: ifkpSel.value });
   navtexSel.onchange = () => set({ navtexMode: navtexSel.value });
+  wefaxSel.onchange = () => set({ wefaxMode: wefaxSel.value });
+  lpmSel.onchange = () => set({ wefaxLpm: Number(lpmSel.value) });
   hellSel.onchange = () => set({ hellMode: hellSel.value, ...(hellSel.value === 'HELLX9' ? { hellHz: 1700 } : {}) });
   mfskSel.onchange = () => set({ mfskSpeed: mfskSel.value });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
@@ -161,7 +170,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   canvas.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
+    void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isWefax() ? { wefaxHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
   });
   const drawRow = (b64: string) => {
     const bin = atob(b64);
@@ -196,6 +205,28 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         // the bottom dot first: row 0 at the bottom of each copy
         for (const copy of [0, 1]) hg.fillRect(x, (copy * 14 + 13 - r) * HELL_DOT, HELL_DOT, HELL_DOT);
       }
+    }
+  };
+
+  // ---------------- WEFAX: the picture, line by line, scaled to the canvas; a new picture clears it
+  const WEFAX_W = 904, WEFAX_H = 600;
+  const wefaxCanvas = h('canvas', { width: WEFAX_W, height: WEFAX_H, class: 'wefax-pic', title: 'WEFAX: the picture being received. Each one is saved as a PNG in the data folder\'s WEFAX folder when it ends.' }) as HTMLCanvasElement;
+  const fg = wefaxCanvas.getContext('2d')!;
+  fg.fillStyle = '#05070f';
+  fg.fillRect(0, 0, WEFAX_W, WEFAX_H);
+  let wefaxY = 0;
+  const drawWefax = (width: number, first: number, b64: string) => {
+    const bin = atob(b64), n = Math.floor(bin.length / width);
+    if (first === 0) { fg.fillStyle = '#05070f'; fg.fillRect(0, 0, WEFAX_W, WEFAX_H); wefaxY = 0; }
+    for (let r = 0; r < n; r++) {
+      // full: move the picture up a line
+      if (wefaxY >= WEFAX_H) { fg.drawImage(wefaxCanvas, 0, 1, WEFAX_W, WEFAX_H - 1, 0, 0, WEFAX_W, WEFAX_H - 1); wefaxY = WEFAX_H - 1; }
+      const line = fg.createImageData(WEFAX_W, 1);
+      for (let x = 0; x < WEFAX_W; x++) {
+        const v = bin.charCodeAt(r * width + Math.min(width - 1, Math.floor((x * width) / WEFAX_W)));
+        line.data[4 * x] = line.data[4 * x + 1] = line.data[4 * x + 2] = v; line.data[4 * x + 3] = 255;
+      }
+      fg.putImageData(line, 0, wefaxY++);
     }
   };
 
@@ -299,10 +330,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
-    statusLine, wf, hellCanvas, rx, qsoBar, macroBar,
+    statusLine, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
@@ -365,6 +396,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const fsq = mode === 'FSQ';
     const ifkp = mode === 'IFKP';
     const navtex = mode === 'NAVTEX';
+    const wefax = mode === 'WEFAX';
     const hell = mode === 'HELL';
     const mfsk = mode === 'MFSK';
     const psk = mode !== 'RTTY';           // PSK, QPSK, Olivia, JTTY, CW and THOR: a signal at one audio frequency
@@ -379,10 +411,12 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     fsqSel.value = s.fsqSpeed ?? 'FSQ-4.5';
     ifkpSel.value = s.ifkpSpeed ?? 'IFKP-1.0';
     navtexSel.value = s.navtexMode ?? 'NAVTEX';
+    wefaxSel.value = s.wefaxMode ?? 'WEFAX576';
+    lpmSel.value = String(s.wefaxLpm ?? 120);
     hellSel.value = s.hellMode ?? 'FELDHELL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
-    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : ifkp ? ifkpName(s.ifkpSpeed ?? 'IFKP-1.0') : navtex ? navtexName(s.navtexMode ?? 'NAVTEX') : mode;
+    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : ifkp ? ifkpName(s.ifkpSpeed ?? 'IFKP-1.0') : navtex ? navtexName(s.navtexMode ?? 'NAVTEX') : wefax ? `${wefaxName(s.wefaxMode ?? 'WEFAX576')} · ${s.wefaxLpm ?? 120} lpm` : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     customShift.hidden = psk || !custom;
@@ -396,6 +430,9 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     fsqSel.hidden = !fsq;
     ifkpSel.hidden = !ifkp;
     navtexSel.hidden = !navtex;
+    wefaxSel.hidden = !wefax;
+    lpmSel.hidden = !wefax;
+    wefaxCanvas.hidden = !wefax;
     hellSel.hidden = !hell;
     mfskSel.hidden = !mfsk;
     jttyProfSel.hidden = !jtty;
@@ -417,7 +454,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     view.classList.toggle('ifkp', ifkp);
     view.classList.toggle('navtex', navtex);
     // receive only: no typing, macros or TX
-    view.classList.toggle('rxonly', navtex);
+    view.classList.toggle('wefax', wefax);
+    view.classList.toggle('rxonly', navtex || wefax);
     view.classList.toggle('hell', hell);
     view.classList.toggle('mfsk', mfsk);
     if (cw) {
@@ -480,6 +518,18 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       spaceLine.title = 'Upper edge of the DominoEX signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The DominoEX signal, Hz (click the waterfall on its middle)';
+    } else if (wefax) {
+      // black and white, 400 Hz either side of the carrier
+      const mid = s.wefaxHz ?? 1900;
+      markLine.style.left = `${((mid + 400) / WF_MAX_HZ) * 100}%`;
+      markLine.title = 'White';
+      spaceLine.hidden = false;
+      spaceLine.style.left = `${((mid - 400) / WF_MAX_HZ) * 100}%`;
+      spaceLine.title = 'Black';
+      const what = st.wefaxState === 'IMAGE' ? ` · picture, line ${st.wefaxLines ?? 0}` : st.wefaxState === 'PHASING' ? ' · phasing' : st.wefaxState === 'APT' ? ' · waiting for APT start' : '';
+      const saved = st.wefaxSaved ? ` · ${st.wefaxPictures ?? 0} saved, last ${st.wefaxSaved.split(/[\\/]/).pop()}` : '';
+      freqText.textContent = `${Math.round(mid - 400)}–${Math.round(mid + 400)} Hz${what}${saved}`;
+      freqText.title = st.wefaxSaved ? `The last picture: ${st.wefaxSaved}` : 'Black and white, Hz (click the waterfall on the middle of the signal). A picture starts after APT start, is lined up on the phasing lines, and ends at APT stop.';
     } else if (navtex) {
       // the two tones, 170 Hz apart: the upper one is 1
       const mid = s.navtexHz ?? 1000;
@@ -573,7 +623,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : ifkp ? 'an IFKP' : navtex ? 'a NAVTEX' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
+      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : ifkp ? 'an IFKP' : navtex ? 'a NAVTEX' : wefax ? 'a WEFAX' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
@@ -591,6 +641,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'tx-end': addText('\n', 'tx'); break;
       case 'spectrum': drawRow(e.row); break;
       case 'hell': drawHell(e.cols); break;
+      case 'wefax': drawWefax(e.width, e.first, e.rows); break;
       case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
     }
   });
@@ -600,7 +651,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         const s = await api.rttyStatus();
         setMeter(s.quality);
         // PSK: the AFC moves the carrier; follow it on the waterfall (and JTTY's last frame, CW's measured speed)
-        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
+        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.wefaxState !== st.wefaxState || s.wefaxLines !== st.wefaxLines || s.wefaxSaved !== st.wefaxSaved || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
       } catch { /* */ }
     }
   }, 700);

@@ -15,14 +15,14 @@ any later version (see `LICENSE`). It builds on the work below.
   Jean-Paul Roubelat F6FBB (1990).
 
 - **fldigi** (Dave Freese W1HKJ and the fldigi developers, GNU GPL version 3 or later): DigiStation's THOR, MFSK,
-  DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, Feld Hell and QPSK modems are written out from fldigi's sources so that they work with
+  DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, Feld Hell and QPSK modems are written out from fldigi's sources so that they work with
   fldigi: `src/main/thor.ts` (`thor.cxx`, also by John Douyere VK2ETA and John Phelps KL4YFD), `mfsk.ts` and
   `mfskcore.ts` (`mfsk.cxx`, `viterbi.cxx`, `interleave.cxx`, MFSK varicode), `dominoex.ts` (`dominoex.cxx`,
   `dominovar.cxx`), `mt63.ts` (`mt63base.cxx`, `dsp.cxx`, `mt63.cxx` and their tables, from Pawel Jalocha SP9VRC's
   MT63 code), `throb.ts` (`throb.cxx`, ThrobX by Joe Veldhuis KD8ATU), `fsq.ts` (`fsq.cxx`, `fsq_varicode.cxx`,
   `crc8.h`; FSQ itself is by Murray Greenman ZL1BPU and Con Wassilieff ZL2AFP), `ifkp.ts` (`ifkp.cxx`,
   `ifkp_varicode.cxx`), `navtex.ts` (`navtex.cxx`, its CCIR 476 tables, FEC and W7AY's automatic threshold
-  correction), `hell.ts` (`feld.cxx`, its
+  correction), `wefax.ts` (`wefax.cxx`: its discriminator, APT and phasing detection), `hell.ts` (`feld.cxx`, its
   7x7 font) and the QPSK code in `psk.ts` (`psk.cxx`). Much of this fldigi code was adapted from **gmfsk** by Tomi
   Manninen OH2BNS (GNU GPL). Olivia and Contestia (`olivia.ts`) are our own code; a test checks Contestia against
   fldigi's encoder.
