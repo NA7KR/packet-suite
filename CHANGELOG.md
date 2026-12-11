@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.27 — pre-release beta — 2026-12-11
 
 ### New
 - **URONode-NG: HF packet on a shared radio, and a channel schedule.** KISS (Direwolf, SoundModem) and 6PACK ports
@@ -14,6 +14,20 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   Several channels on at once are scanned (dwell time per channel); it never moves during a session or while a
   station is calling, and `C <port> <call>` first tunes to that port's channel. The page also says how to let
   several programs share the radio's sound card on Windows (untick *exclusive control*) and Linux.
+
+### Tested with
+- All suite tests: FBB-NG 61, URONode-NG 75, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated from 0.1.26, every app and the node
+  link between them as before. On the Debian one a shared radio with an HF packet (KISS) port and a VARA HF port,
+  tuned through a stand-in for Hamlib rigctld: frequency and mode set for each channel, scanning between two
+  channels, the port that is not on the channel shown as not listening / not sending.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.26.
+
+### Known issues
+- Not yet tried with a real radio, Direwolf, VARA HF or ardopcf taking turns on the air. Reports welcome.
+- HRD Rig Control tunes the frequency but the node can't set the mode through it; set the mode on the radio, or use
+  rigctld.
+- A NET/ROM link on the HF packet port holds the radio while it is up: set NET/ROM quality 0 on that port.
 
 ## 0.1.26 — pre-release beta — 2026-12-10
 
