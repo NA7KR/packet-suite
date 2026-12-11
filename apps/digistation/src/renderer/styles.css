@@ -659,6 +659,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.fsq .wf-tone.mark, .rtty-view.fsq .wf-tone.space { border-left: 2px solid #2dd4bf; }
 .rtty-view.fsq .wf-tone.mark::after { content: 'FSQ'; color: #2dd4bf; }
 .rtty-view.fsq .wf-tone.space::after { content: ''; }
+.profile .kind.ifkp { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
+.rtty-view.ifkp .wf-tone.mark, .rtty-view.ifkp .wf-tone.space { border-left: 2px solid #f472b6; }
+.rtty-view.ifkp .wf-tone.mark::after { content: 'IFKP'; color: #f472b6; }
+.rtty-view.ifkp .wf-tone.space::after { content: ''; }
 .profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }

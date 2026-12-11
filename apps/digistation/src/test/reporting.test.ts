@@ -57,6 +57,7 @@ test('Logging options: operator, dB reports in the comment, mode as RTTY', () =>
   assert.equal(th.notes, undefined);
   const fq = logForm({ ...qso, mode: 'FSQ', rstSent: '599', rstRcvd: '579' }, { hrd: false, hrdHost: '', hrdPort: 0, modeAsRtty: true, dbToComments: true });
   assert.equal(fq.mode, 'FSQ');
+  assert.equal(logForm({ ...qso, mode: 'IFKP', rstSent: '599', rstRcvd: '579' }, { hrd: false, hrdHost: '', hrdPort: 0, modeAsRtty: true, dbToComments: true }).mode, 'IFKP');
   assert.equal(fq.notes, undefined);
   const hl = logForm({ ...qso, mode: 'FSKHELL', rstSent: '599', rstRcvd: '579' }, { hrd: false, hrdHost: '', hrdPort: 0, modeAsRtty: true, dbToComments: true });
   assert.equal(hl.mode, 'FSKHELL');

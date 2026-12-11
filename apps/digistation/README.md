@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -160,6 +160,19 @@ and FSQ pictures are not included. FSQ has no AFC: click within about 4 Hz of th
 MFSK with submode FSQCALL. `src/main/fsq.ts` is written from fldigi's `fsq.cxx`; our transmitter sends the same
 audio as fldigi's, written out from its source. In the tests (SNR in 3 kHz) every speed copies at -10 dB with the
 squelch at its default, and FSQ 4.5 at -13 dB with it off; a minute of noise prints nothing.
+
+## IFKP
+
+**IFKP** (under *Digital*) is fldigi's IFKP, a chat mode built like FSQ: 33 tones 11.7 Hz apart (387 Hz wide),
+each symbol a step up of one to 32 tones from the last, so the receiver needs no timing. IFKP 0.5, 1.0 (fldigi's
+usual one) and 2.0, about 2, 4 and 8 baud; lower case and space take one symbol, capitals and figures two. There
+is no header: a transmission is the text between idle symbols. The receiver lists the call after "de " as heard,
+as fldigi does, and the toolbar shows it with fldigi's signal-to-noise. IFKP pictures and avatars are not
+included. IFKP has no AFC: click within about 4 Hz of the middle. ADIF has no IFKP, so QSOs log as mode MFSK with
+submode IFKP (fldigi's name for it), as JTTY does. `src/main/ifkp.ts` is written from fldigi's `ifkp.cxx`; our
+transmitter sends the same audio as fldigi's, written out from its source. In the tests (SNR in 3 kHz) IFKP 0.5
+and 1.0 copy at -10 dB and IFKP 2.0 at -8 dB with the squelch at its default, IFKP 1.0 at -13 dB with it off, and
+a minute of noise prints nothing.
 
 ## MFSK
 

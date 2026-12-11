@@ -17,12 +17,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
 import type { KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
-import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
+import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { PALETTE } from './ft8view.js';
 
@@ -46,11 +46,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const tab = h('div', { class: 'tab', role: 'tab', onclick: onActivate }, dot, tabLabel,
     h('button', { class: 'close', title: 'Close (receiving keeps going until Stop)', onclick: (e: Event) => { e.stopPropagation(); onClose(); } }, '×'));
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
-  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m === 'FSQ' ? 'FSQ' : m);
+  const modeName = (m: string) => (m === 'OLIVIA' ? 'Olivia' : m === 'CONTESTIA' ? 'Contestia' : m === 'HELL' ? 'Hell' : m === 'DOMINO' ? 'DominoEX' : m === 'THROB' ? 'Throb' : m === 'FSQ' ? 'FSQ' : m === 'IFKP' ? 'IFKP' : m);
   /** fldigi's MT63 names: MT63-1KL is MT63 1000 Hz wide, long interleave */
   const mt63Name = (p: string) => p.replace('-1K', '-1000').replace('-2K', '-2000').replace(/S$/, ' short').replace(/L$/, ' long');
   const mt63Bw = (p: string) => (p.startsWith('MT63-500') ? 500 : p.startsWith('MT63-2K') ? 2000 : 1000);
-  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'MFSK', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
+  const modeSel = h('select', { class: 'band', title: 'Mode' }, ...(['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'MFSK', 'HELL'] as const).map(m => h('option', { value: m }, modeName(m)))) as HTMLSelectElement;
   const wpmSel = h('select', { class: 'band', title: 'CW sending speed, words per minute. The receiver follows the other station\'s speed on its own.' },
     ...[5, 8, 10, 12, 13, 15, 18, 20, 22, 25, 28, 30, 35, 40].map(w => h('option', { value: w }, `${w} WPM`))) as HTMLSelectElement;
   wpmSel.onchange = () => set({ cwWpm: Number(wpmSel.value) });
@@ -79,7 +79,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const fsqName = (p: string) => p.replace('FSQ-', 'FSQ ');
   const fsqSel = h('select', { class: 'band', title: 'FSQ speed (baud). The other station must use the same. 4.5 is fldigi\'s usual one; 1.5 and 2 copy weaker signals, 6 is quicker. Every transmission starts with your call and its checksum (FSQCALL directed form). Type a call first to direct a message (allcall for everyone)' },
     ...FSQ_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, fsqName(p)))) as HTMLSelectElement;
-  const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, Throb, FSQ, MFSK, Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
+  /** "IFKP 1.0" */
+  const ifkpName = (p: string) => p.replace('IFKP-', 'IFKP ');
+  const ifkpSel = h('select', { class: 'band', title: 'IFKP speed. The other station must use the same. 1.0 (3.9 baud) is fldigi\'s usual one; 0.5 copies weaker signals, 2.0 is quicker' },
+    ...IFKP_KEYBOARD_SPEEDS.map(p => h('option', { value: p }, ifkpName(p)))) as HTMLSelectElement;
+  const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, Throb, FSQ, IFKP, MFSK, Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
     h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   /** PSK and Olivia: one signal at one audio frequency, no mark/space */
   const isPsk = () => (rs().mode ?? 'RTTY') !== 'RTTY';
@@ -92,6 +96,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const isMt63 = () => rs().mode === 'MT63';
   const isThrob = () => rs().mode === 'THROB';
   const isFsq = () => rs().mode === 'FSQ';
+  const isIfkp = () => rs().mode === 'IFKP';
   const isHell = () => rs().mode === 'HELL';
   const isMfsk = () => rs().mode === 'MFSK';
   const jttyProfSel = h('select', { class: 'band', title: 'JTTY contest exchange packing: both stations should use the same. Plain text works for everything; Field Day and RTTY Roundup send their exchanges in fewer frames.' },
@@ -129,6 +134,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   mt63Sel.onchange = () => set({ mt63Speed: mt63Sel.value });
   throbSel.onchange = () => set({ throbSpeed: throbSel.value });
   fsqSel.onchange = () => set({ fsqSpeed: fsqSel.value });
+  ifkpSel.onchange = () => set({ ifkpSpeed: ifkpSel.value });
   hellSel.onchange = () => set({ hellMode: hellSel.value, ...(hellSel.value === 'HELLX9' ? { hellHz: 1700 } : {}) });
   mfskSel.onchange = () => set({ mfskSpeed: mfskSel.value });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
@@ -149,7 +155,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   canvas.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
+    void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
   });
   const drawRow = (b64: string) => {
     const bin = atob(b64);
@@ -287,7 +293,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, rx, qsoBar, macroBar,
@@ -351,6 +357,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const mt63 = mode === 'MT63';
     const throb = mode === 'THROB';
     const fsq = mode === 'FSQ';
+    const ifkp = mode === 'IFKP';
     const hell = mode === 'HELL';
     const mfsk = mode === 'MFSK';
     const psk = mode !== 'RTTY';           // PSK, QPSK, Olivia, JTTY, CW and THOR: a signal at one audio frequency
@@ -363,10 +370,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     mt63Sel.value = s.mt63Speed ?? 'MT63-1KL';
     throbSel.value = s.throbSpeed ?? 'THROB2';
     fsqSel.value = s.fsqSpeed ?? 'FSQ-4.5';
+    ifkpSel.value = s.ifkpSpeed ?? 'IFKP-1.0';
     hellSel.value = s.hellMode ?? 'FELDHELL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
-    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : mode;
+    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : ifkp ? ifkpName(s.ifkpSpeed ?? 'IFKP-1.0') : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     customShift.hidden = psk || !custom;
@@ -378,6 +386,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     mt63Sel.hidden = !mt63;
     throbSel.hidden = !throb;
     fsqSel.hidden = !fsq;
+    ifkpSel.hidden = !ifkp;
     hellSel.hidden = !hell;
     mfskSel.hidden = !mfsk;
     jttyProfSel.hidden = !jtty;
@@ -396,6 +405,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     view.classList.toggle('mt63', mt63);
     view.classList.toggle('throb', throb);
     view.classList.toggle('fsq', fsq);
+    view.classList.toggle('ifkp', ifkp);
     view.classList.toggle('hell', hell);
     view.classList.toggle('mfsk', mfsk);
     if (cw) {
@@ -458,6 +468,17 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       spaceLine.title = 'Upper edge of the DominoEX signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The DominoEX signal, Hz (click the waterfall on its middle)';
+    } else if (ifkp) {
+      // the band edges: 33 tones 11.7 Hz apart
+      const mid = s.ifkpHz ?? 1500, bw = IFKP_BW_HZ;
+      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      markLine.title = 'Lower edge of the IFKP signal';
+      spaceLine.hidden = false;
+      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      spaceLine.title = 'Upper edge of the IFKP signal';
+      const heard = (st.ifkpSnr !== undefined ? ` · s/n ${st.ifkpSnr} dB` : '') + (st.ifkpHeard ? ` · heard ${st.ifkpHeard}` : '');
+      freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz${heard}`;
+      freqText.title = 'The IFKP signal, Hz (click the waterfall on its middle, within about 4 Hz: IFKP has no AFC). The signal-to-noise as fldigi shows it, and the last station heard after "de ".';
     } else if (fsq) {
       // the band edges: 33 tones 8.79 Hz apart
       const mid = s.fsqHz ?? 1500, bw = FSQ_BW_HZ;
@@ -529,7 +550,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
+      : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : ifkp ? 'an IFKP' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
@@ -556,7 +577,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         const s = await api.rttyStatus();
         setMeter(s.quality);
         // PSK: the AFC moves the carrier; follow it on the waterfall (and JTTY's last frame, CW's measured speed)
-        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
+        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
       } catch { /* */ }
     }
   }, 700);
