@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.23 — 2026-12-11
 
 ### Added
 - **Choose the modes you see:** Settings → Modes has two boxes for each mode.
