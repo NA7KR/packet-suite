@@ -21,6 +21,13 @@
   - Each character waits two symbols before it prints, so noise and the end of a transmission leave no stray characters.
   - QSOs log as ADIF mode THRB with submodes THROB1 … THROB4 and THRBX1 … THRBX4.
   - In the tests (SNR in 3 kHz), Throb 1 and ThrobX 1 copy at −15 dB, Throb 2 and ThrobX 2 at −12, Throb 4 at −6 and ThrobX 4 at −5. Our transmitter sends the same audio as fldigi's transmitter written out from its source, and the receiver reads it.
+- **NAVTEX and SITOR-B** (receive only), with their own sidebar entry, written out from fldigi's `navtex.cxx`.
+  - 100 baud, 170 Hz shift, CCIR 476 with its time-diversity error correction; fldigi's receiver (W7AY's automatic threshold correction, early/late bit timing, the search for the characters and their copies, and the same ways of mending a bad character).
+  - NAVTEX: the message header (station, subject, number) and the signal-to-noise in the toolbar; what comes between messages is held until the next ZCZC. SITOR-B: the text as it comes.
+  - No typing, macros or TX on the NAVTEX screen; the engine refuses to transmit NAVTEX.
+  - Logs as ADIF mode TOR with submode NAVTEX or SITORB.
+  - In the tests (SNR in 3 kHz) a message reads whole at −5 dB, and two minutes of noise print nothing. fldigi's transmitter, written out in the tests, reads.
+  - Not included: fldigi's AFC, station list and message log.
 - **IFKP**, with its own sidebar entry: IFKP 0.5, 1.0 (default) and 2.0, written out from fldigi's `ifkp.cxx`.
   - 33 tones, incremental frequency keying like FSQ, and a varicode of one or two symbols a character.
   - The receiver shows the station after "de " as heard, with fldigi's signal-to-noise.
