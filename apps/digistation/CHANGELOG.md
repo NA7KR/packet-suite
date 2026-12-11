@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.22 — 2026-12-11
 
 ### Added
 - **DominoEX** (fldigi's IFK+ mode without error correction) on the keyboard screen, with its own sidebar entry: DominoEX Micro, 4, 5, 8, 11, 16 and 22 in the toolbar (DominoEX 11 by default). The same 18 tones as THOR, where only the step from one tone to the next counts, so drift and tuning a few tones off do not matter; with no error correction the text comes out at once and is faster than THOR at the same speed, but noise garbles it sooner. fldigi's CR STX CR … CR EOT CR framing (Micro: CR only); a transmission prints as a new line and the text. What fldigi sends in its secondary channel while idle is not shown. QSOs log as ADIF mode DOMINO with submode DOM11, DOM-M and so on. Written out from fldigi's source: the receiver reads a copy of fldigi's transmitter and ours sends the same audio. In the tests DominoEX 16 copies at −10 dB SNR in 3 kHz, DominoEX 11 at −12, DominoEX 4 at −14. fldigi's optional MultiPSK FEC is not included. Not yet tried on the air.
