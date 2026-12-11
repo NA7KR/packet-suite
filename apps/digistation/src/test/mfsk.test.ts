@@ -75,6 +75,8 @@ test('the screen\'s speed list and band widths match the modem', () => {
   assert.deepEqual(shape('MFSK31'), [31.25, 8, 3, 10]);
   assert.deepEqual(shape('MFSK64'), [62.5, 16, 4, 10]);
   assert.deepEqual(shape('MFSK128'), [125, 16, 4, 20]);
+  assert.deepEqual(shape('MFSK64L'), [62.5, 16, 4, 400]);
+  assert.deepEqual(shape('MFSK128L'), [125, 16, 4, 800]);
 });
 
 test('varicode decoder: fldigi\'s idle (a 1 and 32 zero bits) prints nothing', () => {
@@ -119,13 +121,27 @@ test('weak signals: MFSK16 copies at -12 dB SNR (3 kHz), MFSK32 at -10 dB', () =
   }
 });
 
-test('weak signals, the other speeds: MFSK4 at -18 dB, MFSK8 and MFSK11 at -14, MFSK22 and MFSK31 at -10, MFSK64 at -6, MFSK128 at -2', () => {
-  for (const [speed, snrDb] of [['MFSK4', -18], ['MFSK8', -14], ['MFSK11', -14], ['MFSK22', -10], ['MFSK31', -10], ['MFSK64', -6], ['MFSK128', -2]] as const) {
+test('weak signals, the other speeds: MFSK4 at -18 dB, MFSK8 and MFSK11 at -14, MFSK22 and MFSK31 at -10, MFSK64 at -6, MFSK128 at -2, MFSK64L at -7, MFSK128L at -4', () => {
+  for (const [speed, snrDb] of [['MFSK4', -18], ['MFSK8', -14], ['MFSK11', -14], ['MFSK22', -10], ['MFSK31', -10], ['MFSK64', -6], ['MFSK128', -2], ['MFSK64L', -7], ['MFSK128L', -4]] as const) {
     for (const seed of [1, 2, 3]) {
       const f = found(decode(signal(TEXT, { speed, snrDb, seed }), { speed }).text, printed(TEXT));
       assert.ok(f >= 0.9, `${speed} at ${snrDb} dB seed ${seed}: ${f.toFixed(3)}`);
     }
   }
+});
+
+test('MFSK64L and MFSK128L: the long interleave carries the text through 2 s with no signal (MFSK64 and MFSK128 lose some)', () => {
+  const dropout = (speed: string) => {
+    const m = new MfskModulator({ speed, centerHz: 1500 }, 12000, 0.5);
+    const pre = m.preamble(), txt = m.text(TEXT), post = m.postamble();
+    const x = join([new Float32Array(2000), pre, txt, post, new Float32Array(9000)]);
+    // the signal gone for 2 s from the middle of the text, in noise 10 dB down
+    const at = 2000 + pre.length + Math.floor(txt.length / 2);
+    x.fill(0, at, at + 24000);
+    return decode(addNoise(x, 10, 1), { speed }).text;
+  };
+  for (const speed of ['MFSK64L', 'MFSK128L']) assert.ok(dropout(speed).endsWith(printed(TEXT)), `${speed}: ${JSON.stringify(dropout(speed))}`);
+  for (const speed of ['MFSK64', 'MFSK128']) assert.ok(found(dropout(speed), printed(TEXT)) < 0.9, speed);
 });
 
 test('noise alone: the squelch keeps the screen clean and the meter low', () => {
@@ -173,9 +189,9 @@ test('reads fldigi\'s MFSK16 transmitter (written out from mfsk.cxx at its own 8
   assert.ok(diff < 0.01, `largest difference ${diff}`);
 });
 
-test('reads fldigi\'s transmitter at the other shapes (8 tones of 3 bits, 32 of 5, 11025 Hz, depth 20), and sends the same', () => {
+test('reads fldigi\'s transmitter at the other shapes (8 tones of 3 bits, 32 of 5, 11025 Hz, depth 20, the long 400 and 800), and sends the same', () => {
   // as above, with fldigi's numbers for each mode (mfsk.cxx: samplerate, symlen, symbits, depth, numtones, preamble)
-  for (const [speed, sr, symlen, bits, depth, tones, pre] of [['MFSK31', 8000, 256, 3, 10, 8, 107], ['MFSK4', 8000, 2048, 5, 5, 32, 107], ['MFSK11', 11025, 1024, 4, 10, 16, 107], ['MFSK128', 8000, 64, 4, 20, 16, 214]] as const) {
+  for (const [speed, sr, symlen, bits, depth, tones, pre] of [['MFSK31', 8000, 256, 3, 10, 8, 107], ['MFSK4', 8000, 2048, 5, 5, 32, 107], ['MFSK11', 11025, 1024, 4, 10, 16, 107], ['MFSK128', 8000, 64, 4, 20, 16, 214], ['MFSK64L', 8000, 128, 4, 400, 16, 2500], ['MFSK128L', 8000, 64, 4, 800, 16, 5000]] as const) {
     const spacing = sr / symlen, bandwidth = (tones - 1) * spacing, f0 = 1400;
     const enc = new ConvEncoder(), inlv = new Interleaver(bits, depth, true);
     let ph = 0, state = 0, reg = 0;
