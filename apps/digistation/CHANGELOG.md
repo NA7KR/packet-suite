@@ -21,6 +21,12 @@
   - Each character waits two symbols before it prints, so noise and the end of a transmission leave no stray characters.
   - QSOs log as ADIF mode THRB with submodes THROB1 … THROB4 and THRBX1 … THRBX4.
   - In the tests (SNR in 3 kHz), Throb 1 and ThrobX 1 copy at −15 dB, Throb 2 and ThrobX 2 at −12, Throb 4 at −6 and ThrobX 4 at −5. Our transmitter sends the same audio as fldigi's transmitter written out from its source, and the receiver reads it.
+- **IFKP**, with its own sidebar entry: IFKP 0.5, 1.0 (default) and 2.0, written out from fldigi's `ifkp.cxx`.
+  - 33 tones, incremental frequency keying like FSQ, and a varicode of one or two symbols a character.
+  - The receiver shows the station after "de " as heard, with fldigi's signal-to-noise.
+  - QSOs log as ADIF mode MFSK with submode IFKP (ADIF has no IFKP).
+  - In the tests (SNR in 3 kHz) IFKP 0.5 and 1.0 copy at −10 dB and IFKP 2.0 at −8 dB with the default squelch, IFKP 1.0 at −13 dB with it off, and a minute of noise prints nothing. Our transmitter sends the same audio as fldigi's transmitter written out from its source.
+  - Not included: IFKP pictures and avatars.
 - **FSQ** (FSQCALL), with its own sidebar entry: FSQ 1.5, 2, 3, 4.5 (default) and 6 baud, written out from fldigi's `fsq.cxx`.
   - 33 tones, incremental frequency keying (no timing to recover), varicode of one or two symbols a character.
   - Every transmission starts with your call and its CRC-8 and ends with fldigi's end mark (directed form). The receiver checks the CRC, prints `K1ABC: ` before the text, and shows the last station heard and fldigi's signal-to-noise.

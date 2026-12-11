@@ -39,9 +39,11 @@ function dateTime(ms: number) {
 /** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it);
  * JTTY is MFSK with submode JTTY (as WSJT-X logs it);
  * PSK31 … PSK1000 and QPSK31 … QPSK500 are PSK with that as submode (ADIF 3); "OLIVIA 16/500" is OLIVIA with that as its submode;
- * THOR-M, THOR4 … THOR22 and THOR25X4 … THOR100 are THOR with that as submode (ADIF 3.1); DominoEX DOM-M, DOM4 … DOM22 are DOMINO with that as submode (ADIF 3.1); MT63 has no submodes in ADIF: MT63-1KL is logged as MT63; Throb is THRB with submode THROB1, THROB2 or THROB4, ThrobX THRB with THRBX1, THRBX2 or THRBX4 (ADIF 3.1); Feld Hell is HELL; Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105 and Hell 80 are HELL with submode SLOWHELL, HELLX5, HELLX9, FSKHELL, HFSK or HELL80 (ADIF 3.1); MFSK4 … MFSK128 are MFSK with that as submode (ADIF 3.1); FSQ is MFSK with submode FSQCALL (ADIF 3.1). */
+ * THOR-M, THOR4 … THOR22 and THOR25X4 … THOR100 are THOR with that as submode (ADIF 3.1); DominoEX DOM-M, DOM4 … DOM22 are DOMINO with that as submode (ADIF 3.1); MT63 has no submodes in ADIF: MT63-1KL is logged as MT63; Throb is THRB with submode THROB1, THROB2 or THROB4, ThrobX THRB with THRBX1, THRBX2 or THRBX4 (ADIF 3.1); Feld Hell is HELL; Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105 and Hell 80 are HELL with submode SLOWHELL, HELLX5, HELLX9, FSKHELL, HFSK or HELL80 (ADIF 3.1); MFSK4 … MFSK128 are MFSK with that as submode (ADIF 3.1); FSQ is MFSK with submode FSQCALL (ADIF 3.1); IFKP, which ADIF does not list, is MFSK with fldigi's name
+ * for it as submode, as JTTY. */
 const modeFields = (m: string) => (m === 'FT4' || m === 'JTTY' || /^MFSK\d+$/.test(m) ? field('mode', 'MFSK') + field('submode', m)
   : m === 'FSQ' ? field('mode', 'MFSK') + field('submode', 'FSQCALL')
+  : m === 'IFKP' ? field('mode', 'MFSK') + field('submode', 'IFKP')
   : /^Q?PSK\d+$/.test(m) ? field('mode', 'PSK') + field('submode', m)
     : /^OLIVIA \d+\/\d+$/.test(m) ? field('mode', 'OLIVIA') + field('submode', m)
     // ADIF has no Contestia submodes: the speed is not logged
@@ -79,7 +81,7 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
 }
 
 /** the keyboard screen's modes (Olivia is logged as "OLIVIA 16/500"): not WSJT-X modes */
-const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+$/.test(m) || /^OLIVIA/.test(m) || /^CONTESTIA/.test(m) || m === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(m) || /^DOM(\d+|-M)$/.test(m) || /^MT63/.test(m) || /^THROBX?\d$/.test(m) || m === 'FSQ' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(m) || /^MFSK\d+$/.test(m);
+const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+$/.test(m) || /^OLIVIA/.test(m) || /^CONTESTIA/.test(m) || m === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(m) || /^DOM(\d+|-M)$/.test(m) || /^MT63/.test(m) || /^THROBX?\d$/.test(m) || m === 'FSQ' || m === 'IFKP' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(m) || /^MFSK\d+$/.test(m);
 
 /** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
 export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {

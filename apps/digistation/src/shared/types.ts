@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -199,6 +199,9 @@ export const THROB_BW_HZ: Record<string, number> = { THROB1: 72, THROB2: 72, THR
 /** FSQ speeds (fldigi's); 33 tones 8.79 Hz apart, 290 Hz wide */
 export const FSQ_KEYBOARD_SPEEDS = ['FSQ-1.5', 'FSQ-2', 'FSQ-3', 'FSQ-4.5', 'FSQ-6'] as const;
 export const FSQ_BW_HZ = 290;
+/** IFKP speeds (fldigi's); 33 tones 11.7 Hz apart, 387 Hz wide */
+export const IFKP_KEYBOARD_SPEEDS = ['IFKP-0.5', 'IFKP-1.0', 'IFKP-2.0'] as const;
+export const IFKP_BW_HZ = 387;
 /** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */
 export const RTTY_BAUDS = [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300] as const;
 export const RTTY_SHIFTS = [23, 85, 160, 170, 182, 200, 240, 350, 425, 850] as const;
@@ -246,6 +249,10 @@ export interface RttySettings {
   fsqSpeed?: string;
   /** FSQ: audio frequency of the middle of the signal, Hz (fldigi: 1500) */
   fsqHz?: number;
+  /** IFKP: speed, "IFKP-0.5", "IFKP-1.0" (default) or "IFKP-2.0" */
+  ifkpSpeed?: string;
+  /** IFKP: audio frequency of the middle of the signal, Hz (fldigi: 1500) */
+  ifkpHz?: number;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -304,6 +311,10 @@ export interface RttyStatus {
   fsqSnr?: number;
   /** FSQ: the last station heard with a right CRC */
   fsqHeard?: string;
+  /** IFKP: signal to noise as fldigi shows it (s2n), dB, while running */
+  ifkpSnr?: number;
+  /** IFKP: the last station heard after "de " */
+  ifkpHeard?: string;
   /** Throb: signal to noise as fldigi shows it, dB, once something was heard */
   throbSnr?: number;
   /** Throb: how far the AFC has moved from where we listen, Hz */
@@ -443,7 +454,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}` | 'FSQ' | 'SLOWHELL' | 'HELLX5' | 'HELLX9' | 'FSKHELL' | 'HFSK' | 'HELL80';
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}` | 'FSQ' | 'IFKP' | 'SLOWHELL' | 'HELLX5' | 'HELLX9' | 'FSKHELL' | 'HFSK' | 'HELL80';
   name?: string;
   qth?: string;
   notes?: string;
