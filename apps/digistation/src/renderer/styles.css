@@ -472,7 +472,7 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .rtty-macros b { color: var(--muted); font-weight: 600; }
 .rtty-txrow { display: flex; gap: 8px; padding: 6px 10px 10px; }
 .rtty-tx { flex: 1; min-height: 62px; resize: vertical; font: 14px var(--mono); text-transform: uppercase; }
-.rtty-view.psk .rtty-tx { text-transform: none; }
+.rtty-view.psk .rtty-tx, .rtty-view.ascii .rtty-tx { text-transform: none; }
 .rtty-txbtns { display: flex; flex-direction: column; gap: 6px; }
 .rtty-txbtns button { min-width: 88px; }
 .status-dot.tx { background: var(--err); box-shadow: 0 0 6px var(--err); }

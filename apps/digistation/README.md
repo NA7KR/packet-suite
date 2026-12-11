@@ -37,6 +37,13 @@ minimodem decodes DigiStation's transmit; fldigi's transmitter, written out from
 bit times as ours and decodes at every speed. In the tests (SNR in 3 kHz) 45.45 and 50 baud copy at about -6 dB, 75 and
 100 baud at -3 dB. `npx electron scripts/rtty-test.js` drives the real screen end to end.
 
+Like fldigi, the toolbar also sets the character framing: 5 data bits (Baudot, the usual amateur RTTY), or 7 or 8
+(plain ASCII: lower case and all, no letters/figures shifts, NUL as the idle); a parity bit after the data for 7 and 8
+bits (fldigi's none, even, odd, zero and one, with fldigi's names; a character whose parity bit is wrong is not
+printed); and 1, 1.5 or 2 stop bits. Both stations must use the same. fldigi's transmitter at these settings, written
+out from `rtty.cxx`, sends the same audio as ours and decodes. `RTTY_BITS`, `RTTY_PARITY` and `RTTY_STOP` run
+`scripts/rtty-test.js` at other settings.
+
 ## PSK and QPSK
 
 **PSK · QPSK** (under *Digital*) opens the same keyboard screen in PSK: BPSK at 31.25 to 1000 baud (PSK31, PSK63,

@@ -65,7 +65,7 @@
  * character is echoed to the screen when it is actually sent.
  */
 import { EventEmitter } from 'node:events';
-import { RttyDemodulator, RttyModulator, encodeBaudot } from './rtty';
+import { RttyDemodulator, RttyModulator, encodeRtty, framing, rttyIdle } from './rtty';
 import { PskDemodulator, PskModulator, isPskMode } from './psk';
 import { CONTESTIA_DEFAULT, OLIVIA_DEFAULT, OliviaDemodulator, OliviaModulator, oliviaChars } from './olivia';
 import { JttyDemodulator, frameText, jttyF0, jttyWave, normalizeJtty, packText, type ExchangeProfile } from './jtty';
@@ -82,6 +82,9 @@ import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
 import { spectrumRow } from './ft8';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
+
+/** the RTTY settings' framing, as the modem takes it */
+const frame = (s: Partial<RttySettings>) => ({ bits: s.rttyBits, parity: s.rttyParity, stop: s.rttyStop });
 
 export const RTTY_DEFAULTS: RttySettings = {
   mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, contestiaPreset: CONTESTIA_DEFAULT, contestiaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
@@ -164,7 +167,7 @@ export class RttyEngine extends EventEmitter {
   constructor(private d: RttyDeps) {
     super();
     const s = { ...RTTY_DEFAULTS, ...d.settings() };
-    this.demod = new RttyDemodulator(s, (ch, q) => this.emit('rx', ch, q));
+    this.demod = new RttyDemodulator({ ...s, ...frame(s) }, (ch, q) => this.emit('rx', ch, q));
     this.psk = new PskDemodulator({ mode: 'PSK31', centerHz: s.pskHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.contestia = new OliviaDemodulator({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, squelch: s.squelch, contestia: true }, (ch, q) => this.emit('rx', ch, q));
     this.olivia = new OliviaDemodulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
@@ -271,8 +274,8 @@ export class RttyEngine extends EventEmitter {
   /** Settings changed (tones, speed, squelch …). */
   applySettings() {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
-    this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos });
-    this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, level: this.d.txLevel() });
+    this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos, ...frame(s) });
+    this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s), level: this.d.txLevel() });
     const pm = this.pskMode();
     this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch });
     // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
@@ -397,7 +400,7 @@ export class RttyEngine extends EventEmitter {
   private async keyUp() {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     const psk = this.isPsk();
-    this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse }, RATE_OUT, this.d.txLevel());
+    this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s) }, RATE_OUT, this.d.txLevel());
     this.pskMod = psk
       ? new PskModulator({ mode: this.pskMode(), centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
       : null;
@@ -464,9 +467,9 @@ export class RttyEngine extends EventEmitter {
       this.queueAudio(this.oliviaMod.block([]), '');
       this.queueAudio(this.oliviaMod.block([]), '');
     } else {
-      // a little steady mark and two LTRS, so the other side's receiver locks before the text
+      // a little steady mark and two LTRS (NUL with 7 or 8 bits), so the other side's receiver locks before the text
       this.queueAudio(this.mod.wave([], 150), '');
-      this.queueAudio(this.mod.wave([31, 31]), '');
+      this.queueAudio(this.mod.wave([rttyIdle(s.rttyBits), rttyIdle(s.rttyBits)]), '');
     }
     this.pump = setInterval(() => this.fill(), 100);
     this.fill();
@@ -489,7 +492,7 @@ export class RttyEngine extends EventEmitter {
     const pm = this.pskMod;
     const om = this.oliviaMod;
     // RTTY: 7.5 bits a character; PSK: about 9 bits for an average character and its gap
-    const charMs = pm ? (9 / pm.baud) * 1000 : (7.5 / s.baud) * 1000;
+    const charMs = pm ? (9 / pm.baud) * 1000 : (framing(frame(s)).length / s.baud) * 1000;
     while (this.aheadUntil - this.now() < AHEAD_MS) {
       if (this.jttyTx) {
         const line = this.takeJttyLine();
@@ -604,14 +607,14 @@ export class RttyEngine extends EventEmitter {
         const n = Math.max(1, Math.floor(300 / charMs));
         const take = this.queue.slice(0, n);
         this.queue = this.queue.slice(n);
-        const codes = encodeBaudot(take, this.figs, { usos: s.usos });
+        const codes = encodeRtty(take, this.figs, { usos: s.usos, bits: s.rttyBits });
         if (codes.length) this.queueAudio(this.mod.wave(codes), take);
         this.changed();
         continue;
       }
       if (this.endAfterQueue) { void this.finish(); return; }
-      // nothing typed yet: idle with LTRS
-      this.queueAudio(this.mod.wave([31]), '');
+      // nothing typed yet: idle with LTRS (NUL with 7 or 8 bits)
+      this.queueAudio(this.mod.wave([rttyIdle(s.rttyBits)]), '');
       this.figs.figs = false;
     }
   }
@@ -644,7 +647,7 @@ export class RttyEngine extends EventEmitter {
       // QPSK: zeros that push the last character through the other side's decoder
       this.queueAudio(this.pskMod.postamble(), '');
     } else {
-      const tail = this.mod.wave([31]);
+      const tail = this.mod.wave([rttyIdle({ ...RTTY_DEFAULTS, ...this.d.settings() }.rttyBits)]);
       const mark = RttyModulator.fadeOut(this.mod.wave([], 120), RATE_OUT);
       this.queueAudio(tail, '');
       this.queueAudio(mark, '');

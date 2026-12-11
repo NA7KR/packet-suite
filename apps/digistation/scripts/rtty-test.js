@@ -20,7 +20,8 @@
  * End-to-end test of the RTTY screen in the real app: an RTTY recording through Chromium's fake
  * microphone (made here, with noise), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and
  * a fake World Radio League API. Then picks 85 Hz, a custom 600 Hz shift and 300 baud from the lists.
- * RTTY_BAUD and RTTY_SHIFT (any of fldigi's, or a custom shift) set the recording and the screen.
+ * RTTY_BAUD and RTTY_SHIFT (any of fldigi's, or a custom shift), and RTTY_BITS, RTTY_PARITY and RTTY_STOP
+ * (5/7/8; none/even/odd/zero/one; 1/1.5/2) set the recording and the screen. Then 7 bits, odd parity, 2 stop.
  *   npm run build && npx electron scripts/rtty-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -45,11 +46,12 @@ async function waitFor(fn, ms = 20000) {
 const fail = m => { console.error('RTTY FAIL: ' + m); app.exit(1); };
 
 // ---- the recording: K1ABC calling CQ at 1500 Hz center, a little noise, looping
-const { encodeBaudot, RttyModulator } = require('../dist/main/rtty.js');
+const { encodeRtty, rttyIdle, RttyModulator } = require('../dist/main/rtty.js');
 const TEXT = 'CQ CQ CQ DE K1ABC K1ABC K1ABC PSE K\n';
 const BAUD = Number(process.env.RTTY_BAUD || 45.45), SHIFT = Number(process.env.RTTY_SHIFT || 170);
-const mod = new RttyModulator({ centerHz: 1500, shift: SHIFT, baud: BAUD }, 48000, 0.3);
-const parts = [mod.wave([], 500), mod.wave([31, 31, ...encodeBaudot(TEXT.repeat(4), { figs: false })]), mod.wave([], 500)];
+const BITS = Number(process.env.RTTY_BITS || 5), PARITY = process.env.RTTY_PARITY || 'none', STOP = Number(process.env.RTTY_STOP || 1.5);
+const mod = new RttyModulator({ centerHz: 1500, shift: SHIFT, baud: BAUD, bits: BITS, parity: PARITY, stop: STOP }, 48000, 0.3);
+const parts = [mod.wave([], 500), mod.wave([rttyIdle(BITS), rttyIdle(BITS), ...encodeRtty(TEXT.repeat(4), { figs: false }, { bits: BITS })]), mod.wave([], 500)];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
 pcm.write('RIFF', 0); pcm.writeUInt32LE(36 + n * 2, 4); pcm.write('WAVEfmt ', 8); pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);
@@ -100,7 +102,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [],
   ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, txLevel: 0.3, myGrid: 'CN84' },
   rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG, hamlibStart: false },
-  rtty: { baud: BAUD, shift: SHIFT },
+  rtty: { baud: BAUD, shift: SHIFT, rttyBits: BITS, rttyParity: PARITY, rttyStop: STOP },
   logging: { hrd: true, hrdHost: '127.0.0.1', hrdPort: HRD, wrl: true, wrlKeyPlain: 'wrl_live_testkey' },
 }));
 
@@ -166,6 +168,20 @@ app.whenReady().then(async () => {
   await pick('Speed', '300');
   if (!(await waitFor(() => saved().baud === 300))) return fail('300 baud not saved: ' + JSON.stringify(saved()));
   console.log('lists OK — 85 Hz, custom 600 Hz (box shown, status shows it), 300 baud, all saved');
+
+  // data bits, parity (only shown for 7 and 8 bits) and stop bits
+  const hidden = t => js(`[...document.querySelectorAll('.rtty-view .toolbar select')].find(x => x.title.startsWith(${JSON.stringify(t)})).hidden`);
+  await pick('Data bits', '5');
+  if (!(await waitFor(() => saved().rttyBits === 5 && hidden('Parity')))) return fail('5 bits: not saved, or parity shown: ' + JSON.stringify(saved()));
+  await pick('Data bits', '7');
+  if (!(await waitFor(() => saved().rttyBits === 7))) return fail('7 bits not saved: ' + JSON.stringify(saved()));
+  if (!(await waitFor(async () => !(await hidden('Parity'))))) return fail('parity list not shown for 7 bits');
+  await pick('Parity', 'odd');
+  await pick('Stop', '2');
+  if (!(await waitFor(() => saved().rttyParity === 'odd' && saved().rttyStop === 2))) return fail('parity / stop not saved: ' + JSON.stringify(saved()));
+  if (!(await waitFor(() => js(`document.querySelector('.rtty-view .ft8-status').textContent.includes('7 bits, odd parity, 2 stop')`)))) return fail('status does not show the framing: ' + (await js(`document.querySelector('.rtty-view .ft8-status').textContent`)));
+  await shot('rtty-bits.png');
+  console.log('framing OK — 5 bits (no parity list), 7 bits, odd parity, 2 stop bits, saved and shown');
   console.log('RTTY OK');
   app.exit(0);
 }).catch(e => fail(e.stack || e));
