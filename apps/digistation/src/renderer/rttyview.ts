@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK125R … PSK1000R, 8PSK125 … 8PSK1000, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK125R … PSK1000R, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */

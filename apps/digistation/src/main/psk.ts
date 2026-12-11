@@ -109,9 +109,9 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000'] as const;
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F'] as const;
 export type PskMode = typeof PSK_MODES[number];
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000 };
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000, '8PSK125F': 125, '8PSK125FL': 125, '8PSK250F': 250, '8PSK250FL': 250, '8PSK500F': 500, '8PSK1000F': 1000, '8PSK1200F': 16000 / 13 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
 export const isQpsk = (m: PskMode) => m.startsWith('Q');
 
@@ -136,6 +136,35 @@ export const is8psk = (m: PskMode) => m.startsWith('8PSK');
 export const PSK8_DCD: Record<string, number> = { '8PSK125': 128, '8PSK250': 256, '8PSK500': 512, '8PSK1000': 1024 };
 /** which way the AFC moves for a preamble read as 1s (measured: a signal above the receiver reads as 7s) */
 const ALIAS8_SIGN = -1;
+/**
+ * 8PSK with error correction (fldigi's 8PSK125F … 8PSK1200F, psk.cxx): data bits through a rate-1/2 code
+ * (F: K=16; FL and 500F: K=13; 1000F and 1200F: PSK-R's K=7) and a 2 × 2 × depth interleaver, the coded
+ * bits packed three a symbol lowest first (tx_xpsk; the punctured modes, 2/3 rate, send three of every four),
+ * Gray-mapped (graymapped_8psk_pos). The preamble is half its length in reversals, then zero bits through
+ * the code (a steady carrier) and a NUL; the end is flush NULs. The receiver gives each symbol fldigi's
+ * three soft bits (graymapped_8psk_softbits, less sure the further the phase is from a point) and decodes
+ * as PSK-R: two pairings, the one whose decoder fits better prints (punctured: the pairing is known).
+ */
+export const PSK8F_SHAPE: Record<string, { k: number; p1: number; p2: number; depth: number; flush: number; dcd: number; punct: boolean }> = {
+  '8PSK125F': { k: 16, p1: 0o152711, p2: 0o126723, depth: 384, flush: 55, dcd: 128, punct: false },
+  '8PSK125FL': { k: 13, p1: 0o16461, p2: 0o12767, depth: 384, flush: 55, dcd: 128, punct: false },
+  '8PSK250F': { k: 16, p1: 0o152711, p2: 0o126723, depth: 512, flush: 65, dcd: 256, punct: false },
+  '8PSK250FL': { k: 13, p1: 0o16461, p2: 0o12767, depth: 512, flush: 65, dcd: 256, punct: false },
+  '8PSK500F': { k: 13, p1: 0o16461, p2: 0o12767, depth: 640, flush: 80, dcd: 512, punct: true },
+  '8PSK1000F': { k: 7, p1: 0x6d, p2: 0x4f, depth: 512, flush: 120, dcd: 1024, punct: true },
+  '8PSK1200F': { k: 7, p1: 0x6d, p2: 0x4f, depth: 512, flush: 175, dcd: 2048, punct: true },
+};
+export const is8pskFec = (m: PskMode) => m in PSK8F_SHAPE;
+/** the decoder's traceback, as fldigi's (K × 16 punctured, K × 10 not) */
+const fecDelay = (sh: { k: number; punct: boolean }) => sh.k * (sh.punct ? 16 : 10);
+/** fldigi's Gray map: symbol (3 coded bits) to phase change, in degrees */
+const GRAY8 = [0, 45, 135, 90, 315, 270, 180, 225].map(d => [Math.cos((d * Math.PI) / 180), Math.sin((d * Math.PI) / 180)] as const);
+/** fldigi's soft bits for each received phase (in eighths), highest bit first; over 128 is a 1 */
+const GRAY8_SOFT = [[25, 0, 25], [0, 25, 230], [0, 230, 230], [25, 255, 25], [230, 255, 25], [255, 230, 230], [255, 25, 230], [230, 0, 25]];
+/** 8PSK with FEC, the receiver's gate (tuned by test): the fit of noise; on above and off below this SNR; print from this fit; hold (× depth) */
+const FEC8_NOISE = 0.6, FEC8_ON = 2, FEC8_OFF = 1.2, FEC8_GATE = 0.7, FEC8_HOLD = 1;
+/** the pair a decided bit was sent in, counted back from the decoder's delay (found by test) */
+const FEC8_ALIGN = 1;
 const turn8 = (s: number): readonly [number, number] => [Math.cos(Math.PI + (s * Math.PI) / 4), Math.sin(Math.PI + (s * Math.PI) / 4)];
 /** fldigi's interleaver depth and DCD length (preamble bits) */
 export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
@@ -214,6 +243,10 @@ export class PskModulator {
   private rinlv: Interleaver | null = null;
   /** 8PSK: bits waiting to fill a symbol (fldigi's xpsk_sym, bitcount) */
   private acc = 0; private accN = 0;
+  /** 8PSK with FEC: the code, interleaver, and a punctured mode's first coded pair waiting for its second */
+  private fenc: ConvEncoder | null = null;
+  private finlv: Interleaver | null = null;
+  private fpair = -1;
   private re = 1; private im = 0;   // the carrier's current phase, as fldigi's prevsymbol
   private carry = 0;
   private enc = new QpskEncoder();
@@ -230,6 +263,30 @@ export class PskModulator {
   get qpsk() { return isQpsk(this.p.mode); }
   get pskr() { return isPskr(this.p.mode); }
   get psk8() { return is8psk(this.p.mode); }
+  get psk8fec() { return is8pskFec(this.p.mode); }
+
+  // ---- 8PSK with FEC: data bits through the code and interleaver, three coded bits a symbol, Gray-mapped
+  private fsym(bits: number[]): Float32Array {
+    const sh = PSK8F_SHAPE[this.p.mode];
+    this.fenc ??= new ConvEncoder(sh.k, sh.p1, sh.p2);
+    this.finlv ??= new Interleaver(2, sh.depth, true);
+    const turns: (readonly [number, number])[] = [];
+    for (const b of bits) {
+      const v = this.finlv.bits(this.fenc.encode(b));
+      if (sh.punct) {
+        // 2/3 rate: the first pair and the second's low bit; its high bit is not sent
+        if (this.fpair < 0) { this.fpair = v; continue; }
+        turns.push(GRAY8[(this.fpair & 3) | ((v & 1) << 2)]);
+        this.fpair = -1;
+        continue;
+      }
+      for (const x of [v & 1, (v >> 1) & 1]) {
+        this.acc |= x << this.accN++;
+        if (this.accN === 3) { turns.push(GRAY8[this.acc]); this.acc = this.accN = 0; }
+      }
+    }
+    return this.turns(turns);
+  }
 
   // ---- 8PSK: three data bits a symbol, the first in the lowest place
   private sym8(bits: number[]): Float32Array {
@@ -273,6 +330,14 @@ export class PskModulator {
 
   /** the start of a transmission: about a second of reversals (BPSK, QPSK); PSK-R and 8PSK: fldigi's preamble */
   preamble(): Float32Array {
+    if (this.psk8fec) {
+      // fldigi's clearbits(), half the preamble in reversals (no code), then zero bits through it and a NUL
+      const sh = PSK8F_SHAPE[this.p.mode];
+      this.fenc = new ConvEncoder(sh.k, sh.p1, sh.p2);
+      this.finlv = new Interleaver(2, sh.depth, true);
+      this.acc = this.accN = 0; this.fpair = -1;
+      return this.join([this.turns(new Array(sh.dcd / 2).fill(turn8(0))), this.fsym(new Array(sh.dcd).fill(0)), this.fsym(this.rchars([0]))]);
+    }
     if (this.psk8) {
       this.acc = this.accN = 0;
       return this.join([this.turns(new Array(PSK8_DCD[this.p.mode]).fill(turn8(0))), this.sym8(this.rchars([0]))]);
@@ -315,6 +380,7 @@ export class PskModulator {
   }
 
   text(t: string) {
+    if (this.psk8fec) return this.fsym(this.rchars(this.codes(t)));
     if (this.psk8) return this.sym8(this.rchars(this.codes(t)));
     if (!this.pskr) return this.bits(encodeVaricode(t));
     return this.bpsk(this.rbits(this.rchars(this.codes(t))));
@@ -323,8 +389,8 @@ export class PskModulator {
   idle(symbols: number) {
     if (this.psk8) {
       const data: number[] = [];
-      while (data.length < symbols * 3) data.push(...PskModulator.RIDLE);
-      return this.sym8(data);
+      while (data.length < symbols * (this.psk8fec ? 2 : 3)) data.push(...PskModulator.RIDLE);
+      return this.psk8fec ? this.fsym(data) : this.sym8(data);
     }
     if (!this.pskr) return this.bits(new Array(symbols).fill(0));
     const data: number[] = [];
@@ -341,6 +407,8 @@ export class PskModulator {
   postamble(): Float32Array {
     if (this.qpsk) return PskModulator.fadeOut(this.idle(Math.max(32, QPSK_DELAY + 8)), this.rate);
     // 8PSK: three NULs (fldigi's tx_flush), then 97 steady-carrier symbols
+    // 8PSK with FEC: fldigi's flush, NULs through the code
+    if (this.psk8fec) return PskModulator.fadeOut(this.fsym(this.rchars(new Array(PSK8F_SHAPE[this.p.mode].flush).fill(0))), this.rate);
     if (this.psk8) return PskModulator.fadeOut(this.join([this.sym8(this.rchars([0, 0, 0])), this.turns(new Array(97).fill(turn8(4)))]), this.rate);
     // PSK-R: 1 1 pairs through the code (fldigi's tx_flush), which push the last character out of the
     // interleaver and the other side's decoder
@@ -433,16 +501,33 @@ export class PskDemodulator {
   private miss8 = 0;
   /** 8PSK: symbols in a row with the quality low */
   private low8 = 0;
+  /** 8PSK: the symbols' second and fourth moments, and the SNR (per symbol) from them */
+  private m2 = 0; private m4 = 0; private mN = 0; snr8 = 0;
   private lock8 = false;
   /** 8PSK: spaces held back (the end's steady carrier reads as spaces) until a character follows */
   private spaces8 = '';
   /** PSK-R: per pairing of the symbols (fldigi's dec and dec2), the deinterleaver, decoder and Varicode */
   private rx: { inlv: Interleaver[]; vit: SoftViterbi[]; vari: VariDecoder[]; fit: number[]; prev: number; state: number; amp: number; slow: number; on: boolean; hold: number; ones: number[] } | null = null;
+  /**
+   * 8PSK with FEC: per pairing of the soft bits, the deinterleaver, decoder and Varicode; on/hold/ended, the
+   * gate; since/nuls, NULs close together (the end); lastq, the last phase quality; hist/t/renc/agree, the
+   * received pairs, re-encoded decisions and how well they agree (the fit)
+   */
+  private frx: { inlv: Interleaver[]; vit: SoftViterbi[]; vari: VariDecoder[]; prev: number; state: number; ended: boolean; on: boolean; hold: number; since: number[]; nuls: number[]; lastq: number; hist: Uint8Array[]; t: number[]; renc: ConvEncoder[]; agree: number[] } | null = null;
   /** PSK-R: how well the better pairing's decoder fits the symbols (about 0.35 for noise … 1 clean) */
   private fecFit = 0;
   quality = 0;
 
+  /**
+   * the input's sample rate; this.rate is the working one. 8PSK1200F (16000 / 13 baud) is 9.75 samples a
+   * symbol at 12 kHz: too few, and not a whole number, for the timing. It is taken to fldigi's 16 kHz
+   * (4 / 3: zeros between, a low-pass, every third), 13 samples a symbol.
+   */
+  private inRate: number;
+  private up = 1;
+  private upFir: Float64Array = new Float64Array(0); private upBuf: Float64Array = new Float64Array(0); private upPos = 0; private upN = 0;
   constructor(o: PskDemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
+    this.inRate = rate;
     this.o = { squelch: 0, afcHz: 25, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as Required<PskDemodOptions>;
     this.setup();
   }
@@ -458,6 +543,10 @@ export class PskDemodulator {
 
   private setup() {
     const baud = PSK_BAUD[this.o.mode];
+    this.up = this.inRate / baud < 12 ? 4 / 3 : 1;
+    this.rate = this.inRate * this.up;
+    // (designed at 4 × the input rate: pass to 0.23 of the input rate, about 2.8 kHz past the 1500 Hz centre)
+    this.upFir = lowpass(61, 0.23 / 4); this.upBuf = new Float64Array(16); this.upPos = 0; this.upN = 0;
     this.decim = Math.max(1, Math.floor(this.rate / (baud * SPS)));   // 16 for PSK31, 8 for PSK63 … 1 for PSK500 and PSK1000
     this.sps = Math.round(this.rate / (this.decim * baud));           // 24, PSK1000: 12
     this.mag = new Float64Array(this.sps);
@@ -481,8 +570,17 @@ export class PskDemodulator {
       vit: [new SoftViterbi(), new SoftViterbi()], vari: [new VariDecoder(), new VariDecoder()],
       fit: [255, 255], prev: 128, state: 0, amp: 0, slow: 0, on: false, hold: 0, ones: [0, 0],
     };
+    const f = is8pskFec(this.o.mode) ? PSK8F_SHAPE[this.o.mode] : null;
+    this.frx = f && {
+      inlv: [new Interleaver(2, f.depth, false), new Interleaver(2, f.depth, false)],
+      vit: [new SoftViterbi(f.k, f.p1, f.p2, fecDelay(f)), new SoftViterbi(f.k, f.p1, f.p2, fecDelay(f))],
+      vari: [new VariDecoder(), new VariDecoder()],
+      prev: 128, state: 0, ended: false, on: false, hold: 0, since: [0, 0], nuls: [0, 0], lastq: 0,
+      hist: [new Uint8Array(2 * (fecDelay(f) + 8)), new Uint8Array(2 * (fecDelay(f) + 8))], t: [0, 0],
+      renc: [new ConvEncoder(f.k, f.p1, f.p2), new ConvEncoder(f.k, f.p1, f.p2)], agree: [0.5, 0.5],
+    };
     this.fecFit = 0;
-    this.vari8.reset(); this.last8 = []; this.good8 = 0; this.low8 = 0; this.lock8 = false; this.dcd8 = false; this.ended8 = false; this.spaces8 = '';
+    this.vari8.reset(); this.last8 = []; this.good8 = 0; this.low8 = 0; this.lock8 = false; this.m2 = this.m4 = this.snr8 = this.mN = 0; this.dcd8 = false; this.ended8 = false; this.spaces8 = '';
   }
 
   /** phases per symbol: 2 for BPSK, 4 for QPSK, 8 for 8PSK (the power that takes the data out) */
@@ -491,8 +589,10 @@ export class PskDemodulator {
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     const twoPi = 2 * Math.PI;
-    for (let k = 0; k < samples.length; k++) {
-      const x = samples[k] * scale;
+    const xs = this.up === 1 ? null : this.resample(samples, scale);
+    const len = xs ? xs.length : samples.length;
+    for (let k = 0; k < len; k++) {
+      const x = xs ? xs[k] : samples[k] * scale;
       this.accI += x * Math.cos(this.ncoPh);
       this.accQ -= x * Math.sin(this.ncoPh);
       this.ncoPh += (twoPi * (this.o.centerHz + this.afc)) / this.rate;
@@ -501,6 +601,25 @@ export class PskDemodulator {
       this.filtered(this.accI / this.decim, this.accQ / this.decim);
       this.accI = this.accQ = this.accN = 0;
     }
+  }
+
+  /** 4 / 3 the rate: at 4 × the input there are three zeros between samples; low-pass; keep every third */
+  private resample(samples: Int16Array | Float32Array, scale: number): Float64Array {
+    const h = this.upFir, L = 4, M = 3, taps = h.length, B = this.upBuf.length;
+    const out: number[] = [];
+    for (let i = 0; i < samples.length; i++) {
+      this.upBuf[this.upPos] = samples[i] * scale;
+      this.upPos = (this.upPos + 1) % B;
+      // the 4 high-rate instants since this input sample: output those that fall on every third
+      for (let ph = 0; ph < L; ph++) {
+        if (this.upN++ % M !== 0) continue;
+        // y = L × sum over the input samples x[i - m] of h[ph + L·m]
+        let y = 0;
+        for (let m = 0; ph + L * m < taps && m < B; m++) y += h[ph + L * m] * this.upBuf[(this.upPos - 1 - m + 2 * B) % B];
+        out.push(y * L);
+      }
+    }
+    return Float64Array.from(out);
   }
 
   private filtered(i0: number, q0: number) {
@@ -549,10 +668,12 @@ export class PskDemodulator {
     const ph = Math.atan2(im, re) * this.order;
     const cN = Math.cos(ph), sN = Math.sin(ph);
     if (!qpsk) { this.qual = this.qual * 0.9 + cN * 0.1; this.quality = Math.max(0, this.qual); }
-    if (this.o.afcHz > 0 && this.qual > 0.3) {
+    // (8PSK with FEC copies far below where the phase looks clean: while locked, a slower loop)
+    const fecLock = this.frx !== null && this.lock8;
+    if (this.o.afcHz > 0 && (this.qual > 0.3 || fecLock)) {
       const err = Math.atan2(sN, cN) / this.order;                      // radians per symbol
       const hz = err * PSK_BAUD[this.o.mode] / (2 * Math.PI);
-      this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, this.afc + hz * 0.1));
+      this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, this.afc + hz * (this.qual > 0.3 ? 0.1 : 0.02)));
     }
     // look for the signal's centre near the set frequency: every 8 symbols while not locked, and every
     // 32 when locked, because half a baud off (15.6 Hz at PSK31; a quarter for QPSK) every symbol turns
@@ -560,10 +681,19 @@ export class PskDemodulator {
     if (this.o.afcHz > 0 && this.ringFill === SEARCH_N && ++this.symbols % (this.qual < 0.5 ? 8 : 32) === 0) this.search(this.order === 8 ? this.lock8 : this.qual >= 0.5);
     if (this.rx) { this.pskrSymbol(re, im, I * I + Q * Q); return; }
     if (this.order === 8) {
+      // the signal's SNR from the symbols' size alone (M2M4: noise's size varies, PSK's mid-symbol does not)
+      const pw = I * I + Q * Q;
+      const w = 1 / Math.min(200, ++this.mN);   // (an average from the first symbol, then over the last 200 or so)
+      this.m2 += (pw - this.m2) * w; this.m4 += (pw * pw - this.m4) * w;
+      const dd = 2 * this.m2 * this.m2 - this.m4;
+      this.snr8 = dd > 0 && this.m2 > Math.sqrt(dd) ? Math.sqrt(dd) / (this.m2 - Math.sqrt(dd)) : dd > 0 ? 100 : 0;
       // 8PSK's quality dips a lot on a weak signal: locked after a clean run, unlocked only after a long low
       this.low8 = this.qual < 0.25 ? this.low8 + 1 : 0;
-      if (this.good8 >= 24) this.lock8 = true;
-      if (this.low8 >= 256) this.lock8 = false;
+      if (this.frx) this.lock8 = this.lock8 ? this.snr8 >= FEC8_OFF : this.snr8 > FEC8_ON;
+      else {
+        if (this.good8 >= 24) this.lock8 = true;
+        if (this.low8 >= 256) this.lock8 = false;
+      }
       this.psk8Symbol(re, im);
       return;
     }
@@ -600,10 +730,29 @@ export class PskDemodulator {
       this.last8 = [];
       return;
     }
+    this.good8 = this.qual > 0.4 ? this.good8 + 1 : 0;
+    if (this.frx) {
+      // fldigi's preamble (reversals) turns the receiver on (fldigi: dcdshreg all 0s; here most of 16)
+      const fx = this.frx;
+      if (n0 >= 10) { fx.ended = false; this.fecOn(); }
+      // or a signal by its SNR (noise reads under 1, a signal the code copies 2.5 and up); off when it goes,
+      // and after fldigi's end (a run of NULs) not again until it has gone
+      if (this.snr8 < FEC8_OFF) { fx.on = false; fx.ended = false; }
+      else if (this.snr8 > FEC8_ON && !fx.ended) this.fecOn();
+      // the reversals are not coded: into the deinterleaver and decoder as 'don't know', not as junk
+      // (and nothing prints until they have gone through: the hold starts again at each)
+      if (n0 >= 10) {
+        const sh = PSK8F_SHAPE[this.o.mode];
+        for (let i = 0; i < (sh.punct ? 4 : 3); i++) this.fecSoft(128, sh);
+        fx.hold = FEC8_HOLD * sh.depth + fecDelay(sh);
+        return;
+      }
+      this.fecSymbol(re, im);
+      return;
+    }
     if (n0 >= 14 && this.qual > 0.3) { this.dcd8 = true; this.ended8 = false; }
     if (n4 >= 8 && !this.ended8) { this.dcd8 = false; this.ended8 = true; this.spaces8 = ''; }
     // otherwise a signal that stays clean for a while (noise only now and then looks clean)
-    this.good8 = this.qual > 0.4 ? this.good8 + 1 : 0;
     if (this.low8 >= 32) { this.dcd8 = false; this.ended8 = false; this.spaces8 = ''; }
     else if (this.good8 >= 24 && !this.ended8) this.dcd8 = true;
     for (let i = 0; i < 3; i++) {
@@ -613,6 +762,85 @@ export class PskDemodulator {
       if (ch === ' ') { this.spaces8 += ch; continue; }
       if (ch) { if (this.spaces8) { this.onChar(this.spaces8, this.qual); this.spaces8 = ''; } this.onChar(ch, this.qual); }
     }
+  }
+
+  /**
+   * 8PSK with FEC (fldigi's rx_symbol): the nearest eighth of the phase change; the phase quality, how
+   * near it is to that eighth (averaged with the last symbol's, as each phase change shares a symbol);
+   * three soft bits from fldigi's Gray-map table, made less sure as the quality drops, none (128s) when it
+   * is near halfway; and a 128 for the bit a punctured mode does not send.
+   */
+  private fecSymbol(re: number, im: number) {
+    const fx = this.frx!, sh = PSK8F_SHAPE[this.o.mode];
+    let phase = Math.atan2(-im, re);
+    if (phase < 0) phase += 2 * Math.PI;
+    const pos = Math.trunc(phase / (Math.PI / 4) + 0.5) & 7;
+    const pq = Math.abs(Math.cos(4 * phase));
+    const q = (pq + fx.lastq) / 2;
+    fx.lastq = pq;
+    let err = Math.trunc(128 - 128 * q), none = false;
+    if (err < 128 / 3) err = 0;
+    else if (err > 128 - 128 / 8) none = true;
+    else err = Math.trunc(err / 2);
+    for (let i = 2; i >= 0; i--) {
+      const v = GRAY8_SOFT[pos][i];
+      this.fecSoft(none ? 128 : v > 128 ? v - err : v + err, sh);
+    }
+    if (sh.punct) this.fecSoft(128, sh);
+  }
+
+  /** 8PSK with FEC: a signal (its preamble, or a good fit for a while); nothing prints until what came
+   * before it has gone through the deinterleaver and the decoder */
+  private fecOn() {
+    const fx = this.frx!, sh = PSK8F_SHAPE[this.o.mode];
+    if (fx.on) return;
+    fx.on = true;
+    fx.hold = FEC8_HOLD * sh.depth + fecDelay(sh);
+  }
+
+  /** one soft bit into fldigi's rx_pskr: pairs, deinterleaved, decoded; punctured modes use one pairing */
+  private fecSoft(soft: number, sh: { depth: number; k: number; punct: boolean }) {
+    const fx = this.frx!;
+    const k = fx.state;
+    fx.state ^= 1;
+    const tw = [soft, fx.prev];
+    fx.prev = soft;
+    if (sh.punct && k === 0) return;
+    fx.inlv[k].symbols(tw);
+    const dec = fx.vit[k];
+    const bit = dec.decode(tw[1], tw[0]);
+    // how well it fits: the decided bit through the code again, against the hard decisions of the pair it
+    // was sent in (skipping the bits not sent): about 0.5 for noise, 1 for a clean signal
+    const H = fx.hist[k], L = H.length / 2, t = fx.t[k]++;
+    H[2 * (t % L)] = tw[1]; H[2 * (t % L) + 1] = tw[0];
+    if (bit >= 0) {
+      const e = fx.renc[k].encode(bit), at = 2 * ((t - fecDelay(sh) + FEC8_ALIGN + L) % L);
+      let n = 0, ok = 0;
+      for (let j = 0; j < 2; j++) {
+        const v = H[at + j];
+        if (v === 128) continue;
+        n++;
+        if ((v > 128 ? 1 : 0) === ((e >> j) & 1)) ok++;
+      }
+      if (n) fx.agree[k] += (ok / n - fx.agree[k]) / 40;
+    }
+    const best = sh.punct ? 1 : fx.agree[0] >= fx.agree[1] ? 0 : 1;
+    const fit = this.fecFit = fx.agree[best];
+    this.quality = Math.max(0, Math.min(1, (fit - FEC8_NOISE) / (1 - FEC8_NOISE)));
+    if (fx.hold > 0 && k === 1) fx.hold--;   // (counted in pairs of one pairing, as the deinterleaver's depth)
+    if (bit < 0) return;
+    const c = fx.vari[k].bit(bit);
+    fx.since[k]++;
+    if (c === 0) {
+      // fldigi ends with a run of NULs (the idle has one now and then): the end, nothing more till a new signal
+      fx.nuls[k] = fx.since[k] < 24 ? fx.nuls[k] + 1 : 1;
+      fx.since[k] = 0;
+      if (fx.nuls[k] === 6 && k === best) { fx.on = false; fx.ended = true; }
+    }
+    if (k !== best || c === null || c <= 0 || c === 13) return;
+    fx.nuls[k] = 0;
+    const ch = c === 10 ? '\n' : c === 9 ? '\t' : c < 32 || c === 127 || (c >= 128 && c < 160) ? '' : String.fromCharCode(c);
+    if (ch && fx.on && fx.hold === 0 && !this.outside && fit >= FEC8_GATE && this.quality >= this.o.squelch) this.onChar(ch, this.quality);
   }
 
   /**
