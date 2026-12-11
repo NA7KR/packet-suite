@@ -1,7 +1,7 @@
 {
   "name": "digistation",
   "productName": "DigiStation",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "description": "All-in-one amateur radio digital-mode station for Windows and Linux: packet (Telnet, AGWPE/Direwolf, KISS, serial) with automatic 7PLUS, and the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR) with rig control and HRD logging.",
   "main": "dist/main/main.js",
   "author": "NA7KR",
