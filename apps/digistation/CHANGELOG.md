@@ -4,6 +4,7 @@
 
 ### Added
 - **MFSK64L and MFSK128L**, fldigi's long-interleave MFSK: the same tones as MFSK64 and MFSK128 with an interleaver 40 times deeper (400 and 800), so a fade or a burst of noise up to a couple of seconds is put right. The text shows about 20 s after it is sent. In the tests both come through 2 s with no signal at all, where MFSK64 and MFSK128 lose part of the text; in steady noise MFSK64L copies at −7 dB SNR in 3 kHz and MFSK128L at −4 (1 to 2 dB better than the short ones). Logged as ADIF mode MFSK with submode MFSK64L or MFSK128L. Our transmitter sends the same audio as fldigi's, written out from its source.
+- **RTTY: 7 or 8 data bits, a parity bit and 1, 1.5 or 2 stop bits**, as in fldigi's RTTY settings, in the RTTY toolbar. 5 bits is Baudot as before and stays the default (no parity, 1.5 stop bits); 7 and 8 bits send plain ASCII, lower case and all, with NUL as the idle. The parity bit (even, odd, zero or one, with fldigi's names; 7 and 8 bits only) drops a character whose parity is wrong, so less noise reaches the screen. The status line shows the framing when it is not the usual one. Both stations must use the same. In the tests fldigi's transmitter at these settings, written out from its source, sends the same audio as ours, and its audio decodes.
 
 ## 0.1.22 — 2026-12-11
 

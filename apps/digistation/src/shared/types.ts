@@ -294,6 +294,12 @@ export interface RttySettings {
   squelch: number;
   /** unshift on space */
   usos: boolean;
+  /** RTTY data bits: 5 (Baudot, the default), 7 or 8 (ASCII), as fldigi */
+  rttyBits?: 5 | 7 | 8;
+  /** RTTY parity bit, 7 and 8 bits only (fldigi's names): none (default), even, odd, zero or one */
+  rttyParity?: 'none' | 'even' | 'odd' | 'zero' | 'one';
+  /** RTTY stop bits: 1, 1.5 (default) or 2 */
+  rttyStop?: 1 | 1.5 | 2;
   /** radio mode to set when the RTTY screen starts */
   sideband: 'LSB' | 'USB' | 'DATA' | 'leave';
   macros: RttyMacro[];

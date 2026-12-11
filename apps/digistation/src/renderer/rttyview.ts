@@ -33,6 +33,13 @@ export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; 
 const CALL_RE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]{1,4})?$/;
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+/** the framing, shown only when it is not the usual 5 bits, no parity, 1.5 stop bits */
+function framingText(s: RttySettings): string {
+  const bits = s.rttyBits ?? 5, parity = bits === 5 ? 'none' : s.rttyParity ?? 'none', stop = s.rttyStop ?? 1.5;
+  if (bits === 5 && stop === 1.5) return '';
+  return `${bits} bits${parity === 'none' ? '' : `, ${parity} parity`}, ${stop} stop, `;
+}
+
 export function createRttyView(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): RttyView {
   let st: RttyStatus | null = null;
   let loaded = false;
@@ -119,6 +126,13 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     ...RTTY_SHIFTS.map(s => h('option', { value: s }, `${s} Hz`)), h('option', { value: 'custom' }, 'Custom…')) as HTMLSelectElement;
   const customShift = h('input', { type: 'number', min: 20, max: 1000, step: 1, class: 'custom-shift', title: 'Custom shift, Hz (20 to 1000)' }) as HTMLInputElement;
   let customOpen = false;
+  // fldigi's framing options; both stations must use the same (5 bits, no parity, 1.5 stop bits is the usual amateur RTTY)
+  const bitsSel = h('select', { class: 'band', title: 'Data bits: 5 is Baudot, the usual amateur RTTY; 7 and 8 send plain ASCII (lower case too, no letters/figures shifts). Both stations must use the same.' },
+    h('option', { value: 5 }, '5 bits'), h('option', { value: 7 }, '7 bits'), h('option', { value: 8 }, '8 bits')) as HTMLSelectElement;
+  const paritySel = h('select', { class: 'band', title: "Parity bit after the data (7 and 8 bits only), with fldigi's names; a character whose parity bit is wrong is not printed. Both stations must use the same." },
+    h('option', { value: 'none' }, 'No parity'), h('option', { value: 'even' }, 'Even parity'), h('option', { value: 'odd' }, 'Odd parity'), h('option', { value: 'zero' }, 'Parity 0'), h('option', { value: 'one' }, 'Parity 1')) as HTMLSelectElement;
+  const stopSel = h('select', { class: 'band', title: 'Stop bits (1.5 is the usual; the receiver reads any of them, this sets what is sent)' },
+    h('option', { value: 1 }, '1 stop'), h('option', { value: 1.5 }, '1.5 stop'), h('option', { value: 2 }, '2 stop')) as HTMLSelectElement;
   const sideSel = h('select', { class: 'band', title: 'Radio mode set when RTTY starts (and for tuning from the DX cluster)' },
     h('option', { value: 'LSB' }, 'LSB (normal)'), h('option', { value: 'USB' }, 'USB'), h('option', { value: 'DATA' }, 'Data (USB-D)'), h('option', { value: 'leave' }, 'Leave the radio')) as HTMLSelectElement;
   const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -130,6 +144,9 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   const set = async (p: Partial<RttySettings>) => { try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
   baudSel.onchange = () => set({ baud: Number(baudSel.value) });
+  bitsSel.onchange = () => set({ rttyBits: Number(bitsSel.value) as RttySettings['rttyBits'] });
+  paritySel.onchange = () => set({ rttyParity: paritySel.value as RttySettings['rttyParity'] });
+  stopSel.onchange = () => set({ rttyStop: Number(stopSel.value) as RttySettings['rttyStop'] });
   shiftSel.onchange = () => {
     customOpen = shiftSel.value === 'custom';
     if (customOpen) { render(); customShift.focus(); customShift.select(); } else void set({ shift: Number(shiftSel.value) });
@@ -330,7 +347,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel,
       sqlLabel, meter, freqText),
     statusLine, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
@@ -380,6 +397,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     startBtn.textContent = st.running ? 'Stop' : 'Start';
     startBtn.className = st.running ? '' : 'primary';
     baudSel.value = String(s.baud);
+    bitsSel.value = String(s.rttyBits ?? 5); paritySel.value = s.rttyParity ?? 'none'; stopSel.value = String(s.rttyStop ?? 1.5);
     const custom = customOpen || !(RTTY_SHIFTS as readonly number[]).includes(s.shift);
     shiftSel.value = custom ? 'custom' : String(s.shift);
     if (document.activeElement !== customShift) customShift.value = String(s.shift); sideSel.value = s.sideband; revBox.checked = s.reverse;
@@ -420,6 +438,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     customShift.hidden = psk || !custom;
+    bitsSel.hidden = psk; stopSel.hidden = psk; paritySel.hidden = psk || (s.rttyBits ?? 5) === 5;
     pskSideSel.hidden = !psk;
     oliviaSel.hidden = !olivia || contestia;
     contestiaSel.hidden = !contestia;
@@ -443,6 +462,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     jttyProfSel.value = s.jttyProfile ?? 'unknown';
     view.classList.toggle('jtty', jtty);
     view.classList.toggle('psk', psk);
+    view.classList.toggle('ascii', !psk && (s.rttyBits ?? 5) !== 5);   // 7 and 8 bits send lower case as typed
     view.classList.toggle('olivia', olivia && !contestia);
     view.classList.toggle('contestia', contestia);
     view.classList.toggle('cw', cw);
@@ -627,7 +647,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
-            : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
+            : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${framingText(s)}${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
     statusLine.classList.toggle('error', !!st.error);
     drawMacros();
   }

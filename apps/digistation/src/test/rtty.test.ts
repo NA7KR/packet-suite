@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeBaudot, BaudotDecoder, RttyModulator, RttyDemodulator, RttyParams } from '../main/rtty';
+import { encodeBaudot, encodeRtty, framing, rttyIdle, rttyParity, BaudotDecoder, RttyModulator, RttyDemodulator, RttyParams, RTTY_PARITIES, RTTY_STOPS, type RttyParity } from '../main/rtty';
 import { RTTY_BAUDS, RTTY_SHIFTS } from '../shared/types';
 
 const TEXT = 'CQ CQ DE NA7KR NA7KR K\nRST 599 5NN CN84 OR - TEST 73? $100 (QRP) 14.080 MHZ!\n';
@@ -34,7 +34,8 @@ function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) *
 function signal(text: string, p: RttyParams, o: { snrDb?: number; offsetHz?: number; seed?: number; lead?: number } = {}) {
   const mod = new RttyModulator({ ...p, centerHz: p.centerHz + (o.offsetHz ?? 0) }, 12000, 0.5);
   const st = { figs: false };
-  const parts = [mod.wave([], 300), mod.wave([31, 31, ...encodeBaudot(text, st)]), mod.wave([], 300)];
+  const idle = rttyIdle(p.bits);
+  const parts = [mod.wave([], 300), mod.wave([idle, idle, ...encodeRtty(text, st, { bits: p.bits })]), mod.wave([], 300)];
   const len = parts.reduce((n, a) => n + a.length, 0) + (o.lead ?? 0);
   const out = new Float32Array(len);
   let k = o.lead ?? 0;
@@ -211,12 +212,21 @@ test('weak signals (SNR in 3 kHz, three seeds): 45.45 and 50 baud at -6 dB, 75 a
 /**
  * fldigi's RTTY transmitter as it is in its src/cw_rtty/rtty.cxx (the usual, unshaped one), written out
  * separately: at its 8 kHz, symbollen = (int)(samplerate / baud + 0.5) and stoplen = (int)(1.5 · samplerate /
- * baud + 0.5); send_char(): a start bit (0), the 5 bits from the lowest, then send_stop(); send_symbol(): mark (1)
+ * baud + 0.5), with 1, 1.5 or 2 bits for stoplen; send_char(): a start bit (0), the nbits data bits from the lowest,
+ * the parity bit from rttyparity() if there is one, then send_stop(); send_symbol(): mark (1)
  * on txfreq + shift / 2, space on txfreq − shift / 2; nco(): the phase moves on, then cos(phase).
  * Returns the audio and, for each sample, the phase and the step it used.
  */
-function fldigiRtty(codes: number[], txfreq: number, shift: number, baud: number) {
-  const samplerate = 8000, symbollen = Math.trunc(samplerate / baud + 0.5), stoplen = Math.trunc((1.5 * samplerate) / baud + 0.5);
+/** fldigi's rttyparity(): rparity() is 1 when the data has an odd number of ones */
+function fldigiParity(c: number, nbits: number, parity: RttyParity) {
+  c &= (1 << nbits) - 1;
+  let w = c, p = 0;
+  while (w) { p += w & 1; w >>= 1; }
+  const rparity = p & 1;
+  return parity === 'odd' ? rparity : parity === 'even' ? (rparity ? 0 : 1) : parity === 'one' ? 1 : 0;
+}
+function fldigiRtty(codes: number[], txfreq: number, shift: number, baud: number, nbits = 5, parity: RttyParity = 'none', stl = 1.5) {
+  const samplerate = 8000, symbollen = Math.trunc(samplerate / baud + 0.5), stoplen = Math.trunc((stl * samplerate) / baud + 0.5);
   const TWOPI = 2 * Math.PI;
   let phaseacc = 0;
   const out: number[] = [], phase: number[] = [], step: number[] = [];
@@ -225,7 +235,8 @@ function fldigiRtty(codes: number[], txfreq: number, shift: number, baud: number
   const sendStop = () => { const freq = txfreq + shift / 2.0; for (let i = 0; i < stoplen; i++) out.push(nco(freq)); };
   for (const c of codes) {
     sendSymbol(0, symbollen);
-    for (let i = 0; i < 5; i++) sendSymbol((c >> i) & 1, symbollen);
+    for (let i = 0; i < nbits; i++) sendSymbol((c >> i) & 1, symbollen);
+    if (parity !== 'none') sendSymbol(fldigiParity(c, nbits, parity), symbollen);
     sendStop();
   }
   return { out: Float64Array.from(out), phase, step };
@@ -255,4 +266,97 @@ test('fldigi\'s transmitter (written out from rtty.cxx): ours sends the same ton
     for (let i = 0; i < fl.length / k - 2; i++) { const t = i * k, j = Math.floor(t), a = t - j; x[pad + i] = 0.5 * (fl[j] * (1 - a) + fl[j + 1] * a); }
     assert.equal(decode(x, { centerHz: 1500, shift: 170, baud, reverse: true }).text, SHORT, `${baud} baud from fldigi`);
   }
+});
+
+const ASCII = 'cq cq de K1ABC K1ABC k\nUR rst 599 - Name Bob, QTH {Salem} OR 73! [test] 100% ~_|@\n';
+
+test('7 and 8 bits (fldigi\'s ASCII RTTY), with every parity and stop length: clean signal decodes exactly, lower case and all', () => {
+  for (const bits of [7, 8]) for (const parity of RTTY_PARITIES) for (const stop of RTTY_STOPS) {
+    const p: RttyParams = { ...P, baud: 50, bits, parity, stop };
+    assert.equal(decode(signal(ASCII, p), p).text, ASCII, `${bits} bits, ${parity} parity, ${stop} stop`);
+  }
+  // 5 bits has no parity bit, whatever is asked (as fldigi), and 1 or 2 stop bits work too
+  for (const stop of RTTY_STOPS) {
+    const p: RttyParams = { ...P, bits: 5, parity: 'even', stop };
+    assert.equal(decode(signal(TEXT, p), p).text, TEXT, `5 bits, ${stop} stop`);
+  }
+  assert.deepEqual(framing({ bits: 5, parity: 'even', stop: 2 }), { bits: 5, parity: 'none', stop: 2, length: 8 });
+  assert.deepEqual(framing({ bits: 6, parity: 'mark' as RttyParity, stop: 3 }), { bits: 5, parity: 'none', stop: 1.5, length: 7.5 });
+  assert.deepEqual(framing({ bits: 8, parity: 'odd', stop: 1 }), { bits: 8, parity: 'odd', stop: 1, length: 11 });
+  // 8 bits carries Latin-1, 7 bits sends what does not fit as ?
+  const p8: RttyParams = { ...P, bits: 8 };
+  assert.equal(decode(signal('café 25°\n', p8), p8).text, 'café 25°\n');
+  assert.deepEqual(encodeRtty('é\n', { figs: false }, { bits: 7 }), [63, 13, 10]);
+  assert.deepEqual([rttyIdle(5), rttyIdle(7), rttyIdle(8)], [31, 0, 0]);
+});
+
+test('parity as fldigi works it out; a wrong parity bit drops the character, and parity keeps some noise off the screen', () => {
+  for (const nbits of [7, 8]) for (const parity of RTTY_PARITIES) for (let c = 0; c < 1 << nbits; c++)
+    assert.equal(rttyParity(c, nbits, parity), fldigiParity(c, nbits, parity), `${c} ${nbits} ${parity}`);
+  // sent with even parity, read as odd: every parity bit is wrong, nothing prints
+  const even: RttyParams = { ...P, bits: 7, parity: 'even' };
+  assert.equal(decode(signal(ASCII, even), { ...even, parity: 'odd' }).text, '');
+  // with parity, noise prints fewer wrong characters than without: about half of them are caught
+  const junk = (parity: RttyParity) => {
+    const p: RttyParams = { ...P, bits: 7, parity };
+    let n = 0;
+    for (const seed of [1, 2, 3]) {
+      const x = new Float32Array(12000 * 20);
+      const r = rng(seed);
+      for (let i = 0; i < x.length; i++) x[i] = 0.3 * gauss(r);
+      n += decode(x, p).text.length;
+    }
+    return n;
+  };
+  const none = junk('none'), odd = junk('odd');
+  assert.ok(odd < none * 0.7, `noise: ${none} characters without parity, ${odd} with`);
+});
+
+test('fldigi\'s 7- and 8-bit transmitter with parity and 1 or 2 stop bits (written out from rtty.cxx): ours sends the same, and its audio decodes', () => {
+  for (const [nbits, parity, stl] of [[7, 'none', 1], [7, 'even', 1.5], [8, 'odd', 2], [8, 'zero', 1], [7, 'one', 2], [5, 'none', 1], [5, 'none', 2]] as const) {
+    const codes = [0, 0, ...encodeRtty(nbits === 5 ? SHORT : ASCII, { figs: false }, { bits: nbits })];
+    const fl = fldigiRtty(codes, 1500, 170, 50, nbits, parity, stl);
+    const p: RttyParams = { centerHz: 1500, shift: 170, baud: 50, reverse: true, bits: nbits, parity, stop: stl };
+    const ours = new RttyModulator(p, 8000, 1).wave(codes);
+    const what = `${nbits} bits ${parity} ${stl} stop`;
+    assert.equal(ours.length, fl.out.length, `${what}: length`);
+    let diff = 0;
+    for (let i = 0; i < ours.length; i++) diff = Math.max(diff, Math.abs(ours[i] - Math.sin(fl.phase[i] - fl.step[i])));
+    assert.ok(diff < 1e-5, `${what}: largest difference ${diff}`);
+    // fldigi's audio, to 12 kHz with mark before and after it, reads back
+    const k = 8000 / 12000, pad = 3000;
+    const x = new Float32Array(Math.floor(fl.out.length / k) + 2 * pad);
+    const markLead = new RttyModulator(p, 12000, 0.5).wave([], 250);
+    x.set(markLead, pad - markLead.length);
+    for (let i = 0; i < fl.out.length / k - 2; i++) { const t = i * k, j = Math.floor(t), a = t - j; x[pad + i] = 0.5 * (fl.out[j] * (1 - a) + fl.out[j + 1] * a); }
+    assert.equal(decode(x, p).text, nbits === 5 ? SHORT : ASCII, `${what} from fldigi`);
+  }
+});
+
+test('engine: 8 bits, even parity, 2 stop bits — sends ASCII with NUL idles, and its audio decodes', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const settings = { ...RTTY_DEFAULTS, centerHz: 1500, rttyBits: 8 as const, rttyParity: 'even' as const, rttyStop: 2 as const };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async () => undefined, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de K1ABC {k}\n<RX>');
+  await ended;
+  assert.equal(echo, 'cq de K1ABC {k}\n');
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  let text = '';
+  new RttyDemodulator({ centerHz: 1500, shift: 170, baud: 45.45, bits: 8, parity: 'even', stop: 2 }, ch => { text += ch; }, 48000).push(all);
+  assert.equal(text, 'cq de K1ABC {k}\n');
+  // read as 5-bit Baudot it is not the text
+  let baudot = '';
+  new RttyDemodulator({ centerHz: 1500, shift: 170, baud: 45.45 }, ch => { baudot += ch; }, 48000).push(all);
+  assert.notEqual(baudot, text);
+  eng.stop();
 });

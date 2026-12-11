@@ -59,6 +59,7 @@ import { deflateSync } from 'node:zlib';
 import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
 import { HELL_DEFAULT, hellShape, isHellMode } from './hell';
 import { MFSK_DEFAULT, isMfskSpeed, mfskShape } from './mfsk';
+import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
 import { PSK_BAUD, isPskMode } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
@@ -539,6 +540,10 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(20, Math.round(Number(next.shift) || cur.shift)));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
+    const f = framing({ bits: Number(next.rttyBits), parity: next.rttyParity, stop: Number(next.rttyStop) });
+    next.rttyBits = f.bits as 5 | 7 | 8; next.rttyStop = f.stop as 1 | 1.5 | 2;
+    // the parity setting is kept while on 5 bits (which has none), so going back to 7 or 8 finds it again
+    if (!RTTY_PARITIES.includes(next.rttyParity as RttyParity)) next.rttyParity = 'none';
     if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));

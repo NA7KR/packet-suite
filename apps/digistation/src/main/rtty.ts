@@ -21,6 +21,8 @@
  *
  *   character   1 start bit (space), 5 data bits (least significant first, 1 = mark), 1.5 stop bits (mark)
  *   idle        LTRS characters ("diddles"), so the receiver stays in step
+ *   options     as fldigi's: 7 or 8 data bits (plain ASCII, no shifts; idle is NUL), a parity bit after the data
+ *               (even, odd, always 0 or always 1; not with 5 bits), and 1, 1.5 or 2 stop bits
  *   tones       mark and space `shift` Hz apart around `centerHz`. Normal: mark is the lower audio tone, as on
  *               LSB (the usual amateur way); "reverse" swaps them (USB, or an inverted station).
  *
@@ -86,6 +88,45 @@ export class BaudotDecoder {
   }
 }
 
+// ---------------------------------------------------------------- framing options
+
+export const RTTY_BITS_LIST = [5, 7, 8] as const;
+export const RTTY_PARITIES = ['none', 'even', 'odd', 'zero', 'one'] as const;
+export type RttyParity = typeof RTTY_PARITIES[number];
+export const RTTY_STOPS = [1, 1.5, 2] as const;
+
+/** fldigi's parity bit (rtty.cxx rttyparity()). Its names are fldigi's: "odd" sets the bit when the data has an
+ *  odd number of ones (so the total is even), "even" the other way; copied as they are so the two work together. */
+export function rttyParity(c: number, nbits: number, parity: RttyParity): number {
+  c &= (1 << nbits) - 1;
+  let ones = 0;
+  for (let w = c; w; w >>= 1) ones += w & 1;
+  return parity === 'odd' ? ones & 1 : parity === 'even' ? (ones & 1) ^ 1 : parity === 'one' ? 1 : 0;
+}
+
+/** the bits, parity and stop bits in use: 5 bits has no parity (as fldigi) */
+export function framing(p: { bits?: number; parity?: RttyParity; stop?: number }) {
+  const bits = p.bits === 7 || p.bits === 8 ? p.bits : 5;
+  const parity: RttyParity = bits === 5 || !RTTY_PARITIES.includes(p.parity as RttyParity) ? 'none' : p.parity as RttyParity;
+  const stop = p.stop === 1 || p.stop === 2 ? p.stop : 1.5;
+  return { bits, parity, stop, length: 1 + bits + (parity === 'none' ? 0 : 1) + stop };
+}
+
+/** Text to codes: Baudot with its shifts for 5 bits; ASCII for 7 and 8 (a new line as CR LF, anything that does not fit as ?) */
+export function encodeRtty(text: string, state: { figs: boolean }, o: BaudotOptions & { bits?: number } = {}): number[] {
+  const bits = framing(o).bits;
+  if (bits === 5) return encodeBaudot(text, state, o);
+  const out: number[] = [];
+  for (const ch of text) {
+    if (ch === '\n') { out.push(13, 10); continue; }
+    const c = ch.charCodeAt(0);
+    out.push(c < (1 << bits) ? c : 63);
+  }
+  return out;
+}
+/** the idle character: LTRS for 5 bits, NUL for 7 and 8 (as fldigi) */
+export const rttyIdle = (bits?: number) => (framing({ bits }).bits === 5 ? LTRS : 0);
+
 // ---------------------------------------------------------------- transmit
 
 export interface RttyParams {
@@ -94,6 +135,12 @@ export interface RttyParams {
   shift: number;
   baud: number;
   reverse?: boolean;
+  /** 5 (Baudot, the default), 7 or 8 (ASCII) */
+  bits?: number;
+  /** parity bit after the data (7 and 8 bits only); default none */
+  parity?: RttyParity;
+  /** stop bits: 1, 1.5 (default) or 2 */
+  stop?: number;
 }
 
 export function tones(p: RttyParams): { mark: number; space: number } {
@@ -109,13 +156,16 @@ export class RttyModulator {
 
   set(p: Partial<RttyParams> & { level?: number }) { Object.assign(this.p, p); if (p.level !== undefined) this.level = p.level; }
 
-  /** Bits (1 = mark) of each code: start, 5 data, 1.5 stop; returned as [tone, bits-long] runs. */
+  /** Bits (1 = mark) of each code: start, the data bits, the parity bit if any, the stop bits; returned as
+   *  [tone, bits-long] runs. */
   private runs(codes: number[]): [boolean, number][] {
+    const f = framing(this.p);
     const r: [boolean, number][] = [];
     for (const c of codes) {
       r.push([false, 1]);
-      for (let i = 0; i < 5; i++) r.push([((c >> i) & 1) === 1, 1]);
-      r.push([true, 1.5]);
+      for (let i = 0; i < f.bits; i++) r.push([((c >> i) & 1) === 1, 1]);
+      if (f.parity !== 'none') r.push([rttyParity(c, f.bits, f.parity) === 1, 1]);
+      r.push([true, f.stop]);
     }
     return r;
   }
@@ -182,6 +232,14 @@ class ToneDetector {
  * Sound card samples in, characters out (callback). Feed it 12 kHz audio as it comes.
  * `quality` is how clear the last characters' bits were (0 noise .. 1 perfect), for a tuning meter.
  */
+/** a received 7- or 8-bit character: printable ones and new lines (CR LF prints as one) */
+function asciiChar(c: number): string {
+  if (c === 10) return '\n';
+  if (c === 9) return ' ';
+  if (c < 32 || c === 127 || (c >= 128 && c < 160)) return '';
+  return String.fromCharCode(c);
+}
+
 export class RttyDemodulator {
   private o: Required<DemodOptions>;
   private mark!: ToneDetector; private space!: ToneDetector;
@@ -198,13 +256,13 @@ export class RttyDemodulator {
   quality = 0;
 
   constructor(o: DemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
-    this.o = { squelch: 0, usos: true, reverse: false, ...o };
+    this.o = { squelch: 0, usos: true, reverse: false, bits: 5, parity: 'none', stop: 1.5, ...o };
     this.baudot = new BaudotDecoder(this.o.usos);
     this.setup();
   }
 
   set(p: Partial<DemodOptions>) {
-    const retune = ['centerHz', 'shift', 'baud', 'reverse'].some(k => k in p && (p as any)[k] !== (this.o as any)[k]);
+    const retune = ['centerHz', 'shift', 'baud', 'reverse', 'bits', 'parity', 'stop'].some(k => k in p && (p as any)[k] !== (this.o as any)[k]);
     Object.assign(this.o, p);
     this.baudot.usos = this.o.usos;
     if (retune) this.setup();
@@ -272,13 +330,17 @@ export class RttyDemodulator {
         const v = this.bitAt(at);
         this.clarity.push(Math.abs(v));
         if (this.nextBit === 0 && v >= 0) { this.state = 'wait-start'; break; }   // a glitch, not a start bit
-        if (this.nextBit >= 1 && this.nextBit <= 5) this.bits.push(v > 0 ? 1 : 0);
-        if (this.nextBit === 6) {
+        const f = framing(this.o), nb = f.bits + (f.parity === 'none' ? 0 : 1);
+        if (this.nextBit >= 1 && this.nextBit <= nb) this.bits.push(v > 0 ? 1 : 0);
+        if (this.nextBit === nb + 1) {
           const q = this.clarity.reduce((a, b) => a + b, 0) / this.clarity.length;
           this.quality = this.quality * 0.7 + q * 0.3;
           if (v > 0) {
-            const code = this.bits.reduce((c, b, j) => c | (b << j), 0);
-            const ch = this.baudot.decode(code);
+            const word = this.bits.reduce((c, b, j) => c | (b << j), 0);
+            const code = word & ((1 << f.bits) - 1);
+            // a wrong parity bit: the character is dropped (as fldigi)
+            const parityOk = f.parity === 'none' || ((word >> f.bits) & 1) === rttyParity(code, f.bits, f.parity);
+            const ch = !parityOk ? '' : f.bits === 5 ? this.baudot.decode(code) : asciiChar(code);
             if (ch && q >= this.o.squelch) this.onChar(ch, q);
             this.state = 'wait-start';      // the stop bit is mark: the next edge can come any time now
           } else {
