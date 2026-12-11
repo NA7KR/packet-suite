@@ -206,7 +206,14 @@ export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
   PSK125R: { depth: 40, dcd: 128 }, PSK250R: { depth: 80, dcd: 256 }, PSK500R: { depth: 160, dcd: 512 }, PSK1000R: { depth: 160, dcd: 512 },
 };
 
-export interface PskParams { mode: PskMode; centerHz: number }
+export interface PskParams {
+  mode: PskMode; centerHz: number;
+  /** 8PSK: fldigi's pilot tone (its "vestigial carrier", off unless set there too): a carrier one baud below,
+   *  PSK8_PILOT_DB under the signal; the receiver tunes on it */
+  pilot?: boolean;
+}
+/** fldigi's pilot level (pilot_power, its default) */
+export const PSK8_PILOT_DB = -30;
 
 // ---------------------------------------------------------------- QPSK code
 
@@ -292,7 +299,9 @@ export class PskModulator {
     if (p.mode) this.p.mode = p.mode;
     if (p.centerHz !== undefined) this.p.centerHz = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
+    if (p.pilot !== undefined) this.p.pilot = p.pilot;
   }
+  private pilotPh = 0;
 
   get baud() { return PSK_BAUD[this.p.mode]; }
   get qpsk() { return isQpsk(this.p.mode); }
@@ -442,6 +451,8 @@ export class PskModulator {
     const lens = turns.map(() => { const exact = spb + this.carry; const n = Math.floor(exact); this.carry = exact - n; return n; });
     const out = new Float32Array(lens.reduce((a, b) => a + b, 0));
     const step = (2 * Math.PI * this.p.centerHz) / this.rate;
+    const pilot = this.p.pilot && this.psk8 ? 10 ** (PSK8_PILOT_DB / 20) : 0;
+    const pstep = (2 * Math.PI * (this.p.centerHz - this.baud)) / this.rate;
     let k = 0;
     turns.forEach(([tc, ts], i) => {
       const n = lens[i];
@@ -451,7 +462,13 @@ export class PskModulator {
         // from the old phase to the new along half a cosine: through zero mid-symbol on a reversal
         const w = 0.5 - 0.5 * Math.cos((Math.PI * (j + 0.5)) / n);
         const a = fr * (1 - w) + tr * w, b = fi * (1 - w) + ti * w;
-        out[k++] = this.level * (a * Math.cos(this.phase) + b * Math.sin(this.phase));   // as fldigi
+        let v = a * Math.cos(this.phase) + b * Math.sin(this.phase);   // as fldigi
+        if (pilot) {
+          // fldigi's tx_carriers: the pilot added, then the sum divided by 1 + its level
+          v = (v + pilot * Math.cos(this.pilotPh)) / (1 + pilot);
+          this.pilotPh = (this.pilotPh + pstep) % (2 * Math.PI);
+        }
+        out[k++] = this.level * v;
         this.phase += step;
       }
       this.phase %= 2 * Math.PI;
@@ -683,6 +700,7 @@ export class PskDemodulator {
 
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
+    if (this.o.pilot && this.o.afcHz > 0 && this.o.mode.startsWith('8PSK')) this.pilotAfc(samples, scale);
     if (this.mc) { this.pushMc(samples, scale); return; }
     const twoPi = 2 * Math.PI;
     const xs = this.up === 1 ? null : this.resample(samples, scale);
@@ -696,6 +714,36 @@ export class PskDemodulator {
       if (++this.accN < this.decim) continue;
       this.filtered(this.accI / this.decim, this.accQ / this.decim);
       this.accI = this.accQ = this.accN = 0;
+    }
+  }
+
+  /**
+   * 8PSK with fldigi's pilot (its vestigial_afc): 11 bins 1 Hz apart around where the pilot should be (a baud
+   * below the carrier), over 1 s; the strongest, if the same twice running and well above the rest, retunes
+   * by its distance from the middle. fldigi takes the strongest bin without the second check; here a signal
+   * with no pilot (or noise) leaves the tuning alone.
+   */
+  private pil = { n: 0, re: new Float64Array(11), im: new Float64Array(11), ph: new Float64Array(11), last: -1 };
+  private pilotAfc(samples: Int16Array | Float32Array, scale: number) {
+    const P = this.pil, L = this.inRate, baud = PSK_BAUD[this.o.mode];
+    for (let k = 0; k < samples.length; k++) {
+      const x = samples[k] * scale;
+      for (let b = 0; b < 11; b++) {
+        P.re[b] += x * Math.cos(P.ph[b]); P.im[b] -= x * Math.sin(P.ph[b]);
+        P.ph[b] += (2 * Math.PI * (this.o.centerHz + this.afc - baud + (b - 5))) / L;
+        if (P.ph[b] > 2 * Math.PI) P.ph[b] -= 2 * Math.PI;
+      }
+      if (++P.n < L) continue;
+      let best = 0, sum = 0;
+      const m = Array.from(P.re, (r, b) => Math.hypot(r, P.im[b]));
+      for (let b = 0; b < 11; b++) { sum += m[b]; if (m[b] > m[best]) best = b; }
+      // well above the rest: four times the others' average
+      const clear = m[best] > (4 * (sum - m[best])) / 10;
+      if (clear && best === P.last && best !== 5) {
+        this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, this.afc + (best - 5)));
+      }
+      P.last = clear ? best : -1;
+      P.n = 0; P.re.fill(0); P.im.fill(0); P.ph.fill(0);
     }
   }
 

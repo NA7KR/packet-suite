@@ -226,6 +226,8 @@ export interface RttySettings {
   pskHz?: number;
   /** PSK, Olivia, JTTY and CW: radio mode to set when they start (all are sent on USB) */
   pskSideband?: 'USB' | 'DATA' | 'leave';
+  /** 8PSK: send fldigi's pilot tone (one baud below the carrier, 30 dB down) and tune on it (default off, as fldigi) */
+  pskPilot?: boolean;
   /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */

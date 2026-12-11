@@ -553,6 +553,7 @@ export class Core extends EventEmitter {
     // PSK500 and PSK1000 are about 1 and 2 kHz wide: keep their main lobe (± a baud) in the passband; the
     // multi-carrier PSK-R modes up to 2.8 kHz: their outer carriers and half a baud
     const pskHalf = isPskMode(next.mode) ? pskHalfWidth(next.mode) : 0;
+    next.pskPilot = !!next.pskPilot;
     next.pskHz = Math.min(Math.min(3000, 3100 - pskHalf), Math.max(Math.max(200, 100 + pskHalf), Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
     if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
     // the whole band has to fit between 200 and 3200 Hz

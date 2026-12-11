@@ -277,9 +277,9 @@ export class RttyEngine extends EventEmitter {
     this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos, ...frame(s) });
     this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s), level: this.d.txLevel() });
     const pm = this.pskMode();
-    this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch });
+    this.psk.set({ mode: pm, centerHz: s.pskHz ?? 1500, squelch: s.squelch, pilot: !!s.pskPilot });
     // transmit on the receiver's carrier (where the AFC has pulled it), as fldigi does
-    this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel() });
+    this.pskMod?.set({ mode: pm, centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, level: this.d.txLevel(), pilot: !!s.pskPilot });
     this.olivia.set({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500, squelch: s.squelch });
     this.contestia.set({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, squelch: s.squelch });
     if (this.isContestia()) this.oliviaMod?.set({ preset: s.contestiaPreset ?? CONTESTIA_DEFAULT, centerHz: s.contestiaHz ?? 1500, level: this.d.txLevel(), contestia: true });
@@ -402,7 +402,7 @@ export class RttyEngine extends EventEmitter {
     const psk = this.isPsk();
     this.mod = new RttyModulator({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s) }, RATE_OUT, this.d.txLevel());
     this.pskMod = psk
-      ? new PskModulator({ mode: this.pskMode(), centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz }, RATE_OUT, this.d.txLevel())
+      ? new PskModulator({ mode: this.pskMode(), centerHz: (s.pskHz ?? 1500) + this.psk.offsetHz, pilot: !!s.pskPilot }, RATE_OUT, this.d.txLevel())
       : null;
     this.oliviaMod = this.isOlivia()
       ? new OliviaModulator({ preset: s.oliviaPreset ?? OLIVIA_DEFAULT, centerHz: s.oliviaHz ?? 1500 }, RATE_OUT, this.d.txLevel())

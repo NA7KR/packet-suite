@@ -50,7 +50,9 @@ const { PskModulator, isPskMode } = require('../dist/main/psk.js');
 const MODE = process.env.PSK_MODE || 'PSK31';
 if (!isPskMode(MODE)) throw new Error('PSK_MODE: ' + MODE);
 const TEXT = 'cq cq cq de K1ABC K1ABC K1ABC pse k\n';
-const mod = new PskModulator({ mode: MODE, centerHz: 1508 }, 48000, 0.3);
+// PSK_PILOT=1 (8PSK): the recording carries fldigi's pilot tone, and the test turns on the Pilot box
+const PILOT = process.env.PSK_PILOT === '1';
+const mod = new PskModulator({ mode: MODE, centerHz: 1508, pilot: PILOT }, 48000, 0.3);
 const parts = [mod.pskr || mod.psk8 ? mod.preamble() : mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), mod.postamble()];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
@@ -119,6 +121,14 @@ app.whenReady().then(async () => {
     // the speed from the mode list
     await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = '${MODE}'; s.dispatchEvent(new Event('change')); })()`);
     if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === '${MODE}'`)))) return fail('the mode list did not switch to ' + MODE);
+  }
+  // the Pilot box: shown for 8PSK only
+  const pilotShown = await js(`[...document.querySelectorAll('.rtty-view .toolbar label.check')].some(l => /Pilot/.test(l.textContent) && !l.hidden)`);
+  if (pilotShown !== MODE.startsWith('8PSK')) return fail(`the Pilot box is ${pilotShown ? 'shown' : 'hidden'} at ${MODE}`);
+  if (PILOT) {
+    await js(`(() => { const b = [...document.querySelectorAll('.rtty-view .toolbar label.check')].find(l => /Pilot/.test(l.textContent)).querySelector('input'); b.checked = true; b.dispatchEvent(new Event('change')); })()`);
+    if (!(await waitFor(async () => (await js(`window.packet.getSettings()`)).rtty.pskPilot === true))) return fail('the Pilot box did not save');
+    console.log('pilot OK — the box is on and saved');
   }
   await js(`document.querySelector('.rtty-view .toolbar button.primary').click()`);   // Start
   if (!(await waitFor(() => radio.mode === 'USB', 8000))) return fail('radio not set to USB on start: ' + radio.log.join(' | '));
