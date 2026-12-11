@@ -246,6 +246,8 @@ The list next to the mode picks the variant (both stations must use the same):
 For the FSK modes the frequency shown is the middle between the two tones. In the tests (SNR in 3 kHz), at −3 dB
 FSK Hell-105 still gets 95 % of the dots right, Slow Hell 92 %, FSK Hell-245 88 %, Feld Hell 85 %, Hell 80 83 %,
 X5 72 % and X9 70 %. Every variant sends the same audio as fldigi's transmitter written out from its source.
+`npx electron scripts/hell-test.js` drives the real screen end to end; `HELL_MODE` picks a variant (SLOWHELL takes
+about 5 minutes).
 
 ## Logging
 
