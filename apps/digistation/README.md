@@ -301,6 +301,26 @@ X5 72 % and X9 70 %. Every variant sends the same audio as fldigi's transmitter 
 `npx electron scripts/hell-test.js` drives the real screen end to end; `HELL_MODE` picks a variant (SLOWHELL takes
 about 5 minutes).
 
+## RSID (mode ID)
+
+fldigi's RSID is a short burst of tones (about 1.4 s) that fldigi users can send at the start of a transmission.
+It names the mode and sits on the signal's frequency. The keyboard screen listens for it across the whole
+passband, whatever mode it is in. **RxID** in the toolbar sets what happens when one is heard:
+- **RxID** (the default): a line under the status says what it is and where, for example
+  "RSID 14:02:11Z: Olivia 8/250 at 1505 Hz", with a **Switch** button.
+- **RxID + switch**: the screen goes straight to that mode, speed and frequency, even a mode hidden in
+  Settings → Modes.
+- **RxID off**: it doesn't listen.
+
+It names every mode fldigi has an RSID for, including ones DigiStation doesn't have, such as packet, SSTV,
+OFDM and JT65; those it can only name. It reads RSIDs down to about −12 dB SNR in 3 kHz. On LSB (RTTY's usual
+sideband) it reads them upside down, as fldigi does.
+
+**TxID** sends the RSID for the mode and speed in use at the start of each transmission, so fldigi users see
+what you are sending. It is off by default, as in fldigi. Some speeds have no RSID (QPSK500, Slow Hell, Hell X5
+and X9, MFSK4, and RTTY other than 45.45 and 50 Bd at
+170 Hz, 75 Bd at 850 Hz, and fldigi's two ASCII settings); FSQ, JTTY, NAVTEX and WEFAX have none.
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode

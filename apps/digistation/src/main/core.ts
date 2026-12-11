@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  RttyEvent, RttyQso, RttySettings, RttyStatus,
+  Detection, RttyEvent, RttyQso, RttySettings, RttyStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
@@ -223,6 +223,7 @@ export class Core extends EventEmitter {
     });
     this.rtty.on('sent', (text: string) => rev({ type: 'sent', text }));
     this.rtty.on('tx-end', () => rev({ type: 'tx-end' }));
+    this.rtty.on('detect', (detection: Detection) => rev({ type: 'detect', detection }));
     let rows = 0;
     this.rtty.on('spectrum', (row: Uint8Array) => { if (++rows % 2 === 0) rev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }); });
     this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial } }));
@@ -554,6 +555,8 @@ export class Core extends EventEmitter {
     // multi-carrier PSK-R modes up to 2.8 kHz: their outer carriers and half a baud
     const pskHalf = isPskMode(next.mode) ? pskHalfWidth(next.mode) : 0;
     next.pskPilot = !!next.pskPilot;
+    if (!['off', 'show', 'switch'].includes(next.rsidRx ?? '')) next.rsidRx = cur.rsidRx ?? 'show';
+    next.rsidTx = !!next.rsidTx;
     next.pskHz = Math.min(Math.min(3000, 3100 - pskHalf), Math.max(Math.max(200, 100 + pskHalf), Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
     if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
     // the whole band has to fit between 200 and 3200 Hz

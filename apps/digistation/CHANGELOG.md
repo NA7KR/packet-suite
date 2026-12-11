@@ -1,5 +1,18 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **RSID, fldigi's mode ID**, receive and send, on the keyboard screen. This is the first part of the mode scanner on the roadmap.
+  - **RxID** in the toolbar listens across the whole passband, whatever the mode. It shows what it heard and where (for example "RSID 14:02:11Z: Olivia 8/250 at 1505 Hz") with a **Switch** button. **RxID + switch** goes straight to that mode, speed and frequency, even a mode hidden in Settings → Modes. **RxID off** doesn't listen.
+  - It names every mode fldigi has an RSID for, including ones DigiStation doesn't have, such as packet, SSTV, OFDM and JT65.
+  - **TxID** sends the RSID for the mode and speed in use at the start of each transmission (off by default, as in fldigi).
+  - Written out from fldigi's source: the same code table and coding, and the same search, allowing one wrong symbol. On LSB (RTTY's usual sideband) RSIDs are read and sent upside down, as fldigi does. In the tests every mode we have is named and found within 6 Hz (fldigi's precision) at 0 dB SNR in 3 kHz, down to about −12 dB, and noise alone or a steady carrier finds nothing. It uses about 5% of a CPU core while listening.
+  - Built so more detectors (SSTV's VIS code, packet, a signal's shape) can be added the same way.
+
+### Testing
+- **RSID in the real app** (`scripts/rsid-test.js`): a recording with fldigi's RSID for Olivia 8/250 and then Olivia 8/250 calling CQ. The screen is on PSK31 with Olivia hidden; it names the RSID, switches to Olivia 8/250 on the signal's frequency, and prints the CQ.
+
 ## 0.1.23 — 2026-12-11
 
 ### Added

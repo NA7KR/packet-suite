@@ -81,6 +81,8 @@ import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './m
 import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
 import { spectrumRow } from './ft8';
+import { RsidDetector, rsidFor, rsidWave, type Detector } from './rsid';
+import { modeHzKey } from '../shared/types';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 /** the RTTY settings' framing, as the modem takes it */
@@ -163,6 +165,10 @@ export class RttyEngine extends EventEmitter {
   private echo: NodeJS.Timeout[] = [];
   private finishing = false;
   error?: string;
+  /** RSID now; more detectors (SSTV's VIS code, packet, …) go in this list: each hears all the receive audio,
+   *  whatever the mode, and what it finds goes to the screen as a 'detect' event */
+  private rsid = new RsidDetector(12000);
+  private detectors: Detector[] = [this.rsid];
 
   constructor(private d: RttyDeps) {
     super();
@@ -274,6 +280,8 @@ export class RttyEngine extends EventEmitter {
   /** Settings changed (tones, speed, squelch …). */
   applySettings() {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
+    // on LSB (RTTY's usual sideband) RSID comes upside down, as in fldigi
+    this.rsid.reverse = (s.mode ?? 'RTTY') === 'RTTY' && s.sideband === 'LSB';
     this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos, ...frame(s) });
     this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s), level: this.d.txLevel() });
     const pm = this.pskMode();
@@ -309,6 +317,9 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
+    if (!this.transmitting && (this.d.settings().rsidRx ?? 'show') !== 'off') {
+      for (const det of this.detectors) for (const found of det.push(samples)) this.emit('detect', found);
+    }
     if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isFsq() ? this.fsq : this.isIfkp() ? this.ifkp : this.isNavtex() ? this.navtex : this.isWefax() ? this.wefax : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
@@ -445,6 +456,13 @@ export class RttyEngine extends EventEmitter {
       throw e;
     }
     this.aheadUntil = this.now() + 150;
+    // RSID first (fldigi's TxID), on the signal's own frequency, so fldigi users see the mode
+    const id = s.rsidTx ? rsidFor(s) : null;
+    const hzKey = modeHzKey(s.mode ?? 'RTTY');
+    if (id && hzKey) {
+      const hz = Number(s[hzKey]) + (psk ? this.psk.offsetHz : 0);
+      this.queueAudio(rsidWave(id, hz, RATE_OUT, this.d.txLevel(), (s.mode ?? 'RTTY') === 'RTTY' && s.sideband === 'LSB'), '');
+    }
     if (this.jttyTx) {
       // JTTY needs no preamble: every frame starts with its own sync
     } else if (this.mfskMod) {
