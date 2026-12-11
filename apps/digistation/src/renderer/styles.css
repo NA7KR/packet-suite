@@ -663,6 +663,10 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.ifkp .wf-tone.mark, .rtty-view.ifkp .wf-tone.space { border-left: 2px solid #f472b6; }
 .rtty-view.ifkp .wf-tone.mark::after { content: 'IFKP'; color: #f472b6; }
 .rtty-view.ifkp .wf-tone.space::after { content: ''; }
+.profile .kind.navtex { color: #60a5fa; background: color-mix(in srgb, #60a5fa 13%, transparent); }
+.rtty-view.navtex .wf-tone.mark::after { content: 'B'; }
+.rtty-view.navtex .wf-tone.space::after { content: 'Y'; }
+.rtty-view.rxonly .rtty-txrow, .rtty-view.rxonly .rtty-macros { display: none; }
 .profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }

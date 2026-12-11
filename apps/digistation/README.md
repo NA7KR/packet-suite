@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -173,6 +173,19 @@ submode IFKP (fldigi's name for it), as JTTY does. `src/main/ifkp.ts` is written
 transmitter sends the same audio as fldigi's, written out from its source. In the tests (SNR in 3 kHz) IFKP 0.5
 and 1.0 copy at -10 dB and IFKP 2.0 at -8 dB with the squelch at its default, IFKP 1.0 at -13 dB with it off, and
 a minute of noise prints nothing.
+
+## NAVTEX
+
+**NAVTEX** (under *Digital*) receives NAVTEX and SITOR-B, the maritime safety broadcasts on 518 kHz and 490 kHz
+(and 4209.5 kHz): 100 baud, 170 Hz shift, each character sent twice for error correction. It is receive only:
+there is no typing, macros or TX on this screen. Put the dial 1 kHz below the station's frequency, USB, so the
+signal sits at 1000 Hz, and click between its two tones. *NAVTEX* shows the messages between `ZCZC` and `NNNN`,
+with the message header (station, subject, number), for example "KB01 Meteorological warning", in the toolbar
+with the signal-to-noise and whether the receiver has locked on; what comes between messages is held until the
+next `ZCZC`. *SITOR-B* prints the text as it comes. The squelch does nothing here: the receiver prints only once it
+has found the characters and their copies. Logs as ADIF mode TOR with submode NAVTEX or SITORB.
+`src/main/navtex.ts` is written from fldigi's `navtex.cxx` (its AFC, station list and message log are not
+included). In the tests (SNR in 3 kHz) a message reads whole at -5 dB, and two minutes of noise print nothing.
 
 ## MFSK
 

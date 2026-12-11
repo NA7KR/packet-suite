@@ -182,7 +182,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX';
 /** the keyboard screen's PSK speeds (BPSK and QPSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
 /** THOR speeds and the width of each signal (18 tones), Hz */
@@ -202,6 +202,8 @@ export const FSQ_BW_HZ = 290;
 /** IFKP speeds (fldigi's); 33 tones 11.7 Hz apart, 387 Hz wide */
 export const IFKP_KEYBOARD_SPEEDS = ['IFKP-0.5', 'IFKP-1.0', 'IFKP-2.0'] as const;
 export const IFKP_BW_HZ = 387;
+/** NAVTEX (with its message framing) or plain SITOR-B: 100 baud, 170 Hz shift, receive only */
+export const NAVTEX_KEYBOARD_MODES = ['NAVTEX', 'SITORB'] as const;
 /** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */
 export const RTTY_BAUDS = [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300] as const;
 export const RTTY_SHIFTS = [23, 85, 160, 170, 182, 200, 240, 350, 425, 850] as const;
@@ -253,6 +255,10 @@ export interface RttySettings {
   ifkpSpeed?: string;
   /** IFKP: audio frequency of the middle of the signal, Hz (fldigi: 1500) */
   ifkpHz?: number;
+  /** NAVTEX screen: "NAVTEX" (default) or "SITORB" */
+  navtexMode?: string;
+  /** NAVTEX: audio frequency of the middle of the signal, Hz (fldigi: 1000; 518 kHz is then dial 517 kHz USB) */
+  navtexHz?: number;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -315,6 +321,14 @@ export interface RttyStatus {
   ifkpSnr?: number;
   /** IFKP: the last station heard after "de " */
   ifkpHeard?: string;
+  /** NAVTEX: signal to noise in 3 kHz, dB, while running */
+  navtexSnr?: number;
+  /** NAVTEX: locked on to a signal (reading characters) */
+  navtexLocked?: boolean;
+  /** NAVTEX: the header of the message being received or of the last one, "EA01 Navigational warning", and whether
+   *  its end has come */
+  navtexHeader?: string;
+  navtexInMessage?: boolean;
   /** Throb: signal to noise as fldigi shows it, dB, once something was heard */
   throbSnr?: number;
   /** Throb: how far the AFC has moved from where we listen, Hz */
@@ -454,7 +468,7 @@ export interface Ft8Qso {
   rstRcvd?: string;
   /** dial + audio, Hz */
   freqHz: number;
-  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}` | 'FSQ' | 'IFKP' | 'SLOWHELL' | 'HELLX5' | 'HELLX9' | 'FSKHELL' | 'HFSK' | 'HELL80';
+  mode: DigiMode | KeyboardMode | `OLIVIA ${string}` | `CONTESTIA ${string}` | `THOR${string}` | `MFSK${string}` | `DOM${string}` | `MT63-${string}` | `THROB${string}` | 'FSQ' | 'IFKP' | 'NAVTEX' | 'SITORB' | 'SLOWHELL' | 'HELLX5' | 'HELLX9' | 'FSKHELL' | 'HFSK' | 'HELL80';
   name?: string;
   qth?: string;
   notes?: string;
