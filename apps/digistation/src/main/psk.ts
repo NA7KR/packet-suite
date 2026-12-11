@@ -36,6 +36,8 @@
  * the two can work each other.
  */
 
+import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './mfskcore';
+
 // ---------------------------------------------------------------- Varicode
 
 /** Varicode for ASCII 0..127 (as in G3PLX's PSK31 and fldigi). */
@@ -107,11 +109,24 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500'] as const;
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
 export type PskMode = typeof PSK_MODES[number];
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500 };
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
 export const isQpsk = (m: PskMode) => m.startsWith('Q');
+
+/**
+ * PSK-R ("robust", fldigi's PSK125R … PSK1000R, used by PSKmail): BPSK at the same speeds, with MFSK's
+ * Varicode, the K=7 rate-1/2 code (NASA 0x6d, 0x4f) and a 2 × 2 × depth bit interleaver, so half the
+ * text speed for copy through noise and fades. From fldigi's psk.cxx: tx_bit() sends each coded and
+ * interleaved pair as two BPSK symbols (the low bit first); the preamble is 1 0 pairs through the code,
+ * the idle a NUL, a 1 and 32 zeros, the end 1 1 pairs.
+ */
+export const isPskr = (m: PskMode) => m.endsWith('R');
+/** fldigi's interleaver depth and DCD length (preamble bits) */
+export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
+  PSK125R: { depth: 40, dcd: 128 }, PSK250R: { depth: 80, dcd: 256 }, PSK500R: { depth: 160, dcd: 512 }, PSK1000R: { depth: 160, dcd: 512 },
+};
 
 export interface PskParams { mode: PskMode; centerHz: number }
 
@@ -180,12 +195,16 @@ export class QpskViterbi {
 /** BPSK / QPSK with cosine-shaped phase changes, chunk by chunk with continuous carrier and timing. */
 export class PskModulator {
   private phase = 0;
+  /** PSK-R: the code and interleaver (fldigi clears both at each preamble) */
+  private renc = new ConvEncoder();
+  private rinlv: Interleaver | null = null;
   private re = 1; private im = 0;   // the carrier's current phase, as fldigi's prevsymbol
   private carry = 0;
   private enc = new QpskEncoder();
   constructor(private p: PskParams, private rate = 48000, private level = 0.5) {}
 
   set(p: Partial<PskParams> & { level?: number }) {
+    if (p.mode && p.mode !== this.p.mode) this.rinlv = null;
     if (p.mode) this.p.mode = p.mode;
     if (p.centerHz !== undefined) this.p.centerHz = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
@@ -193,6 +212,32 @@ export class PskModulator {
 
   get baud() { return PSK_BAUD[this.p.mode]; }
   get qpsk() { return isQpsk(this.p.mode); }
+  get pskr() { return isPskr(this.p.mode); }
+
+  // ---- PSK-R: data bits through the code and interleaver, two BPSK symbols each
+  private inlv() { return (this.rinlv ??= new Interleaver(2, PSKR_SHAPE[this.p.mode].depth, true)); }
+  private rbits(data: number[]): number[] {
+    const out: number[] = [];
+    for (const b of data) {
+      const v = this.inlv().bits(this.renc.encode(b));
+      out.push(v & 1, (v >> 1) & 1);
+    }
+    return out;
+  }
+  private rchars(codes: number[]): number[] { return codes.flatMap(c => variBits(c)); }
+  /** fldigi's idle when there is nothing to send: a NUL, a 1 and 32 zeros */
+  private static readonly RIDLE = [...variBits(0), 1, ...new Array(32).fill(0)];
+  private bpsk(bits: number[]) { return this.turns(bits.map(b => (b ? QPSK_TURN[2] : QPSK_TURN[0]))); }
+
+  /** the start of a transmission: about a second of reversals (BPSK, QPSK); PSK-R: fldigi's preamble */
+  preamble(): Float32Array {
+    if (!this.pskr) return this.idle(Math.round(this.baud));
+    this.renc = new ConvEncoder();
+    this.inlv().flush();
+    const dcd = PSKR_SHAPE[this.p.mode].dcd, data: number[] = [];
+    for (let i = 0; i < dcd / 2; i++) data.push(1, 0);
+    return this.bpsk(this.rbits([...data, ...this.rchars([0])]));
+  }
 
   /** Audio for these data bits (BPSK: 0 = reversal; QPSK: through the code, 0s idle as reversals). */
   bits(bits: number[]): Float32Array {
@@ -223,9 +268,24 @@ export class PskModulator {
     return out;
   }
 
-  text(t: string) { return this.bits(encodeVaricode(t)); }
-  /** reversals: preamble and the idle between typed characters */
-  idle(symbols: number) { return this.bits(new Array(symbols).fill(0)); }
+  text(t: string) {
+    if (!this.pskr) return this.bits(encodeVaricode(t));
+    // MFSK's Varicode, a new line as CR LF; past Latin-1 as ?
+    const codes: number[] = [];
+    for (const ch of t.replace(/\r\n?|\n/g, '\n')) {
+      if (ch === '\n') { codes.push(13, 10); continue; }
+      const c = ch.charCodeAt(0);
+      codes.push(c > 255 ? 63 : c);
+    }
+    return this.bpsk(this.rbits(this.rchars(codes)));
+  }
+  /** reversals: preamble and the idle between typed characters (PSK-R: fldigi's idle, at least this many symbols) */
+  idle(symbols: number) {
+    if (!this.pskr) return this.bits(new Array(symbols).fill(0));
+    const data: number[] = [];
+    while (data.length * 2 < symbols) data.push(...PskModulator.RIDLE);
+    return this.bpsk(this.rbits(data));
+  }
   /** steady carrier (no phase changes) */
   carrier(symbols: number) { return this.turns(new Array(symbols).fill(QPSK_TURN[2])); }
   /**
@@ -235,6 +295,9 @@ export class PskModulator {
    */
   postamble(): Float32Array {
     if (this.qpsk) return PskModulator.fadeOut(this.idle(Math.max(32, QPSK_DELAY + 8)), this.rate);
+    // PSK-R: 1 1 pairs through the code (fldigi's tx_flush), which push the last character out of the
+    // interleaver and the other side's decoder
+    if (this.pskr) return PskModulator.fadeOut(this.bpsk(this.rbits(new Array(PSKR_SHAPE[this.p.mode].dcd).fill(1))), this.rate);
     const a = this.idle(4), b = PskModulator.fadeOut(this.carrier(Math.round(this.baud / 2)), this.rate);
     const out = new Float32Array(a.length + b.length);
     out.set(a); out.set(b, a.length);
@@ -312,6 +375,10 @@ export class PskDemodulator {
   private ringI = new Float64Array(SEARCH_N); private ringQ = new Float64Array(SEARCH_N);
   private ringPos = 0; private ringFill = 0;
   private symbols = 0;
+  /** PSK-R: per pairing of the symbols (fldigi's dec and dec2), the deinterleaver, decoder and Varicode */
+  private rx: { inlv: Interleaver[]; vit: SoftViterbi[]; vari: VariDecoder[]; fit: number[]; prev: number; state: number; amp: number; slow: number; on: boolean; hold: number; ones: number[] } | null = null;
+  /** PSK-R: how well the better pairing's decoder fits the symbols (about 0.35 for noise … 1 clean) */
+  private fecFit = 0;
   quality = 0;
 
   constructor(o: PskDemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
@@ -347,6 +414,13 @@ export class PskDemodulator {
     this.varicode.reset();
     this.viterbi.reset();
     this.held.fill(0); this.hi = 0; this.level = 0; this.reenc = new QpskEncoder(); this.match = 0.6;
+    const r = isPskr(this.o.mode) ? PSKR_SHAPE[this.o.mode] : null;
+    this.rx = r && {
+      inlv: [new Interleaver(2, r.depth, false), new Interleaver(2, r.depth, false)],
+      vit: [new SoftViterbi(), new SoftViterbi()], vari: [new VariDecoder(), new VariDecoder()],
+      fit: [255, 255], prev: 128, state: 0, amp: 0, slow: 0, on: false, hold: 0, ones: [0, 0],
+    };
+    this.fecFit = 0;
   }
 
   /** phases per symbol: 2 for BPSK, 4 for QPSK (the power that takes the data out) */
@@ -422,6 +496,7 @@ export class PskDemodulator {
     // 32 when locked, because half a baud off (15.6 Hz at PSK31; a quarter for QPSK) every symbol turns
     // a whole step more and the phase looks perfectly clean: only the spectrum shows the carrier is elsewhere
     if (this.o.afcHz > 0 && this.ringFill === SEARCH_N && ++this.symbols % (this.qual < 0.5 ? 8 : 32) === 0) this.search(this.qual >= 0.5);
+    if (this.rx) { this.pskrSymbol(re, im, I * I + Q * Q); return; }
     if (qpsk) {
       // how well this phase change matches each code value's (fldigi's carrier is our conjugate, so
       // their (cos, sin) turn is our (re, -im)), scaled by the signal's usual size
@@ -433,6 +508,53 @@ export class PskDemodulator {
     const ch = this.varicode.push(re > 0 ? 1 : 0);
     // below 0.25 it is noise, or the first symbols before the filter and timing have settled
     if (ch && !this.outside && this.qual >= Math.max(0.25, this.o.squelch)) this.onChar(ch, this.qual);
+  }
+
+  /**
+   * PSK-R: fldigi's soft bit for this symbol (rx_symbol: from the phase change, 255 = no change = 1,
+   * shrunk when the symbol's size is far from the average), then rx_pskr(): every symbol closes a pair,
+   * alternately with the one before it in each of two pairings; each pairing has its own deinterleaver
+   * and decoder, and the one that fits the signal better prints.
+   */
+  private pskrSymbol(re: number, im: number, power: number) {
+    const rx = this.rx!;
+    let phase = Math.atan2(im, re);
+    if (phase < 0) phase += 2 * Math.PI;
+    rx.amp = rx.amp ? rx.amp + (power - rx.amp) / 50 : power;
+    const softamp = power > 0 && rx.amp > 0 ? Math.min(1e6, Math.sqrt(power > rx.amp ? power / rx.amp : rx.amp / power)) : 2;
+    let alpha = phase / Math.PI;
+    if (alpha > 1) alpha = 2 - alpha;
+    const soft = Math.max(0, Math.min(255, Math.trunc((127 - 255 * alpha) / (1 + softamp / 2) + 128)));
+    const k = rx.state;
+    rx.state ^= 1;
+    // the pair as fldigi's interleaver takes it: the newest symbol first
+    const tw = [soft, rx.prev];
+    rx.prev = soft;
+    rx.inlv[k].symbols(tw);
+    const dec = rx.vit[k];
+    const bit = dec.decode(tw[1], tw[0]);
+    rx.fit[k] += (dec.cost - rx.fit[k]) / 20;
+    const best = rx.fit[0] <= rx.fit[1] ? 0 : 1;
+    // a clean pair costs about 85 (the soft values sit near 43 and 213), noise about 255
+    const fit = this.fecFit = Math.max(0, Math.min(1, (255 - rx.fit[best]) / 170));
+    // the meter: 0 for noise, 1 for a clean signal
+    this.quality = Math.max(0, Math.min(1, (fit - 0.35) / 0.65));
+    // a signal: noise fits at about 0.35, a weak signal the decoder still copies at 0.5 and up. When one
+    // appears, the deinterleaver still holds what came before it for one interleaver's length (and the
+    // decoder its delay): nothing prints until that has gone through (fldigi's preamble is longer)
+    rx.slow += (fit - rx.slow) / 100;
+    if (!rx.on && rx.slow > 0.45) { rx.on = true; rx.hold = 4 * PSKR_SHAPE[this.o.mode].depth + 90; }
+    else if (rx.on && rx.slow < 0.4) rx.on = false;
+    if (rx.hold > 0) rx.hold--;
+    if (bit < 0) return;
+    // fldigi ends a transmission with 1 1 pairs: a run of 1s is the end, and what follows (noise) does not
+    // print until the next signal (either pairing can show it: both fit a steady run)
+    rx.ones[k] = bit ? rx.ones[k] + 1 : 0;
+    if (rx.ones[k] === 24) { rx.on = false; rx.slow = 0; }
+    const c = rx.vari[k].bit(bit);
+    if (k !== best || c === null || c <= 0 || c === 13) return;
+    const ch = c === 10 ? '\n' : c === 9 ? '\t' : c < 32 || c === 127 || (c >= 128 && c < 160) ? '' : String.fromCharCode(c);
+    if (ch && rx.on && rx.hold === 0 && !this.outside && fit >= 0.42 && this.quality >= this.o.squelch) this.onChar(ch, this.quality);
   }
 
   /**

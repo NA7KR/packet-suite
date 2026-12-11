@@ -59,6 +59,16 @@ QPSK125 at -3, PSK500 and QPSK500 at +3, PSK1000 at +6;
 a test checks QPSK against fldigi's transmitter written out from its source.
 `npx electron scripts/psk-test.js` drives the real screen end to end. Not yet checked against fldigi or on the air.
 
+**PSK125R, PSK250R, PSK500R and PSK1000R** are fldigi's robust PSK (as used by PSKmail): BPSK at the same speeds,
+with MFSK's Varicode, the K=7 rate-1/2 code (0x6d, 0x4f) and a 2 × 2 × 40 … 160 interleaver, so half the text speed
+for copy about 3 dB further into the noise (in the tests PSK125R copies at -6 dB, PSK250R at -3, PSK500R at 0,
+PSK1000R at +3) and through short fades (PSK250R through 0.2 s with no signal). As fldigi, a transmission starts
+with a preamble through the code and ends with a run of 1s; the text shows a second or so after it is sent, and the
+receiver prints nothing for one interleaver's length after a signal appears or after a transmission ends. The
+receiver pairs the symbols both ways and prints from the decoder that fits better, as fldigi does. A test checks
+that we send what fldigi's transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode
+PSK125R … PSK1000R. fldigi's multi-carrier PSK-R (PSK63RC4 and others) is not included.
+
 ## Olivia
 
 **Olivia** (under *Digital*) opens the keyboard screen in Olivia MFSK: 8/250, 8/500, 16/500, 16/1000 or 32/1000

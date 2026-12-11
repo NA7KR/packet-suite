@@ -479,7 +479,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || /^THROBX?\d$/.test(q.mode) || q.mode === 'FSQ' || q.mode === 'IFKP' || q.mode === 'NAVTEX' || q.mode === 'SITORB' || q.mode === 'FAX' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(q.mode) || /^MFSK\d+L?$/.test(q.mode);
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+R?$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || /^THROBX?\d$/.test(q.mode) || q.mode === 'FSQ' || q.mode === 'IFKP' || q.mode === 'NAVTEX' || q.mode === 'SITORB' || q.mode === 'FAX' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(q.mode) || /^MFSK\d+L?$/.test(q.mode);
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
