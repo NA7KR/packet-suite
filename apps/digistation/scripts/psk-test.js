@@ -18,7 +18,7 @@
  */
 /*
  * End-to-end test of PSK on the keyboard screen in the real app: a PSK31 recording (or the speed in
- * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, 8PSK125 … 8PSK1000) through
+ * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F) through
  * Chromium's fake microphone (made here, with noise, 8 Hz off where we click, so the AFC has to pull
  * in), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and a fake World Radio League API.
  *   npm run build && npx electron scripts/psk-test.js [screenshot folder]

@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD } from '../main/psk';
+import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE } from '../main/psk';
 import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
@@ -558,5 +558,126 @@ test('engine: 8PSK250 keys up with fldigi\'s preamble, sends, echoes, keys down 
   const x = new Float32Array(Math.floor(all.length / 4) + 6000);
   for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
   assert.equal(decode(x, { mode: '8PSK250', centerHz: 1300 }).text, 'cq de N0CALL pse k\n');
+  eng.stop();
+});
+
+// ---------------------------------------------------------------- 8PSK with FEC
+
+const F8_MODES = ['8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F'] as const;
+
+test('8PSK125F … 8PSK1200F (fldigi\'s 8PSK with FEC): clean signal decodes exactly, any timing, anywhere in the passband, tuned off', () => {
+  for (const mode of F8_MODES) {
+    const places = mode === '8PSK1200F' ? [1500] : mode === '8PSK1000F' ? [1500, 1800] : [900, 1500, 2300];
+    for (const centerHz of places) assert.equal(decode(rsignal(RTEXT, { mode, centerHz }), { mode, centerHz }).text, RTEXT, `${mode} at ${centerHz} Hz`);
+    for (const lead of [37, 1001]) assert.equal(decode(rsignal(RTEXT, { mode, lead }), { mode }).text, RTEXT, `${mode} lead ${lead}`);
+    for (const off of mode.startsWith('8PSK125') ? [-10, 10] : [-15, 15]) assert.equal(decode(rsignal(RTEXT, { mode, offsetHz: off }), { mode }).text, RTEXT, `${mode} ${off} Hz off`);
+  }
+});
+
+test('8PSK with FEC: copies at +3 dB SNR (125F, 125FL), +6 (250F, 250FL), +9 (500F), +12 (1000F, 1200F); noise alone prints nothing', () => {
+  const at: Record<string, number> = { '8PSK125F': 3, '8PSK125FL': 3, '8PSK250F': 6, '8PSK250FL': 6, '8PSK500F': 9, '8PSK1000F': 12, '8PSK1200F': 12 };
+  for (const mode of F8_MODES) {
+    for (const seed of [1, 2, 3]) {
+      const sc = score(decode(rsignal(RTEXT, { mode, snrDb: at[mode], seed }), { mode }).text, RTEXT);
+      assert.ok(sc > 0.9, `${mode} at ${at[mode]} dB seed ${seed}: ${sc.toFixed(3)}`);
+    }
+    for (const seed of [1, 2]) {
+      const r = rng(seed), x = new Float32Array(12000 * 10);
+      for (let i = 0; i < x.length; i++) x[i] = 0.3 * gauss(r);
+      assert.equal(decode(x, { mode }).text, '', `${mode} noise ${seed}`);
+    }
+  }
+});
+
+/**
+ * fldigi's 8PSK transmitter with FEC (psk.cxx), written out: tx_process(): clearbits() (encoder and
+ * interleaver to zero), preamble/2 × tx_symbol(0) with FEC off (sym_vec_pos[0], 180°), preamble/2 × tx_bit(0)
+ * tx_bit(0), tx_char(0); tx_char(): varienc() through tx_bit() → tx_xpsk(): encoder (K, POLY1, POLY2),
+ * Txinlv->bits(), then its bitcount state machine (3 coded bits a symbol; punctured: the first pair and the
+ * second's low bit); tx_carriers(): prevsymbol × graymapped_8psk_pos[sym]. tx_flush(): flushlength × tx_char(0).
+ * Gives each symbol's phase change as (cos, sin).
+ */
+function fldigi8pskF(mode: string, text: string, flush = false) {
+  const { k: K, p1, p2, depth, dcd, punct, flush: flushlength } = PSK8F_SHAPE[mode];
+  const par = (x: number) => { let p = 0; while (x) { p ^= x & 1; x >>= 1; } return p; };
+  let reg = 0;
+  const encode = (bit: number) => { reg = ((reg << 1) | bit) & ((1 << K) - 1); return par(reg & p1) | (par(reg & p2) << 1); };
+  const size = 2, tab = new Uint8Array(size * size * depth);
+  const at = (k: number, i: number, j: number) => size * size * k + size * i + j;
+  const inlvBits = (v: number) => {
+    const sy = [(v >> 1) & 1, v & 1];
+    for (let k = 0; k < depth; k++) {
+      for (let i = 0; i < size; i++) for (let j = 0; j < size - 1; j++) tab[at(k, i, j)] = tab[at(k, i, j + 1)];
+      for (let i = 0; i < size; i++) tab[at(k, i, size - 1)] = sy[i];
+      for (let i = 0; i < size; i++) sy[i] = tab[at(k, i, size - i - 1)];
+    }
+    return (sy[0] << 1) | sy[1];
+  };
+  const gray = [0, 45, 135, 90, 315, 270, 180, 225];
+  const out: [number, number][] = [];
+  const turn = (deg: number) => out.push([Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]);
+  let bitcount = 0, xsym = 0;
+  const txXpsk = (bit: number) => {
+    if (punct && (bitcount & 1)) bitcount = 0;
+    const fec = inlvBits(encode(bit));
+    if (punct) {
+      if (bitcount === 0) { xsym = fec; bitcount = 2; return; }
+      xsym |= (fec & 1) << 2; turn(gray[xsym & 7]); xsym = bitcount = 0; return;
+    }
+    if (bitcount === 0) { xsym = fec; bitcount = 2; return; }
+    if (bitcount === 1) { xsym |= (fec & 1) << 1; xsym |= (fec & 2) << 1; turn(gray[xsym]); xsym = bitcount = 0; return; }
+    xsym |= (fec & 1) << 2; turn(gray[xsym]); xsym = 0; xsym |= (fec & 2) >> 1; bitcount = 1;
+  };
+  const txChar = (c: number) => { for (const b of variBits(c)) txXpsk(b); };
+  for (let i = 0; i < dcd / 2; i++) turn(180);
+  for (let i = 0; i < dcd; i += 2) { txXpsk(0); txXpsk(0); }
+  txChar(0);
+  for (const ch of text.replace(/\n/g, '\r\n')) txChar(ch.charCodeAt(0));
+  if (flush) for (let i = 0; i < flushlength; i++) txChar(0);
+  return out;
+}
+
+test('8PSK with FEC: sends what fldigi\'s transmitter sends (written out from psk.cxx), and reads it', () => {
+  for (const mode of F8_MODES) {
+    const shape = (m: PskModulator) => m as unknown as { turns(t: [number, number][]): Float32Array };
+    const ours = new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5);
+    const a = ours.preamble(), b = ours.text(RTEXT);
+    const got = new Float32Array(a.length + b.length); got.set(a); got.set(b, a.length);
+    const want = shape(new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5)).turns(fldigi8pskF(mode, RTEXT));
+    assert.equal(got.length, want.length, mode);
+    let diff = 0;
+    for (let i = 0; i < got.length; i++) diff = Math.max(diff, Math.abs(got[i] - want[i]));
+    assert.ok(diff < 1e-6, `${mode}: largest difference ${diff}`);
+    // fldigi's whole transmission, with its end, reads back
+    const tx = shape(new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5)).turns(fldigi8pskF(mode, RTEXT, true));
+    const x = new Float32Array(3000 + tx.length + 6000);
+    x.set(tx, 3000);
+    assert.equal(decode(x, { mode }).text, RTEXT, `${mode} from fldigi`);
+  }
+});
+
+test('engine: 8PSK500F keys up with fldigi\'s preamble, sends, echoes, keys down after <RX>, and decodes', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: '8PSK500F' as const, pskHz: 1500 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de N0CALL pse k\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(echo, 'cq de N0CALL pse k\n');
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4) + 6000);
+  for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
+  assert.equal(decode(x, { mode: '8PSK500F', centerHz: 1500 }).text, 'cq de N0CALL pse k\n');
   eng.stop();
 });

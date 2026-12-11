@@ -77,7 +77,20 @@ steady carrier, which turns the receiver off; between the two the receiver print
 noise alone prints nothing. 15 Hz off tune turns 8PSK125 almost one phase step a symbol, so its AFC pulls in about
 ±10 Hz and steps back when the preamble shows it is an eighth of a baud off. A test checks that we send what fldigi's
 transmitter, written out from `psk.cxx`, sends. Logged as ADIF PSK with submode 8PSK125 … 8PSK1000. fldigi's
-optional pilot tone is not sent, and its 8PSK modes with error correction (8PSK125F and the rest) are not included yet.
+optional pilot tone is not sent.
+
+**8PSK125F, 8PSK125FL, 8PSK250F, 8PSK250FL, 8PSK500F, 8PSK1000F and 8PSK1200F** are fldigi's 8PSK with error
+correction: a rate-1/2 code (K=16 for F, K=13 for FL and 500F, the K=7 PSK-R code for 1000F and 1200F) and a long
+interleaver (about 2 s at 125 baud, 0.15 s at 1200); 500F, 1000F and 1200F are punctured to rate 2/3. So half the
+speed of plain 8PSK (two thirds punctured), for copy far further into the noise: in the tests 8PSK125F and 125FL copy at
++3 dB, 250F and 250FL at +6, 500F at +9, 1000F and 1200F at +12 (plain 8PSK125 needs +9, 8PSK1000 +15). The text
+shows one interleaver's length after it is sent. As fldigi, a transmission starts with reversals and then a steady
+carrier through the code, and ends with a run of NULs; the receiver takes fldigi's soft bits for each symbol and
+decodes them as PSK-R, and prints while the signal's SNR (from the steadiness of its envelope) says one is there:
+noise alone prints nothing. 8PSK1200F (16000 / 13 baud) is received at fldigi's 16 kHz, resampled from 12. The K=16
+decoder is the heaviest thing here: 8PSK250F takes about a third of one CPU core while it listens. A test checks
+that we send what fldigi's transmitter, written out from `psk.cxx`, sends, and reads its whole transmission. Logged
+as ADIF PSK with submode 8PSK125F … 8PSK1200F.
 
 ## Olivia
 
