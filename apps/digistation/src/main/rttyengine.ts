@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -42,6 +42,7 @@
  * FSQ, as fldigi sends it in directed mode: our call, ':' and its CRC, the text (idles while waiting), then the
  * end ("  \b  ").
  * NAVTEX and SITOR-B: receive only.
+ * WEFAX: receive only; each picture line is handed on ('wefax-row'), and the picture when it ends ('wefax-image').
  * IFKP, as fldigi sends it: two idle symbols, the text (idles while waiting), one idle symbol.
  * Throb and ThrobX, as fldigi sends them: 4 idles, the text (idles while waiting), one idle and one more
  * so the last character is clear of the key-up. No error correction.
@@ -75,6 +76,7 @@ import { THROB_DEFAULT, ThrobDemodulator, ThrobModulator } from './throb';
 import { FSQ_DEFAULT, FsqDemodulator, FsqModulator } from './fsq';
 import { IFKP_DEFAULT, IfkpDemodulator, IfkpModulator } from './ifkp';
 import { NAVTEX_DEFAULT, NavtexDemodulator, navtexSubject } from './navtex';
+import { WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, WefaxDemodulator } from './wefax';
 import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './mt63';
 import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
@@ -83,7 +85,7 @@ import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
 export const RTTY_DEFAULTS: RttySettings = {
   mode: 'RTTY', pskHz: 1500, pskSideband: 'USB', oliviaPreset: OLIVIA_DEFAULT, oliviaHz: 1500, contestiaPreset: CONTESTIA_DEFAULT, contestiaHz: 1500, jttyHz: 1500, jttyProfile: 'unknown',
-  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, dominoSpeed: DOMINO_DEFAULT, dominoHz: 1500, mt63Speed: MT63_DEFAULT, mt63Hz: mt63DefaultHz(MT63_DEFAULT), throbSpeed: THROB_DEFAULT, throbHz: 1500, fsqSpeed: FSQ_DEFAULT, fsqHz: 1500, ifkpSpeed: IFKP_DEFAULT, ifkpHz: 1500, navtexMode: NAVTEX_DEFAULT, navtexHz: 1000, hellHz: 1000, mfskSpeed: MFSK_DEFAULT, mfskHz: 1500,
+  cwHz: CW_DEFAULT_HZ, cwWpm: CW_DEFAULT_WPM, thorSpeed: THOR_DEFAULT, thorHz: 1500, dominoSpeed: DOMINO_DEFAULT, dominoHz: 1500, mt63Speed: MT63_DEFAULT, mt63Hz: mt63DefaultHz(MT63_DEFAULT), throbSpeed: THROB_DEFAULT, throbHz: 1500, fsqSpeed: FSQ_DEFAULT, fsqHz: 1500, ifkpSpeed: IFKP_DEFAULT, ifkpHz: 1500, navtexMode: NAVTEX_DEFAULT, navtexHz: 1000, wefaxMode: WEFAX_DEFAULT, wefaxLpm: WEFAX_DEFAULT_LPM, wefaxHz: WEFAX_CARRIER, hellHz: 1000, mfskSpeed: MFSK_DEFAULT, mfskHz: 1500,
   centerHz: 2210, shift: 170, baud: 45.45, reverse: false, squelch: 0.5, usos: true, sideband: 'LSB',
   macros: [
     { label: 'CQ', text: '<TX>CQ CQ CQ DE <MYCALL> <MYCALL> <MYCALL> PSE K\n<RX>' },
@@ -137,6 +139,9 @@ export class RttyEngine extends EventEmitter {
   private fsq: FsqDemodulator;
   private ifkp: IfkpDemodulator;
   private navtex: NavtexDemodulator;
+  private wefax: WefaxDemodulator;
+  private wefaxPictures = 0;
+  private wefaxSaved = '';
   private domino: DominoDemodulator;
   private mt63: Mt63Demodulator;
   private hell: HellDemodulator;
@@ -167,6 +172,9 @@ export class RttyEngine extends EventEmitter {
     this.thor = new ThorDemodulator({ speed: s.thorSpeed ?? THOR_DEFAULT, centerHz: s.thorHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.domino = new DominoDemodulator({ speed: s.dominoSpeed ?? DOMINO_DEFAULT, centerHz: s.dominoHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.mt63 = new Mt63Demodulator({ speed: s.mt63Speed ?? MT63_DEFAULT, centerHz: s.mt63Hz ?? mt63DefaultHz(MT63_DEFAULT), squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
+    this.wefax = new WefaxDemodulator({ mode: s.wefaxMode ?? WEFAX_DEFAULT, lpm: s.wefaxLpm ?? WEFAX_DEFAULT_LPM, centerHz: s.wefaxHz ?? WEFAX_CARRIER },
+      (row, i) => this.emit('wefax-row', row, i, this.wefax.width),
+      (rows, width, why) => { this.wefaxPictures++; this.emit('wefax-image', rows, width, why); this.changed(); });
     this.navtex = new NavtexDemodulator({ mode: s.navtexMode ?? NAVTEX_DEFAULT, centerHz: s.navtexHz ?? 1000 }, (ch, q) => this.emit('rx', ch, q));
     this.ifkp = new IfkpDemodulator({ speed: s.ifkpSpeed ?? IFKP_DEFAULT, centerHz: s.ifkpHz ?? 1500, squelch: s.squelch }, (ch, q) => this.emit('rx', ch, q));
     this.fsq = new FsqDemodulator({ speed: s.fsqSpeed ?? FSQ_DEFAULT, centerHz: s.fsqHz ?? 1500, squelch: s.squelch, mycall: this.d.mycall?.() ?? '' }, (ch, q) => this.emit('rx', ch, q));
@@ -195,10 +203,13 @@ export class RttyEngine extends EventEmitter {
   private isFsq() { return this.mode() === 'FSQ'; }
   private isIfkp() { return this.mode() === 'IFKP'; }
   private isNavtex() { return this.mode() === 'NAVTEX'; }
+  private isWefax() { return this.mode() === 'WEFAX'; }
+  /** WEFAX: the file the last picture was saved to (shown on the screen) */
+  wefaxSavedTo(file: string) { this.wefaxSaved = file; this.changed(); }
   private isHell() { return this.mode() === 'HELL'; }
   private isMfsk() { return this.mode() === 'MFSK'; }
   private get quality() {
-    return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isDomino() ? this.domino.quality : this.isMt63() ? this.mt63.quality : this.isThrob() ? this.throb.quality : this.isFsq() ? this.fsq.quality : this.isIfkp() ? this.ifkp.quality : this.isNavtex() ? this.navtex.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
+    return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isDomino() ? this.domino.quality : this.isMt63() ? this.mt63.quality : this.isThrob() ? this.throb.quality : this.isFsq() ? this.fsq.quality : this.isIfkp() ? this.ifkp.quality : this.isNavtex() ? this.navtex.quality : this.isWefax() ? this.wefax.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
   private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -220,6 +231,10 @@ export class RttyEngine extends EventEmitter {
       navtexLocked: this.isNavtex() && this.running ? this.navtex.locked : undefined,
       navtexHeader: this.isNavtex() && this.navtex.header ? `${this.navtex.header.origin}${this.navtex.header.subject}${String(this.navtex.header.number).padStart(2, '0')} ${navtexSubject(this.navtex.header.subject)}` : undefined,
       navtexInMessage: this.isNavtex() ? this.navtex.inMessage : undefined,
+      wefaxState: this.isWefax() && this.running ? this.wefax.state : undefined,
+      wefaxLines: this.isWefax() && this.running ? this.wefax.lines : undefined,
+      wefaxPictures: this.isWefax() ? this.wefaxPictures : undefined,
+      wefaxSaved: this.isWefax() && this.wefaxSaved ? this.wefaxSaved : undefined,
       throbSnr: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.snrDb) : undefined,
       throbOffsetHz: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.offsetHz * 10) / 10 : undefined,
       mt63OffsetHz: this.isMt63() && this.running && this.mt63.heard ? Math.round(this.mt63.offsetHz * 10) / 10 : undefined,
@@ -276,6 +291,7 @@ export class RttyEngine extends EventEmitter {
     if (this.thorMod instanceof Mt63Modulator) this.thorMod.set({ level: this.d.txLevel() });
     else this.thorMod?.set({ centerHz: (this.isDomino() ? s.dominoHz : this.isThrob() ? s.throbHz : this.isFsq() ? s.fsqHz : this.isIfkp() ? s.ifkpHz : s.thorHz) ?? 1500, level: this.d.txLevel() });
     this.throb.set({ speed: s.throbSpeed ?? THROB_DEFAULT, centerHz: s.throbHz ?? 1500, squelch: s.squelch });
+    this.wefax.set({ mode: s.wefaxMode ?? WEFAX_DEFAULT, lpm: s.wefaxLpm ?? WEFAX_DEFAULT_LPM, centerHz: s.wefaxHz ?? WEFAX_CARRIER });
     this.navtex.set({ mode: s.navtexMode ?? NAVTEX_DEFAULT, centerHz: s.navtexHz ?? 1000 });
     this.ifkp.set({ speed: s.ifkpSpeed ?? IFKP_DEFAULT, centerHz: s.ifkpHz ?? 1500, squelch: s.squelch });
     this.fsq.set({ speed: s.fsqSpeed ?? FSQ_DEFAULT, centerHz: s.fsqHz ?? 1500, squelch: s.squelch, mycall: this.d.mycall?.() ?? '' });
@@ -290,7 +306,7 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isFsq() ? this.fsq : this.isIfkp() ? this.ifkp : this.isNavtex() ? this.navtex : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isFsq() ? this.fsq : this.isIfkp() ? this.ifkp : this.isNavtex() ? this.navtex : this.isWefax() ? this.wefax : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -308,6 +324,7 @@ export class RttyEngine extends EventEmitter {
   async send(text: string) {
     if (!this.running) throw new Error(`Start ${this.mode()} first`);
     if (this.isNavtex()) throw new Error('NAVTEX is receive only');
+    if (this.isWefax()) throw new Error('WEFAX is receive only');
     const parts = text.split(/<RX>/i);
     this.queue += parts[0].replace(/<TX>/gi, '');
     if (parts.length > 1) this.endAfterQueue = true;
@@ -644,6 +661,7 @@ export class RttyEngine extends EventEmitter {
     if (this.isFsq()) this.fsq.reset();
     if (this.isIfkp()) this.ifkp.reset();
     if (this.isNavtex()) this.navtex.reset();
+    if (this.isWefax()) { this.wefax.reset(); this.wefaxPictures = 0; }
     await this.d.ptt(false).catch(() => undefined);
     this.emit('tx-end');
     this.changed();

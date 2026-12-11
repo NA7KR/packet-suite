@@ -54,6 +54,8 @@ import { THROB_DEFAULT, isThrobSpeed, throbShape } from './throb';
 import { FSQ_BW, FSQ_DEFAULT, isFsqSpeed } from './fsq';
 import { IFKP_BW, IFKP_DEFAULT, isIfkpSpeed } from './ifkp';
 import { NAVTEX_BW, NAVTEX_DEFAULT, isNavtexMode } from './navtex';
+import { WEFAX_BW, WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, isWefaxLpm, isWefaxMode, wefaxPng } from './wefax';
+import { deflateSync } from 'node:zlib';
 import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
 import { HELL_DEFAULT, hellShape, isHellMode } from './hell';
 import { MFSK_DEFAULT, isMfskSpeed, mfskShape } from './mfsk';
@@ -199,6 +201,24 @@ export class Core extends EventEmitter {
     this.rtty.on('hell', (col: Uint8Array) => {
       cols.push(col);
       colTimer ??= setTimeout(() => { colTimer = null; const c = cols; cols = []; rev({ type: 'hell', cols: Buffer.concat(c).toString('base64') }); }, 80);
+    });
+    // WEFAX: picture lines a few at a time; a whole picture is saved as a PNG in the data folder's WEFAX folder
+    let wrows: Uint8Array[] = [], wfirst = 0, wwidth = 0;
+    let wTimer: NodeJS.Timeout | null = null;
+    this.rtty.on('wefax-row', (row: Uint8Array, index: number, width: number) => {
+      if (!wrows.length) { wfirst = index; wwidth = width; }
+      wrows.push(row);
+      wTimer ??= setTimeout(() => { wTimer = null; const r = wrows; wrows = []; rev({ type: 'wefax', width: wwidth, first: wfirst, rows: Buffer.concat(r).toString('base64') }); }, 100);
+    });
+    this.rtty.on('wefax-image', (rows: Uint8Array[], width: number) => {
+      try {
+        const folder = dirs.wefax();
+        fs.mkdirSync(folder, { recursive: true });
+        const t = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
+        const name = `wefax_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}.png`;
+        fs.writeFileSync(path.join(folder, name), wefaxPng(rows, width, b => deflateSync(b)));
+        this.rtty.wefaxSavedTo(path.join(folder, name));
+      } catch (e) { console.error('WEFAX: the picture was not saved', e); }
     });
     this.rtty.on('sent', (text: string) => rev({ type: 'sent', text }));
     this.rtty.on('tx-end', () => rev({ type: 'tx-end' }));
@@ -458,7 +478,7 @@ export class Core extends EventEmitter {
       }
     }
     const key = lg?.wrl ? wrlSecret() : undefined;
-    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || /^THROBX?\d$/.test(q.mode) || q.mode === 'FSQ' || q.mode === 'IFKP' || q.mode === 'NAVTEX' || q.mode === 'SITORB' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(q.mode) || /^MFSK\d+$/.test(q.mode);
+    const kbd = q.mode === 'RTTY' || /^Q?PSK\d+$/.test(q.mode) || q.mode.startsWith('OLIVIA') || q.mode.startsWith('CONTESTIA') || q.mode === 'JTTY' || q.mode === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(q.mode) || /^DOM(\d+|-M)$/.test(q.mode) || q.mode.startsWith('MT63') || /^THROBX?\d$/.test(q.mode) || q.mode === 'FSQ' || q.mode === 'IFKP' || q.mode === 'NAVTEX' || q.mode === 'SITORB' || q.mode === 'FAX' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(q.mode) || /^MFSK\d+$/.test(q.mode);
     if (lg?.wrl && !key) this.emit(kbd ? 'rtty' : 'ft8', { type: 'notice', text: 'World Radio League: no API key (Settings → Logging)', level: 'error' });
     if (key) {
       try {
@@ -519,7 +539,7 @@ export class Core extends EventEmitter {
     next.shift = Math.min(1000, Math.max(20, Math.round(Number(next.shift) || cur.shift)));
     next.baud = Math.min(300, Math.max(20, Number(next.baud) || cur.baud));
     next.squelch = Math.min(1, Math.max(0, Number(next.squelch)));
-    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
@@ -546,6 +566,10 @@ export class Core extends EventEmitter {
     const mt63Moved = next.mt63Speed !== (cur.mt63Speed ?? MT63_DEFAULT) && mt63Shape(next.mt63Speed).bw !== mt63Shape(cur.mt63Speed ?? MT63_DEFAULT).bw && next.mt63Hz === cur.mt63Hz;
     const mt63Half = mt63Shape(next.mt63Speed).bw / 2;
     next.mt63Hz = Math.min(3200 - mt63Half, Math.max(200 + mt63Half, Math.round((mt63Moved ? mt63DefaultHz(next.mt63Speed) : Number(next.mt63Hz) || cur.mt63Hz) || mt63DefaultHz(next.mt63Speed))));
+    if (!isWefaxMode(next.wefaxMode)) next.wefaxMode = isWefaxMode(cur.wefaxMode) ? cur.wefaxMode : WEFAX_DEFAULT;
+    next.wefaxLpm = Number(next.wefaxLpm);
+    if (!isWefaxLpm(next.wefaxLpm)) next.wefaxLpm = isWefaxLpm(cur.wefaxLpm) ? cur.wefaxLpm : WEFAX_DEFAULT_LPM;
+    next.wefaxHz = Math.min(3200 - WEFAX_BW / 2, Math.max(200 + WEFAX_BW / 2, Math.round(Number(next.wefaxHz) || cur.wefaxHz || WEFAX_CARRIER)));
     if (!isNavtexMode(next.navtexMode)) next.navtexMode = isNavtexMode(cur.navtexMode) ? cur.navtexMode : NAVTEX_DEFAULT;
     next.navtexHz = Math.min(3200 - NAVTEX_BW / 2, Math.max(200 + NAVTEX_BW / 2, Math.round(Number(next.navtexHz) || cur.navtexHz || 1000)));
     if (!isIfkpSpeed(next.ifkpSpeed)) next.ifkpSpeed = isIfkpSpeed(cur.ifkpSpeed) ? cur.ifkpSpeed : IFKP_DEFAULT;
@@ -563,7 +587,7 @@ export class Core extends EventEmitter {
     const hellHalf = hellShape(next.hellMode ?? HELL_DEFAULT).width / 2;
     next.hellHz = Math.min(3200 - hellHalf, Math.max(200 + hellHalf, Math.round(Number(next.hellHz) || cur.hellHz || 1000)));
     // another mode, or another Olivia or THOR speed, while sending: stop sending first, it would change the signal mid-way
-    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'CONTESTIA' && next.contestiaPreset !== cur.contestiaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed) || (next.mode === 'DOMINO' && next.dominoSpeed !== cur.dominoSpeed) || (next.mode === 'MT63' && (next.mt63Speed !== cur.mt63Speed || next.mt63Hz !== cur.mt63Hz)) || (next.mode === 'THROB' && next.throbSpeed !== cur.throbSpeed) || (next.mode === 'FSQ' && next.fsqSpeed !== cur.fsqSpeed) || (next.mode === 'IFKP' && next.ifkpSpeed !== cur.ifkpSpeed) || (next.mode === 'NAVTEX' && next.navtexMode !== cur.navtexMode) || (next.mode === 'HELL' && next.hellMode !== cur.hellMode) || (next.mode === 'MFSK' && next.mfskSpeed !== cur.mfskSpeed);
+    const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'CONTESTIA' && next.contestiaPreset !== cur.contestiaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed) || (next.mode === 'DOMINO' && next.dominoSpeed !== cur.dominoSpeed) || (next.mode === 'MT63' && (next.mt63Speed !== cur.mt63Speed || next.mt63Hz !== cur.mt63Hz)) || (next.mode === 'THROB' && next.throbSpeed !== cur.throbSpeed) || (next.mode === 'FSQ' && next.fsqSpeed !== cur.fsqSpeed) || (next.mode === 'IFKP' && next.ifkpSpeed !== cur.ifkpSpeed) || (next.mode === 'NAVTEX' && next.navtexMode !== cur.navtexMode) || (next.mode === 'WEFAX' && (next.wefaxMode !== cur.wefaxMode || next.wefaxLpm !== cur.wefaxLpm)) || (next.mode === 'HELL' && next.hellMode !== cur.hellMode) || (next.mode === 'MFSK' && next.mfskSpeed !== cur.mfskSpeed);
     // another mode while sending: stop sending first, it would change the signal mid-way
     if (modeChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
@@ -586,9 +610,9 @@ export class Core extends EventEmitter {
     // LSB: the signal is below the dial; USB / data: above it. PSK is on USB.
     const kmode = rs.mode ?? 'RTTY';
     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"; mode THOR, submode THOR16; DominoEX is logged as DOM16 (mode DOMINO, submode DOM16)
-    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'CONTESTIA' ? `CONTESTIA ${rs.contestiaPreset ?? CONTESTIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode === 'DOMINO' ? `${rs.dominoSpeed ?? DOMINO_DEFAULT}` as `DOM${string}` : kmode === 'MT63' ? `${rs.mt63Speed ?? MT63_DEFAULT}` as `MT63-${string}` : kmode === 'THROB' ? `${rs.throbSpeed ?? THROB_DEFAULT}` as `THROB${string}` : kmode === 'HELL' ? (HELL_LOG_MODE[rs.hellMode ?? HELL_DEFAULT] ?? 'HELL') as Ft8Qso['mode'] : kmode === 'FSQ' ? 'FSQ' : kmode === 'IFKP' ? 'IFKP' : kmode === 'NAVTEX' ? ((rs.navtexMode ?? NAVTEX_DEFAULT) === 'SITORB' ? 'SITORB' : 'NAVTEX') : kmode === 'MFSK' ? `${rs.mfskSpeed ?? MFSK_DEFAULT}` as `MFSK${string}` : kmode;
+    const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'CONTESTIA' ? `CONTESTIA ${rs.contestiaPreset ?? CONTESTIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode === 'DOMINO' ? `${rs.dominoSpeed ?? DOMINO_DEFAULT}` as `DOM${string}` : kmode === 'MT63' ? `${rs.mt63Speed ?? MT63_DEFAULT}` as `MT63-${string}` : kmode === 'THROB' ? `${rs.throbSpeed ?? THROB_DEFAULT}` as `THROB${string}` : kmode === 'HELL' ? (HELL_LOG_MODE[rs.hellMode ?? HELL_DEFAULT] ?? 'HELL') as Ft8Qso['mode'] : kmode === 'FSQ' ? 'FSQ' : kmode === 'IFKP' ? 'IFKP' : kmode === 'NAVTEX' ? ((rs.navtexMode ?? NAVTEX_DEFAULT) === 'SITORB' ? 'SITORB' : 'NAVTEX') : kmode === 'WEFAX' ? 'FAX' : kmode === 'MFSK' ? `${rs.mfskSpeed ?? MFSK_DEFAULT}` as `MFSK${string}` : kmode;
     const psk = kmode !== 'RTTY';
-    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'THROB' ? (rs.throbHz ?? 1500) : kmode === 'FSQ' ? (rs.fsqHz ?? 1500) : kmode === 'IFKP' ? (rs.ifkpHz ?? 1500) : kmode === 'NAVTEX' ? (rs.navtexHz ?? 1000) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'THROB' ? (rs.throbHz ?? 1500) : kmode === 'FSQ' ? (rs.fsqHz ?? 1500) : kmode === 'IFKP' ? (rs.ifkpHz ?? 1500) : kmode === 'NAVTEX' ? (rs.navtexHz ?? 1000) : kmode === 'WEFAX' ? (rs.wefaxHz ?? WEFAX_CARRIER) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',

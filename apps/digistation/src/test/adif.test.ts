@@ -53,6 +53,7 @@ test('ADIF record has what a logbook needs', () => {
   // NAVTEX and SITOR-B: TOR with that as submode (ADIF 3.1)
   assert.match(adifRecord({ ...qso, mode: 'NAVTEX' }), /<mode:3>TOR <submode:6>NAVTEX /);
   assert.match(adifRecord({ ...qso, mode: 'SITORB' }), /<mode:3>TOR <submode:6>SITORB /);
+  assert.match(adifRecord({ ...qso, mode: 'FAX' }), /<mode:3>FAX <(?!submode)/);
   assert.match(adifRecord({ ...qso, mode: 'FSQ' }), /<mode:4>MFSK <submode:7>FSQCALL /);
   // Feld Hell: HELL; the variants HELL with their submode (ADIF 3.1)
   assert.match(adifRecord({ ...qso, mode: 'HELL' }), /<mode:4>HELL (?!<submode)/);
