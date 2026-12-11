@@ -18,7 +18,7 @@
  */
 /*
  * End-to-end test of PSK on the keyboard screen in the real app: a PSK31 recording (or the speed in
- * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R) through
+ * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, 8PSK125 … 8PSK1000) through
  * Chromium's fake microphone (made here, with noise, 8 Hz off where we click, so the AFC has to pull
  * in), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and a fake World Radio League API.
  *   npm run build && npx electron scripts/psk-test.js [screenshot folder]
@@ -51,7 +51,7 @@ const MODE = process.env.PSK_MODE || 'PSK31';
 if (!isPskMode(MODE)) throw new Error('PSK_MODE: ' + MODE);
 const TEXT = 'cq cq cq de K1ABC K1ABC K1ABC pse k\n';
 const mod = new PskModulator({ mode: MODE, centerHz: 1508 }, 48000, 0.3);
-const parts = [mod.pskr ? mod.preamble() : mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), mod.postamble()];
+const parts = [mod.pskr || mod.psk8 ? mod.preamble() : mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), mod.postamble()];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
 pcm.write('RIFF', 0); pcm.writeUInt32LE(36 + n * 2, 4); pcm.write('WAVEfmt ', 8); pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);

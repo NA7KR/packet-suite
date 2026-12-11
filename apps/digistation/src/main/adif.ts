@@ -38,7 +38,7 @@ function dateTime(ms: number) {
 
 /** ADIF mode fields: FT8 is a mode of its own; FT4 is MFSK with submode FT4 (as WSJT-X logs it);
  * JTTY is MFSK with submode JTTY (as WSJT-X logs it);
- * PSK31 … PSK1000, QPSK31 … QPSK500 and PSK125R … PSK1000R are PSK with that as submode (ADIF 3, as fldigi); "OLIVIA 16/500" is OLIVIA with that as its submode;
+ * PSK31 … PSK1000, QPSK31 … QPSK500 PSK125R … PSK1000R and 8PSK125 … 8PSK1000 are PSK with that as submode (ADIF 3, as fldigi); "OLIVIA 16/500" is OLIVIA with that as its submode;
  * THOR-M, THOR4 … THOR22 and THOR25X4 … THOR100 are THOR with that as submode (ADIF 3.1); DominoEX DOM-M, DOM4 … DOM22 are DOMINO with that as submode (ADIF 3.1); MT63 has no submodes in ADIF: MT63-1KL is logged as MT63; Throb is THRB with submode THROB1, THROB2 or THROB4, ThrobX THRB with THRBX1, THRBX2 or THRBX4 (ADIF 3.1); Feld Hell is HELL; Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105 and Hell 80 are HELL with submode SLOWHELL, HELLX5, HELLX9, FSKHELL, HFSK or HELL80 (ADIF 3.1); MFSK4 … MFSK128 are MFSK with that as submode (ADIF 3.1); FSQ is MFSK with submode FSQCALL (ADIF 3.1); IFKP, which ADIF does not list, is MFSK with fldigi's name
  * for it as submode, as JTTY; NAVTEX and SITORB are TOR with that as submode (ADIF 3.1); WEFAX is FAX (ADIF 3.1). */
 const modeFields = (m: string) => (m === 'FT4' || m === 'JTTY' || /^MFSK\d+L?$/.test(m) ? field('mode', 'MFSK') + field('submode', m)
@@ -46,7 +46,7 @@ const modeFields = (m: string) => (m === 'FT4' || m === 'JTTY' || /^MFSK\d+L?$/.
   : m === 'IFKP' ? field('mode', 'MFSK') + field('submode', 'IFKP')
   : m === 'NAVTEX' || m === 'SITORB' ? field('mode', 'TOR') + field('submode', m)
   : m === 'FAX' ? field('mode', 'FAX')
-  : /^Q?PSK\d+R?$/.test(m) ? field('mode', 'PSK') + field('submode', m)
+  : /^[Q8]?PSK\d+R?$/.test(m) ? field('mode', 'PSK') + field('submode', m)
     : /^OLIVIA \d+\/\d+$/.test(m) ? field('mode', 'OLIVIA') + field('submode', m)
     // ADIF has no Contestia submodes: the speed is not logged
     : /^CONTESTIA/.test(m) ? field('mode', 'CONTESTI')
@@ -83,7 +83,7 @@ export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void
 }
 
 /** the keyboard screen's modes (Olivia is logged as "OLIVIA 16/500"): not WSJT-X modes */
-const isKeyboard = (m: string) => m === 'RTTY' || /^Q?PSK\d+R?$/.test(m) || /^OLIVIA/.test(m) || /^CONTESTIA/.test(m) || m === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(m) || /^DOM(\d+|-M)$/.test(m) || /^MT63/.test(m) || /^THROBX?\d$/.test(m) || m === 'FSQ' || m === 'IFKP' || m === 'NAVTEX' || m === 'SITORB' || m === 'FAX' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(m) || /^MFSK\d+L?$/.test(m);
+const isKeyboard = (m: string) => m === 'RTTY' || /^[Q8]?PSK\d+R?$/.test(m) || /^OLIVIA/.test(m) || /^CONTESTIA/.test(m) || m === 'CW' || /^THOR(\d+|-M|\d+X\d)$/.test(m) || /^DOM(\d+|-M)$/.test(m) || /^MT63/.test(m) || /^THROBX?\d$/.test(m) || m === 'FSQ' || m === 'IFKP' || m === 'NAVTEX' || m === 'SITORB' || m === 'FAX' || /^(HELL|SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(m) || /^MFSK\d+L?$/.test(m);
 
 /** The QSO as it goes into the log, after the Logging options (operator, mode as RTTY, dB reports in the comment). */
 export function logForm(q: Ft8Qso, lg?: LogSettings): Ft8Qso {
