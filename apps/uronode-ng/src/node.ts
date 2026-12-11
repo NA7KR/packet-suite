@@ -42,6 +42,7 @@ import type { AppCall } from './config';
 import { telnetOut, bridge, loginFor } from './shell/gateway';
 import { Aprs } from './aprs/aprs';
 import { WinlinkGateway } from './winlink/gateway';
+import { RadioGroup, type RadioMember } from './radio';
 
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
@@ -57,6 +58,8 @@ export class Node extends EventEmitter {
   sessions = new Set<Session>();
   /** VARA ports: session ports, not AX.25 frame ports, so they live beside the stack */
   vara = new Map<string, VaraPort>();
+  /** shared HF radios (Ports → Radio), by name */
+  radios = new Map<string, RadioGroup>();
   shuttingDown = false;
   /** the Stats page's log (set by main) */
   stats: import('./stats').NodeStats | null = null;
@@ -72,6 +75,8 @@ export class Node extends EventEmitter {
     this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
     this.aprs = new Aprs(() => this.conf.cfg, this.stack, conf.dataDir, c => this.stack.isMine(c));
     this.winlink = new WinlinkGateway(() => this.conf.cfg, SOFTWARE, VERSION);
+    // a packet session starting or ending on a shared radio hands it on at once
+    bus.on('links:changed', () => { for (const r of this.radios.values()) r.tick(); });
   }
 
   get cfg(): Config { return this.conf.cfg; }
@@ -86,6 +91,8 @@ export class Node extends EventEmitter {
     this.listenApps();
     this.stack.acceptCall = (port, _from, to) => {
       if (this.shuttingDown) return false;
+      // another modem has the shared radio, or it is on a channel that isn't this port's
+      if (port.heldBy) return false;
       if (this.winlink.call && to === this.winlink.call) return this.winlink.answers(to, port.name) && (this.cfg.winlink.ports.length > 0 || port.cfg.users);
       if (this.appAt(to)) return port.cfg.users;
       // gateway calls are only for links we opened
@@ -125,10 +132,42 @@ export class Node extends EventEmitter {
         this.beaconTimers.push(setTimeout(send, 20_000), setInterval(send, pc.beaconMin * 60_000));
       }
     }
+    this.startRadios();
     bus.emit('ports:changed');
   }
 
+  /** HF ports with the same Ports → Radio name take turns on it; the Radios page tunes it on a schedule. */
+  private startRadios() {
+    const groups = new Map<string, RadioMember[]>();
+    const add = (radio: string | undefined, m: RadioMember) => { if (radio) groups.set(radio, [...(groups.get(radio) ?? []), m]); };
+    for (const v of this.vara.values()) add(v.cfg.radio, v);
+    for (const p of this.stack.ports.values()) {
+      if (p.cfg.kind !== 'kiss-tcp' && p.cfg.kind !== 'sixpack') continue;
+      const stack = this.stack;
+      add(p.cfg.radio, {
+        name: p.name,
+        // any AX.25 link on the port (a user, a NET/ROM neighbour, a call out) has the radio
+        get active() { for (const l of stack.links.values()) if (l.port === p) return true; return false; },
+        hold: (by, key) => p.hold(by, key),
+        release: (by, key) => p.release(by, key),
+      });
+    }
+    for (const [name, members] of groups) {
+      const r = new RadioGroup(name, (this.cfg.radios ?? []).find(x => x.name === name), members);
+      this.radios.set(name, r);
+      r.start();
+    }
+  }
+
+  /** Before a user calls out on a port: put its radio on that port's channel. */
+  async prepareCall(port: string) {
+    const radio = (this.stack.ports.get(port) ?? this.vara.get(port))?.cfg.radio;
+    if (radio) await this.radios.get(radio)?.prepareCall(port);
+  }
+
   stopPorts() {
+    for (const r of this.radios.values()) r.stop();
+    this.radios.clear();
     for (const t of this.beaconTimers) { clearTimeout(t); clearInterval(t); }
     this.beaconTimers = [];
     for (const name of [...this.stack.ports.keys()]) this.stack.removePort(name);
@@ -159,16 +198,8 @@ export class Node extends EventEmitter {
       if (this.sessions.size >= this.cfg.limits.maxUsers) { ch.writeLine(`${this.nodeId}} Sorry, the node is full. Try later.`); ch.disconnect(); return; }
       void this.runSession(ch, 'ax25', `${pc.name} (${pc.kind === 'ardop' ? 'ARDOP' : pc.kind === 'pk232' ? 'Pactor' : pc.varaMode === 'freedata' ? 'FreeDATA' : 'VARA'})${via.length ? ' via ' + via.join(',') : ''}`, ch.call);
     });
-    // ports on the same radio take turns: while one has a session, the others stop listening and calling
-    v.on('active', (on: boolean) => {
-      if (!pc.radio) return;
-      for (const o of this.vara.values()) {
-        if (o === v || o.cfg.radio !== pc.radio) continue;
-        if (on) o.hold(pc.name); else o.release(pc.name);
-      }
-    });
-    // a port (re)started while another on its radio is busy starts held
-    if (pc.radio) for (const o of this.vara.values()) if (o.cfg.radio === pc.radio && o.active) v.heldBy = o.name;
+    // ports on the same radio take turns: while one has a session, the others stop listening and calling (radio.ts)
+    v.on('active', () => { if (pc.radio) this.radios.get(pc.radio)?.tick(); });
     this.vara.set(pc.name, v);
     v.start();
   }

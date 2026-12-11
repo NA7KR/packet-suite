@@ -180,7 +180,7 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', terminal: 'Terminal', nodes: 'NET/ROM nodes & routes', heard: 'Heard', sessions: 'Sessions & links',
-  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS', winlink: 'Winlink RMS gateway' };
+  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS', winlink: 'Winlink RMS gateway', radios: 'Radios (shared HF radio, channel schedule)' };
 const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account', 'aprs']);
 const isSysop = () => !!S.me?.sysop;
 
@@ -649,7 +649,8 @@ VIEWS.ports = async view => {
           : p.kind === 'vara' ? `${p.varaMode === 'mercury' ? 'Mercury' : p.varaMode === 'data2g' ? 'Data2G' : p.varaMode === 'freedata' ? 'FreeDATA' : 'VARA ' + String(p.varaMode || 'fm').toUpperCase()} at ${p.host}:${p.tcpPort}/${p.dataPort || p.tcpPort + 1}${live[p.name]?.detail ? ' · ' + live[p.name].detail.split(' · ').slice(1).join(' · ') : ''}`
           : p.kind === 'sixpack' ? `6PACK TNC through ${p.host}:${p.tcpPort}`
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
-        p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`)] : null,
+        p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`,
+          !isModem(p) && live[p.name]?.held ? [' ', pill(false, '', `${live[p.name].held}: not sending`, false)] : null)] : null,
         h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}${p.inp3 ? ', INP3' : ''}` : 'off'),
         h('b', {}, 'Users'), h('span', {}, p.users ? 'may connect in' : 'node links only'),
         live[p.name] ? [h('b', {}, 'Frames'), h('span', {}, `${live[p.name].rxFrames} in, ${live[p.name].txFrames} out, ${live[p.name].rxErrors} bad`)] : null),
@@ -677,7 +678,7 @@ function drawVara(el, st) {
   const t = ts => { const d = new Date(ts); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`; };
   el.replaceChildren(
     h('div', { class: 'kv' },
-      h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.heldBy ? pill(false, '', `radio in use by ${v.heldBy}`, false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
+      h('b', {}, 'Channel'), h('span', {}, v.keyed ? pill(false, '', 'transmitting', false) : v.heldBy ? pill(false, '', v.held || `radio in use by ${v.heldBy}`, false) : v.busy ? pill(false, '', `signal heard (${Math.max(0, Math.round((Date.now() - v.busySince) / 1000))} s)`, false) : pill(true, 'clear')),
       v.sn ? [h('b', {}, 'S/N'), h('span', {}, `${v.sn} dB`)] : null,
       v.bitrate ? [h('b', {}, st.kind === 'vara' ? 'Speed' : 'State'), h('span', {}, v.bitrate)] : null),
     h('div', { class: 'card-head', style: { padding: '10px 0 4px' } }, 'Activity (UTC, newest first)'),
@@ -729,12 +730,15 @@ function editPort(cfg, idx, isNew = false) {
           field(p, 'pttHost', 'Computer running HRD / rigctld (empty = the ardopcf computer)'), field(p, 'pttPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
           field(p, 'pttMaxSec', 'Unkey after (seconds keyed, safety)', 'number'),
           field(p, 'radio', 'Radio (ports with the same name share it)'),
-          h('div', { class: 'muted full' }, 'ARDOP (ardopcf) carries one session at a time. Users call out with "C ', p.name, ' <call>"; no digipeaters. Give a VARA port and an ARDOP port on the same radio the same Radio name: both listen, and while one has a session the other stops listening and refuses calls, so only one transmits.')]
+          h('div', { class: 'muted full' }, 'ARDOP (ardopcf) carries one session at a time. Users call out with "C ', p.name, ' <call>"; no digipeaters. Give a VARA port, an ARDOP port and an HF packet (KISS) port on the same radio the same Radio name: all listen, and while one has a session the others stop listening and refuse calls, so only one transmits. The Radios page can also tune the radio on a schedule.')]
         : p.kind === 'sixpack'
         ? [field(p, 'host', 'Computer with the TNC’s serial port (serial-to-TCP bridge)'), field(p, 'tcpPort', 'Bridge TCP port', 'number'),
           field(p, 'txDelay', 'TX delay (ms)', 'number'), field(p, 'persist', 'Persistence (0-255)', 'number'), field(p, 'slotTime', 'Slot time (ms)', 'number'),
+          field(p, 'radio', 'Radio (HF: ports with the same name share it; see Radios)'),
           h('div', { class: 'muted full' }, 'A TNC2 (or clone) with 6PACK firmware, on a serial port, usually 9600 baud 8N1. The node reaches it through a serial-to-TCP bridge in raw mode, such as ser2net on Linux ("4001:raw:0:/dev/ttyS0:9600 8DATABITS NONE 1STOPBIT") or a COM-port-to-TCP program on Windows. 6PACK leaves channel access to the computer: the node waits for a clear channel (the TNC’s DCD), then sends with the persistence and slot time above.')]
-        : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number')]),
+        : [field(p, 'host', 'KISS TCP host (Direwolf, SoundModem)'), field(p, 'tcpPort', 'KISS TCP port', 'number'), field(p, 'channel', 'KISS channel (radio port)', 'number'),
+          field(p, 'radio', 'Radio (HF: ports with the same name share it; see Radios)'),
+          h('div', { class: 'muted full' }, 'HF packet (300 baud) on the same radio as VARA HF, ARDOP, FreeDATA or Pactor: give all those ports the same Radio name. They all listen together; when a station connects on one, the others stop listening and sending until it is over, so the station that calls picks the mode. Leave Radio empty on a VHF port that has a radio of its own.')]),
     isModem(p) ? null : sec('AX.25', field(p, 'paclen', 'PACLEN (bytes per frame)', 'number'), field(p, 'maxframe', 'MAXFRAME (window, 1-7)', 'number'),
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),
       field(p, 'users', 'Users may connect in on this port', 'check'), field(p, 'digipeat', 'Digipeat for the node call', 'check'),
@@ -758,6 +762,86 @@ function editPort(cfg, idx, isNew = false) {
       }) }, 'Save')));
   if (isNew) cfg.ports.splice(idx, 1); // only kept when saved
 }
+
+// ------------------------------------------------------------------ radios: shared HF radio, rig control, channel schedule
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const mhz = k => `${(Number(k) / 1000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} MHz`;
+const newRadio = name => ({ name, rigKind: 'none', rigHost: '', rigPort: 0, rigMode: '', dwellSec: 60, channels: [] });
+const newChannel = () => ({ enabled: true, label: '', freqKhz: 0, ports: [], days: [], from: '', to: '' });
+
+function drawRadioLive(el, r) {
+  if (!r) { el.replaceChildren(h('div', { class: 'muted' }, 'Not running: none of its ports is on.')); return; }
+  el.replaceChildren(h('div', { class: 'kv' },
+    h('b', {}, 'In use'), h('span', {}, r.owner ? pill(false, '', `port ${r.owner} has a session`, false) : pill(true, 'free: its ports are listening')),
+    h('b', {}, 'Channel'), h('span', {}, r.channel ? `${mhz(r.channel.freqKhz)}${r.channel.label ? ' · ' + r.channel.label : ''} · listening: ${r.channel.ports.join(', ')}` : 'none on the schedule now: every port listens wherever the radio is'),
+    h('b', {}, 'Tuning'), h('span', {}, r.rig, r.tunedKhz ? ` · set to ${mhz(r.tunedKhz)}` : ''),
+    r.nextSec !== null ? [h('b', {}, 'Scanning'), h('span', {}, `${r.onNow} channels on now · next in ${r.nextSec} s`)] : null,
+    r.error ? [h('b', {}, 'Problem'), h('span', {}, pill(false, '', r.error))] : null));
+}
+
+VIEWS.radios = async view => {
+  const [cfg, st] = await Promise.all([get('/api/config'), get('/api/status')]);
+  cfg.radios ??= [];
+  const names = [...new Set(cfg.ports.filter(p => p.radio && p.kind !== 'axudp').map(p => p.radio))];
+  for (const n of names) if (!cfg.radios.some(r => r.name === n)) cfg.radios.push(newRadio(n));
+  const live = Object.fromEntries((st.radios || []).map(r => [r.name, r]));
+  const boxes = new Map();
+  S.live.status = s => { const now = Object.fromEntries((s.radios || []).map(r => [r.name, r])); for (const [n, el] of boxes) if (el.isConnected) drawRadioLive(el, now[n]); };
+  const help = h('div', { class: 'muted' },
+    'One HF radio, several modems: give the ports on it (VARA HF, ARDOP, FreeDATA, Pactor, packet through Direwolf / SoundModem) the same Radio name on the Ports page. ',
+    'They all listen together; the first one a station connects to gets the radio and the others stop listening, calling and sending until that session is over (a packet NET/ROM link keeps it too, so on HF set NET/ROM quality 0 or a short link idle time). ',
+    'With a schedule the node tunes the radio through HRD or rigctld: each channel is a dial frequency, the ports that listen there and the UTC hours. ',
+    'When more than one channel is on at once the radio scans them; it never moves during a session or while a station is calling, and "C <port> <call>" first tunes to that port’s channel. ',
+    'Sound card: every modem must hear the same radio audio. On Windows open Sound settings → the radio’s sound card (input and output) → Properties → Advanced and untick "Allow applications to take exclusive control of this device", so Direwolf, VARA and ardopcf can all open it; on Linux use ALSA dsnoop / dmix, PulseAudio or PipeWire.');
+  if (!names.length) {
+    view.replaceChildren(card('Radios', h('div', { class: 'card-body empty' }, 'No shared radio yet. Edit the HF ports on the Ports page and give them the same Radio name (e.g. FTDX10).')), help);
+    return;
+  }
+  const radioCard = r => {
+    const ports = cfg.ports.filter(p => p.radio === r.name).map(p => p.name);
+    const liveEl = h('div');
+    boxes.set(r.name, liveEl);
+    drawRadioLive(liveEl, live[r.name]);
+    const chBox = h('div');
+    const daysPick = c => h('div', { class: 'full' }, 'Days (UTC; none ticked = every day) ',
+      ...DAYS.map((d, i) => h('label', { class: 'check', style: { display: 'inline-flex', marginRight: '10px' } },
+        h('input', { type: 'checkbox', checked: (c.days || []).includes(i), onchange: e => { c.days = (c.days || []).filter(x => x !== i); if (e.target.checked) c.days.push(i); c.days.sort(); } }), d)));
+    const drawChannels = () => chBox.replaceChildren(
+      ...r.channels.map((c, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
+        h('b', { class: 'full' }, `Channel ${i + 1}`),
+        field(c, 'enabled', 'On', 'check'), field(c, 'label', 'Name (e.g. 30 m packet)'),
+        field(c, 'freqKhz', 'Dial frequency (kHz, e.g. 10147.3)', 'number'),
+        field(c, 'ports', `Ports that listen here (empty = all: ${ports.join(' ')})`, 'list'),
+        field(c, 'from', 'From (UTC, empty = all day)', 'time'), field(c, 'to', 'To (UTC; before From = over midnight)', 'time'),
+        daysPick(c),
+        h('div', {}, h('button', { class: 'btn small danger', onclick: () => { r.channels.splice(i, 1); drawChannels(); } }, 'Remove channel')))),
+      h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { r.channels.push(newChannel()); drawChannels(); } }, '+ Add channel')));
+    drawChannels();
+    return card(`Radio ${r.name} · ports ${ports.join(', ')}`, h('div', {},
+      h('div', { class: 'card-body' }, liveEl),
+      h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
+        field(r, 'rigKind', 'Tune the radio with', 'select', [['none', 'Nothing (set by hand; the schedule only picks the ports that listen)'], ['hrd', 'HRD Rig Control (port 7809)'], ['rigctld', 'Hamlib rigctld (port 4532)']]),
+        field(r, 'rigHost', 'Computer running HRD / rigctld'), field(r, 'rigPort', 'Its port (0 = 7809 HRD, 4532 rigctld)', 'number'),
+        field(r, 'rigMode', 'Mode set with each frequency (rigctld only: PKTUSB, USB …; empty = leave it)'),
+        field(r, 'dwellSec', 'Seconds on each channel when scanning', 'number')),
+      chBox,
+      h('div', { class: 'card-body actions' }, h('button', { class: 'btn primary', onclick: guard(async () => {
+        for (const c of r.channels) {
+          c.freqKhz = Number(c.freqKhz);
+          if (!(c.freqKhz > 0)) throw new Error('Each channel needs a dial frequency in kHz.');
+          for (const k of ['from', 'to']) if (c[k] && !/^\d{1,2}:\d{2}$/.test(c[k])) throw new Error('Times are HH:MM, UTC.');
+          const bad = (c.ports || []).filter(p => !ports.includes(p));
+          if (bad.length) throw new Error(`Not a port on ${r.name}: ${bad.join(', ')}`);
+        }
+        r.dwellSec = Math.max(10, Number(r.dwellSec) || 60);
+        r.rigPort = Number(r.rigPort) || 0;
+        await saveConfig(cfg);
+        render();
+      }) }, `Save ${r.name}`))));
+  };
+  view.replaceChildren(...cfg.radios.filter(r => names.includes(r.name)).map(radioCard), help);
+};
 
 // ------------------------------------------------------------------ Winlink RMS gateway
 

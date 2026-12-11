@@ -35,6 +35,7 @@ import { bus } from '../bus';
 import type { PortConfig } from '../config';
 import type { PortStatus } from './port';
 import { makePtt, Ptt } from './ptt';
+import { holdText, type HoldKey } from './hold';
 
 /** One VARA session, read and written like any other channel. */
 export class VaraChannel extends Channel {
@@ -86,9 +87,15 @@ export class VaraPort extends EventEmitter {
   protected label = 'VARA';
   protected tag = 'vara';
   protected defaultPort = 8300;
-  /** another port on the same radio is busy: don't listen, don't call (Ports → "Radio") */
-  heldBy: string | null = null;
+  /**
+   * Why this port may not listen or call now (Ports → "Radio", Radios page): 'session' = the
+   * name of another port on the same radio that has a session; 'schedule' = the radio is on a
+   * channel this port is not set for (the text says which).
+   */
+  protected holds = new Map<HoldKey, string>();
   protected wasActive = false;
+  /** a station's connect request heard (PENDING): the radio must not be retuned under it */
+  protected pendingUntil = 0;
 
   constructor(public cfg: PortConfig) {
     super();
@@ -137,14 +144,14 @@ export class VaraPort extends EventEmitter {
 
   detail() {
     return `${this.host}:${this.cmdPort}/${this.dataPortNo}${this.version ? ' · ' + this.version : ''}${this.ptt ? ' · PTT ' + this.ptt.detail() : ''}` +
-      (this.current ? ` · connected to ${this.current.call}` : this.heldBy ? ` · radio in use by ${this.heldBy}` : this.busy ? ' · channel busy' : '');
+      (this.current ? ` · connected to ${this.current.call}` : this.heldBy ? ` · ${this.holdText}` : this.busy ? ' · channel busy' : '');
   }
 
   status(): PortStatus {
     return {
       name: this.cfg.name, kind: this.cfg.kind, description: this.cfg.description, enabled: this.cfg.enabled, up: this.up,
       detail: this.detail(), rxFrames: this.rxFrames, txFrames: this.txFrames, rxErrors: this.rxErrors,
-      vara: { busy: this.busy, busySince: this.busySince, sn: this.sn, bitrate: this.lastInfo, keyed: this.keyed, heldBy: this.heldBy, radio: this.cfg.radio || '', activity: this.activity.slice(-60) },
+      vara: { busy: this.busy, busySince: this.busySince, sn: this.sn, bitrate: this.lastInfo, keyed: this.keyed, heldBy: this.heldBy, held: this.heldBy ? this.holdText : '', radio: this.cfg.radio || '', activity: this.activity.slice(-60) },
     };
   }
 
@@ -215,6 +222,12 @@ export class VaraPort extends EventEmitter {
 
   /** a session up or being set up: the other ports on the same radio must keep off it */
   get active() { return !!(this.current || this.outgoing); }
+  /** a station is calling (PENDING heard, CONNECTED not yet) */
+  get pending() { return this.pendingUntil > Date.now(); }
+  /** the port that has the radio, or else the schedule's reason; null = free */
+  get heldBy(): string | null { return this.holds.get('session') ?? this.holds.get('schedule') ?? null; }
+  /** "radio in use by <port>" or the schedule's reason, for the Ports page and refusals */
+  get holdText(): string { return holdText(this.holds); }
   protected checkActive() {
     const a = this.active;
     if (a === this.wasActive) return;
@@ -222,19 +235,21 @@ export class VaraPort extends EventEmitter {
     this.emit('active', a);
   }
 
-  /** Another port on this radio started a session: stop answering calls until it is done. */
-  hold(by: string) {
-    if (this.heldBy === by) return;
-    this.heldBy = by;
-    if (this.up) this.send(this.listenCmd(false));
-    this.note(`radio in use by port ${by}: not listening`, true);
+  /** Another port on this radio started a session, or the radio went to a channel that is not this port's: stop answering calls. */
+  hold(by: string, key: HoldKey = 'session') {
+    if (this.holds.get(key) === by) return;
+    const was = this.holds.size > 0;
+    this.holds.set(key, by);
+    if (!was && this.up) this.send(this.listenCmd(false));
+    this.note(`${holdText(new Map([[key, by]]))}: not listening`, key === 'session');
   }
 
-  release(by: string) {
-    if (this.heldBy !== by) return;
-    this.heldBy = null;
+  release(by: string | null, key: HoldKey = 'session') {
+    if (!this.holds.has(key) || (by !== null && this.holds.get(key) !== by)) return;
+    this.holds.delete(key);
+    if (this.holds.size) return;
     if (this.up) this.send(this.listenCmd(this.listening));
-    this.note(`radio free again${this.listening ? ': listening' : ''}`, true);
+    this.note(`radio free again${this.listening ? ': listening' : ''}`, key === 'session');
   }
 
   protected send(line: string) {
@@ -278,8 +293,8 @@ export class VaraPort extends EventEmitter {
         return;
       }
       case 'CQFRAME': this.note(`CQ from ${rest.join(' ')}`, true); return;
-      case 'PENDING': if (!this.outgoing) this.note('a station is calling (connect request heard)', true); return;
-      case 'CANCELPENDING': if (!this.current && !this.outgoing) this.note('the call did not complete'); return;
+      case 'PENDING': if (!this.outgoing) { this.pendingUntil = Date.now() + 30_000; this.note('a station is calling (connect request heard)', true); } return;
+      case 'CANCELPENDING': this.pendingUntil = 0; if (!this.current && !this.outgoing) this.note('the call did not complete'); return;
       case 'SN': this.sn = rest[0] ?? ''; return;
       case 'PTT': { const on = /^(ON|TRUE)$/i.test(rest[0] ?? ''); this.emit('ptt', on); void this.key(on); return; }
       case 'VERSION': this.version = rest.join(' '); bus.emit('ports:changed'); return;
@@ -296,6 +311,7 @@ export class VaraPort extends EventEmitter {
     const via: string[] = [];
     if (more[0] === 'VIA') for (const d of more.slice(1)) if (/\d/.test(d) && !/^(NARROW|WIDE|\d+)$/.test(d)) via.push(d);
     this.buffer = 0;
+    this.pendingUntil = 0;
     if (this.outgoing) {
       const o = this.outgoing;
       this.outgoing = null;
@@ -311,7 +327,7 @@ export class VaraPort extends EventEmitter {
     if (this.current) { bus.warn(this.tag, `${this.name}: CONNECTED while a session is up; ignored`); return; }
     if (this.heldBy) {
       // got in before LISTEN OFF took effect: the radio is busy with another port
-      this.note(`${src} connected while the radio was in use by ${this.heldBy}: dropped`, true);
+      this.note(`${src} connected while this port may not take calls (${this.holdText}): dropped`, true);
       this.send('ABORT');
       return;
     }
@@ -352,7 +368,8 @@ export class VaraPort extends EventEmitter {
   connect(from: string, target: string, digis: string[] = [], timeoutMs = 120_000): Promise<VaraChannel> {
     if (!this.up) return Promise.reject(new Error(`${this.label} on port ${this.name} is not running`));
     if (this.current || this.outgoing) return Promise.reject(new Error(`port ${this.name} is in use (${this.label} carries one session at a time)`));
-    if (this.heldBy) return Promise.reject(new Error(`the radio is in use by port ${this.heldBy}; try again when it is free`));
+    if (this.holds.has('session')) return Promise.reject(new Error(`the radio is in use by port ${this.holds.get('session')}; try again when it is free`));
+    if (this.heldBy) return Promise.reject(new Error(`${this.holdText}; try again later`));
     const bad = this.digiProblem(digis);
     if (bad) return Promise.reject(new Error(bad));
     return new Promise((resolve, reject) => {

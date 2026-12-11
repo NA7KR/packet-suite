@@ -23,12 +23,15 @@
  */
 import { EventEmitter } from 'node:events';
 import type { PortConfig } from '../config';
+import { holdText, type HoldKey } from './hold';
 
 export interface PortStatus {
   name: string; kind: string; description: string; enabled: boolean; up: boolean;
   detail: string; rxFrames: number; txFrames: number; rxErrors: number;
+  /** AX.25 ports on a shared radio: why the port may not send now (empty = it may) */
+  held?: string;
   /** VARA ports: what VARA reports (channel busy, CQs decoded, calls, link quality) */
-  vara?: { busy: boolean; busySince: number; sn: string; bitrate: string; keyed: boolean; heldBy?: string | null; radio?: string; activity: { ts: number; what: string }[] };
+  vara?: { busy: boolean; busySince: number; sn: string; bitrate: string; keyed: boolean; heldBy?: string | null; held?: string; radio?: string; activity: { ts: number; what: string }[] };
 }
 
 export abstract class Port extends EventEmitter {
@@ -37,9 +40,31 @@ export abstract class Port extends EventEmitter {
   txFrames = 0;
   rxErrors = 0;
 
+  /** frames not sent because another modem had the radio */
+  heldDrops = 0;
+  /** on a shared HF radio (Ports → Radio): why this port may not send now */
+  protected holds = new Map<HoldKey, string>();
+
   constructor(public cfg: PortConfig) { super(); }
 
   get name() { return this.cfg.name; }
+
+  /** the port that has the radio, or else the schedule's reason; null = this port may send */
+  get heldBy(): string | null { return this.holds.get('session') ?? this.holds.get('schedule') ?? null; }
+  get holdText(): string { return holdText(this.holds); }
+
+  /** Another port on the radio has a session, or the radio is on a channel that is not this port's: send nothing. */
+  hold(by: string, key: HoldKey = 'session') {
+    if (this.holds.get(key) === by) return;
+    this.holds.set(key, by);
+    this.emit('held', this.holdText);
+  }
+
+  release(by: string | null, key: HoldKey = 'session') {
+    if (!this.holds.has(key) || (by !== null && this.holds.get(key) !== by)) return;
+    this.holds.delete(key);
+    this.emit('held', this.holdText);
+  }
 
   /** Send one frame. `nextHop` is the call the frame goes to first (first unrepeated digi, else the destination). */
   abstract send(frame: Buffer, nextHop: string, broadcast: boolean): void;
@@ -56,7 +81,8 @@ export abstract class Port extends EventEmitter {
   status(): PortStatus {
     return {
       name: this.cfg.name, kind: this.cfg.kind, description: this.cfg.description, enabled: this.cfg.enabled, up: this.up,
-      detail: this.detail(), rxFrames: this.rxFrames, txFrames: this.txFrames, rxErrors: this.rxErrors,
+      detail: this.detail() + (this.heldBy ? ` · ${this.holdText}: not sending` : ''), rxFrames: this.rxFrames, txFrames: this.txFrames, rxErrors: this.rxErrors,
+      held: this.heldBy ? this.holdText : undefined,
     };
   }
 }

@@ -167,6 +167,7 @@ async function gatewayAx25(s: Session, port: string, call: string, digis: string
   s.setState(`connecting to ${call}`);
   // the user can abort while we wait: a line with the escape char
   try {
+    await s.node.prepareCall(port);
     const vara = s.node.vara.get(port);
     // VARA calls from the node's own call (the one VARA is set to); one session at a time on the port
     const ch = vara ? await vara.connect(s.node.call, call, digis) : await ax25Out(s.node, s.call, port, call, digis);

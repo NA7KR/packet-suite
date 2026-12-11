@@ -71,6 +71,8 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
 
   /** broadcast: send to every AXUDP peer that takes broadcasts (APRS); default = UI to NODES, ID, BEACON, ... */
   sendFrame(port: Port, f: Frame, broadcast?: boolean) {
+    // a shared HF radio that another modem has (or that is on another port's channel): stay off the air
+    if (port.heldBy) { port.heldDrops++; return; }
     const raw = encode(f);
     const next = f.digis.find(d => !d.h);
     broadcast ??= f.type === 'UI' && !next && ['NODES', 'ID', 'BEACON', 'CQ', 'MAIL', 'QST'].includes(f.dest.call);
@@ -89,6 +91,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
     const port = this.ports.get(portName);
     if (!port) return Promise.reject(new Error(`no port ${portName}`));
     if (!port.up) return Promise.reject(new Error(`port ${portName} is not up`));
+    if (port.heldBy) return Promise.reject(new Error(`port ${portName}: ${port.holdText}; try again when it is free`));
     const l = parseCall(local), r = parseCall(remote);
     if (!l || !r) return Promise.reject(new Error(`bad callsign ${!l ? local : remote}`));
     const via: Addr[] = [];

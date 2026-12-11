@@ -2,6 +2,19 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### New
+- **URONode-NG: HF packet on a shared radio, and a channel schedule.** KISS (Direwolf, SoundModem) and 6PACK ports
+  now have a **Radio** name too, so 300-baud HF packet can share one HF radio with VARA HF, ARDOP, FreeDATA and
+  Pactor. All listen at once and the first one a station connects to gets the radio: the station that calls picks
+  the mode. While another port has it, a packet port sends nothing (no answer to a connect, no beacons or NODES).
+  A new **Radios** page shows who has each radio and can tune it through HRD Rig Control or Hamlib rigctld (rigctld
+  can set the mode too) on a **channel schedule**: dial frequency, the ports that listen there, UTC hours and days.
+  Several channels on at once are scanned (dwell time per channel); it never moves during a session or while a
+  station is calling, and `C <port> <call>` first tunes to that port's channel. The page also says how to let
+  several programs share the radio's sound card on Windows (untick *exclusive control*) and Linux.
+
 ## 0.1.26 — pre-release beta — 2026-12-10
 
 ### New
