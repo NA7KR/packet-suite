@@ -139,7 +139,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 999px;
 }
 .side-section { padding: 6px 10px 10px; border-top: 1px solid var(--border); min-height: 0; display: flex; flex-direction: column; }
-.side-section.grow { flex: 1; }
+/* 7PLUS: never squeezed below its heading and buttons (they were drawn under the update note in a short window);
+   the Connections and Digital lists above scroll to give the room, and so does its own list of files */
+.side-section.grow { flex: 1 0 auto; }
+.side-section.grow .transfer-list { max-height: 30vh; }
 .side-head {
   display: flex; justify-content: space-between; align-items: center;
   padding: 6px 6px; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .9px; text-transform: uppercase;
