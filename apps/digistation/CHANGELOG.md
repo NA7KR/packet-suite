@@ -1,5 +1,33 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **More SSTV modes**: 41 now, up from 18.
+  - **Martin and Scottie:** Martin 3 and 4, and Scottie 3 and 4 (the 128-line versions).
+  - **Robot:** Robot 24, and Robot B&W 8 and 12.
+  - **Wraase:** SC2-60 and SC2-120.
+  - **MMSSTV's own modes:** MR73, MR90, MR115, MR140 and MR175; MP73, MP115, MP140 and MP175; and ML180, ML240, ML280 and ML320. Their 16-bit VIS code (0x23, then the mode) is read, and one not known is named by its two bytes.
+  - **FAX480** (black and white, 512 × 500). It has no VIS code, so it starts on its own start signal: 5 s of 1500 and 2300 Hz in turn.
+  - Each mode is in the SSTV screen's list for **Start picture** too.
+  - All timings are from MMSSTV's source (QSSTV's for FAX480).
+  - Not added: AVT, whose lines have no sync pulses and which starts with a coded header, and MMSSTV's narrow modes (MN and MC), which use another band and a 24-bit VIS.
+
+### Fixed
+- **Wraase SC2-180's line** is now MMSSTV's 711.0437 ms. It was 0.02 ms short, which slanted the picture a little until the sync fit caught up.
+- **A picture cut short by the next VIS** keeps only the lines up to its last sync pulse. Before, the silence between two pictures was saved as extra lines. This was already done when the signal was lost.
+- **VIS codes** are read with tighter tones, ±45 Hz for the start and stop bits and ±50 Hz for the data bits. Before, the loose ±60 Hz could read a false 8-bit code from a 16-bit one taken half a bit out of step.
+
+### Testing
+- **SSTV** (`src/test/sstv.test.ts`):
+  - Every mode, old and new, sent and read back.
+  - The new modes with the sound card 0.2 % fast, and MP73 and FAX480 60 Hz off tune.
+  - MR73 at about 8 dB SNR.
+  - Every 16-bit code read as itself and nothing else, and an unknown one named.
+  - Pictures started by hand in Robot 24, MR73, B&W 8 and FAX480.
+  - Every line length checked against MMSSTV's, and the screen's mode list checked against the decoder's.
+- **SSTV in the real app** (`scripts/sstv-test.js`): after the Robot 36 picture, a short MMSSTV MP73 picture comes in on its 16-bit VIS code and is saved as a PNG that matches what was sent.
+
 ## 0.1.24 — 2026-12-12
 
 ### Added
