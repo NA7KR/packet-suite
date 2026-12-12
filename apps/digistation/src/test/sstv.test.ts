@@ -17,13 +17,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * SSTV: every mode sent (sstvWave) and received (SstvReceiver), with its VIS code: the right mode is named, and
- * the picture comes back close to what was sent; a sound card a little fast (slant) and a signal off tune are
- * corrected; noise finds nothing; a picture started by hand finds its lines.
+ * SSTV: every mode sent (sstvWave) and received (SstvReceiver), with its VIS code (8 bits, MMSSTV's 16, or FAX480's
+ * start signal): the right mode is named, and the picture comes back close to what was sent; a sound card a little
+ * fast (slant) and a signal off tune are corrected; noise finds nothing; a picture started by hand finds its lines.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateSync, deflateSync } from 'node:zlib';
+import { SSTV_KEYBOARD_MODES } from '../shared/types';
 import { SSTV_MODES, SstvReceiver, sstvMode, sstvPng, sstvSeconds, sstvWave, type SstvMode, type SstvPicture } from '../main/sstv';
 
 const RATE = 12000;
@@ -69,11 +70,13 @@ function receive(audio: Float32Array, start?: string): { pics: SstvPicture[]; na
   if (r.receiving) r.end('ended');
   return { pics, names, rows };
 }
-/** mean difference per colour, 0 … 255, leaving out the picture's edges */
+/** mean difference per colour, 0 … 255, leaving out the picture's edges (B&W modes: from the picture's brightness) */
 function diff(m: SstvMode, a: Uint8Array, rows: Uint8Array[]): number {
   let s = 0, n = 0;
   for (let y = 2; y < Math.min(m.height, rows.length) - 2; y++) for (let x = 8; x < m.width - 8; x++) for (let c = 0; c < 3; c++) {
-    s += Math.abs(a[3 * (y * m.width + x) + c] - rows[y][3 * x + c]); n++;
+    const i = 3 * (y * m.width + x);
+    const want = m.color === 'BW' ? 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2] : a[i + c];
+    s += Math.abs(want - rows[y][3 * x + c]); n++;
   }
   return s / n;
 }
@@ -92,7 +95,7 @@ test('sstv: every mode, with its VIS code, comes back as sent', () => {
 });
 
 test('sstv: a sound card 0.2 % fast (slant) and a signal 60 Hz off tune are corrected', () => {
-  for (const id of ['M1', 'S1', 'R36', 'PD120']) {
+  for (const id of ['M1', 'S1', 'R36', 'PD120', 'MR73', 'MP73', 'BW12', 'FAX480']) {
     const m = sstvMode(id)!, img = picture(m);
     const { pics } = receive(air(sstvWave(m, img, RATE), 0.02, 1.002));
     assert.ok(diff(m, img, pics[0].rows) < 6, `${m.name} slant: ${diff(m, img, pics[0].rows).toFixed(1)}`);
@@ -101,6 +104,28 @@ test('sstv: a sound card 0.2 % fast (slant) and a signal 60 Hz off tune are corr
   const { pics, names } = receive(air(sstvWave(m, img, RATE), 0.02, 1, 60));
   assert.deepEqual(names, ['SSTV Martin 2']);
   assert.ok(diff(m, img, pics[0].rows) < 16, `off tune: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  // MMSSTV's 16-bit VIS and FAX480's start signal, off tune too
+  for (const id of ['MP73', 'FAX480']) {
+    const m = sstvMode(id)!, img = picture(m);
+    const { pics, names } = receive(air(sstvWave(m, img, RATE), 0.02, 1, -60));
+    assert.deepEqual(names, [`SSTV ${m.name}`]);
+    assert.ok(diff(m, img, pics[0].rows) < 16, `${m.name} off tune: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  }
+});
+
+test('sstv: MMSSTV 16-bit VIS codes: weak still read, one not known is named, and no 8-bit code is read from one', () => {
+  const m = sstvMode('MR73')!, img = picture(m);
+  const { pics, names } = receive(air(sstvWave(m, img, RATE), 0.4));
+  assert.deepEqual(names, ['SSTV MMSSTV MR73']);
+  // colour difference (as Robot 72, 39 here too) carries the noise further than Martin's green, blue and red
+  assert.ok(diff(m, img, pics[0].rows) < 45, `weak: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  const unknown = { ...sstvMode('MR73')!, vis: 0x2399, height: 16 };
+  assert.deepEqual(receive(air(sstvWave(unknown, picture(unknown), RATE), 0.02)).names, ['SSTV (VIS code 0x23 0x99, a mode DigiStation does not have)']);
+  // every 16-bit code we have: heard as itself and nothing else
+  for (const mm of SSTV_MODES.filter(x => x.vis > 0xff)) {
+    const short = { ...mm, height: 2 * mm.rows };
+    assert.deepEqual(receive(air(sstvWave(short, picture(short), RATE), 0.02)).names, [`SSTV ${mm.name}`]);
+  }
 });
 
 test('sstv: a weak picture still comes; noise alone gives nothing', () => {
@@ -113,7 +138,7 @@ test('sstv: a weak picture still comes; noise alone gives nothing', () => {
 });
 
 test('sstv: started by hand (no VIS heard), the lines are found from the syncs', () => {
-  for (const id of ['M1', 'S2', 'R36', 'PD90']) {
+  for (const id of ['M1', 'S2', 'R36', 'PD90', 'R24', 'MR73', 'BW8', 'FAX480']) {
     const m = sstvMode(id)!, img = picture(m);
     const w = sstvWave(m, img, RATE, 0.3, false);
     // pressed 0.4 s before it starts: the picture is a little longer than the buffer holds, so the end is cut
@@ -123,6 +148,18 @@ test('sstv: started by hand (no VIS heard), the lines are found from the syncs',
     assert.ok(pics[0].rows.length >= m.height - 4, `${m.name}: ${pics[0].rows.length} lines`);
     assert.ok(diff(m, img, pics[0].rows) < 16, `${m.name} by hand: ${diff(m, img, pics[0].rows).toFixed(1)}`);
   }
+});
+
+test('sstv: a picture cut short by another VIS keeps only the lines that were sent', () => {
+  const m = { ...sstvMode('BW12')!, height: 40 }, img = picture(m), next = sstvMode('BW8')!;
+  const a = sstvWave(m, img, RATE), b = sstvWave(next, picture(next), RATE);
+  const w = new Float32Array(a.length + 3 * RATE + b.length);
+  w.set(a); w.set(b, a.length + 3 * RATE);
+  const { pics, names } = receive(air(w, 0.02), undefined);
+  assert.deepEqual(names, ['SSTV Robot B&W 12', 'SSTV Robot B&W 8']);
+  assert.ok(['a new picture', 'signal lost'].includes(pics[0].why), pics[0].why);   // whichever comes first
+  assert.equal(pics[0].rows.length, 40);
+  assert.ok(diff(m, img, pics[0].rows) < 6);
 });
 
 test('sstv: a picture heard on another mode is kept a while, and drawn if the screen switches to SSTV', () => {
@@ -142,8 +179,20 @@ test('sstv: a picture heard on another mode is kept a while, and drawn if the sc
 
 test('sstv: the timings are the published ones; the PNG is a colour PNG of the picture', () => {
   const secs = Object.fromEntries(SSTV_MODES.map(m => [m.id, Math.round(sstvSeconds(m) * 10) / 10]));
-  assert.deepEqual(secs, { M1: 114.3, M2: 58.1, S1: 109.6, S2: 71.1, SDX: 268.9, R36: 36, R72: 72, PD50: 49.7, PD90: 90, PD120: 126.1, PD160: 160.9, PD180: 187.1, PD240: 248, PD290: 288.7, SC2180: 182, P3: 203, P5: 304.6, P7: 406.1 });
+  assert.deepEqual(secs, {
+    M1: 114.3, M2: 58.1, S1: 109.6, S2: 71.1, SDX: 268.9, M3: 57.1, M4: 29, S3: 54.8, S4: 35.6, R24: 24, R36: 36, R72: 72, BW8: 8, BW12: 12,
+    PD50: 49.7, PD90: 90, PD120: 126.1, PD160: 160.9, PD180: 187.1, PD240: 248, PD290: 288.7, SC260: 61.5, SC2120: 121.7, SC2180: 182,
+    P3: 203, P5: 304.6, P7: 406.1, MR73: 73.3, MR90: 90.2, MR115: 115.3, MR140: 140.4, MR175: 175.2, MP73: 73, MP115: 115.5, MP140: 139.5,
+    MP175: 175.4, ML180: 180.2, ML240: 239.7, ML280: 280.4, ML320: 320.1, FAX480: 133.6,
+  });
+  // and each line as long as MMSSTV's (QSSTV's for FAX480), ms
+  const line: Record<string, number> = { M3: 446.446, M4: 226.798, S3: 428.22, S4: 277.692, R24: 200, BW8: 66.89709, BW12: 100, SC260: 240.3846,
+    SC2120: 475.52248, SC2180: 711.0437, MR73: 286.3, MR90: 352.3, MR115: 450.3, MR140: 548.3, MR175: 684.3, MP73: 570, MP115: 902, MP140: 1090,
+    MP175: 1370, ML180: 363.3, ML240: 483.3, ML280: 565.3, ML320: 645.3, FAX480: 267.266 };
+  for (const [id, ms] of Object.entries(line)) assert.ok(Math.abs(sstvMode(id)!.unitMs - ms) < 1e-6, `${id}: ${sstvMode(id)!.unitMs}`);
   assert.equal(new Set(SSTV_MODES.map(m => m.vis)).size, SSTV_MODES.length);
+  // the screen's list is the same modes, in the same order
+  assert.deepEqual(SSTV_KEYBOARD_MODES.map(x => [...x]), SSTV_MODES.map(m => [m.id, m.name, m.width, m.height]));
   const rows = [Uint8Array.from([255, 0, 0, 0, 255, 0]), Uint8Array.from([0, 0, 255, 9, 9, 9])];
   const png = sstvPng(rows, 2, b => deflateSync(b));
   assert.deepEqual([...png.subarray(1, 4)].map(c => String.fromCharCode(c)).join(''), 'PNG');

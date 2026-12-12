@@ -255,11 +255,19 @@ export const NAVTEX_KEYBOARD_MODES = ['NAVTEX', 'SITORB'] as const;
 export const WEFAX_KEYBOARD_MODES = ['WEFAX576', 'WEFAX288'] as const;
 export const WEFAX_KEYBOARD_LPMS = [60, 90, 100, 120, 180, 240] as const;
 /** SSTV (receive): the modes, their names and picture size (main/sstv.ts has their timings) */
+/** SSTV modes [id, name, width, height], in the order the SSTV screen lists them (the same as src/main/sstv.ts) */
 export const SSTV_KEYBOARD_MODES: readonly (readonly [id: string, name: string, width: number, height: number])[] = [
   ['M1', 'Martin 1', 320, 256], ['M2', 'Martin 2', 320, 256], ['S1', 'Scottie 1', 320, 256], ['S2', 'Scottie 2', 320, 256], ['SDX', 'Scottie DX', 320, 256],
-  ['R36', 'Robot 36', 320, 240], ['R72', 'Robot 72', 320, 240], ['PD50', 'PD 50', 320, 256], ['PD90', 'PD 90', 320, 256], ['PD120', 'PD 120', 640, 496],
-  ['PD160', 'PD 160', 512, 400], ['PD180', 'PD 180', 640, 496], ['PD240', 'PD 240', 640, 496], ['PD290', 'PD 290', 800, 616], ['SC2180', 'Wraase SC2-180', 320, 256],
+  ['M3', 'Martin 3', 320, 128], ['M4', 'Martin 4', 320, 128], ['S3', 'Scottie 3', 320, 128], ['S4', 'Scottie 4', 320, 128],
+  ['R24', 'Robot 24', 160, 120], ['R36', 'Robot 36', 320, 240], ['R72', 'Robot 72', 320, 240], ['BW8', 'Robot B&W 8', 160, 120], ['BW12', 'Robot B&W 12', 160, 120],
+  ['PD50', 'PD 50', 320, 256], ['PD90', 'PD 90', 320, 256], ['PD120', 'PD 120', 640, 496],
+  ['PD160', 'PD 160', 512, 400], ['PD180', 'PD 180', 640, 496], ['PD240', 'PD 240', 640, 496], ['PD290', 'PD 290', 800, 616],
+  ['SC260', 'Wraase SC2-60', 320, 256], ['SC2120', 'Wraase SC2-120', 320, 256], ['SC2180', 'Wraase SC2-180', 320, 256],
   ['P3', 'Pasokon P3', 640, 496], ['P5', 'Pasokon P5', 640, 496], ['P7', 'Pasokon P7', 640, 496],
+  ['MR73', 'MMSSTV MR73', 320, 256], ['MR90', 'MMSSTV MR90', 320, 256], ['MR115', 'MMSSTV MR115', 320, 256], ['MR140', 'MMSSTV MR140', 320, 256], ['MR175', 'MMSSTV MR175', 320, 256],
+  ['MP73', 'MMSSTV MP73', 320, 256], ['MP115', 'MMSSTV MP115', 320, 256], ['MP140', 'MMSSTV MP140', 320, 256], ['MP175', 'MMSSTV MP175', 320, 256],
+  ['ML180', 'MMSSTV ML180', 640, 496], ['ML240', 'MMSSTV ML240', 640, 496], ['ML280', 'MMSSTV ML280', 640, 496], ['ML320', 'MMSSTV ML320', 640, 496],
+  ['FAX480', 'FAX480', 512, 500],
 ];
 /** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */
 export const RTTY_BAUDS = [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300] as const;

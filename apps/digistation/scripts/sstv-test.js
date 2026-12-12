@@ -53,7 +53,11 @@ for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
   const c = y < 160 ? BARS[Math.floor((x * 8) / m.width)] : [Math.round((255 * x) / (m.width - 1)), 128, Math.round((255 * (y - 160)) / 79)];
   img[i] = c[0]; img[i + 1] = c[1]; img[i + 2] = c[2];
 }
-const parts = [new Float32Array(48000), sstvWave(m, img, 48000, 0.3), new Float32Array(48000 * 3)];
+// then a short MMSSTV MP73 picture (32 lines): its 16-bit VIS code, heard on the SSTV screen
+const mp = { ...sstvMode('MP73'), height: 32 };
+const img2 = new Uint8Array(mp.width * mp.height * 3);
+for (let y = 0; y < mp.height; y++) for (let x = 0; x < mp.width; x++) img2.set(BARS[Math.floor((x * 8) / mp.width)], 3 * (y * mp.width + x));
+const parts = [new Float32Array(48000), sstvWave(m, img, 48000, 0.3), new Float32Array(48000 * 3), sstvWave(mp, img2, 48000, 0.3), new Float32Array(48000 * 3)];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
 pcm.write('RIFF', 0); pcm.writeUInt32LE(36 + n * 2, 4); pcm.write('WAVEfmt ', 8); pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);
@@ -152,10 +156,28 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => js(`[...document.querySelectorAll('.rtty-view .toolbar button')].some(b => b.textContent === 'Start picture' && !b.hidden)`)))) return fail('no Start picture button');
   await shot('sstv.png');
 
+  // the MMSSTV picture after it: 16-bit VIS, drawn and saved
+  if (!(await waitFor(() => js(`window.packet.rttyStatus().then(s => s.sstvReceiving === 'MMSSTV MP73')`), 20000))) return fail('the MMSSTV MP73 picture did not start: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
+  const file2 = await waitFor(() => fs.readdirSync(dir).find(f => /^sstv_\d{8}_\d{6}_MP73\.png$/.test(f)), 30000);
+  if (!file2) return fail('the MP73 picture was not saved');
+  const got2 = readPng(path.join(dir, file2));
+  if (got2.w !== 320 || got2.h !== 32) return fail(`the MP73 picture is ${got2.w} × ${got2.h}`);
+  let d2 = 0, cnt2 = 0;
+  for (let y = 2; y < 30; y++) for (let x = 8; x < 312; x++) {
+    if (Math.abs((x * 8) % 320) < 16) continue;
+    for (let c = 0; c < 3; c++) { d2 += Math.abs(img2[3 * (y * 320 + x) + c] - got2.px[3 * (y * 320 + x) + c]); cnt2++; }
+  }
+  if (d2 / cnt2 > 16) return fail('the MP73 picture is off by ' + (d2 / cnt2).toFixed(1));
+  console.log(`MMSSTV OK — 16-bit VIS heard, saved ${file2}, off by ${(d2 / cnt2).toFixed(1)}`);
+
   // Start picture (by hand), then End picture
   await js(`(() => { const x = [...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('SSTV')); x.value = 'M1'; x.dispatchEvent(new Event('change')); })()`);
   if (!(await waitFor(async () => (await js(`window.packet.getSettings()`)).rtty.sstvMode === 'M1'))) return fail('the SSTV mode was not saved');
-  await js(`[...document.querySelectorAll('.rtty-view .toolbar button')].find(b => b.textContent === 'Start picture').click()`);
+  // the recording loops: if its next picture has begun, end it first
+  const btn = t => `[...document.querySelectorAll('.rtty-view .toolbar button')].find(b => b.textContent === '${t}' && !b.hidden)`;
+  if (await js(`!!${btn('End picture')}`)) await js(`${btn('End picture')}.click()`);
+  if (!(await waitFor(() => js(`!!${btn('Start picture')}`)))) return fail('no Start picture button');
+  await js(`${btn('Start picture')}.click()`);
   if (!(await waitFor(() => js(`window.packet.rttyStatus().then(s => s.sstvReceiving === 'Martin 1')`)))) return fail('Start picture did not start a Martin 1 picture');
   await js(`[...document.querySelectorAll('.rtty-view .toolbar button')].find(b => b.textContent === 'End picture').click()`);
   if (!(await waitFor(() => js(`window.packet.rttyStatus().then(s => !s.sstvReceiving)`)))) return fail('End picture did not end it');

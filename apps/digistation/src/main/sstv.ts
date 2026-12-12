@@ -13,10 +13,15 @@
  *  - FM on audio: sync 1200 Hz, black 1500 Hz, white 2300 Hz.
  *  - VIS code before each picture: 1900 Hz for 300 ms, 1200 Hz 10 ms, 1900 Hz 300 ms, a 1200 Hz start bit,
  *    seven data bits and an even parity bit (1100 Hz a one, 1300 Hz a zero, low bit first), a 1200 Hz stop bit,
- *    30 ms each. The picture starts straight after it.
- *  - Martin 1 and 2, Scottie 1, 2 and DX, Robot 36 and 72, PD 50, 90, 120, 160, 180, 240 and 290, Wraase SC2-180,
- *    Pasokon P3, P5 and P7. Martin, Scottie, Wraase and Pasokon send green, blue and red; Robot and PD send
- *    brightness and colour difference (Y, R-Y, B-Y), Robot 36 and PD sharing the colour between two lines.
+ *    30 ms each. The picture starts straight after it. MMSSTV's own modes (MR, MP, ML) send 16 bits: 0x23 (which
+ *    has the wrong parity, so no 8-bit code is read from it) and then the mode's byte, no parity.
+ *  - Martin 1 to 4, Scottie 1 to 4 and DX, Robot 24, 36 and 72 and Robot B&W 8 and 12, PD 50 to 290, Wraase SC2-60,
+ *    120 and 180, Pasokon P3, P5 and P7, MMSSTV's MR, MP and ML, and FAX480. Martin, Scottie, Wraase and Pasokon send
+ *    green, blue and red; Robot, PD and MMSSTV's send brightness and colour difference (Y, R-Y, B-Y), Robot 36, PD
+ *    and MP sharing the colour between two lines; B&W and FAX480 brightness only.
+ *  - FAX480 has no VIS code: it starts with 1500 and 2300 Hz in turn, 2.05 ms each, for 5 s (heard here too).
+ *  - Timings are MMSSTV's (its source, sstv.cpp); FAX480 is QSSTV's. Not here: AVT (no syncs in its lines, and a
+ *    coded header) and MMSSTV's narrow modes (MN, MC: another band and a 24-bit VIS).
  *
  * The receiver: the audio mixed down and filtered, an FM discriminator (the frequency every sample), the VIS
  * code read from 1 ms averages (each part's median, with the 1900 Hz leader giving how far off tune the signal
@@ -37,13 +42,14 @@ interface Seg { ms: number; hz?: number; ch?: Ch; sync?: boolean }
 export interface SstvMode {
   id: string; name: string; vis: number; width: number; height: number;
   /** picture lines in one unit (the part that repeats: one line, or two for Robot 36 and PD) */
-  rows: number; color: 'RGB' | 'YUV';
+  rows: number; color: 'RGB' | 'YUV' | 'BW';
   /** ms before the first unit (Scottie: one extra sync) */
   lead: number;
   segs: Seg[]; unitMs: number; syncMs: number; syncAt: number;
 }
 
-function mode(id: string, name: string, vis: number, width: number, height: number, rows: number, color: 'RGB' | 'YUV', segs: Seg[], lead = 0): SstvMode {
+/** vis: the 7-bit code, or 0x23nn for MMSSTV's 16-bit ones, or −1 for none (FAX480) */
+function mode(id: string, name: string, vis: number, width: number, height: number, rows: number, color: SstvMode['color'], segs: Seg[], lead = 0): SstvMode {
   let t = 0, syncAt = -1, syncMs = 0;
   for (const s of segs) { if (s.sync && syncAt < 0) { syncAt = t; syncMs = s.ms; } t += s.ms; }
   return { id, name, vis, width, height, rows, color, lead, segs, unitMs: t, syncMs, syncAt };
@@ -55,6 +61,15 @@ const martin = (scan: number) => [S(4.862), P(0.572), C('G', scan), P(0.572), C(
 const scottie = (scan: number) => [P(1.5), C('G', scan), P(1.5), C('B', scan), S(9), P(1.5), C('R', scan)];
 const pd = (px: number, w: number) => [S(20), P(2.08), C('Y0', px * w), C('V', px * w), C('U', px * w), C('Y1', px * w)];
 const pasokon = (sync: number, porch: number, scan: number) => [S(sync), P(porch), C('R', scan), P(porch), C('G', scan), P(porch), C('B', scan), P(porch)];
+/** Wraase SC2: sync and porch (MMSSTV's offset), red, green and blue */
+const wraase = (off: number, scan: number) => [S(off - 0.5), P(0.5), C('R', scan), C('G', scan), C('B', scan)];
+/** Robot 24 and 72: Y, then R-Y and B-Y at half its length, each after a separator (its first part says which) */
+const robot = (sync: number, porch: number, y: number, gap: number) => [S(sync), P(porch), C('Y0', y), P(gap * 0.75), P(gap * 0.25, 1900), C('V', y / 2), P(gap * 0.75, 2300), P(gap * 0.25, 1900), C('U', y / 2)];
+/** MMSSTV's MR and ML: Y, R-Y, B-Y (half length), 0.1 ms between */
+const mmr = (y: number) => [S(9), P(1), C('Y0', y), P(0.1), C('V', y / 2), P(0.1), C('U', y / 2), P(0.1)];
+/** MMSSTV's MP: as PD, two lines' Y with their shared R-Y and B-Y */
+const mmp = (scan: number) => [S(9), P(1), C('Y0', scan), C('V', scan), C('U', scan), C('Y1', scan)];
+const bw = (scan: number) => [S(6), P(2), C('Y0', scan)];
 
 export const SSTV_MODES: SstvMode[] = [
   mode('M1', 'Martin 1', 44, 320, 256, 1, 'RGB', martin(146.432)),
@@ -62,8 +77,15 @@ export const SSTV_MODES: SstvMode[] = [
   mode('S1', 'Scottie 1', 60, 320, 256, 1, 'RGB', scottie(138.24), 9),
   mode('S2', 'Scottie 2', 56, 320, 256, 1, 'RGB', scottie(88.064), 9),
   mode('SDX', 'Scottie DX', 76, 320, 256, 1, 'RGB', scottie(345.6), 9),
+  mode('M3', 'Martin 3', 36, 320, 128, 1, 'RGB', martin(146.432)),
+  mode('M4', 'Martin 4', 32, 320, 128, 1, 'RGB', martin(73.216)),
+  mode('S3', 'Scottie 3', 52, 320, 128, 1, 'RGB', scottie(138.24), 9),
+  mode('S4', 'Scottie 4', 48, 320, 128, 1, 'RGB', scottie(88.064), 9),
+  mode('R24', 'Robot 24', 4, 160, 120, 1, 'YUV', robot(6, 2, 92, 4)),
   mode('R36', 'Robot 36', 8, 320, 240, 2, 'YUV', [S(9), P(3), C('Y0', 88), P(4.5), P(1.5, 1900), C('V', 44), S(9), P(3), C('Y1', 88), P(4.5, 2300), P(1.5, 1900), C('U', 44)]),
-  mode('R72', 'Robot 72', 12, 320, 240, 1, 'YUV', [S(9), P(3), C('Y0', 138), P(4.5), P(1.5, 1900), C('V', 69), P(4.5, 2300), P(1.5, 1900), C('U', 69)]),
+  mode('R72', 'Robot 72', 12, 320, 240, 1, 'YUV', robot(9, 3, 138, 6)),
+  mode('BW8', 'Robot B&W 8', 2, 160, 120, 1, 'BW', bw(58.89709)),
+  mode('BW12', 'Robot B&W 12', 6, 160, 120, 1, 'BW', bw(92)),
   mode('PD50', 'PD 50', 93, 320, 256, 2, 'YUV', pd(0.286, 320)),
   mode('PD90', 'PD 90', 99, 320, 256, 2, 'YUV', pd(0.532, 320)),
   mode('PD120', 'PD 120', 95, 640, 496, 2, 'YUV', pd(0.19, 640)),
@@ -71,14 +93,31 @@ export const SSTV_MODES: SstvMode[] = [
   mode('PD180', 'PD 180', 96, 640, 496, 2, 'YUV', pd(0.286, 640)),
   mode('PD240', 'PD 240', 97, 640, 496, 2, 'YUV', pd(0.382, 640)),
   mode('PD290', 'PD 290', 94, 800, 616, 2, 'YUV', pd(0.286, 800)),
-  mode('SC2180', 'Wraase SC2-180', 55, 320, 256, 1, 'RGB', [S(5.5225), P(0.5), C('R', 235), C('G', 235), C('B', 235)]),
+  mode('SC260', 'Wraase SC2-60', 59, 320, 256, 1, 'RGB', wraase(6.0006, 78.128)),
+  mode('SC2120', 'Wraase SC2-120', 63, 320, 256, 1, 'RGB', wraase(6.02248, 156.5)),
+  mode('SC2180', 'Wraase SC2-180', 55, 320, 256, 1, 'RGB', wraase(6.0437, 235)),
   mode('P3', 'Pasokon P3', 113, 640, 496, 1, 'RGB', pasokon(5.208, 1.042, 133.333)),
   mode('P5', 'Pasokon P5', 114, 640, 496, 1, 'RGB', pasokon(7.813, 1.563, 200)),
   mode('P7', 'Pasokon P7', 115, 640, 496, 1, 'RGB', pasokon(10.417, 2.083, 266.667)),
+  mode('MR73', 'MMSSTV MR73', 0x2345, 320, 256, 1, 'YUV', mmr(138)),
+  mode('MR90', 'MMSSTV MR90', 0x2346, 320, 256, 1, 'YUV', mmr(171)),
+  mode('MR115', 'MMSSTV MR115', 0x2349, 320, 256, 1, 'YUV', mmr(220)),
+  mode('MR140', 'MMSSTV MR140', 0x234a, 320, 256, 1, 'YUV', mmr(269)),
+  mode('MR175', 'MMSSTV MR175', 0x234c, 320, 256, 1, 'YUV', mmr(337)),
+  mode('MP73', 'MMSSTV MP73', 0x2325, 320, 256, 2, 'YUV', mmp(140)),
+  mode('MP115', 'MMSSTV MP115', 0x2329, 320, 256, 2, 'YUV', mmp(223)),
+  mode('MP140', 'MMSSTV MP140', 0x232a, 320, 256, 2, 'YUV', mmp(270)),
+  mode('MP175', 'MMSSTV MP175', 0x232c, 320, 256, 2, 'YUV', mmp(340)),
+  mode('ML180', 'MMSSTV ML180', 0x2385, 640, 496, 1, 'YUV', mmr(176.5)),
+  mode('ML240', 'MMSSTV ML240', 0x2386, 640, 496, 1, 'YUV', mmr(236.5)),
+  mode('ML280', 'MMSSTV ML280', 0x2389, 640, 496, 1, 'YUV', mmr(277.5)),
+  mode('ML320', 'MMSSTV ML320', 0x238a, 640, 496, 1, 'YUV', mmr(317.5)),
+  // the line ends with its sync (QSSTV): 500 lines in 133.633 s
+  mode('FAX480', 'FAX480', -1, 512, 500, 1, 'BW', [C('Y0', 133633 / 500 - 5.12), S(5.12)]),
 ];
 export const SSTV_DEFAULT = 'M1';
 export const sstvMode = (id: string | undefined) => SSTV_MODES.find(m => m.id === id);
-export const sstvByVis = (vis: number) => SSTV_MODES.find(m => m.vis === vis);
+export const sstvByVis = (vis: number) => (vis < 0 ? undefined : SSTV_MODES.find(m => m.vis === vis));
 /** seconds a picture takes */
 export const sstvSeconds = (m: SstvMode) => (m.lead + (m.height / m.rows) * m.unitMs) / 1000;
 
@@ -273,6 +312,7 @@ class Picture {
       const row = new Uint8Array(w * 3);
       for (let x = 0; x < w; x++) {
         if (m.color === 'RGB') { row[3 * x] = val.R![x]; row[3 * x + 1] = val.G![x]; row[3 * x + 2] = val.B![x]; continue; }
+        if (m.color === 'BW') { row[3 * x] = row[3 * x + 1] = row[3 * x + 2] = val.Y0![x]; continue; }
         const Y = (r === 0 ? val.Y0! : val.Y1!)[x], U = val.U![x] - 128, V = val.V![x] - 128;
         row[3 * x] = clamp8(Y + 1.402 * V); row[3 * x + 1] = clamp8(Y - 0.344 * U - 0.714 * V); row[3 * x + 2] = clamp8(Y + 1.772 * U);
       }
@@ -307,7 +347,8 @@ export class SstvReceiver implements Detector {
   private hist = new Float32Array(1 << 14);        // the last 1.4 s of frequencies
   private ms: number[] = [];                       // 1 ms averages (the last second)
   private acc = 0; private accN = 0; private msCount = 0;
-  private cand: { t: number; err: number; code: number; off: number } | null = null;
+  private cand: { t: number; err: number; code: number; off: number; bits: number } | null = null;
+  private fax = { run: 0, peak: 0, off: 0 };       // FAX480's start signal: checks in a row that heard it
   private quiet = 0;                               // ms count before which no new VIS is looked for
   pic: Picture | null = null;
   private keepUntil = 0;
@@ -335,7 +376,8 @@ export class SstvReceiver implements Detector {
     if (!this.active || p.done === 0) return null;
     p.fit();
     let last = p.done;
-    if (why === 'signal lost') { last = 0; p.syncs.forEach((s, u) => { if (s !== null && u < p.done) last = u + 1; }); }
+    // cut short (the signal gone, or another picture's VIS): the lines after the last sync heard are noise
+    if (why === 'signal lost' || why === 'a new picture') { last = 0; p.syncs.forEach((s, u) => { if (s !== null && u < p.done) last = u + 1; }); }
     const rows: Uint8Array[] = [];
     for (let u = 0; u < last; u++) rows.push(...p.drawUnit(u, p.unitStart(u)));
     if (rows.length < 16) return null;
@@ -407,43 +449,92 @@ export class SstvReceiver implements Detector {
     if (p.done >= p.units) this.end('complete');
   }
 
-  /** the VIS code: checked every ms, ending at the stop bit */
+  /** the VIS code: checked every ms, ending at the stop bit (8 bits, or MMSSTV's 16) */
   private vis(): Detection | null {
     const ms = this.ms, n = ms.length;
     if (this.cand && this.msCount - this.cand.t >= 8) {
       const c = this.cand; this.cand = null;
       this.quiet = this.msCount + 400;
-      return this.found(c.code, c.off, c.t);
+      return this.found(c.code, c.off, c.t, c.bits);
     }
-    if (n < 610 || this.msCount < this.quiet) return null;
-    const base = n - 600;                          // where the second leader starts
-    // first, cheaply: the stop bit and the leader near where they should be (most of the time they are not)
-    const sb = ms[base + 585];
-    if (sb < 900 || sb > 1500) return null;
-    let near = 0;
-    for (let j = 40; j < 290; j += 25) if (Math.abs(ms[base + j] - sb - 700) < 200) near++;
-    if (near < 6) return null;
-    const med = (a: number, b: number) => { const v = ms.slice(base + a, base + b).sort((x, y) => x - y); return v[v.length >> 1]; };
-    const lead = med(30, 290);
-    const off = lead - 1900;
-    if (Math.abs(off) > 250) return null;
-    let err = 0;
-    const start = med(305, 325) - off, stop = med(575, 595) - off;
-    if (Math.abs(start - 1200) > 60 || Math.abs(stop - 1200) > 60) return null;
-    err += Math.abs(start - 1200) + Math.abs(stop - 1200);
-    let code = 0, ones = 0;
-    for (let k = 0; k < 8; k++) {
-      const f = med(335 + 30 * k, 355 + 30 * k) - off;
-      if (Math.abs(f - 1100) < 70) { code |= 1 << k; ones++; err += Math.abs(f - 1100); }
-      else if (Math.abs(f - 1300) < 70) err += Math.abs(f - 1300);
-      else return null;
+    if (this.msCount < this.quiet) return null;
+    const fax = this.faxStart();
+    if (fax) return fax;
+    for (const bits of [8, 16]) {
+      const len = 360 + 30 * bits;                 // leader, start bit, the bits, stop bit
+      if (n < len + 10) continue;
+      const base = n - len;                        // where the second leader starts
+      // first, cheaply: the stop bit and the leader near where they should be (most of the time they are not)
+      const sb = ms[base + len - 15];
+      if (sb < 900 || sb > 1500) continue;
+      let near = 0;
+      for (let j = 40; j < 290; j += 25) if (Math.abs(ms[base + j] - sb - 700) < 200) near++;
+      if (near < 6) continue;
+      const med = (a: number, b: number) => { const v = ms.slice(base + a, base + b).sort((x, y) => x - y); return v[v.length >> 1]; };
+      const lead = med(30, 290);
+      const off = lead - 1900;
+      if (Math.abs(off) > 250) continue;
+      let err = 0;
+      const start = med(305, 325) - off, stop = med(len - 25, len - 5) - off;
+      // tight enough that a window half a bit out (a median on an edge, 1250 or so) is not taken: 16 bits read out of
+      // step gave a false 8-bit code
+      if (Math.abs(start - 1200) > 45 || Math.abs(stop - 1200) > 45) continue;
+      err += Math.abs(start - 1200) + Math.abs(stop - 1200);
+      let code = 0, ones = 0, ok = true;
+      for (let k = 0; k < bits && ok; k++) {
+        const f = med(335 + 30 * k, 355 + 30 * k) - off;
+        if (Math.abs(f - 1100) < 50) { code |= 1 << k; ones++; err += Math.abs(f - 1100); }
+        else if (Math.abs(f - 1300) < 50) err += Math.abs(f - 1300);
+        else ok = false;
+      }
+      if (!ok) continue;
+      if (bits === 8) { if (ones % 2) continue; code &= 0x7f; }
+      else { if ((code & 0xff) !== 0x23) continue; code = 0x2300 | (code >> 8); }
+      if (!this.cand || err < this.cand.err) this.cand = { t: this.msCount, err, code, off, bits };
     }
-    if (ones % 2) return null;
-    if (!this.cand || err < this.cand.err) this.cand = { t: this.msCount, err, code: code & 0x7f, off };
     return null;
   }
 
+  /** FAX480 has no VIS code: it starts with 1500 and 2300 Hz in turn, 2.05 ms each (a 244 Hz swing) for 5 s.
+   *  Heard over the last 400 ms every 50 ms; when it has been heard for a while and stops, the picture starts. */
+  private faxStart(): Detection | null {
+    if (this.msCount % 50 || this.ms.length < 400 || this.pic?.mode.id === 'FAX480') return null;
+    const ms = this.ms, n = ms.length;
+    let mean = 0;
+    for (let i = n - 400; i < n; i++) mean += ms[i];
+    mean /= 400;
+    let re = 0, im = 0;
+    for (let i = n - 400; i < n; i++) { const d = ms[i] - mean, a = (2 * Math.PI * i) / 4.1; re += d * Math.cos(a); im += d * Math.sin(a); }
+    const amp = (2 * Math.hypot(re, im)) / 400;    // about 460 Hz for the start signal (its swing, seen in 1 ms steps)
+    const fx = this.fax;
+    if (amp > 250 && Math.abs(mean - 1900) < 250) {
+      fx.run++;
+      // how far off tune: from the check where it is strongest (all 400 ms of it the start signal, none of the picture)
+      if (amp > fx.peak) { fx.peak = amp; fx.off = mean - 1900; }
+      return null;
+    }
+    if (fx.run < 10) { fx.run = 0; fx.peak = 0; return null; }   // not heard for long enough
+    if (amp >= fx.peak / 2) return null;           // going: wait until half gone (it ended about 200 ms ago)
+    fx.run = 0; fx.peak = 0;
+    this.quiet = this.msCount + 400;
+    const m = sstvMode('FAX480')!;
+    // from 400 ms back: the lines' start is found from their syncs (as a picture started by hand)
+    this.begin(m, this.n - Math.round(0.4 * this.rate), fx.off, false);
+    return { source: 'vis', label: `SSTV ${m.name}`, hz: Math.round(1900 + fx.off), at: Date.now(), reverse: false, mode: 'SSTV', settings: { sstvMode: m.id } };
+  }
+
   /** the 1900 → 1200 Hz step nearest `e` (within 15 ms): where the mean of 5 ms before it most exceeds 5 ms after */
+  /** a picture from sample `start` (its samples since then taken from the history) */
+  private begin(m: SstvMode, start: number, off: number, vis: boolean) {
+    if (this.pic) this.end('a new picture');
+    const p = new Picture(m, start, off, this.rate, vis);
+    const H = this.hist.length;
+    for (let i = Math.max(start, this.n - H + 1); i < this.n && !p.full; i++) p.buf[p.filled++] = this.hist[i % H];
+    this.pic = p;
+    this.keepUntil = this.n + this.rate * 20;
+    this.ev.begin?.(m, vis);
+  }
+
   private edge(e: number): number {
     const H = this.hist.length, L = Math.round(0.005 * this.rate), W = Math.round(0.015 * this.rate);
     const a = Math.max(this.n - H + L + 1, e - W), b = Math.min(this.n - L - 1, e + W);
@@ -460,22 +551,17 @@ export class SstvReceiver implements Detector {
     return at;
   }
 
-  private found(code: number, off: number, t: number): Detection {
+  private found(code: number, off: number, t: number, bits: number): Detection {
     const m = sstvByVis(code);
     if (m) {
-      // the picture starts at the end of the stop bit, 300 ms after the leader's sharp step down to the start
-      // bit: timed from that step (the stop bit runs on into a 1200 Hz sync, so its own end can't be seen)
-      const start = this.edge(Math.round(((t - 300) * this.rate) / 1000)) + Math.round(0.3 * this.rate);
-      if (this.pic) this.end('a new picture');
-      const p = new Picture(m, start, off, this.rate, true);
-      const H = this.hist.length;
-      for (let i = Math.max(start, this.n - H + 1); i < this.n && !p.full; i++) p.buf[p.filled++] = this.hist[i % H];
-      this.pic = p;
-      this.keepUntil = this.n + this.rate * 20;
-      this.ev.begin?.(m, true);
+      // the picture starts at the end of the stop bit, 300 ms (540 for 16 bits) after the leader's sharp step down
+      // to the start bit: timed from that step (the stop bit runs on into a 1200 Hz sync, so its own end can't be seen)
+      const span = 60 + 30 * bits;
+      this.begin(m, this.edge(Math.round(((t - span) * this.rate) / 1000)) + Math.round((span * this.rate) / 1000), off, true);
     }
+    const name = code > 0xff ? `0x23 0x${(code & 0xff).toString(16).padStart(2, '0')}` : String(code);
     return {
-      source: 'vis', label: m ? `SSTV ${m.name}` : `SSTV (VIS code ${code}, a mode DigiStation does not have)`,
+      source: 'vis', label: m ? `SSTV ${m.name}` : `SSTV (VIS code ${name}, a mode DigiStation does not have)`,
       hz: Math.round(1900 + off), at: Date.now(), reverse: false,
       ...(m ? { mode: 'SSTV' as const, settings: { sstvMode: m.id } } : {}),
     };
@@ -487,11 +573,19 @@ export class SstvReceiver implements Detector {
 /** a picture (RGB, width × height × 3) as SSTV audio, with its VIS code first */
 export function sstvWave(m: SstvMode, rgb: Uint8Array, rate: number, amp = 0.3, vis = true): Float32Array {
   const tones: [number, number][] = [];      // [ms, Hz]
-  if (vis) {
+  if (vis && m.vis < 0) for (let i = 0; i < 1220; i++) tones.push([2.05, 1500], [2.05, 2300]);   // FAX480's start
+  else if (vis) {
     tones.push([300, 1900], [10, 1200], [300, 1900], [30, 1200]);
-    let ones = 0;
-    for (let k = 0; k < 7; k++) { const b = (m.vis >> k) & 1; ones += b; tones.push([30, b ? 1100 : 1300]); }
-    tones.push([30, ones % 2 ? 1100 : 1300], [30, 1200]);
+    if (m.vis > 0xff) {
+      // MMSSTV's 16 bits: 0x23, then the mode's byte
+      const v = ((m.vis & 0xff) << 8) | 0x23;
+      for (let k = 0; k < 16; k++) tones.push([30, (v >> k) & 1 ? 1100 : 1300]);
+    } else {
+      let ones = 0;
+      for (let k = 0; k < 7; k++) { const b = (m.vis >> k) & 1; ones += b; tones.push([30, b ? 1100 : 1300]); }
+      tones.push([30, ones % 2 ? 1100 : 1300]);
+    }
+    tones.push([30, 1200]);
   }
   if (m.lead) tones.push([m.lead, 1200]);
   const w = m.width, px = (x: number, y: number, c: number) => rgb[3 * (Math.min(m.height - 1, y) * w + x) + c];
