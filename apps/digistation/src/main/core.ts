@@ -54,6 +54,7 @@ import { THROB_DEFAULT, isThrobSpeed, throbShape } from './throb';
 import { FSQ_BW, FSQ_DEFAULT, isFsqSpeed } from './fsq';
 import { IFKP_BW, IFKP_DEFAULT, isIfkpSpeed } from './ifkp';
 import { NAVTEX_BW, NAVTEX_DEFAULT, isNavtexMode } from './navtex';
+import { SSTV_DEFAULT, sstvMode, sstvPng, type SstvMode, type SstvPicture } from './sstv';
 import { WEFAX_BW, WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, isWefaxLpm, isWefaxMode, wefaxPng } from './wefax';
 import { deflateSync } from 'node:zlib';
 import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
@@ -220,6 +221,35 @@ export class Core extends EventEmitter {
         fs.writeFileSync(path.join(folder, name), wefaxPng(rows, width, b => deflateSync(b)));
         this.rtty.wefaxSavedTo(path.join(folder, name));
       } catch (e) { console.error('WEFAX: the picture was not saved', e); }
+    });
+    // SSTV: picture lines a few at a time; the whole picture, drawn again when it ends, saved as a PNG in the
+    // data folder's SSTV folder and sent once more
+    let srows: Uint8Array[] = [], sfirst = 0, smode: SstvMode | null = null;
+    let sTimer: NodeJS.Timeout | null = null;
+    const sflush = () => {
+      if (sTimer) { clearTimeout(sTimer); sTimer = null; }
+      if (!srows.length || !smode) return;
+      const r = srows; srows = [];
+      rev({ type: 'sstv', mode: smode.name, width: smode.width, height: smode.height, first: sfirst, rows: Buffer.concat(r).toString('base64') });
+    };
+    this.rtty.on('sstv-rows', (first: number, rows: Uint8Array[], m: SstvMode) => {
+      if (srows.length && (m !== smode || first !== sfirst + srows.length)) sflush();
+      if (!srows.length) { sfirst = first; smode = m; }
+      srows.push(...rows);
+      sTimer ??= setTimeout(sflush, 100);
+    });
+    this.rtty.on('sstv-image', (p: SstvPicture) => {
+      sflush();
+      const m = p.mode;
+      rev({ type: 'sstv', mode: m.name, width: m.width, height: m.height, first: 0, rows: Buffer.concat(p.rows).toString('base64'), final: true });
+      try {
+        const folder = dirs.sstv();
+        fs.mkdirSync(folder, { recursive: true });
+        const t = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
+        const name = `sstv_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}_${m.id}.png`;
+        fs.writeFileSync(path.join(folder, name), sstvPng(p.rows, m.width, b => deflateSync(b)));
+        this.rtty.sstvSavedTo(path.join(folder, name));
+      } catch (e) { console.error('SSTV: the picture was not saved', e); }
     });
     this.rtty.on('sent', (text: string) => rev({ type: 'sent', text }));
     this.rtty.on('tx-end', () => rev({ type: 'tx-end' }));
@@ -545,7 +575,8 @@ export class Core extends EventEmitter {
     next.rttyBits = f.bits as 5 | 7 | 8; next.rttyStop = f.stop as 1 | 1.5 | 2;
     // the parity setting is kept while on 5 bits (which has none), so going back to 7 or 8 finds it again
     if (!RTTY_PARITIES.includes(next.rttyParity as RttyParity)) next.rttyParity = 'none';
-    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'SSTV', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
+    if (!sstvMode(next.sstvMode)) next.sstvMode = sstvMode(cur.sstvMode) ? cur.sstvMode : SSTV_DEFAULT;
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
@@ -610,6 +641,8 @@ export class Core extends EventEmitter {
   async rttySend(text: string) { await this.rtty.send(String(text).slice(0, 4000)); }
   rttyRx() { this.rtty.rx(); }
   rttyAbort() { this.rtty.abort(); }
+  /** SSTV: start a picture now (no VIS heard), or end the one coming in */
+  rttyPicture(what: 'start' | 'end') { this.rtty.picture(what === 'end' ? 'end' : 'start'); return this.rtty.status(); }
 
   /** Log a QSO from the keyboard screen: the dial plus the audio frequency (as fldigi logs it). */
   async rttyLog(q: RttyQso): Promise<string> {
@@ -622,7 +655,7 @@ export class Core extends EventEmitter {
     // ADIF: mode OLIVIA, submode "OLIVIA 16/500"; mode THOR, submode THOR16; DominoEX is logged as DOM16 (mode DOMINO, submode DOM16)
     const mode = kmode === 'OLIVIA' ? `OLIVIA ${rs.oliviaPreset ?? OLIVIA_DEFAULT}` as const : kmode === 'CONTESTIA' ? `CONTESTIA ${rs.contestiaPreset ?? CONTESTIA_DEFAULT}` as const : kmode === 'THOR' ? `${rs.thorSpeed ?? THOR_DEFAULT}` as `THOR${string}` : kmode === 'DOMINO' ? `${rs.dominoSpeed ?? DOMINO_DEFAULT}` as `DOM${string}` : kmode === 'MT63' ? `${rs.mt63Speed ?? MT63_DEFAULT}` as `MT63-${string}` : kmode === 'THROB' ? `${rs.throbSpeed ?? THROB_DEFAULT}` as `THROB${string}` : kmode === 'HELL' ? (HELL_LOG_MODE[rs.hellMode ?? HELL_DEFAULT] ?? 'HELL') as Ft8Qso['mode'] : kmode === 'FSQ' ? 'FSQ' : kmode === 'IFKP' ? 'IFKP' : kmode === 'NAVTEX' ? ((rs.navtexMode ?? NAVTEX_DEFAULT) === 'SITORB' ? 'SITORB' : 'NAVTEX') : kmode === 'WEFAX' ? 'FAX' : kmode === 'MFSK' ? `${rs.mfskSpeed ?? MFSK_DEFAULT}` as `MFSK${string}` : kmode;
     const psk = kmode !== 'RTTY';
-    const audio = kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'THROB' ? (rs.throbHz ?? 1500) : kmode === 'FSQ' ? (rs.fsqHz ?? 1500) : kmode === 'IFKP' ? (rs.ifkpHz ?? 1500) : kmode === 'NAVTEX' ? (rs.navtexHz ?? 1000) : kmode === 'WEFAX' ? (rs.wefaxHz ?? WEFAX_CARRIER) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
+    const audio = kmode === 'SSTV' ? 0 : kmode === 'CW' ? (rs.cwHz ?? CW_DEFAULT_HZ) : kmode === 'OLIVIA' ? (rs.oliviaHz ?? 1500) : kmode === 'CONTESTIA' ? (rs.contestiaHz ?? 1500) : kmode === 'THOR' ? (rs.thorHz ?? 1500) : kmode === 'DOMINO' ? (rs.dominoHz ?? 1500) : kmode === 'MT63' ? (rs.mt63Hz ?? mt63DefaultHz(rs.mt63Speed ?? MT63_DEFAULT)) : kmode === 'THROB' ? (rs.throbHz ?? 1500) : kmode === 'FSQ' ? (rs.fsqHz ?? 1500) : kmode === 'IFKP' ? (rs.ifkpHz ?? 1500) : kmode === 'NAVTEX' ? (rs.navtexHz ?? 1000) : kmode === 'WEFAX' ? (rs.wefaxHz ?? WEFAX_CARRIER) : kmode === 'HELL' ? (rs.hellHz ?? 1000) : kmode === 'MFSK' ? (rs.mfskHz ?? 1500) : kmode === 'JTTY' ? (this.rtty.status().jttyHz ?? rs.jttyHz ?? 1500) : psk ? (rs.pskHz ?? 1500) + (this.rtty.status().afcHz ?? 0) : rs.centerHz;
     const freqHz = Math.round(!psk && rs.sideband === 'LSB' ? dial - audio : dial + audio);
     const qso: Ft8Qso = {
       call, mode, freqHz, rstSent: q.rstSent || '599', rstRcvd: q.rstRcvd || '599',

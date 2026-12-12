@@ -8,9 +8,18 @@
   - It names every mode fldigi has an RSID for, including ones DigiStation doesn't have, such as packet, SSTV, OFDM and JT65.
   - **TxID** sends the RSID for the mode and speed in use at the start of each transmission (off by default, as in fldigi).
   - Written out from fldigi's source: the same code table and coding, and the same search, allowing one wrong symbol. On LSB (RTTY's usual sideband) RSIDs are read and sent upside down, as fldigi does. In the tests every mode we have is named and found within 6 Hz (fldigi's precision) at 0 dB SNR in 3 kHz, down to about −12 dB, and noise alone or a steady carrier finds nothing. It uses about 5% of a CPU core while listening.
-  - Built so more detectors (SSTV's VIS code, packet, a signal's shape) can be added the same way.
+  - Built so more detectors (packet, a signal's shape) can be added the same way; SSTV's VIS code is the second.
+- **SSTV receive**, in colour, as a new entry under *Digital*.
+  - **Modes:** Martin 1 and 2, Scottie 1, 2 and DX, Robot 36 and 72, PD 50 to PD 290, Wraase SC2-180, and Pasokon P3, P5 and P7.
+  - **Starting:** a picture starts on its VIS code, which picks the mode; **Start picture** reads one in the chosen mode when its VIS was missed, with the line start found from the sync pulses. **End picture** ends one early.
+  - **Slant and tuning:** the sync pulses are fitted line by line, so a sound card a little fast or slow and a start a few ms out are put right as the picture comes in. A signal up to 250 Hz off tune is put right from the VIS leader. A dropout in the audio (a gap in the sound card's samples) is followed: the timing moves to where the syncs went, and only the lines next to it are spoiled.
+  - **Saving:** each picture is drawn again with the final timing and saved as a PNG in the data folder's `SSTV` folder.
+  - **On other modes:** a VIS code heard there is shown like an RSID ("VIS 14:02:11Z: SSTV Martin 1 at 1900 Hz"). **RxID + switch** goes to SSTV and still gets that picture from its start. fldigi's RSID for SSTV now goes to the SSTV screen too.
+  - Uses well under 1 % of a CPU core. Receive only for now.
 
 ### Testing
+- **SSTV** (`src/test/sstv.test.ts`): every mode sent and read back within 3 of 255 per colour, also with the sound card 0.2 % fast and 60 Hz off tune; a picture at about 8 dB SNR; a minute of noise starts nothing; pictures started by hand; a picture heard on another mode kept and drawn after a switch; dropouts of 40 and 125 ms and of a whole Robot 36 line spoil only a few lines.
+- **SSTV in the real app** (`scripts/sstv-test.js`): the screen is on PSK31 with RxID + switch. A Robot 36 picture with its VIS code comes in; the screen switches to SSTV and draws it from the start. The PNG saved in the data folder matches what was sent (3.9 of 255 off). Start picture and End picture work.
 - **RSID in the real app** (`scripts/rsid-test.js`): a recording with fldigi's RSID for Olivia 8/250 and then Olivia 8/250 calling CQ. The screen is on PSK31 with Olivia hidden; it names the RSID, switches to Olivia 8/250 on the signal's frequency, and prints the CQ.
 
 ## 0.1.23 — 2026-12-11

@@ -184,7 +184,7 @@ app.whenReady().then(async () => {
   // Settings → Modes: the sidebar is A to Z; untick Olivia and it leaves the sidebar and the mode list; back again
   const names = await js(`[...document.getElementById('open-ft8').parentElement.children].filter(li => !li.hidden).map(li => li.querySelector('.name').textContent)`);
   const sorted = [...names].sort((x, y) => x.localeCompare(y, 'en', { sensitivity: 'base' }));
-  if (names.length !== 17 || names.join('|') !== sorted.join('|')) return fail('sidebar not A to Z (17 modes): ' + names.join(', '));
+  if (names.length !== 18 || names.join('|') !== sorted.join('|')) return fail('sidebar not A to Z (18 modes): ' + names.join(', '));
   const setOlivia = async on => {
     await js(`document.getElementById('open-settings').click()`);
     await waitFor(() => js(`!!document.querySelector('#settings-dialog[open] .tab-btn')`));

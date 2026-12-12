@@ -360,6 +360,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'rttySend': return c.rttySend(str(0));
       case 'rttyRx': return c.rttyRx();
       case 'rttyAbort': return c.rttyAbort();
+      case 'rttyPicture': return c.rttyPicture(a[0] === 'end' ? 'end' : 'start');
       case 'rttyLog': return c.rttyLog((a[0] ?? {}) as Parameters<Core['rttyLog']>[0]);
       case 'wrlTest': return c.wrlTest(str(0));
       case 'netInterfaces': return c.netInterfaces();

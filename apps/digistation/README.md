@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), SSTV (receive), MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -259,6 +259,32 @@ state, the lines so far and the last file. Logs as ADIF mode FAX. `src/main/wefa
 comes through lined up to within a pixel at every IOC and speed, and at 5 dB SNR (3 kHz) it still starts and
 lines up; two minutes of noise start nothing.
 
+## SSTV
+
+**SSTV** (under *Digital*) receives slow-scan TV pictures in colour. It reads Martin 1 and 2, Scottie 1, 2 and DX,
+Robot 36 and 72, PD 50, 90, 120, 160, 180, 240 and 290, Wraase SC2-180, and Pasokon P3, P5 and P7. It is receive
+only. Put the radio on USB at the usual SSTV frequency, for example 14.230 MHz; there is nothing to click, because
+a picture is read wherever it is in 1200 to 2300 Hz.
+
+- **Starting a picture:** a picture starts by itself on its VIS code, which carries its mode. For one whose VIS
+  code was missed, choose its mode in the toolbar and press **Start picture**; the start of each line is then
+  found from the sync pulses.
+- **While it comes in:** it shows on the screen line by line, and **End picture** ends it early.
+- **Slant and tuning:** a sound card running a little fast or slow, and a signal up to 250 Hz off tune, are put
+  right as the picture comes in. After a dropout in the audio it finds the lines again, and only the lines next to
+  it are spoiled.
+- **When it ends:** the picture is drawn once more with the final timing and saved as a PNG in the data folder's
+  `SSTV` folder, named by the time and the mode. The toolbar shows the lines so far, how many were saved and the
+  last file.
+- **Heard while on another mode:** with **RxID** on (the default), a VIS code heard on any other mode is shown
+  like an RSID, for example "VIS 14:02:11Z: SSTV Martin 1 at 1900 Hz". **RxID + switch** goes straight to SSTV
+  and still gets that picture from its start.
+
+The mode timings are the published ones, the same as MMSSTV's and QSSTV's; `src/main/sstv.ts` is written here.
+In the tests every mode comes back within 3 of 255 per colour of the picture sent, with or without the sound
+card 0.2 % fast. A picture 60 Hz off tune comes back as well, one at about 8 dB SNR (3 kHz) is still clear, and
+a minute of noise starts nothing. Sending SSTV is not done yet.
+
 ## MFSK
 
 **MFSK** (under *Digital*) is fldigi's MFSK4 to MFSK128: tones one baud apart, the same varicode and code as THOR.
@@ -305,21 +331,21 @@ about 5 minutes).
 
 fldigi's RSID is a short burst of tones (about 1.4 s) that fldigi users can send at the start of a transmission.
 It names the mode and sits on the signal's frequency. The keyboard screen listens for it across the whole
-passband, whatever mode it is in. **RxID** in the toolbar sets what happens when one is heard:
+passband, whatever mode it is in, and for SSTV's VIS code too. **RxID** in the toolbar sets what happens when one is heard:
 - **RxID** (the default): a line under the status says what it is and where, for example
   "RSID 14:02:11Z: Olivia 8/250 at 1505 Hz", with a **Switch** button.
 - **RxID + switch**: the screen goes straight to that mode, speed and frequency, even a mode hidden in
   Settings → Modes.
 - **RxID off**: it doesn't listen.
 
-It names every mode fldigi has an RSID for, including ones DigiStation doesn't have, such as packet, SSTV,
-OFDM and JT65; those it can only name. It reads RSIDs down to about −12 dB SNR in 3 kHz. On LSB (RTTY's usual
+It names every mode fldigi has an RSID for, including ones DigiStation doesn't have, such as packet, OFDM
+and JT65; those it can only name. It reads RSIDs down to about −12 dB SNR in 3 kHz. On LSB (RTTY's usual
 sideband) it reads them upside down, as fldigi does.
 
 **TxID** sends the RSID for the mode and speed in use at the start of each transmission, so fldigi users see
 what you are sending. It is off by default, as in fldigi. Some speeds have no RSID (QPSK500, Slow Hell, Hell X5
 and X9, MFSK4, and RTTY other than 45.45 and 50 Bd at
-170 Hz, 75 Bd at 850 Hz, and fldigi's two ASCII settings); FSQ, JTTY, NAVTEX and WEFAX have none.
+170 Hz, 75 Bd at 850 Hz, and fldigi's two ASCII settings); FSQ, JTTY, NAVTEX, WEFAX and SSTV have none.
 
 ## Choosing the modes in the sidebar
 

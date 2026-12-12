@@ -17,14 +17,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
+ * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, SSTV, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
 import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
-import { MODE_FAMILIES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
+import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
 import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
@@ -99,6 +99,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const wefaxName = (m: string) => (m === 'WEFAX288' ? 'WEFAX IOC 288' : 'WEFAX IOC 576');
   const wefaxSel = h('select', { class: 'band', title: 'WEFAX index of cooperation: 576 (1809 pixels a line) is what almost every station sends; 288 (904) is rare. Receive only: put the dial 1.9 kHz below the station\'s frequency, USB' },
     ...WEFAX_KEYBOARD_MODES.map(m => h('option', { value: m }, m === 'WEFAX288' ? 'IOC 288' : 'IOC 576'))) as HTMLSelectElement;
+  const sstvSel = h('select', { class: 'band', title: 'SSTV: the mode a picture started with Start picture is read in. A picture with a VIS code (most are) picks its own mode.' },
+    ...SSTV_KEYBOARD_MODES.map(([id, name]) => h('option', { value: id }, name))) as HTMLSelectElement;
+  const sstvName = (id: string | undefined) => SSTV_KEYBOARD_MODES.find(m => m[0] === id)?.[1] ?? 'Martin 1';
+  const picBtn = h('button', { title: 'SSTV: read a picture now in the mode chosen (for one whose VIS code was missed), or end the one coming in (it is saved)' }, 'Start picture') as HTMLButtonElement;
   const lpmSel = h('select', { class: 'band', title: 'WEFAX lines a minute: 120 for almost every chart' },
     ...WEFAX_KEYBOARD_LPMS.map(n => h('option', { value: String(n) }, `${n} lpm`))) as HTMLSelectElement;
   const pskSideSel = h('select', { class: 'band', title: 'Radio mode set when PSK, Olivia, Contestia, THOR, DominoEX, MT63, Throb, FSQ, IFKP, MFSK, Hell, JTTY or CW starts (they are sent on USB: CW is a keyed audio tone)' },
@@ -117,6 +121,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const isIfkp = () => rs().mode === 'IFKP';
   const isNavtex = () => rs().mode === 'NAVTEX';
   const isWefax = () => rs().mode === 'WEFAX';
+  const isSstv = () => rs().mode === 'SSTV';
   const isHell = () => rs().mode === 'HELL';
   const isMfsk = () => rs().mode === 'MFSK';
   const jttyProfSel = h('select', { class: 'band', title: 'JTTY contest exchange packing: both stations should use the same. Plain text works for everything; Field Day and RTTY Roundup send their exchanges in fewer frames.' },
@@ -139,7 +144,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const pilotBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   // RSID, fldigi's mode ID: listen for it (show what it is, or switch to it), and send it
-  const rxidSel = h('select', { class: 'band', title: "RSID (fldigi's mode ID) heard: show which mode it is and where, or switch to it" },
+  const rxidSel = h('select', { class: 'band', title: "Mode IDs heard (fldigi's RSID, SSTV's VIS code): show which mode it is and where, or switch to it" },
     h('option', { value: 'off' }, 'RxID off'), h('option', { value: 'show' }, 'RxID'), h('option', { value: 'switch' }, 'RxID + switch')) as HTMLSelectElement;
   const txidBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const detectText = h('span');
@@ -176,7 +181,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const detected = (d: Detection) => {
     if (d.eot) return;
     const t = new Date(d.at), when = `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}:${String(t.getUTCSeconds()).padStart(2, '0')}Z`;
-    const what = `RSID ${when}: ${d.label} at ${Math.round(d.hz)} Hz`;
+    const what = `${d.source === 'vis' ? 'VIS' : 'RSID'} ${when}: ${d.label} at ${Math.round(d.hz)} Hz`;
     const auto = (rs().rsidRx ?? 'show') === 'switch' && !!d.mode && !st?.transmitting;
     detectText.textContent = !d.mode ? `${what} (not a mode DigiStation has)` : auto ? `${what}: switched to it` : what;
     detectGo.hidden = !d.mode || auto;
@@ -196,6 +201,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   ifkpSel.onchange = () => set({ ifkpSpeed: ifkpSel.value });
   navtexSel.onchange = () => set({ navtexMode: navtexSel.value });
   wefaxSel.onchange = () => set({ wefaxMode: wefaxSel.value });
+  sstvSel.onchange = () => set({ sstvMode: sstvSel.value });
+  picBtn.onclick = async () => { try { st = await api.rttyPicture(st?.sstvReceiving ? 'end' : 'start'); render(); } catch (e) { toast(clean(e), 'err'); } };
   lpmSel.onchange = () => set({ wefaxLpm: Number(lpmSel.value) });
   hellSel.onchange = () => set({ hellMode: hellSel.value, ...(hellSel.value === 'HELLX9' ? { hellHz: 1700 } : {}) });
   mfskSel.onchange = () => set({ mfskSpeed: mfskSel.value });
@@ -215,6 +222,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
   const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (RTTY: between its two tones; Olivia, THOR and DominoEX: the middle of the signal, within a few Hz; MT63: the middle of the block, within about 10 Hz; Throb: the middle, within a few Hz; CW: on the tone, within about 20 Hz)' }, canvas, markLine, spaceLine, axis);
   canvas.addEventListener('click', e => {
+    if (isSstv()) return;    // SSTV is read wherever it is: 1200 … 2300 Hz
     const r = canvas.getBoundingClientRect();
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
     void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isWefax() ? { wefaxHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
@@ -275,6 +283,24 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       }
       fg.putImageData(line, 0, wefaxY++);
     }
+  };
+
+  // ---------------- SSTV: the picture in colour, at its own size (scaled to fit); a new picture clears it
+  const sstvCanvas = h('canvas', { width: 320, height: 256, class: 'sstv-pic', title: "SSTV: the picture coming in. Each one is saved as a PNG in the data folder's SSTV folder when it ends." }) as HTMLCanvasElement;
+  const sg = sstvCanvas.getContext('2d')!;
+  sg.fillStyle = '#05070f'; sg.fillRect(0, 0, 320, 256);
+  const drawSstv = (e: Extract<RttyEvent, { type: 'sstv' }>) => {
+    if (e.first === 0) {
+      if (sstvCanvas.width !== e.width || sstvCanvas.height !== e.height) { sstvCanvas.width = e.width; sstvCanvas.height = e.height; }
+      if (!e.final) { sg.fillStyle = '#05070f'; sg.fillRect(0, 0, e.width, e.height); }
+    }
+    const bin = atob(e.rows), n = Math.floor(bin.length / (3 * e.width));
+    if (!n) return;
+    const img = sg.createImageData(e.width, n);
+    for (let i = 0, j = 0; i < n * e.width; i++, j += 3) {
+      img.data[4 * i] = bin.charCodeAt(j); img.data[4 * i + 1] = bin.charCodeAt(j + 1); img.data[4 * i + 2] = bin.charCodeAt(j + 2); img.data[4 * i + 3] = 255;
+    }
+    sg.putImageData(img, 0, e.first);
   };
 
   // ---------------- received text (and what we sent)
@@ -379,10 +405,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel,
       sqlLabel, meter, freqText),
-    statusLine, detectBar, wf, hellCanvas, wefaxCanvas, rx, qsoBar, macroBar,
+    statusLine, detectBar, wf, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
@@ -446,6 +472,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const fsq = mode === 'FSQ';
     const ifkp = mode === 'IFKP';
     const navtex = mode === 'NAVTEX';
+    const sstv = mode === 'SSTV';
     const wefax = mode === 'WEFAX';
     const hell = mode === 'HELL';
     const mfsk = mode === 'MFSK';
@@ -468,10 +495,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     navtexSel.value = s.navtexMode ?? 'NAVTEX';
     wefaxSel.value = s.wefaxMode ?? 'WEFAX576';
     lpmSel.value = String(s.wefaxLpm ?? 120);
+    sstvSel.value = s.sstvMode ?? 'M1';
+    sstvSel.hidden = !sstv;
+    sstvCanvas.hidden = !sstv;
+    picBtn.hidden = !sstv || !st.running;
+    picBtn.textContent = st.sstvReceiving ? 'End picture' : 'Start picture';
     hellSel.value = s.hellMode ?? 'FELDHELL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
-    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : ifkp ? ifkpName(s.ifkpSpeed ?? 'IFKP-1.0') : navtex ? navtexName(s.navtexMode ?? 'NAVTEX') : wefax ? `${wefaxName(s.wefaxMode ?? 'WEFAX576')} · ${s.wefaxLpm ?? 120} lpm` : mode;
+    const shown = mfsk ? (s.mfskSpeed ?? 'MFSK16') : hell ? hellName(s.hellMode ?? 'FELDHELL') : contestia ? `Contestia ${s.contestiaPreset ?? '8/250'}` : olivia ? `Olivia ${s.oliviaPreset ?? '16/500'}` : thor ? thorName(s.thorSpeed ?? 'THOR16') : domino ? domName(s.dominoSpeed ?? 'DOM11') : mt63 ? mt63Name(s.mt63Speed ?? 'MT63-1KL') : throb ? throbName(s.throbSpeed ?? 'THROB2') : fsq ? fsqName(s.fsqSpeed ?? 'FSQ-4.5') : ifkp ? ifkpName(s.ifkpSpeed ?? 'IFKP-1.0') : navtex ? navtexName(s.navtexMode ?? 'NAVTEX') : wefax ? `${wefaxName(s.wefaxMode ?? 'WEFAX576')} · ${s.wefaxLpm ?? 120} lpm` : sstv ? 'SSTV' : mode;
     titleText.textContent = shown; tabLabel.textContent = shown;
     for (const el of [baudSel, shiftSel, sideSel, revLabel]) el.hidden = psk;
     customShift.hidden = psk || !custom;
@@ -482,7 +514,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxidSel.value = s.rsidRx ?? 'show';
     txidBox.checked = !!s.rsidTx;
     // modes that cannot send, or have no RSID
-    txidLabel.hidden = ['NAVTEX', 'WEFAX', 'JTTY', 'FSQ'].includes(mode);
+    txidLabel.hidden = ['NAVTEX', 'WEFAX', 'SSTV', 'JTTY', 'FSQ'].includes(mode);
     oliviaSel.hidden = !olivia || contestia;
     contestiaSel.hidden = !contestia;
     thorSel.hidden = !thor;
@@ -518,7 +550,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     view.classList.toggle('navtex', navtex);
     // receive only: no typing, macros or TX
     view.classList.toggle('wefax', wefax);
-    view.classList.toggle('rxonly', navtex || wefax);
+    view.classList.toggle('sstv', sstv);
+    view.classList.toggle('rxonly', navtex || wefax || sstv);
     view.classList.toggle('hell', hell);
     view.classList.toggle('mfsk', mfsk);
     if (cw) {
@@ -581,6 +614,17 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       spaceLine.title = 'Upper edge of the DominoEX signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The DominoEX signal, Hz (click the waterfall on its middle)';
+    } else if (sstv) {
+      // black 1500 Hz, white 2300 Hz (sync 1200 Hz)
+      markLine.style.left = `${(2300 / WF_MAX_HZ) * 100}%`;
+      markLine.title = 'White (2300 Hz)';
+      spaceLine.hidden = false;
+      spaceLine.style.left = `${(1500 / WF_MAX_HZ) * 100}%`;
+      spaceLine.title = 'Black (1500 Hz)';
+      const what = st.sstvReceiving ? `${st.sstvReceiving}, line ${st.sstvLines ?? 0}` : st.running ? 'waiting for a picture (its VIS code)' : '';
+      const saved = st.sstvSaved ? ` · ${st.sstvPictures ?? 0} saved, last ${st.sstvSaved.split(/[\\/]/).pop()}` : '';
+      freqText.textContent = `${what}${saved}`;
+      freqText.title = st.sstvSaved ? `The last picture: ${st.sstvSaved}` : 'SSTV: a picture starts on its VIS code (the mode is in it), or with Start picture. The slant from a sound card a little fast or slow is put right as it comes in.';
     } else if (wefax) {
       // black and white, 400 Hz either side of the carrier
       const mid = s.wefaxHz ?? 1900;
@@ -686,6 +730,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
+      : !st.running && sstv ? 'Press Start to listen. A picture starts by itself on its VIS code; for one whose VIS code was missed, choose its mode and press Start picture.'
       : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : ifkp ? 'an IFKP' : navtex ? 'a NAVTEX' : wefax ? 'a WEFAX' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
@@ -705,6 +750,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'spectrum': drawRow(e.row); break;
       case 'hell': drawHell(e.cols); break;
       case 'wefax': drawWefax(e.width, e.first, e.rows); break;
+      case 'sstv': drawSstv(e); break;
       case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
       case 'detect': detected(e.detection); break;
     }
@@ -715,7 +761,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         const s = await api.rttyStatus();
         setMeter(s.quality);
         // PSK: the AFC moves the carrier; follow it on the waterfall (and JTTY's last frame, CW's measured speed)
-        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.wefaxState !== st.wefaxState || s.wefaxLines !== st.wefaxLines || s.wefaxSaved !== st.wefaxSaved || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
+        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.wefaxState !== st.wefaxState || s.wefaxLines !== st.wefaxLines || s.wefaxSaved !== st.wefaxSaved || s.sstvReceiving !== st.sstvReceiving || s.sstvLines !== st.sstvLines || s.sstvSaved !== st.sstvSaved || s.sstvPictures !== st.sstvPictures || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
       } catch { /* */ }
     }
   }, 700);

@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
   if (!(await js(`document.getElementById('open-olivia').hidden`))) return fail('Olivia is not hidden in the sidebar');
   await js(`document.querySelector('#open-psk').click()`);
   if (!(await waitFor(() => js(`document.querySelector('.rtty-view .toolbar b')?.textContent === 'PSK31'`)))) return fail('PSK31 did not open');
-  const rxid = await js(`[...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('RSID')).value`);
+  const rxid = await js(`[...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('Mode ID')).value`);
   if (rxid !== 'switch') return fail('RxID is ' + rxid);
   await js(`document.querySelector('.rtty-view .toolbar button.primary').click()`);   // Start
 
@@ -128,7 +128,7 @@ app.whenReady().then(async () => {
 
   // TxID: ticked and saved; RxID back to show
   await js(`(() => { const b = [...document.querySelectorAll('.rtty-view .toolbar label.check')].find(l => /TxID/.test(l.textContent)).querySelector('input'); b.checked = true; b.dispatchEvent(new Event('change')); })()`);
-  await js(`(() => { const x = [...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('RSID')); x.value = 'show'; x.dispatchEvent(new Event('change')); })()`);
+  await js(`(() => { const x = [...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('Mode ID')); x.value = 'show'; x.dispatchEvent(new Event('change')); })()`);
   if (!(await waitFor(async () => { const r = (await js(`window.packet.getSettings()`)).rtty; return r.rsidTx === true && r.rsidRx === 'show'; }))) return fail('TxID / RxID not saved');
   console.log('settings OK — TxID on, RxID show, saved');
   console.log('RSID OK');

@@ -253,6 +253,7 @@ ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
 ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
 ipcMain.handle('rtty:rx', () => core.rttyRx());
 ipcMain.handle('rtty:abort', () => core.rttyAbort());
+ipcMain.handle('rtty:picture', (_e, what: 'start' | 'end') => core.rttyPicture(what));
 ipcMain.handle('rtty:log', (_e, q) => core.rttyLog(q));
 ipcMain.handle('wrl:test', (_e, key?: string) => core.wrlTest(key));
 ipcMain.handle('net:interfaces', () => core.netInterfaces());
