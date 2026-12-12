@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.26 — 2026-12-12
 
 ### Fixed
 - **SSTV Robot 36 after a gap in the audio:** the rest of the picture is now on the right lines. Before, after the receiver put the line order right, every line from the gap to the end was drawn two lines out, and the bottom two rows were spoiled. It now steps back the half unit that was lost instead of on, and checks the line order at the sync it found rather than where the old timing put it. A gap of about half a line (70–80 ms), which before lost the signal, is now counted as one jump whichever of a unit's two syncs is found.
