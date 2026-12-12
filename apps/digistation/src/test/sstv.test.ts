@@ -202,10 +202,12 @@ test('sstv: the timings are the published ones; the PNG is a colour PNG of the p
   assert.deepEqual([...inflateSync(idat)], [0, 255, 0, 0, 0, 255, 0, 0, 0, 0, 255, 9, 9, 9]);
 });
 
-test('sstv: a dropout in the audio (40 ms, or a whole Robot 36 line) spoils only the lines next to it', () => {
-  for (const [id, ms] of [['M1', 40], ['PD120', 125], ['R36', 40], ['R36', 150]] as const) {
+test('sstv: a dropout in the audio (40 ms, or a whole Robot 36 line, early or late) spoils only the lines next to it', () => {
+  // [mode, ms dropped, where (fraction of the audio)]: early ones too, before there are enough syncs to fit a line
+  // through on that side (the real-app test's fake sound card once skipped 50 ms at MP73's fourth unit)
+  for (const [id, ms, at] of [['M1', 40, 0.4], ['PD120', 125, 0.4], ['R36', 40, 0.4], ['R36', 150, 0.4], ['MP73', 50, 0.04], ['M1', 40, 0.03], ['PD120', 125, 0.02]] as const) {
     const m = sstvMode(id)!, img = picture(m), w = sstvWave(m, img, RATE);
-    const cut = Math.floor(w.length * 0.4), drop = (ms * RATE) / 1000;
+    const cut = Math.floor(w.length * at), drop = (ms * RATE) / 1000;
     const holed = new Float32Array(w.length - drop);
     holed.set(w.subarray(0, cut)); holed.set(w.subarray(cut + drop), cut);
     const { pics } = receive(air(holed, 0.02));
@@ -217,6 +219,7 @@ test('sstv: a dropout in the audio (40 ms, or a whole Robot 36 line) spoils only
       if (e / n > 20) bad++;
     }
     // a few units (Robot 36: two lines each); a whole Robot 36 line takes three units to be sure of
-    assert.ok(bad <= (id === 'R36' && ms === 150 ? 6 : 4) * m.rows, `${m.name}, ${ms} ms out: ${bad} lines spoilt`);
+    // early: at most the unit it is in and the next (the timing before the jump is kept for the units before it)
+    assert.ok(bad <= (at < 0.1 ? 2 : id === 'R36' && ms === 150 ? 6 : 4) * m.rows, `${m.name}, ${ms} ms out: ${bad} lines spoilt`);
   }
 });

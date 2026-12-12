@@ -185,6 +185,20 @@ class Picture {
   missed = 0;                // units in a row with no sync
   fitFrom = 0;               // syncs before this unit are left out of the fit (the audio jumped there)
   jumps: number[] = [];      // how far the syncs found by the wide search are from where they were expected
+  /** the stretches between jumps in the audio, all but the last (from fitFrom on): their units and their timing */
+  stretches: { from: number; to: number; s0: number; T: number }[] = [];
+  /** the audio jumped at unit u: the timing so far is kept for the units before it, then moved by `by` samples */
+  jumpAt(u: number, by: number) {
+    if (u > this.fitFrom) this.stretches.push({ from: this.fitFrom, to: u, s0: this.s0, T: this.T });
+    else {
+      // at or before the last jump: a correction of it (Robot 36's line order put right after the wide search moved
+      // the timing), so the stretch before it ends here instead
+      this.stretches = this.stretches.filter(x => x.from < u);
+      const last = this.stretches[this.stretches.length - 1];
+      if (last && last.to > u) last.to = u;
+    }
+    this.s0 += by; this.fitFrom = u;
+  }
   readonly units: number;
   constructor(readonly mode: SstvMode, readonly start: number, readonly offsetHz: number, readonly rate: number, readonly vis: boolean) {
     this.T0 = this.T = (mode.unitMs * rate) / 1000;
@@ -256,12 +270,16 @@ class Picture {
   /** where unit u starts, from the syncs near it (a line through units u − 12 … u + 12): for the final drawing, so
    *  a jump in the audio (a dropout) spoils only the lines next to it */
   unitStart(u: number): number {
-    // the line through the syncs before it or the one through those after it, whichever its own sync is nearer
-    // (next to a jump, one of them is on the other side); with no sync of its own, the one through more
+    // only syncs on its own side of any jump the audio was seen to make (a stretch); in it, the line through the
+    // syncs before it or the one through those after it, whichever its own sync is nearer (next to a jump not seen,
+    // one of them is on the other side); with no sync of its own, the one through more
     const sa = (this.mode.syncAt * this.rate) / 1000, own = this.syncs[u];
-    const fits = [this.lineFit(Math.max(0, u - 12), u + 1), this.lineFit(u, u + 13), this.lineFit(Math.max(0, u - 12), u + 13)]
+    const st = this.stretches.find(x => u >= x.from && u < x.to);
+    const lo = st ? st.from : this.fitFrom, hi = st ? st.to : Infinity;
+    const fits = [this.lineFit(Math.max(lo, u - 12), Math.min(hi, u + 1)), this.lineFit(u, Math.min(hi, u + 13)), this.lineFit(Math.max(lo, u - 12), Math.min(hi, u + 13))]
       .filter((f): f is { a: number; b: number; n: number } => !!f);
-    if (!fits.length) return this.at(u, 0);
+    // too few syncs in its stretch for a line: the timing it was read with (a stretch before a jump keeps its own)
+    if (!fits.length) return st ? st.s0 + u * st.T : this.at(u, 0);
     const pred = (f: { a: number; b: number }) => f.a + f.b * u;
     const f = own !== null && own !== undefined ? fits.reduce((x, y) => (Math.abs(pred(y) - own) < Math.abs(pred(x) - own) ? y : x))
       : fits.reduce((x, y) => (y.n > x.n ? y : x));
@@ -427,14 +445,14 @@ export class SstvReceiver implements Detector {
           p.jumps.push(s - e);
           const j = p.jumps.slice(-3);
           if (j.length === 3 && Math.max(...j) - Math.min(...j) < (2 * this.rate) / 1000) {
-            p.s0 += j[1]; p.fitFrom = u - 2; p.jumps = [];
+            p.jumpAt(u - 2, j[1]); p.jumps = [];
             p.halfCheck(u);
             for (let v = u - 2; v < u; v++) p.syncs[v] = p.findSync(p.at(v, 0) + sa * (p.T / p.T0), (3 * this.rate) / 1000);
           }
         }
       } else p.jumps = [];
       // Robot 36: a dropout of a whole line puts the next line's sync where this unit's was expected
-      if (p.wrongHalf(u)) { if (++p.swapped >= 3) { p.s0 += p.T / 2; p.fitFrom = u; p.swapped = 0; s = p.findSync(p.at(u, 0), (3 * this.rate) / 1000); } }
+      if (p.wrongHalf(u)) { if (++p.swapped >= 3) { p.jumpAt(u, p.T / 2); p.swapped = 0; s = p.findSync(p.at(u, 0), (3 * this.rate) / 1000); } }
       else p.swapped = 0;
       p.syncs[u] = s;
       p.missed = s === null ? p.missed + 1 : 0;

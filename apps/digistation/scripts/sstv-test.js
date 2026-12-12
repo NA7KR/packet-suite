@@ -139,36 +139,42 @@ app.whenReady().then(async () => {
   await sleep(12000);
   await shot('sstv-coming.png');
 
-  // the picture ends and is saved
+  // the pictures saved, checked against what was sent. Chromium's fake sound card plays the file by the clock and now
+  // and then skips ahead (50 ms once, about 4 s once, with the right number of samples): a picture that doesn't match
+  // is checked again on the recording's next loop (54 s later); a real fault fails both
   const dir = path.join(data, 'SSTV');
-  const file = await waitFor(() => fs.existsSync(dir) && fs.readdirSync(dir).find(f => /^sstv_\d{8}_\d{6}_R36\.png$/.test(f)), 45000);
-  if (!file) return fail('no picture saved: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
-  const got = readPng(path.join(dir, file));
-  if (got.w !== 320 || got.h !== 240) return fail(`the picture is ${got.w} × ${got.h}`);
-  let d = 0, cnt = 0;
-  for (let y = 2; y < 238; y++) for (let x = 8; x < 312; x++) {
-    if (Math.abs((x * 8) % 320) < 16 && y < 160) continue;   // the bars' edges
-    for (let c = 0; c < 3; c++) { d += Math.abs(img[3 * (y * 320 + x) + c] - got.px[3 * (y * 320 + x) + c]); cnt++; }
+  const seen = new Set();
+  const nextFile = (re, ms) => waitFor(() => fs.existsSync(dir) && fs.readdirSync(dir).find(f => re.test(f) && !seen.has(f)), ms);
+  async function check(name, re, w, h, sent, limit, skip, firstMs) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const file = await nextFile(re, attempt === 1 ? firstMs : 90000);
+      if (!file) return { err: `no ${name} picture saved${attempt > 1 ? ' on the next loop' : ''}: ` + await js(`document.querySelector('.rtty-view .clock').textContent`) };
+      seen.add(file);
+      const got = readPng(path.join(dir, file));
+      if (got.w !== w || got.h !== h) return { err: `the ${name} picture is ${got.w} × ${got.h}` };
+      let d = 0, cnt = 0;
+      for (let y = 2; y < h - 2; y++) for (let x = 8; x < w - 8; x++) {
+        if (skip(x, y)) continue;   // the bars' edges
+        for (let c = 0; c < 3; c++) { d += Math.abs(sent[3 * (y * w + x) + c] - got.px[3 * (y * w + x) + c]); cnt++; }
+      }
+      if (d / cnt <= limit) return { file, off: d / cnt, attempt };
+      console.log(`${name}: ${file} is off by ${(d / cnt).toFixed(1)} (the fake sound card may have skipped); checking the next loop's`);
+      if (attempt === 2) return { err: `the ${name} picture is off by ${(d / cnt).toFixed(1)}, twice` };
+    }
   }
-  if (d / cnt > 12) return fail('the saved picture is off by ' + (d / cnt).toFixed(1));
-  console.log(`picture OK — saved ${file}, 320 × 240, off by ${(d / cnt).toFixed(1)} of 255 from what was sent`);
-  if (!(await waitFor(() => js(`/1 saved, last sstv_/.test(document.querySelector('.rtty-view .clock').textContent)`)))) return fail('the screen does not say it was saved');
+  const r36 = await check('Robot 36', /^sstv_\d{8}_\d{6}_R36\.png$/, 320, 240, img, 12, (x, y) => (x * 8) % 320 < 16 && y < 160, 45000);
+  if (r36.err) return fail(r36.err);
+  console.log(`picture OK — saved ${r36.file}, 320 × 240, off by ${r36.off.toFixed(1)} of 255 from what was sent${r36.attempt > 1 ? ' (on the second loop)' : ''}`);
+  if (!(await waitFor(() => js(`/\\d+ saved, last sstv_/.test(document.querySelector('.rtty-view .clock').textContent)`)))) return fail('the screen does not say it was saved');
   if (!(await waitFor(() => js(`[...document.querySelectorAll('.rtty-view .toolbar button')].some(b => b.textContent === 'Start picture' && !b.hidden)`)))) return fail('no Start picture button');
   await shot('sstv.png');
 
   // the MMSSTV picture after it: 16-bit VIS, drawn and saved
-  if (!(await waitFor(() => js(`window.packet.rttyStatus().then(s => s.sstvReceiving === 'MMSSTV MP73')`), 20000))) return fail('the MMSSTV MP73 picture did not start: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
-  const file2 = await waitFor(() => fs.readdirSync(dir).find(f => /^sstv_\d{8}_\d{6}_MP73\.png$/.test(f)), 30000);
-  if (!file2) return fail('the MP73 picture was not saved');
-  const got2 = readPng(path.join(dir, file2));
-  if (got2.w !== 320 || got2.h !== 32) return fail(`the MP73 picture is ${got2.w} × ${got2.h}`);
-  let d2 = 0, cnt2 = 0;
-  for (let y = 2; y < 30; y++) for (let x = 8; x < 312; x++) {
-    if (Math.abs((x * 8) % 320) < 16) continue;
-    for (let c = 0; c < 3; c++) { d2 += Math.abs(img2[3 * (y * 320 + x) + c] - got2.px[3 * (y * 320 + x) + c]); cnt2++; }
-  }
-  if (d2 / cnt2 > 16) return fail('the MP73 picture is off by ' + (d2 / cnt2).toFixed(1));
-  console.log(`MMSSTV OK — 16-bit VIS heard, saved ${file2}, off by ${(d2 / cnt2).toFixed(1)}`);
+  if (!fs.readdirSync(dir).some(f => /_MP73\.png$/.test(f) && !seen.has(f))
+    && !(await waitFor(() => js(`window.packet.rttyStatus().then(s => s.sstvReceiving === 'MMSSTV MP73')`), 20000))) return fail('the MMSSTV MP73 picture did not start: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
+  const mp73 = await check('MP73', /^sstv_\d{8}_\d{6}_MP73\.png$/, 320, 32, img2, 16, x => (x * 8) % 320 < 16, 30000);
+  if (mp73.err) return fail(mp73.err);
+  console.log(`MMSSTV OK — 16-bit VIS heard, saved ${mp73.file}, off by ${mp73.off.toFixed(1)}${mp73.attempt > 1 ? ' (on the second loop)' : ''}`);
 
   // Start picture (by hand), then End picture
   await js(`(() => { const x = [...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('SSTV')); x.value = 'M1'; x.dispatchEvent(new Event('change')); })()`);
