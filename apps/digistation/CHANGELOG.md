@@ -3,9 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **SSTV Robot 36 after a gap in the audio:** the rest of the picture is now on the right lines. Before, after the receiver put the line order right, every line from the gap to the end was drawn two lines out, and the bottom two rows were spoiled. It now steps back the half unit that was lost instead of on, and checks the line order at the sync it found rather than where the old timing put it. A gap of about half a line (70–80 ms), which before lost the signal, is now counted as one jump whichever of a unit's two syncs is found.
 - **SSTV: a gap in the audio early in a picture** now spoils only the line or two it falls in. Before, every line before it was redrawn wrong at the end (with MP73, up to 8 lines). When the receiver sees the audio jump, it now keeps the timing it had for the lines before the jump, and the final redraw fits each line only from the sync pulses on its own side. A Robot 36 line-order correction straight after a jump is treated as a correction of that jump.
 
 ### Testing
+- **SSTV** (`src/test/sstv.test.ts`): a new test sends Robot 36 with one brightness per line and skips 40 to 200 ms of audio (including about half a line): every line outside the unit the gap is in must be its own line. It fails on the old code.
 - **SSTV** (`src/test/sstv.test.ts`): the dropout test also skips audio early in the picture (MP73 50 ms, Martin 1 40 ms, PD 120 125 ms), allowing at most two units spoiled. It fails on the old code.
 - **SSTV in the real app** (`scripts/sstv-test.js`): Chromium's fake sound card plays the test file by the clock and now and then skips ahead (50 ms once, about 4 s once, with no samples missing). A picture that doesn't match is now checked again on the recording's next loop, and a real fault fails both. The audio received was recorded and decoded offline to show the skips came from the fake sound card and not DigiStation.
 

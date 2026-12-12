@@ -250,10 +250,14 @@ class Picture {
   }
   /** Robot 36: a unit is two lines with a sync each; the separator says which line carries R-Y */
   halfCheck(u = 0) { if (this.wrongHalf(u)) this.s0 += this.T / 2; }
-  /** Robot 36: unit u's first separator is 2300 Hz (B-Y's), so the unit is being read from its second line */
-  wrongHalf(u: number): boolean {
+  /** Robot 36: unit u's first separator is 2300 Hz (B-Y's), so the unit is being read from its second line. Measured
+   *  from the sync found for it when there is one (`sync`), not where the timing so far puts it: straight after a
+   *  jump in the audio, before the timing has moved, that would look at the wrong place */
+  wrongHalf(u: number, sync?: number | null): boolean {
     if (this.mode.id !== 'R36') return false;
-    const a = Math.round(this.at(u, 9 + 3 + 88)), b = Math.round(this.at(u, 9 + 3 + 88 + 4.5));
+    const k = this.T / this.T0, ms = (x: number) => ((x * this.rate) / 1000) * k;
+    const start = sync !== null && sync !== undefined ? sync - ms(this.mode.syncAt) : this.at(u, 0);
+    const a = Math.round(start + ms(9 + 3 + 88)), b = Math.round(start + ms(9 + 3 + 88 + 4.5));
     if (b >= this.filled || a < 0) return false;
     let s = 0;
     for (let i = a; i < b; i++) s += this.buf[i] - this.offsetHz;
@@ -440,20 +444,34 @@ export class SstvReceiver implements Detector {
       if (s === null) {
         // not where expected: the audio may have jumped (a dropout). Look wider (Robot 36 has a second sync half a
         // unit on); three units in a row the same amount out move the timing there
-        s = p.findSync(e, p.T * (p.mode.id === 'R36' ? 0.2 : 0.45));
+        // (Robot 36: its lines are half a unit apart, so 0.3 of a unit always reaches a sync, of one line or the other)
+        s = p.findSync(e, p.T * (p.mode.id === 'R36' ? 0.3 : 0.45));
+        // Robot 36: a sync half a unit from another is the other line of the same pair, so a jump of about half a line
+        // can be found as either; count both as the one jump (within a quarter unit; which line is checked after)
+        if (s !== null && p.mode.id === 'R36') s += s - e > p.T / 4 ? -p.T / 2 : s - e <= -p.T / 4 ? p.T / 2 : 0;
         if (s !== null) {
           p.jumps.push(s - e);
           const j = p.jumps.slice(-3);
           if (j.length === 3 && Math.max(...j) - Math.min(...j) < (2 * this.rate) / 1000) {
             p.jumpAt(u - 2, j[1]); p.jumps = [];
-            p.halfCheck(u);
+            // Robot 36: now on the second line of each pair: the audio lost a line more (back half a unit)
+            if (p.wrongHalf(u)) p.jumpAt(u - 2, -p.T / 2);
+            p.swapped = 0;
             for (let v = u - 2; v < u; v++) p.syncs[v] = p.findSync(p.at(v, 0) + sa * (p.T / p.T0), (3 * this.rate) / 1000);
+            s = p.findSync(p.at(u, 0) + sa * (p.T / p.T0), (3 * this.rate) / 1000);
           }
         }
       } else p.jumps = [];
-      // Robot 36: a dropout of a whole line puts the next line's sync where this unit's was expected
-      if (p.wrongHalf(u)) { if (++p.swapped >= 3) { p.jumpAt(u, p.T / 2); p.swapped = 0; s = p.findSync(p.at(u, 0), (3 * this.rate) / 1000); } }
-      else p.swapped = 0;
+      // Robot 36: a dropout of a whole line puts the next line's sync where this unit's was expected: each unit is
+      // then read from its second line. Three in a row: the timing goes back half a unit (the line that was lost), so
+      // each unit's rows are still its own lines (forward would put them a pair, two lines, too far on)
+      if (p.wrongHalf(u, s)) {
+        if (++p.swapped >= 3) {
+          p.jumpAt(u - 2, -p.T / 2); p.swapped = 0; p.jumps = [];
+          for (let v = u - 2; v < u; v++) p.syncs[v] = p.findSync(p.at(v, 0) + sa * (p.T / p.T0), (3 * this.rate) / 1000);
+          s = p.findSync(p.at(u, 0) + sa * (p.T / p.T0), (3 * this.rate) / 1000);
+        }
+      } else p.swapped = 0;
       p.syncs[u] = s;
       p.missed = s === null ? p.missed + 1 : 0;
       if (u >= 7 && u % 4 === 3) p.fit();
