@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.25 — 2026-12-12
 
 ### Added
 - **More SSTV modes**: 41 now, up from 18.
