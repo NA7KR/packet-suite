@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.24 — 2026-12-12
 
 ### Added
 - **RSID, fldigi's mode ID**, receive and send, on the keyboard screen. This is the first part of the mode scanner on the roadmap.
