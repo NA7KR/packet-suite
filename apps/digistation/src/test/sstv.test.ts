@@ -223,3 +223,28 @@ test('sstv: a dropout in the audio (40 ms, or a whole Robot 36 line, early or la
     assert.ok(bad <= (at < 0.1 ? 2 : id === 'R36' && ms === 150 ? 6 : 4) * m.rows, `${m.name}, ${ms} ms out: ${bad} lines spoilt`);
   }
 });
+
+test('sstv: Robot 36 after a dropout: every line after it is still its own line (none a line or two off), and it goes on', () => {
+  // grey, one brightness level per line: a row's mean brightness minus its line number is how many lines off it is
+  const m = sstvMode('R36')!, img = new Uint8Array(m.width * m.height * 3);
+  for (let y = 0; y < m.height; y++) img.fill(y + 8, 3 * y * m.width, 3 * (y + 1) * m.width);
+  const w = sstvWave(m, img, RATE);
+  // less than a line, about half a line (lines are 150 ms: the gap falls between the two syncs of a unit), a line,
+  // more than a line; at line 92
+  for (const ms of [40, 70, 75, 80, 110, 150, 200]) {
+    const cut = Math.floor(w.length * 0.4), drop = (ms * RATE) / 1000;
+    const holed = new Float32Array(w.length - drop);
+    holed.set(w.subarray(0, cut)); holed.set(w.subarray(cut + drop), cut);
+    const { pics } = receive(air(holed, 0.02));
+    assert.equal(pics[0].rows.length, 240, `${ms} ms out: ${pics[0].rows.length} lines (${pics[0].why})`);
+    const off = pics[0].rows.map((row, y) => {
+      let sum = 0;
+      for (let x = 20; x < 300; x++) sum += 0.299 * row[3 * x] + 0.587 * row[3 * x + 1] + 0.114 * row[3 * x + 2];
+      return Math.round(sum / 280 - (y + 8));
+    });
+    // the unit the gap is in (lines 92 and 93, and with half a line the next) may be spoiled; the rest, not a line out
+    const wrong = off.map((d, y) => [y, d]).filter(([y, d]) => d !== 0 && (y < 92 || y > 95));
+    assert.deepEqual(wrong, [], `${ms} ms out: lines off ${JSON.stringify(wrong.slice(0, 6))}`);
+  }
+});
+
