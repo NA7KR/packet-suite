@@ -14,6 +14,7 @@
   - Not added: AVT, whose lines have no sync pulses and which starts with a coded header, and MMSSTV's narrow modes (MN and MC), which use another band and a 24-bit VIS.
 
 ### Fixed
+- **The "new version" note no longer covers the 7PLUS buttons** in a short window. The 7PLUS heading and its **Open files…** and **Encode file…** buttons keep their room. The Digital and Connections lists above them scroll instead, and so does 7PLUS's own list of files when it is long. The longer Digital list (18 modes) made this happen at ordinary window heights.
 - **Wraase SC2-180's line** is now MMSSTV's 711.0437 ms. It was 0.02 ms short, which slanted the picture a little until the sync fit caught up.
 - **A picture cut short by the next VIS** keeps only the lines up to its last sync pulse. Before, the silence between two pictures was saved as extra lines. This was already done when the signal was lost.
 - **VIS codes** are read with tighter tones, ±45 Hz for the start and stop bits and ±50 Hz for the data bits. Before, the loose ±60 Hz could read a false 8-bit code from a 16-bit one taken half a bit out of step.
@@ -26,6 +27,7 @@
   - Every 16-bit code read as itself and nothing else, and an unknown one named.
   - Pictures started by hand in Robot 24, MR73, B&W 8 and FAX480.
   - Every line length checked against MMSSTV's, and the screen's mode list checked against the decoder's.
+- **Sidebar** (`scripts/sidebar-test.js`, new): with the note showing, at 860, 700 and 600 px high, nothing in the 7PLUS section is under the note and the footer is whole.
 - **SSTV in the real app** (`scripts/sstv-test.js`): after the Robot 36 picture, a short MMSSTV MP73 picture comes in on its 16-bit VIS code and is saved as a PNG that matches what was sent.
 
 ## 0.1.24 — 2026-12-12
