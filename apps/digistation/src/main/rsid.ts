@@ -1,21 +1,21 @@
-/*
+/**
  * File Name rsid.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
  *
- * DigiStation is free software: you can redistribute it and/or modify it under the terms of the GNU General
- * Public License as published by the Free Software Foundation, either version 3 of the License, or (at your
- * option) any later version.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/*
- * FSQ (Fast Simple QSO, FSQCALL), as fldigi sends and receives it: written out from fldigi's src/fsq/fsq.cxx,
- * fsq_varicode.cxx and include/crc8.h (GPL).
- *
- *  - 33 tones 3 FFT bins apart (12000 / 4096 · 3 = 8.79 Hz), 290 Hz wide. Incremental frequency keying: each
- *    symbol moves the tone up by (nibble + 1) tones, wrapping round the 33, so no tone is ever sent twice in a
- *    row and the receiver needs no timing: it only looks for the tone to change.
- *  - FSQ 1.5, 2, 3, 4.5 (fldigi's default) and 6 baud: 8192, 6144, 4096, 3072 or 2048 samples a symbol at 12 kHz.
- *  - A varicode of one or two nibbles a character (lower case and space take one).
- *  - A transmission: " " " \n" (the start), the sender's call, ':' and the CRC-8 of the call as two hex digits,
- *    the text, then "  \b  " (the end), as fldigi sends in directed mode (FSQCALL).
 /*
  * RSID, fldigi's mode ID (Reed-Solomon ID): 15 tones, 10.8 Hz apart and 93 ms each, sent at the start of a
  * transmission on the signal's own frequency, that name the mode. A receiver that hears one knows the mode
