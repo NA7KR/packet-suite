@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+- **SSTV: a gap in the audio early in a picture** now spoils only the line or two it falls in. Before, every line before it was redrawn wrong at the end (with MP73, up to 8 lines). When the receiver sees the audio jump, it now keeps the timing it had for the lines before the jump, and the final redraw fits each line only from the sync pulses on its own side. A Robot 36 line-order correction straight after a jump is treated as a correction of that jump.
+
+### Testing
+- **SSTV** (`src/test/sstv.test.ts`): the dropout test also skips audio early in the picture (MP73 50 ms, Martin 1 40 ms, PD 120 125 ms), allowing at most two units spoiled. It fails on the old code.
+- **SSTV in the real app** (`scripts/sstv-test.js`): Chromium's fake sound card plays the test file by the clock and now and then skips ahead (50 ms once, about 4 s once, with no samples missing). A picture that doesn't match is now checked again on the recording's next loop, and a real fault fails both. The audio received was recorded and decoded offline to show the skips came from the fake sound card and not DigiStation.
+
 ## 0.1.25 — 2026-12-12
 
 ### Added
