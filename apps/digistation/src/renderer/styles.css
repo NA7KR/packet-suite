@@ -673,6 +673,12 @@ body.login-page, body.files-page { overflow: auto; }
 .wefax-pic { display: block; width: 100%; flex: 1; min-height: 0; object-fit: contain; object-position: top; background: #05070f; }
 .wefax-pic[hidden] { display: none; }
 .rtty-view.wefax .rtty-rx { display: none; }
+.profile .kind.sstv { color: #f472b6; background: color-mix(in srgb, #f472b6 13%, transparent); }
+.rtty-view.sstv .wf-tone.mark::after { content: 'W'; }
+.rtty-view.sstv .wf-tone.space::after { content: 'B'; }
+.sstv-pic { display: block; flex: 1; min-height: 0; max-width: 100%; margin: 0 auto; object-fit: contain; image-rendering: auto; background: #05070f; aspect-ratio: auto; }
+.sstv-pic[hidden] { display: none; }
+.rtty-view.sstv .rtty-rx { display: none; }
 .profile .kind.mfsk { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }

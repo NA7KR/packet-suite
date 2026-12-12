@@ -179,5 +179,6 @@ export const dirs = {
   mail: () => path.join(load().dataDir, 'Mail'),
   ft8: () => path.join(load().dataDir, 'FT8'),
   wefax: () => path.join(load().dataDir, 'WEFAX'),
+  sstv: () => path.join(load().dataDir, 'SSTV'),
   ft8Work: () => path.join(app.getPath('temp'), 'digistation-jt9'),
 };

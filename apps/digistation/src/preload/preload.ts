@@ -66,6 +66,7 @@ const api: PacketApi = {
   rttySend: t => ipcRenderer.invoke('rtty:send', t),
   rttyRx: () => ipcRenderer.invoke('rtty:rx'),
   rttyAbort: () => ipcRenderer.invoke('rtty:abort'),
+  rttyPicture: (what: 'start' | 'end') => ipcRenderer.invoke('rtty:picture', what),
   rttyLog: q => ipcRenderer.invoke('rtty:log', q),
   onRtty: cb => { ipcRenderer.on('rtty', (_e, ev) => cb(ev)); },
   wrlTest: key => ipcRenderer.invoke('wrl:test', key),

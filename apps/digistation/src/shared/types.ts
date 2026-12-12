@@ -186,7 +186,7 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | '8PSK125F' | '8PSK125FL' | '8PSK250F' | '8PSK250FL' | '8PSK500F' | '8PSK1000F' | '8PSK1200F' | 'PSK63RC4' | 'PSK63RC5' | 'PSK63RC10' | 'PSK63RC20' | 'PSK63RC32' | 'PSK125RC4' | 'PSK125RC5' | 'PSK125RC10' | 'PSK125RC12' | 'PSK125RC16' | 'PSK250RC2' | 'PSK250RC3' | 'PSK250RC5' | 'PSK250RC6' | 'PSK250RC7' | 'PSK500RC2' | 'PSK500RC3' | 'PSK500RC4' | 'PSK800RC2' | 'PSK1000RC2' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | '8PSK125F' | '8PSK125FL' | '8PSK250F' | '8PSK250FL' | '8PSK500F' | '8PSK1000F' | '8PSK1200F' | 'PSK63RC4' | 'PSK63RC5' | 'PSK63RC10' | 'PSK63RC20' | 'PSK63RC32' | 'PSK125RC4' | 'PSK125RC5' | 'PSK125RC10' | 'PSK125RC12' | 'PSK125RC16' | 'PSK250RC2' | 'PSK250RC3' | 'PSK250RC5' | 'PSK250RC6' | 'PSK250RC7' | 'PSK500RC2' | 'PSK500RC3' | 'PSK500RC4' | 'PSK800RC2' | 'PSK1000RC2' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX' | 'SSTV';
 /** the keyboard screen's PSK speeds (BPSK, QPSK, fldigi's robust PSK-R and its 8PSK) */
 export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
 
@@ -211,6 +211,7 @@ export const MODE_FAMILIES: readonly ModeFamily[] = ([
   { id: 'ifkp', name: 'IFKP', modes: ['IFKP'] },
   { id: 'navtex', name: 'NAVTEX', modes: ['NAVTEX'] },
   { id: 'wefax', name: 'WEFAX', modes: ['WEFAX'] },
+  { id: 'sstv', name: 'SSTV', modes: ['SSTV'] },
   { id: 'mfsk', name: 'MFSK', modes: ['MFSK'] },
   { id: 'hell', name: 'Hell', modes: ['HELL'] },
 ] as ModeFamily[]).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
@@ -253,6 +254,13 @@ export const NAVTEX_KEYBOARD_MODES = ['NAVTEX', 'SITORB'] as const;
 /** WEFAX (receive only): IOC 576 (1809 pixels a line) or 288 (904), lines a minute */
 export const WEFAX_KEYBOARD_MODES = ['WEFAX576', 'WEFAX288'] as const;
 export const WEFAX_KEYBOARD_LPMS = [60, 90, 100, 120, 180, 240] as const;
+/** SSTV (receive): the modes, their names and picture size (main/sstv.ts has their timings) */
+export const SSTV_KEYBOARD_MODES: readonly (readonly [id: string, name: string, width: number, height: number])[] = [
+  ['M1', 'Martin 1', 320, 256], ['M2', 'Martin 2', 320, 256], ['S1', 'Scottie 1', 320, 256], ['S2', 'Scottie 2', 320, 256], ['SDX', 'Scottie DX', 320, 256],
+  ['R36', 'Robot 36', 320, 240], ['R72', 'Robot 72', 320, 240], ['PD50', 'PD 50', 320, 256], ['PD90', 'PD 90', 320, 256], ['PD120', 'PD 120', 640, 496],
+  ['PD160', 'PD 160', 512, 400], ['PD180', 'PD 180', 640, 496], ['PD240', 'PD 240', 640, 496], ['PD290', 'PD 290', 800, 616], ['SC2180', 'Wraase SC2-180', 320, 256],
+  ['P3', 'Pasokon P3', 640, 496], ['P5', 'Pasokon P5', 640, 496], ['P7', 'Pasokon P7', 640, 496],
+];
 /** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */
 export const RTTY_BAUDS = [45, 45.45, 50, 56, 75, 100, 110, 150, 200, 300] as const;
 export const RTTY_SHIFTS = [23, 85, 160, 170, 182, 200, 240, 350, 425, 850] as const;
@@ -321,6 +329,8 @@ export interface RttySettings {
   wefaxLpm?: number;
   /** WEFAX: the audio carrier, Hz (fldigi: 1900; black 400 Hz below, white 400 Hz above) */
   wefaxHz?: number;
+  /** SSTV: the mode a picture started by hand is read in (a VIS code picks its own), "M1" (Martin 1, default) … */
+  sstvMode?: string;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -403,6 +413,11 @@ export interface RttyStatus {
   /** WEFAX: pictures received since Start, and the file the last one was saved to */
   wefaxPictures?: number;
   wefaxSaved?: string;
+  /** SSTV: the picture coming in (its mode's name and lines so far), pictures saved since Start and the last one's file */
+  sstvReceiving?: string;
+  sstvLines?: number;
+  sstvPictures?: number;
+  sstvSaved?: string;
   /** Throb: signal to noise as fldigi shows it, dB, once something was heard */
   throbSnr?: number;
   /** Throb: how far the AFC has moved from where we listen, Hz */
@@ -423,6 +438,9 @@ export type RttyEvent =
   | { type: 'hell'; cols: string }
   /** WEFAX: picture lines (`width` grey bytes each, base64), the first being line `first` of the picture */
   | { type: 'wefax'; width: number; first: number; rows: string }
+  /** SSTV: picture lines (`width` × 3 RGB bytes each, base64), the first being line `first` of a `width` × `height`
+   *  picture in `mode`; `final`: the whole picture drawn again when it ends */
+  | { type: 'sstv'; mode: string; width: number; height: number; first: number; rows: string; final?: boolean }
   | { type: 'notice'; text: string; level?: 'info' | 'error' }
   /** a detector (RSID, …) heard something */
   | { type: 'detect'; detection: Detection };
@@ -432,7 +450,7 @@ export type RttyEvent =
  * when we have that mode, so the screen can switch to it; otherwise it can only say what it is.
  */
 export interface Detection {
-  /** which detector: 'rsid' */
+  /** which detector: 'rsid' (fldigi's mode ID) or 'vis' (SSTV's VIS code) */
   source: string;
   /** what it is, for people: "Olivia 8/250", "Packet 300 Bd" */
   label: string;
@@ -861,6 +879,8 @@ export interface PacketApi {
   rttyRx(): Promise<void>;
   /** stop transmitting now */
   rttyAbort(): Promise<void>;
+  /** SSTV: start a picture now in the chosen mode (no VIS heard), or end the one coming in (it is saved) */
+  rttyPicture(what: 'start' | 'end'): Promise<RttyStatus>;
   rttyLog(q: RttyQso): Promise<string>;
   onRtty(cb: (e: RttyEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */

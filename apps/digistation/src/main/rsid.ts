@@ -104,7 +104,7 @@ export const RSID_TABLE_1: RsidEntry[] = [
   olivia(16, 500, 70, true), olivia(16, 1000, 73, true), olivia(16, 2000, 234, false),
   olivia(32, 1000, 71, true), olivia(32, 2000, 221, false),
   olivia(64, 2000, 211, false),
-  E(76, 'PAX', 'PAX'), E(77, 'PAX2', 'PAX2'), E(78, 'DOMINOF', 'DominoF'), E(79, 'FAX', 'fax'), E(81, 'SSTV', 'SSTV'),
+  E(76, 'PAX', 'PAX'), E(77, 'PAX2', 'PAX2'), E(78, 'DOMINOF', 'DominoF'), E(79, 'FAX', 'fax'), E(81, 'SSTV', 'SSTV', 'SSTV'),
   E(84, 'DOMINOEX_4', 'DominoEX 4', 'DOMINO', { dominoSpeed: 'DOM4' }), E(85, 'DOMINOEX_5', 'DominoEX 5', 'DOMINO', { dominoSpeed: 'DOM5' }),
   E(86, 'DOMINOEX_8', 'DominoEX 8', 'DOMINO', { dominoSpeed: 'DOM8' }), E(87, 'DOMINOEX_11', 'DominoEX 11', 'DOMINO', { dominoSpeed: 'DOM11' }),
   E(88, 'DOMINOEX_16', 'DominoEX 16', 'DOMINO', { dominoSpeed: 'DOM16' }), E(90, 'DOMINOEX_22', 'DominoEX 22', 'DOMINO', { dominoSpeed: 'DOM22' }),

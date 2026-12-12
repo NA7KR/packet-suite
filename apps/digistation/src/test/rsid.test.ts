@@ -61,7 +61,8 @@ test('rsid: the code is fldigi\'s (15 symbols, 0 … 15, every code different)',
 });
 
 test('rsid: every mode we have is named and found at its frequency, from 0 dB SNR', () => {
-  const ours = [...RSID_TABLE_1, ...RSID_TABLE_2].filter(e => e.mode);
+  // (SSTV has no frequency to set: a picture is read wherever it is in 1200 … 2300 Hz)
+  const ours = [...RSID_TABLE_1, ...RSID_TABLE_2].filter(e => e.mode && e.mode !== 'SSTV');
   assert.ok(ours.length > 90, `${ours.length} of our modes have an RSID`);
   ours.forEach((e, i) => {
     const hz = 800 + (i % 16) * 100;
@@ -75,8 +76,10 @@ test('rsid: every mode we have is named and found at its frequency, from 0 dB SN
   });
 });
 
-test('rsid: modes we do not have are still named (packet, SSTV, OFDM …)', () => {
-  for (const tag of ['PACKET_300', 'PACKET_1200', 'SSTV', 'JT65_A', 'OFDM2000', 'DOMINOEX_88', 'PSK63F']) {
+test('rsid: modes we do not have are still named (packet, OFDM …); SSTV switches to the SSTV screen', () => {
+  const sstv = hear(RSID_TABLE_1.find(x => x.tag === 'SSTV')!, 1500, 6);
+  assert.equal(sstv[0]?.mode, 'SSTV');
+  for (const tag of ['PACKET_300', 'PACKET_1200', 'JT65_A', 'OFDM2000', 'DOMINOEX_88', 'PSK63F']) {
     const e = [...RSID_TABLE_1, ...RSID_TABLE_2].find(x => x.tag === tag)!;
     const d = hear(e, 1500, 6);
     assert.equal(d.length, 1, tag);

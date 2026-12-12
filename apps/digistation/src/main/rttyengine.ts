@@ -17,7 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK-R (one carrier or several), 8PSK, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
+ * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK-R (one carrier or several), 8PSK, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX, WEFAX and SSTV (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
  * PSK idles with phase reversals while waiting for more text and ends with a steady carrier, as
@@ -43,6 +43,8 @@
  * end ("  \b  ").
  * NAVTEX and SITOR-B: receive only.
  * WEFAX: receive only; each picture line is handed on ('wefax-row'), and the picture when it ends ('wefax-image').
+ * SSTV: receive only; started by its VIS code (heard in every mode, as RSID is) or by hand (picture('start')); the
+ * lines as they come ('sstv-rows'), and the whole picture drawn again when it ends ('sstv-image').
  * IFKP, as fldigi sends it: two idle symbols, the text (idles while waiting), one idle symbol.
  * Throb and ThrobX, as fldigi sends them: 4 idles, the text (idles while waiting), one idle and one more
  * so the last character is clear of the key-up. No error correction.
@@ -76,6 +78,7 @@ import { THROB_DEFAULT, ThrobDemodulator, ThrobModulator } from './throb';
 import { FSQ_DEFAULT, FsqDemodulator, FsqModulator } from './fsq';
 import { IFKP_DEFAULT, IfkpDemodulator, IfkpModulator } from './ifkp';
 import { NAVTEX_DEFAULT, NavtexDemodulator, navtexSubject } from './navtex';
+import { SSTV_DEFAULT, SstvReceiver, type SstvMode, type SstvPicture } from './sstv';
 import { WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, WefaxDemodulator } from './wefax';
 import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './mt63';
 import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
@@ -147,6 +150,13 @@ export class RttyEngine extends EventEmitter {
   private wefax: WefaxDemodulator;
   private wefaxPictures = 0;
   private wefaxSaved = '';
+  private sstv = new SstvReceiver(12000, {
+    rows: (first: number, rows: Uint8Array[], m: SstvMode) => { this.emit('sstv-rows', first, rows, m); if (first % 16 === 0) this.changed(); },
+    image: (p: SstvPicture) => { this.sstvPictures++; this.emit('sstv-image', p); this.changed(); },
+    begin: () => this.changed(),
+  });
+  private sstvPictures = 0;
+  private sstvSaved = '';
   private domino: DominoDemodulator;
   private mt63: Mt63Demodulator;
   private hell: HellDemodulator;
@@ -165,10 +175,10 @@ export class RttyEngine extends EventEmitter {
   private echo: NodeJS.Timeout[] = [];
   private finishing = false;
   error?: string;
-  /** RSID now; more detectors (SSTV's VIS code, packet, …) go in this list: each hears all the receive audio,
+  /** RSID and SSTV's VIS code; more detectors (packet, …) go in this list: each hears all the receive audio,
    *  whatever the mode, and what it finds goes to the screen as a 'detect' event */
   private rsid = new RsidDetector(12000);
-  private detectors: Detector[] = [this.rsid];
+  private detectors: Detector[] = [this.rsid, this.sstv];
 
   constructor(private d: RttyDeps) {
     super();
@@ -213,6 +223,16 @@ export class RttyEngine extends EventEmitter {
   private isIfkp() { return this.mode() === 'IFKP'; }
   private isNavtex() { return this.mode() === 'NAVTEX'; }
   private isWefax() { return this.mode() === 'WEFAX'; }
+  private isSstv() { return this.mode() === 'SSTV'; }
+  /** SSTV: the file the last picture was saved to (shown on the screen) */
+  sstvSavedTo(file: string) { this.sstvSaved = file; this.changed(); }
+  /** SSTV: start a picture now in the chosen mode (no VIS heard), or end the one coming in (it is saved) */
+  picture(what: 'start' | 'end') {
+    if (!this.running || !this.isSstv()) throw new Error('Start SSTV first');
+    if (what === 'start') this.sstv.startNow(this.d.settings().sstvMode ?? SSTV_DEFAULT);
+    else this.sstv.end('ended');
+    this.changed();
+  }
   /** WEFAX: the file the last picture was saved to (shown on the screen) */
   wefaxSavedTo(file: string) { this.wefaxSaved = file; this.changed(); }
   private isHell() { return this.mode() === 'HELL'; }
@@ -244,6 +264,10 @@ export class RttyEngine extends EventEmitter {
       wefaxLines: this.isWefax() && this.running ? this.wefax.lines : undefined,
       wefaxPictures: this.isWefax() ? this.wefaxPictures : undefined,
       wefaxSaved: this.isWefax() && this.wefaxSaved ? this.wefaxSaved : undefined,
+      sstvReceiving: this.isSstv() && this.running && this.sstv.receiving ? this.sstv.modeName : undefined,
+      sstvLines: this.isSstv() && this.running && this.sstv.receiving ? this.sstv.lines : undefined,
+      sstvPictures: this.isSstv() ? this.sstvPictures : undefined,
+      sstvSaved: this.isSstv() && this.sstvSaved ? this.sstvSaved : undefined,
       throbSnr: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.snrDb) : undefined,
       throbOffsetHz: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.offsetHz * 10) / 10 : undefined,
       mt63OffsetHz: this.isMt63() && this.running && this.mt63.heard ? Math.round(this.mt63.offsetHz * 10) / 10 : undefined,
@@ -272,6 +296,7 @@ export class RttyEngine extends EventEmitter {
   stop() {
     this.abort();
     if (!this.running) return;
+    if (this.isSstv()) this.sstv.end('stopped');   // saved, if it has a few lines
     this.running = false;
     this.d.audioStop();
     this.changed();
@@ -282,6 +307,8 @@ export class RttyEngine extends EventEmitter {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     // on LSB (RTTY's usual sideband) RSID comes upside down, as in fldigi
     this.rsid.reverse = (s.mode ?? 'RTTY') === 'RTTY' && s.sideband === 'LSB';
+    // SSTV pictures are drawn on the SSTV screen; in other modes one heard is kept a while, in case of a switch
+    this.sstv.active = (s.mode ?? 'RTTY') === 'SSTV';
     this.demod.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, squelch: s.squelch, usos: s.usos, ...frame(s) });
     this.mod?.set({ centerHz: s.centerHz, shift: s.shift, baud: s.baud, reverse: s.reverse, ...frame(s), level: this.d.txLevel() });
     const pm = this.pskMode();
@@ -317,10 +344,15 @@ export class RttyEngine extends EventEmitter {
   push(samples: Int16Array) {
     if (!this.running) return;
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
-    if (!this.transmitting && (this.d.settings().rsidRx ?? 'show') !== 'off') {
-      for (const det of this.detectors) for (const found of det.push(samples)) this.emit('detect', found);
+    // (SSTV hears every picture's VIS code itself, whatever RxID says, and needs no notice of it)
+    if (!this.transmitting) {
+      const listen = (this.d.settings().rsidRx ?? 'show') !== 'off', sstv = this.isSstv();
+      for (const det of this.detectors) {
+        if (!listen && !(sstv && det === this.sstv)) continue;
+        for (const found of det.push(samples)) if (!(sstv && found.source === 'vis')) this.emit('detect', found);
+      }
     }
-    if (!this.transmitting) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isFsq() ? this.fsq : this.isIfkp() ? this.ifkp : this.isNavtex() ? this.navtex : this.isWefax() ? this.wefax : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
+    if (!this.transmitting && !this.isSstv()) (this.isMfsk() ? this.mfsk : this.isHell() ? this.hell : this.isThor() ? this.thor : this.isDomino() ? this.domino : this.isMt63() ? this.mt63 : this.isThrob() ? this.throb : this.isFsq() ? this.fsq : this.isIfkp() ? this.ifkp : this.isNavtex() ? this.navtex : this.isWefax() ? this.wefax : this.isCw() ? this.cw : this.isJtty() ? this.jtty : this.isContestia() ? this.contestia : this.isOlivia() ? this.olivia : this.isPsk() ? this.psk : this.demod).push(samples);
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i];
     this.total += samples.length;
     this.sinceRow += samples.length;
@@ -339,6 +371,7 @@ export class RttyEngine extends EventEmitter {
     if (!this.running) throw new Error(`Start ${this.mode()} first`);
     if (this.isNavtex()) throw new Error('NAVTEX is receive only');
     if (this.isWefax()) throw new Error('WEFAX is receive only');
+    if (this.isSstv()) throw new Error('SSTV is receive only (for now)');
     const parts = text.split(/<RX>/i);
     this.queue += parts[0].replace(/<TX>/gi, '');
     if (parts.length > 1) this.endAfterQueue = true;
