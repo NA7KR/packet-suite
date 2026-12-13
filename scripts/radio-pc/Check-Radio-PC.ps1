@@ -1,3 +1,20 @@
+# File Name Check-Radio-PC.ps1
+# NA7KR Packet Suite - Radio PC setup
+# Copyright (c) 2026 NA7KR
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 # Why can't the packet node (URONode-NG) reach VARA, ARDOP, HRD or the PK-232 on this PC? Run in PowerShell as administrator:
 #   powershell -ExecutionPolicy Bypass -File .\Check-Radio-PC.ps1
 # It changes nothing; it writes what it finds to Check-Radio-PC.txt next to this script.
