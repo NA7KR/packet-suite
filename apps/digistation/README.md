@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), SSTV (receive, 48 modes), MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), SSTV (48 modes, send and receive), MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -274,7 +274,7 @@ lines up; two minutes of noise start nothing.
 
 ## SSTV
 
-**SSTV** (under *Digital*) receives slow-scan TV pictures. It reads 48 modes:
+**SSTV** (under *Digital*) receives and sends slow-scan TV pictures. It reads 48 modes:
 
 - Martin 1 to 4, Scottie 1 to 4 and DX;
 - Robot 24, 36 and 72, and Robot B&W 8 and 12;
@@ -283,9 +283,7 @@ lines up; two minutes of noise start nothing.
 - MMSSTV's own modes MR73 to MR175, MP73 to MP175 and ML180 to ML320 (their 16-bit VIS code is read too);
 - MMSSTV's narrow modes MN73, MN110, MN140, MC110, MC140 and MC180 (1900 to 2300 Hz, with their own 24-bit VIS code);
 - AVT 90 (no sync pulses in its lines: where they start is read from the coded header after its VIS code);
-- FAX480 (black and white, 512 × 500).
-
-It is receive only. Put the radio on USB at the usual SSTV frequency, for example 14.230 MHz; there is nothing to click, because
+- FAX480 (black and white, 512 × 500). Put the radio on USB at the usual SSTV frequency, for example 14.230 MHz; there is nothing to click, because
 a picture is read wherever it is in 1200 to 2300 Hz.
 
 - **Starting a picture:** a picture starts by itself on its VIS code, which carries its mode. FAX480 has no VIS
@@ -308,7 +306,15 @@ In the tests every mode comes back within 3 of 255 per colour of the picture sen
 card 0.2 % fast. A picture 60 Hz off tune comes back as well, one at about 8 dB SNR (3 kHz) is still clear, and
 a minute of noise starts nothing (ten minutes in a check while writing). The narrow modes carry the same noise three
 times as far into the picture, since they swing 256 Hz from black to white, not 800. AVT 90's header is still read
-with most of it lost under noise, and from whichever of its three VIS codes is heard. Sending SSTV is not done yet.
+with most of it lost under noise, and from whichever of its three VIS codes is heard.
+
+**Sending a picture:** choose the mode in the toolbar, press **Picture…** and choose a picture file (PNG, JPEG and so
+on). It is fitted to the mode's size, filling it with the middle kept, and shown on the screen. The text in the box
+next to it (your call, to start with; empty for none) is written on it, top left. With SSTV started, **Send picture**
+keys the radio and sends it: the VIS code (and, for AVT 90, its three VIS codes and its header), then the lines, as
+MMSSTV sends them. The radio keys down when it has gone. **Stop sending**, or Esc, stops at once. The screen shows how
+far it has got. Nothing is heard while sending, and no TxID is sent (the VIS code says the mode). In the tests a
+picture sent by the app reads back as sent, and the screen test sends one through the real app with a fake radio.
 
 ## MFSK
 

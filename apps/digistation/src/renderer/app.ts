@@ -1323,7 +1323,7 @@ async function showAbout() {
       h('div', { class: 'full about-head' },
         h('div', { class: 'brand-name' }, h('span', { class: 'diamond' }, '◆'), ' Digi', h('span', { class: 'ng' }, 'Station')),
         h('span', { class: 'ver' }, `version ${version || '?'} · ${where}`)),
-      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, PSK125R to PSK1000R, PSK63RC4 to PSK1000RC2, PSK63F, PSK125C12 to PSK1000C2, 8PSK125 to 8PSK1200F, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), SSTV (receive, 48 modes), MFSK4 to MFSK128, and Feld Hell, Slow Hell, Hell X5 and X9, FSK Hell and Hell 80.'),
+      h('p', { class: 'full about-text' }, 'Packet radio terminal with automatic 7PLUS, BBS mail, DX cluster, the WSJT-X digital modes, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, PSK125R to PSK1000R, PSK63RC4 to PSK1000RC2, PSK63F, PSK125C12 to PSK1000C2, 8PSK125 to 8PSK1200F, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and WEFAX (receive), SSTV (48 modes), MFSK4 to MFSK128, and Feld Hell, Slow Hell, Hell X5 and X9, FSK Hell and Hell 80.'),
       ...(update ? [h('div', { class: 'full' }, update)] : []),
       h('div', { class: 'full about-links' },
         h('a', { href: page, target: '_blank', rel: 'noopener' }, 'DigiStation page'),

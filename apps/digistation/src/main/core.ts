@@ -577,6 +577,7 @@ export class Core extends EventEmitter {
     if (!RTTY_PARITIES.includes(next.rttyParity as RttyParity)) next.rttyParity = 'none';
     if (!['RTTY', ...PSK_KEYBOARD_MODES, 'OLIVIA', 'CONTESTIA', 'JTTY', 'CW', 'THOR', 'DOMINO', 'MT63', 'THROB', 'FSQ', 'IFKP', 'NAVTEX', 'WEFAX', 'SSTV', 'HELL', 'MFSK'].includes(next.mode ?? 'RTTY')) next.mode = cur.mode;
     if (!sstvMode(next.sstvMode)) next.sstvMode = sstvMode(cur.sstvMode) ? cur.sstvMode : SSTV_DEFAULT;
+    if (next.sstvText !== undefined) next.sstvText = String(next.sstvText).slice(0, 40);
     next.cwHz = Math.min(2500, Math.max(300, Math.round(Number(next.cwHz) || cur.cwHz || CW_DEFAULT_HZ)));
     next.cwWpm = Math.min(60, Math.max(5, Math.round(Number(next.cwWpm) || cur.cwWpm || CW_DEFAULT_WPM)));
     // JTTY: the four tones (125 Hz) have to fit between 200 and 3200 Hz
@@ -643,6 +644,12 @@ export class Core extends EventEmitter {
   rttyAbort() { this.rtty.abort(); }
   /** SSTV: start a picture now (no VIS heard), or end the one coming in */
   rttyPicture(what: 'start' | 'end') { this.rtty.picture(what === 'end' ? 'end' : 'start'); return this.rtty.status(); }
+  /** SSTV: send a picture (RGB, base64, the mode's size) in mode `id` */
+  async rttySendPicture(rgbB64: string, id: string) {
+    const rgb = new Uint8Array(Buffer.from(String(rgbB64), 'base64'));
+    await this.rtty.sendPicture(rgb, String(id));
+    return this.rtty.status();
+  }
 
   /** Log a QSO from the keyboard screen: the dial plus the audio frequency (as fldigi logs it). */
   async rttyLog(q: RttyQso): Promise<string> {

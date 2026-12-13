@@ -20,7 +20,9 @@
  * End-to-end test of SSTV receive in the real app: a Robot 36 picture (colour bars and ramps) with its VIS code,
  * through Chromium's fake microphone. The keyboard screen is on PSK31 with RxID + switch: on the VIS code it has
  * to switch to SSTV, draw the picture from its start, save it as a PNG in the data folder's SSTV folder (checked
- * against the picture sent), and show Start picture / End picture.
+ * against the picture sent), and show Start picture / End picture. Then sending: a picture chosen with Picture…
+ * (made in the page), Send picture in Robot B&W 8 keys the radio (a fake rigctld) and keys it down when the picture
+ * has gone; Stop sending keys it down at once.
  *   npm run build && npx electron scripts/sstv-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -72,7 +74,7 @@ app.commandLine.appendSwitch('use-file-for-fake-audio-capture', wav);
 app.commandLine.appendSwitch('mute-audio');
 
 // ---- fake rigctld (mode and PTT)
-const radio = { freq: 14_230_000, mode: 'USB', log: [] };
+const radio = { freq: 14_230_000, mode: 'USB', ptt: [], log: [] };
 const RIG = 19100 + Math.floor(Math.random() * 50);
 net.createServer(sock => {
   let buf = '';
@@ -83,6 +85,7 @@ net.createServer(sock => {
       radio.log.push(c);
       if (c === 'f') sock.write(`${radio.freq}\n`);
       else if (c.startsWith('M ')) { radio.mode = c.split(' ')[1]; sock.write('RPRT 0\n'); }
+      else if (c.startsWith('T ')) { radio.ptt.push(c.slice(2) === '1'); sock.write('RPRT 0\n'); }
       else sock.write('RPRT 0\n');
     }
   });
@@ -188,6 +191,38 @@ app.whenReady().then(async () => {
   await js(`[...document.querySelectorAll('.rtty-view .toolbar button')].find(b => b.textContent === 'End picture').click()`);
   if (!(await waitFor(() => js(`window.packet.rttyStatus().then(s => !s.sstvReceiving)`)))) return fail('End picture did not end it');
   console.log('buttons OK — Start picture read Martin 1 by hand, End picture ended it');
+
+  // sending: a picture made in the page put in the file box, Robot B&W 8, the text on it
+  await js(`(() => { const x = [...document.querySelectorAll('.rtty-view .toolbar select')].find(s => s.title.startsWith('SSTV')); x.value = 'BW8'; x.dispatchEvent(new Event('change')); })()`);
+  if (!(await waitFor(async () => (await js(`window.packet.getSettings()`)).rtty.sstvMode === 'BW8'))) return fail('BW8 not chosen');
+  if (await js(`!!${btn('End picture')}`)) await js(`${btn('End picture')}.click()`);
+  if (await js(`document.querySelector('.rtty-view .toolbar input[placeholder="Text on it"]').value`) !== 'N0CALL') return fail('the text on the picture is not the call');
+  if (!(await js(`${btn('Send picture')}.disabled`))) return fail('Send picture is on with no picture chosen');
+  await js(`(async () => {
+    const c = document.createElement('canvas'); c.width = 400; c.height = 300;
+    const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 400, 0); gr.addColorStop(0, '#f00'); gr.addColorStop(1, '#00f');
+    g.fillStyle = gr; g.fillRect(0, 0, 400, 300);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const input = document.querySelector('.rtty-view .toolbar input[type=file]');
+    const dt = new DataTransfer(); dt.items.add(new File([blob], 'test.png', { type: 'image/png' }));
+    input.files = dt.files; input.dispatchEvent(new Event('change'));
+  })()`);
+  if (!(await waitFor(() => js(`!${btn('Send picture')}.disabled`)))) return fail('Send picture not on after a picture was chosen');
+  // the preview: the picture at the mode's size on the screen
+  if (!(await js(`(() => { const c = document.querySelector('.sstv-pic'); return c.width === 160 && c.height === 120; })()`))) return fail('no preview at 160 × 120');
+  await js(`${btn('Send picture')}.click()`);
+  if (!(await waitFor(() => radio.ptt.at(-1) === true, 8000))) return fail('PTT not keyed for Send picture');
+  if (!(await waitFor(() => js(`/sending Robot B&W 8, \\d+ %/.test(document.querySelector('.rtty-view .clock').textContent)`)))) return fail('the screen does not say it is sending: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
+  await shot('sstv-sending.png');
+  if (!(await waitFor(() => radio.ptt.at(-1) === false, 20000))) return fail('PTT not released when the picture had gone: ' + JSON.stringify(radio.ptt));
+  // again, and Stop sending
+  if (!(await waitFor(() => js(`!!${btn('Send picture')} && !${btn('Send picture')}.disabled`)))) return fail('Send picture not back');
+  await js(`${btn('Send picture')}.click()`);
+  if (!(await waitFor(() => radio.ptt.at(-1) === true, 8000))) return fail('PTT not keyed the second time');
+  if (!(await waitFor(() => js(`!!${btn('Stop sending')}`)))) return fail('no Stop sending');
+  await js(`${btn('Stop sending')}.click()`);
+  if (!(await waitFor(() => radio.ptt.at(-1) === false, 3000))) return fail('Stop sending did not key down');
+  console.log('send OK — a picture chosen, previewed at 160 × 120, sent in Robot B&W 8 (PTT on, then off when it had gone); Stop sending keyed down at once');
   console.log('SSTV OK');
   app.exit(0);
 }).catch(e => fail(e.stack || e));

@@ -342,6 +342,8 @@ export interface RttySettings {
   wefaxHz?: number;
   /** SSTV: the mode a picture started by hand is read in (a VIS code picks its own), "M1" (Martin 1, default) … */
   sstvMode?: string;
+  /** SSTV: the text written on a picture sent (top left); empty for none */
+  sstvText?: string;
   /** MFSK: speed, "MFSK16" · "MFSK32" (default MFSK16) */
   mfskSpeed?: string;
   /** MFSK: audio frequency of the middle of the signal, Hz */
@@ -429,6 +431,9 @@ export interface RttyStatus {
   sstvLines?: number;
   sstvPictures?: number;
   sstvSaved?: string;
+  /** SSTV: the mode of the picture being sent, and how much of it has gone, % */
+  sstvSending?: string;
+  sstvSent?: number;
   /** Throb: signal to noise as fldigi shows it, dB, once something was heard */
   throbSnr?: number;
   /** Throb: how far the AFC has moved from where we listen, Hz */
@@ -892,6 +897,8 @@ export interface PacketApi {
   rttyAbort(): Promise<void>;
   /** SSTV: start a picture now in the chosen mode (no VIS heard), or end the one coming in (it is saved) */
   rttyPicture(what: 'start' | 'end'): Promise<RttyStatus>;
+  /** SSTV: send a picture (RGB, the mode's width × height × 3, base64) in mode `id`; keys down when it has gone */
+  rttySendPicture(rgb: string, id: string): Promise<RttyStatus>;
   rttyLog(q: RttyQso): Promise<string>;
   onRtty(cb: (e: RttyEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */

@@ -25,7 +25,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateSync, deflateSync } from 'node:zlib';
 import { SSTV_KEYBOARD_MODES } from '../shared/types';
-import { SSTV_MODES, SstvReceiver, sstvMode, sstvPng, sstvSeconds, sstvWave, type SstvMode, type SstvPicture } from '../main/sstv';
+import { SSTV_MODES, SstvReceiver, SstvSender, sstvMode, sstvPng, sstvSeconds, sstvTones, sstvWave, type SstvMode, type SstvPicture } from '../main/sstv';
 
 const RATE = 12000;
 /** a test picture: smooth colour ramps and blocks (SSTV can't carry sharp edges in 3 kHz) */
@@ -312,4 +312,54 @@ test('sstv: AVT 90: its lines found from the header, whichever of its three VIS 
   r = receive(air(w.subarray(Math.round(3.5 * RATE)), 0.02), 'AVT90');
   assert.deepEqual(r.names, []);
   assert.ok(diff(m, img, r.pics[0].rows) < 4, `by hand: ${diff(m, img, r.pics[0].rows).toFixed(1)}`);
+});
+
+test('sstv: sending, a piece at a time, is the same audio as all at once', () => {
+  const m = sstvMode('R36')!, img = picture(m), whole = sstvWave(m, img, 48000, 0.4);
+  const s = new SstvSender(sstvTones(m, img), 48000, 0.4);
+  const parts: Float32Array[] = [];
+  for (let w = s.next(300); w; w = s.next(300)) parts.push(w);
+  assert.equal(s.done, 1);
+  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let k = 0; for (const p of parts) { all.set(p, k); k += p.length; }
+  assert.equal(all.length, whole.length);
+  let worst = 0; for (let i = 0; i < all.length; i++) worst = Math.max(worst, Math.abs(all[i] - whole[i]));
+  assert.ok(worst < 1e-6, String(worst));
+});
+
+test('engine: SSTV sends a picture (Robot B&W 8): keys up, sends its VIS code and lines, keys down; it reads back', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'SSTV' as const, sstvMode: 'BW8' };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  const m = sstvMode('BW8')!, img = picture(m);
+  await eng.start();
+  await assert.rejects(eng.sendPicture(new Uint8Array(10), 'BW8'), /160 × 120/);
+  await assert.rejects(eng.send('hi'), /Send picture/);
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.sendPicture(img, 'BW8');
+  assert.equal(eng.status().sstvSending, 'Robot B&W 8');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(eng.status().sstvSending, undefined);
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4));
+  for (let i = 0; i < x.length; i++) x[i] = all[4 * i];
+  const { pics, names } = receive(air(x, 0.02));
+  assert.deepEqual(names, ['SSTV Robot B&W 8']);
+  assert.ok(diff(m, img, pics[0].rows) < 6, `sent: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  // Stop: keys down at once
+  const stopped = new Promise(r => eng.once('tx-end', r));
+  await eng.sendPicture(img, 'BW8');
+  eng.abort();
+  await stopped;
+  assert.deepEqual(ptt, [true, false, true, false]);
+  assert.equal(eng.status().transmitting, false);
+  eng.stop();
 });
