@@ -7,7 +7,8 @@
   - **DominoEX 44 and 88**, fldigi's fast speeds (43 and 86 baud, 1550 Hz wide).
   - **PSK63F**, PSK63 with error correction and no interleaver (MultiPSK's PSK63 FEC).
   - **Plain multi-carrier PSK:** PSK125C12, PSK250C6, PSK500C2, PSK500C4, PSK800C2 and PSK1000C2 (fldigi's 12xPSK125 … 2xPSK1000), 2 to 12 BPSK carriers with no error correction.
-  - All of them switch on fldigi's RSID, log as ADIF (DOMINO / PSK with that submode), and are in the PSK and DominoEX lists.
+  - **OFDM:** OFDM-500F, OFDM-750F, OFDM-2000F, OFDM-2000 and OFDM-3500, fldigi's 8PSK (500F: 4PSK) on 3 to 8 carriers two baud apart; 500F, 750F and 2000F with error correction. 2000 and 2000F stay on 1325 Hz and 3500 on 2250 Hz, as in fldigi. In the tests 500F copies at +3 dB SNR, 750F at +6, 2000F at +15; noise alone prints nothing.
+  - All of them switch on fldigi's RSID (fldigi has none for OFDM-3500), log as ADIF (DOMINO / PSK / OFDM with that submode), and are in the PSK and DominoEX lists.
 - **More SSTV modes (receive), 48 in all:**
   - **MMSSTV's narrow modes:** MN73, MN110, MN140, MC110, MC140 and MC180. They use 1900 to 2300 Hz and have their own 24-bit VIS code.
   - **AVT 90:** it has no sync pulses, so where its lines start is read from the coded header sent after its VIS code. As in MMSSTV, its slant is not put right.

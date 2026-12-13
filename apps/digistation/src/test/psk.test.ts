@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_MC, PSK_BAUD, PSK8_PILOT_DB } from '../main/psk';
+import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_MC, PSK_BAUD, PSK8_PILOT_DB, OFDM, pskSep } from '../main/psk';
 import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
@@ -999,4 +999,159 @@ test('8PSK with FEC: half a phase step off (8 Hz at 125 baud) prints the text an
       assert.equal(decode(x, { mode }).text, RTEXT, `${mode} ${off} Hz off${pilot ? ', pilot' : ''}`);
     }
   }
+});
+
+// ---------------------------------------------------------------- OFDM
+
+const OFDM_MODES = ['OFDM500F', 'OFDM750F', 'OFDM2000F', 'OFDM2000', 'OFDM3500'] as const;
+const ofdmHz = (m: PskMode) => OFDM[m].hz ?? 1500;
+/** fldigi's OFDM with FEC starts with a new line: printed when it comes through the deinterleaver in time */
+const odecode = (x: Float32Array, o: { mode: PskMode; centerHz?: number }) => decode(x, o).text.replace(/^\n/, '');
+
+test('OFDM-500F … OFDM-3500 (fldigi\'s OFDM): clean signal decodes exactly, any timing, on fldigi\'s frequency or elsewhere, tuned a little off', () => {
+  for (const mode of OFDM_MODES) {
+    const fixed = ofdmHz(mode);
+    for (const centerHz of fixed === 1500 ? [1000, 1500, 2000] : [fixed]) assert.equal(odecode(rsignal(RTEXT, { mode, centerHz }), { mode, centerHz }), RTEXT, `${mode} at ${centerHz} Hz`);
+    for (const lead of [37, 1001]) assert.equal(odecode(rsignal(RTEXT, { mode, lead, centerHz: fixed }), { mode, centerHz: fixed }), RTEXT, `${mode} lead ${lead}`);
+    for (const off of [-4, 4]) assert.equal(odecode(rsignal(RTEXT, { mode, offsetHz: off, centerHz: fixed }), { mode, centerHz: fixed }), RTEXT, `${mode} ${off} Hz off`);
+  }
+});
+
+test('OFDM: copies at +3 dB SNR (500F), +6 (750F), +15 (2000F), +21 (2000, no FEC), +24 (3500, no FEC); noise alone prints nothing', () => {
+  const at: Record<string, number> = { OFDM500F: 3, OFDM750F: 6, OFDM2000F: 15, OFDM2000: 21, OFDM3500: 24 };
+  for (const mode of OFDM_MODES) {
+    const centerHz = ofdmHz(mode);
+    for (const seed of [1, 2, 3]) {
+      const sc = score(odecode(rsignal(RTEXT, { mode, centerHz, snrDb: at[mode], seed }), { mode, centerHz }), RTEXT);
+      assert.ok(sc > 0.9, `${mode} at ${at[mode]} dB seed ${seed}: ${sc.toFixed(3)}`);
+    }
+    for (const seed of [1, 2]) {
+      const r = rng(seed), x = new Float32Array(12000 * 10);
+      for (let i = 0; i < x.length; i++) x[i] = 0.3 * gauss(r);
+      assert.equal(decode(x, { mode, centerHz }).text, '', `${mode} noise ${seed}`);
+    }
+  }
+});
+
+/**
+ * fldigi's OFDM transmitter (psk.cxx), written out. With FEC (500F, 750F, 2000F): clearbits(), five tx_char(0)
+ * and tx_char(10), no reversals; tx_xpsk() as 8PSK's with FEC, but 500F (_xpsk) sends each coded pair as a
+ * symbol (graymapped_xpsk_pos: 45°, 135°, 315°, 225°). Without (2000, 3500): as 8PSK125 … 8PSK1000. tx_symbol()
+ * fills the carriers lowest first and tx_carriers() sends them when all are filled, each at frequencies[0] +
+ * c × separation × baud (frequencies[0] = centre − (N − 1) / 2 of that), shaped as one carrier's, the sum /N
+ * and then to peak 1. Gives the audio of the whole groups of the preamble and the text.
+ */
+function fldigiOfdm(mode: PskMode, text: string, centerHz: number, flush = false) {
+  let turns: [number, number][];
+  if (mode in PSK8F_SHAPE) {
+    const { k: K, p1, p2, depth, punct, flush: flushlength } = PSK8F_SHAPE[mode];
+    const par = (x: number) => { let p = 0; while (x) { p ^= x & 1; x >>= 1; } return p; };
+    let reg = 0;
+    const encode = (bit: number) => { reg = ((reg << 1) | bit) & ((1 << K) - 1); return par(reg & p1) | (par(reg & p2) << 1); };
+    const size = 2, tab = new Uint8Array(size * size * depth);
+    const at = (k: number, i: number, j: number) => size * size * k + size * i + j;
+    const inlvBits = (v: number) => {
+      const sy = [(v >> 1) & 1, v & 1];
+      for (let k = 0; k < depth; k++) {
+        for (let i = 0; i < size; i++) for (let j = 0; j < size - 1; j++) tab[at(k, i, j)] = tab[at(k, i, j + 1)];
+        for (let i = 0; i < size; i++) tab[at(k, i, size - 1)] = sy[i];
+        for (let i = 0; i < size; i++) sy[i] = tab[at(k, i, size - i - 1)];
+      }
+      return (sy[0] << 1) | sy[1];
+    };
+    const gray = [0, 45, 135, 90, 315, 270, 180, 225], xgray = [45, 135, 315, 225];
+    turns = [];
+    const turn = (deg: number) => turns.push([Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]);
+    let bitcount = 0, xsym = 0;
+    const txXpsk = (bit: number) => {
+      const fec = inlvBits(encode(bit));
+      if (mode === 'OFDM500F') { turn(xgray[fec]); return; }
+      if (punct && (bitcount & 1)) bitcount = 0;
+      if (punct) {
+        if (bitcount === 0) { xsym = fec; bitcount = 2; return; }
+        xsym |= (fec & 1) << 2; turn(gray[xsym & 7]); xsym = bitcount = 0; return;
+      }
+      if (bitcount === 0) { xsym = fec; bitcount = 2; return; }
+      if (bitcount === 1) { xsym |= (fec & 1) << 1; xsym |= (fec & 2) << 1; turn(gray[xsym]); xsym = bitcount = 0; return; }
+      xsym |= (fec & 1) << 2; turn(gray[xsym]); xsym = 0; xsym |= (fec & 2) >> 1; bitcount = 1;
+    };
+    const txChar = (c: number) => { for (const b of variBits(c)) txXpsk(b); };
+    for (let i = 0; i < 5; i++) txChar(0);
+    txChar(10);
+    for (const ch of text.replace(/\n/g, '\r\n')) txChar(ch.charCodeAt(0));
+    if (flush) for (let i = 0; i < flushlength; i++) txChar(0);
+  } else turns = fldigi8psk(mode, text);
+  const N = OFDM[mode].n, baud = PSK_BAUD[mode], rate = 12000, spb = rate / baud, sep = pskSep(mode) * baud;
+  const re = new Array(N).fill(1), im = new Array(N).fill(0), ph = new Array(N).fill(0);
+  const out: number[] = [];
+  let carry = 0;
+  for (let g = 0; g + N <= turns.length; g += N) {
+    const exact = spb + carry, n = Math.floor(exact); carry = exact - n;
+    const buf = new Float64Array(n);
+    for (let c = 0; c < N; c++) {
+      const step = (2 * Math.PI * (centerHz - ((N - 1) * sep) / 2 + c * sep)) / rate;
+      const [tc, ts] = turns[g + c];
+      const pr = re[c], pi = im[c], nr = pr * tc - pi * ts, ni = pr * ts + pi * tc;
+      for (let j = 0; j < n; j++) {
+        const w = 0.5 - 0.5 * Math.cos((Math.PI * (j + 0.5)) / n);
+        buf[j] += ((pr * (1 - w) + nr * w) * Math.cos(ph[c]) + (pi * (1 - w) + ni * w) * Math.sin(ph[c])) / N;
+        ph[c] += step;
+      }
+      ph[c] %= 2 * Math.PI;
+      re[c] = nr; im[c] = ni;
+    }
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v));
+    for (const v of buf) out.push(0.5 * (peak ? v / peak : 0));
+  }
+  return Float32Array.from(out);
+}
+
+test('OFDM: sends what fldigi\'s transmitter sends (written out from psk.cxx), and reads fldigi\'s', () => {
+  for (const mode of OFDM_MODES) {
+    const hz = ofdmHz(mode);
+    const want = fldigiOfdm(mode, RTEXT, hz);
+    const ours = new PskModulator({ mode, centerHz: hz }, 12000, 0.5);
+    const a = ours.preamble(), b = ours.text(RTEXT);
+    const got = new Float32Array(a.length + b.length); got.set(a); got.set(b, a.length);
+    // the same up to the text's last whole group (ours keeps the rest for the next text or the end)
+    assert.ok(Math.abs(got.length - want.length) <= 1, `${mode}: ${got.length} samples, fldigi ${want.length}`);
+    let diff = 0;
+    for (let i = 0; i < Math.min(got.length, want.length); i++) diff = Math.max(diff, Math.abs(got[i] - want[i]));
+    assert.ok(diff < 1e-5, `${mode}: largest difference ${diff}`);
+    // fldigi's whole transmission reads back (with FEC: with its flush; without: its text then ours to end)
+    const tx = mode in PSK8F_SHAPE ? fldigiOfdm(mode, RTEXT, hz, true) : (() => {
+      const m = new PskModulator({ mode, centerHz: hz }, 12000, 0.5); m.preamble(); m.text(RTEXT); const e = m.postamble();
+      const t = new Float32Array(got.length + e.length); t.set(got); t.set(e, got.length); return t;
+    })();
+    const x = new Float32Array(3000 + tx.length + 6000);
+    x.set(tx, 3000);
+    assert.equal(odecode(x, { mode, centerHz: hz }), RTEXT, `${mode} from fldigi`);
+  }
+});
+
+test('engine: OFDM750F keys up with fldigi\'s preamble, sends, echoes, keys down after <RX>, and decodes', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'OFDM750F' as const, pskHz: 1500 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de N0CALL pse k\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(echo, 'cq de N0CALL pse k\n');
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4) + 6000);
+  for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
+  assert.equal(odecode(x, { mode: 'OFDM750F', centerHz: 1500 }), 'cq de N0CALL pse k\n');
+  eng.stop();
 });

@@ -79,7 +79,7 @@ test('rsid: every mode we have is named and found at its frequency, from 0 dB SN
 test('rsid: modes we do not have are still named (packet, OFDM …); SSTV switches to the SSTV screen', () => {
   const sstv = hear(RSID_TABLE_1.find(x => x.tag === 'SSTV')!, 1500, 6);
   assert.equal(sstv[0]?.mode, 'SSTV');
-  for (const tag of ['PACKET_300', 'PACKET_1200', 'JT65_A', 'OFDM2000', 'PSK220F']) {
+  for (const tag of ['PACKET_300', 'PACKET_1200', 'JT65_A', 'PSK220F']) {
     const e = [...RSID_TABLE_1, ...RSID_TABLE_2].find(x => x.tag === tag)!;
     const d = hear(e, 1500, 6);
     assert.equal(d.length, 1, tag);
