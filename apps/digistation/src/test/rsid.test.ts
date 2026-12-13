@@ -79,12 +79,23 @@ test('rsid: every mode we have is named and found at its frequency, from 0 dB SN
 test('rsid: modes we do not have are still named (packet, OFDM …); SSTV switches to the SSTV screen', () => {
   const sstv = hear(RSID_TABLE_1.find(x => x.tag === 'SSTV')!, 1500, 6);
   assert.equal(sstv[0]?.mode, 'SSTV');
-  for (const tag of ['PACKET_300', 'PACKET_1200', 'JT65_A', 'OFDM2000', 'DOMINOEX_88', 'PSK63F']) {
+  for (const tag of ['PACKET_300', 'PACKET_1200', 'JT65_A', 'OFDM2000', 'PSK220F']) {
     const e = [...RSID_TABLE_1, ...RSID_TABLE_2].find(x => x.tag === tag)!;
     const d = hear(e, 1500, 6);
     assert.equal(d.length, 1, tag);
     assert.equal(d[0].label, e.label);
     assert.equal(d[0].mode, undefined);
+  }
+});
+
+test('rsid: the fldigi modes added in 0.1.27 switch: DominoEX 44 and 88, PSK63F, PSK125C12 … PSK1000C2', () => {
+  for (const [tag, mode, set] of [['DOMINOEX_44', 'DOMINO', { dominoSpeed: 'DOM44' }], ['DOMINOEX_88', 'DOMINO', { dominoSpeed: 'DOM88' }], ['PSK63F', 'PSK63F'],
+    ['PSK125X12', 'PSK125C12'], ['PSK250X6', 'PSK250C6'], ['PSK500X2', 'PSK500C2'], ['PSK500X4', 'PSK500C4'], ['PSK800X2', 'PSK800C2'], ['PSK1000X2', 'PSK1000C2']] as const) {
+    const e = [...RSID_TABLE_1, ...RSID_TABLE_2].find(x => x.tag === tag)!;
+    const d = hear(e, 1500, 6);
+    assert.equal(d.length, 1, tag);
+    assert.equal(d[0].mode, mode, tag);
+    if (set) assert.deepEqual(d[0].settings, set, tag);
   }
 });
 

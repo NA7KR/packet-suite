@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_BAUD, PSK8_PILOT_DB } from '../main/psk';
+import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_MC, PSK_BAUD, PSK8_PILOT_DB } from '../main/psk';
 import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
@@ -311,7 +311,7 @@ test('engine: QPSK31 and PSK250 key up, send, echo, key down after <RX>, and dec
 // ---------------------------------------------------------------- PSK-R
 
 const RTEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Bob, QTH Salem OR (FN42) 73! [test] ~ok? 100% @14.070\n';
-const R_MODES = ['PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
+const R_MODES = ['PSK63F', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R'] as const;
 
 /** a PSK-R transmission as the engine sends it: fldigi's preamble, the text with an idle in the middle, the end */
 function rsignal(text: string, o: Sig & { gap?: [number, number] } = {}) {
@@ -333,7 +333,7 @@ function rsignal(text: string, o: Sig & { gap?: [number, number] } = {}) {
   return out;
 }
 
-test('PSK125R … PSK1000R (fldigi\'s robust PSK): clean signal decodes exactly, any timing, anywhere in the passband, tuned a little off', () => {
+test('PSK63F and PSK125R … PSK1000R (fldigi\'s robust PSK): clean signal decodes exactly, any timing, anywhere in the passband, tuned a little off', () => {
   for (const mode of R_MODES) {
     for (const centerHz of mode === 'PSK1000R' ? [1500, 1800] : [900, 1500, 2300]) {
       assert.equal(decode(rsignal(RTEXT, { mode, centerHz }), { mode, centerHz }).text, RTEXT, `${mode} at ${centerHz} Hz`);
@@ -345,7 +345,7 @@ test('PSK125R … PSK1000R (fldigi\'s robust PSK): clean signal decodes exactly,
 
 test('PSK-R: weak signals copy 3 dB below plain BPSK at the same speed (PSK125R at -6 dB … PSK1000R at +3), and noise alone prints nothing', () => {
   const at = (mode: PskMode, snrDb: number, sig = rsignal) => [1, 2, 3].map(seed => score(decode(sig(RTEXT, { mode, snrDb, seed }), { mode }).text, RTEXT));
-  for (const [mode, snr] of [['PSK125R', -6], ['PSK250R', -3], ['PSK500R', 0], ['PSK1000R', 3]] as const) {
+  for (const [mode, snr] of [['PSK63F', -6], ['PSK125R', -6], ['PSK250R', -3], ['PSK500R', 0], ['PSK1000R', 3]] as const) {
     for (const sc of at(mode, snr)) assert.ok(sc > 0.9, `${mode} at ${snr} dB: ${sc.toFixed(3)}`);
   }
   // plain PSK125 at -6 dB loses much more of the text
@@ -580,6 +580,122 @@ test('multi-carrier PSK-R: sends what fldigi\'s transmitter sends (written out f
     x.set(f.audio, 3000);
     assert.equal(decode(x, { mode }).text, f.padded ? RTEXT.slice(0, -1) : RTEXT, `${mode} from fldigi`);
   }
+});
+
+// ---------------------------------------------------------------- plain multi-carrier PSK
+
+const PMC_MODES = Object.keys(PSK_MC) as PskMode[];
+
+test('PSK125C12 … PSK1000C2 (fldigi\'s plain multi-carrier PSK): clean signal decodes exactly, any timing, tuned a little off', () => {
+  for (const mode of PMC_MODES) {
+    assert.equal(decode(rsignal(RTEXT, { mode }), { mode }).text, RTEXT, mode);
+    assert.equal(decode(rsignal(RTEXT, { mode, lead: 777, offsetHz: 4, centerHz: 1300 }), { mode, centerHz: 1300 }).text, RTEXT, `${mode} lead 777, 4 Hz off`);
+  }
+});
+
+test('plain multi-carrier PSK (no error correction): copies at +9 dB SNR (PSK500C2, PSK800C2), +12 (the rest); noise alone and the end print nothing more', () => {
+  for (const [mode, snr] of [['PSK500C2', 9], ['PSK800C2', 9], ['PSK125C12', 12], ['PSK250C6', 12], ['PSK500C4', 12], ['PSK1000C2', 12]] as const) {
+    for (const seed of [1, 2]) {
+      const sc = score(decode(rsignal(RTEXT, { mode, snrDb: snr, seed }), { mode, afcHz: 25 }).text, RTEXT);
+      assert.ok(sc > 0.9, `${mode} at ${snr} dB seed ${seed}: ${sc.toFixed(3)}`);
+    }
+  }
+  for (const mode of PMC_MODES) {
+    const r = rng(3), x = new Float32Array(12000 * 15);
+    for (let i = 0; i < x.length; i++) x[i] = 0.3 * gauss(r);
+    assert.equal(decode(x, { mode, afcHz: 25 }).text, '', `${mode} noise`);
+    const sig = rsignal(RTEXT, { mode, snrDb: 20 });
+    const tail = new Float32Array(sig.length + 12000 * 8);
+    tail.set(sig);
+    const r2 = rng(9);
+    for (let i = sig.length; i < tail.length; i++) tail[i] = Math.sqrt((0.125 / 10 ** 2) * 2) * gauss(r2);
+    assert.equal(decode(tail, { mode, afcHz: 25 }).text, RTEXT, `${mode}: noise after the end`);
+  }
+});
+
+/**
+ * fldigi's plain multi-carrier PSK transmitter (psk.cxx), written out: tx_process()'s preamble, dcdbits times
+ * tx_symbol(0) (reversals); tx_char(): psk_varicode_encode(c) then tx_bit(0) twice; tx_bit(): tx_symbol(bit << 1)
+ * (2: no change); tx_flush(): dcdbits times tx_symbol(2). tx_symbol() puts them on the carriers in turn and
+ * tx_carriers() sends each whole group as fldigiPskrMc's. Returns the symbols (1 = no change) and the audio.
+ */
+function fldigiPskMc(mode: PskMode, text: string, centerHz: number) {
+  const { n: N, dcd } = PSK_MC[mode];
+  const sym: number[] = new Array(dcd).fill(0);
+  for (const ch of text.replace(/\n/g, '\r\n')) { for (const b of VARICODE[ch.charCodeAt(0)]) sym.push(b === '1' ? 1 : 0); sym.push(0, 0); }
+  const textEnd = sym.length;
+  for (let i = 0; i < dcd; i++) sym.push(1);
+  const baud = PSK_BAUD[mode], rate = 12000, spb = rate / baud, sep = 1.4 * baud;
+  const re = new Array(N).fill(1), im = new Array(N).fill(0), ph = new Array(N).fill(0);
+  const out: number[] = [];
+  let carry = 0;
+  for (let g = 0; g + N <= sym.length; g += N) {
+    const exact = spb + carry, n = Math.floor(exact); carry = exact - n;
+    const buf = new Float64Array(n);
+    for (let c = 0; c < N; c++) {
+      const step = (2 * Math.PI * (centerHz + (c - (N - 1) / 2) * sep)) / rate;
+      const pr = re[c], pi = im[c], nr = sym[g + c] ? pr : -pr, ni = sym[g + c] ? pi : -pi;
+      for (let j = 0; j < n; j++) {
+        const w = 0.5 - 0.5 * Math.cos((Math.PI * (j + 0.5)) / n);
+        buf[j] += ((pr * (1 - w) + nr * w) * Math.cos(ph[c]) + (pi * (1 - w) + ni * w) * Math.sin(ph[c])) / N;
+        ph[c] += step;
+      }
+      ph[c] %= 2 * Math.PI;
+      re[c] = nr; im[c] = ni;
+    }
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v));
+    for (const v of buf) out.push(0.5 * (peak ? v / peak : 0));
+  }
+  return { textEnd, audio: Float32Array.from(out) };
+}
+
+test('plain multi-carrier PSK: sends what fldigi\'s transmitter sends (written out from psk.cxx), and reads it', () => {
+  for (const mode of PMC_MODES) {
+    const f = fldigiPskMc(mode, RTEXT, 1500);
+    const ours = new PskModulator({ mode, centerHz: 1500 }, 12000, 0.5);
+    const a = [ours.preamble(), ours.text(RTEXT)];
+    const got = new Float32Array(a[0].length + a[1].length); got.set(a[0]); got.set(a[1], a[0].length);
+    // the same up to the text's last whole group (ours keeps the rest for the next text or the end)
+    const N = PSK_MC[mode].n, groups = Math.floor(f.textEnd / N);
+    const len = Math.round((groups * 12000) / PSK_BAUD[mode]);
+    assert.ok(Math.abs(got.length - len) <= 1, `${mode}: ${got.length} samples, fldigi ${len}`);
+    let diff = 0;
+    for (let i = 0; i < Math.min(got.length, len); i++) diff = Math.max(diff, Math.abs(got[i] - f.audio[i]));
+    assert.ok(diff < 1e-5, `${mode}: largest difference ${diff}`);
+    // and ours whole (with the end) is fldigi's whole
+    const all = [...a, ours.postamble()];
+    assert.equal(all.reduce((n, x) => n + x.length, 0) >= f.audio.length - 1, true, `${mode} end length`);
+    const x = new Float32Array(3000 + f.audio.length + 6000);
+    x.set(f.audio, 3000);
+    assert.equal(decode(x, { mode }).text, RTEXT, `${mode} from fldigi`);
+  }
+});
+
+test('engine: PSK500C2 keys up, sends, echoes, keys down after <RX>, and decodes', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  const chunks: Float32Array[] = [];
+  const ptt: boolean[] = [];
+  const settings = { ...RTTY_DEFAULTS, mode: 'PSK500C2' as const, pskHz: 1300 };
+  const eng = new RttyEngine({
+    settings: () => settings, audioStart: () => undefined, audioStop: () => undefined,
+    stream: w => { chunks.push(w); }, streamStop: () => undefined, txLevel: () => 0.4,
+    ptt: async on => { ptt.push(on); }, setSideband: async () => undefined,
+  });
+  let echo = '';
+  eng.on('sent', (t: string) => { echo += t; });
+  const ended = new Promise(r => eng.once('tx-end', r));
+  await eng.start();
+  await eng.send('<TX>cq de N0CALL pse k\n<RX>');
+  await ended;
+  assert.deepEqual(ptt, [true, false]);
+  assert.equal(echo, 'cq de N0CALL pse k\n');
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let k = 0; for (const c of chunks) { all.set(c, k); k += c.length; }
+  const x = new Float32Array(Math.floor(all.length / 4) + 9000);
+  for (let i = 0; i < all.length / 4 - 1; i++) x[i] = (all[4 * i] + all[4 * i + 1] + all[4 * i + 2] + all[4 * i + 3]) / 4;
+  assert.equal(decode(x, { mode: 'PSK500C2', centerHz: 1300 }).text, 'cq de N0CALL pse k\n');
+  eng.stop();
 });
 
 test('engine: PSK125RC4 keys up, sends, echoes, keys down after <RX>, and decodes', async () => {

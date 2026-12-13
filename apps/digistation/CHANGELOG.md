@@ -1,5 +1,20 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **More of fldigi's modes:**
+  - **DominoEX 44 and 88**, fldigi's fast speeds (43 and 86 baud, 1550 Hz wide).
+  - **PSK63F**, PSK63 with error correction and no interleaver (MultiPSK's PSK63 FEC).
+  - **Plain multi-carrier PSK:** PSK125C12, PSK250C6, PSK500C2, PSK500C4, PSK800C2 and PSK1000C2 (fldigi's 12xPSK125 … 2xPSK1000), 2 to 12 BPSK carriers with no error correction.
+  - All of them switch on fldigi's RSID, log as ADIF (DOMINO / PSK with that submode), and are in the PSK and DominoEX lists.
+
+### Testing
+- **DominoEX 44 and 88:** decode clean, read a copy of fldigi's transmitter written out from `dominoex.cxx`, and ours sends the same audio. They copy at -6 and -3 dB SNR.
+- **PSK63F:** goes through every PSK-R test (any timing, anywhere in the passband, fldigi's transmitter written out). It copies at -6 dB.
+- **Plain multi-carrier PSK:** decodes clean, any timing, a little off tune. It copies at +9 dB (PSK500C2, PSK800C2) and +12 (the rest). Noise alone and the end print nothing (also checked over 10 × 30 s of noise per mode). It sends what fldigi's transmitter, written out from `psk.cxx`, sends, and reads that back. An engine test sends PSK500C2 end to end.
+- **RSID:** the new modes switch.
+
 ## 0.1.26 — 2026-12-12
 
 ### Fixed

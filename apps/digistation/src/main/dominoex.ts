@@ -32,7 +32,7 @@
  * spacing, the strongest bin is the tone, its difference to the last one the nibble.
  */
 
-export const DOMINO_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22'] as const;
+export const DOMINO_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22', 'DOM44', 'DOM88'] as const;
 export type DominoSpeed = typeof DOMINO_SPEEDS[number];
 export const DOMINO_DEFAULT: DominoSpeed = 'DOM11';
 export const DOMINO_TONES = 18;
@@ -44,6 +44,8 @@ const RAW: Record<DominoSpeed, [number, number, number]> = {
   'DOM-M': [8000, 4000, 1],
   DOM4: [8000, 2048, 2], DOM5: [11025, 2048, 2], DOM8: [8000, 1024, 2],
   DOM11: [11025, 1024, 1], DOM16: [8000, 512, 1], DOM22: [11025, 512, 1],
+  // fldigi's "experimental" fast speeds (dominoex.cxx): 44 double spaced, 88 not; both 1550 Hz wide
+  DOM44: [11025, 256, 2], DOM88: [11025, 128, 1],
 };
 
 export function isDominoSpeed(s: unknown): s is DominoSpeed { return DOMINO_SPEEDS.includes(s as DominoSpeed); }

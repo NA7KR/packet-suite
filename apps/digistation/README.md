@@ -80,6 +80,18 @@ send what fldigi's transmitter, written out from `psk.cxx`, sends, and that its 
 difference: at the end, where fldigi sends a few 0 bits to fill the last group of carriers (which loses the last
 character, in fldigi's receiver too), we send 1s. Logged as ADIF PSK with submode PSK63RC4 … PSK1000RC2.
 
+**PSK63F** is fldigi's BPSK63F (MultiPSK's PSK63 with FEC): PSK-R at 62.5 baud with no interleaver, so the text
+shows straight away. It copies at -6 dB in the tests.
+
+**PSK125C12, PSK250C6, PSK500C2, PSK500C4, PSK800C2 and PSK1000C2** are fldigi's plain multi-carrier PSK (its
+12xPSK125, 6xPSK250, 2x and 4xPSK500, 2xPSK800, 2xPSK1000): 2 to 12 BPSK carriers 1.4 baud apart, as PSK-R's, with
+no error correction: PSK's own Varicode bits go to the carriers in turn. Fast (PSK125C12 sends about 1500 bits a
+second) but they need a good signal: +9 dB SNR for PSK500C2 and PSK800C2, about +12 for the rest. A test checks that
+we send what fldigi's transmitter, written out from `psk.cxx`, sends, and that it reads back; noise alone prints
+nothing. Logged as ADIF PSK with submode PSK125C12 … PSK1000C2.
+
+All of these, and DominoEX 44 and 88, switch on fldigi's RSID when that is on.
+
 **8PSK125, 8PSK250, 8PSK500 and 8PSK1000** are fldigi's 8PSK without error correction: eight phases, so three
 bits a symbol and three times the text speed of BPSK at the same baud (8PSK125 sends about 60 characters a second),
 at the cost of a stronger signal (in the tests 8PSK125 and 8PSK250 copy at +9 dB, 8PSK500 at about +12, 8PSK1000
@@ -163,8 +175,9 @@ receiver's interleaver and decoder. Not yet tried on the air.
 
 **DominoEX** (under *Digital*) is fldigi's IFK+ mode without error correction: the same 18 tones as THOR, each
 symbol a step of 2 to 17 tones, and each character 1 to 3 of those steps in DominoEX's own varicode, so it types
-fast and the text comes out at once. DominoEX Micro, 4, 5, 8, 11, 16 and 22 in the toolbar (11 and 16 are the usual
-ones; Micro is 2 baud and 36 Hz wide). QSOs log as ADIF mode DOMINO with submode DOM11, DOM-M and so on.
+fast and the text comes out at once. DominoEX Micro, 4, 5, 8, 11, 16, 22, 44 and 88 in the toolbar (11 and 16 are the usual
+ones; Micro is 2 baud and 36 Hz wide; 44 and 88, fldigi's "experimental" fast speeds, are 43 and 86 baud and
+1550 Hz wide, and copy at -6 and -3 dB in the tests). QSOs log as ADIF mode DOMINO with submode DOM11, DOM-M and so on.
 `src/main/dominoex.ts` is written out from fldigi's `dominoex.cxx` and `dominovar.cxx`; the receiver reads a copy
 of fldigi's transmitter written from that source, and our transmitter sends the same audio (we send 4 idle
 characters at the start where fldigi sends one, so the other side has its timing before the text). fldigi's

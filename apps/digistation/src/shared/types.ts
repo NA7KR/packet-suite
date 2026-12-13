@@ -186,9 +186,9 @@ export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
-export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | '8PSK125F' | '8PSK125FL' | '8PSK250F' | '8PSK250FL' | '8PSK500F' | '8PSK1000F' | '8PSK1200F' | 'PSK63RC4' | 'PSK63RC5' | 'PSK63RC10' | 'PSK63RC20' | 'PSK63RC32' | 'PSK125RC4' | 'PSK125RC5' | 'PSK125RC10' | 'PSK125RC12' | 'PSK125RC16' | 'PSK250RC2' | 'PSK250RC3' | 'PSK250RC5' | 'PSK250RC6' | 'PSK250RC7' | 'PSK500RC2' | 'PSK500RC3' | 'PSK500RC4' | 'PSK800RC2' | 'PSK1000RC2' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX' | 'SSTV';
+export type KeyboardMode = 'RTTY' | 'PSK31' | 'PSK63' | 'PSK125' | 'PSK250' | 'PSK500' | 'PSK1000' | 'QPSK31' | 'QPSK63' | 'QPSK125' | 'QPSK250' | 'QPSK500' | 'PSK125R' | 'PSK250R' | 'PSK500R' | 'PSK1000R' | 'PSK63F' | 'PSK125C12' | 'PSK250C6' | 'PSK500C2' | 'PSK500C4' | 'PSK800C2' | 'PSK1000C2' | '8PSK125' | '8PSK250' | '8PSK500' | '8PSK1000' | '8PSK125F' | '8PSK125FL' | '8PSK250F' | '8PSK250FL' | '8PSK500F' | '8PSK1000F' | '8PSK1200F' | 'PSK63RC4' | 'PSK63RC5' | 'PSK63RC10' | 'PSK63RC20' | 'PSK63RC32' | 'PSK125RC4' | 'PSK125RC5' | 'PSK125RC10' | 'PSK125RC12' | 'PSK125RC16' | 'PSK250RC2' | 'PSK250RC3' | 'PSK250RC5' | 'PSK250RC6' | 'PSK250RC7' | 'PSK500RC2' | 'PSK500RC3' | 'PSK500RC4' | 'PSK800RC2' | 'PSK1000RC2' | 'OLIVIA' | 'CONTESTIA' | 'JTTY' | 'CW' | 'THOR' | 'HELL' | 'MFSK' | 'DOMINO' | 'MT63' | 'THROB' | 'FSQ' | 'IFKP' | 'NAVTEX' | 'WEFAX' | 'SSTV';
 /** the keyboard screen's PSK speeds (BPSK, QPSK, fldigi's robust PSK-R and its 8PSK) */
-export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
+export const PSK_KEYBOARD_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', 'PSK63F', 'PSK125C12', 'PSK250C6', 'PSK500C2', 'PSK500C4', 'PSK800C2', 'PSK1000C2', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
 
 /**
  * The modes as the sidebar lists them, A to Z by name: each its sidebar entry (id open-<id>) and the keyboard
@@ -236,8 +236,8 @@ export const modeFamily = (m: string) => MODE_FAMILIES.find(f => (f.modes as rea
 export const THOR_KEYBOARD_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
 export const THOR_BW_HZ: Record<string, number> = { 'THOR-M': 36, THOR4: 140.6, THOR5: 193.8, THOR8: 281.3, THOR11: 193.8, THOR16: 281.3, THOR22: 387.6, THOR25X4: 1800, THOR50X1: 900, THOR50X2: 1800, THOR100: 1800 };
 /** DominoEX speeds (Micro first, as fldigi lists them) and the width of each signal (18 tones), Hz */
-export const DOMINO_KEYBOARD_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22'] as const;
-export const DOMINO_BW_HZ: Record<string, number> = { 'DOM-M': 36, DOM4: 140.6, DOM5: 193.8, DOM8: 281.3, DOM11: 193.8, DOM16: 281.3, DOM22: 387.6 };
+export const DOMINO_KEYBOARD_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22', 'DOM44', 'DOM88'] as const;
+export const DOMINO_BW_HZ: Record<string, number> = { 'DOM-M': 36, DOM4: 140.6, DOM5: 193.8, DOM8: 281.3, DOM11: 193.8, DOM16: 281.3, DOM22: 387.6, DOM44: 1550.4, DOM88: 1550.4 };
 /** MT63 speeds (bandwidth 500 / 1000 / 2000 Hz, short or long interleave), as fldigi names them */
 export const MT63_KEYBOARD_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63-1KL', 'MT63-2KS', 'MT63-2KL'] as const;
 /** Throb and ThrobX speeds, and the width of each signal (the tones and half a spacing either side), Hz */
@@ -307,7 +307,7 @@ export interface RttySettings {
   thorSpeed?: string;
   /** THOR: audio frequency of the middle of the signal, Hz */
   thorHz?: number;
-  /** DominoEX: speed, "DOM-M" (Micro) · "DOM4" · "DOM5" · "DOM8" · "DOM11" · "DOM16" · "DOM22" (default DOM11) */
+  /** DominoEX: speed, "DOM-M" (Micro) · "DOM4" · "DOM5" · "DOM8" · "DOM11" · "DOM16" · "DOM22" · "DOM44" · "DOM88" (default DOM11) */
   dominoSpeed?: string;
   /** DominoEX: audio frequency of the middle of the signal, Hz */
   dominoHz?: number;
