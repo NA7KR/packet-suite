@@ -92,7 +92,7 @@ test('the screen\'s speed list and band widths match the modem', () => {
   assert.equal(dominoShape('DOM-M').bw, 36);
 });
 
-test('DominoEX Micro, 4, 5, 8, 11, 16, 22: clean signal decodes exactly', () => {
+test('DominoEX Micro, 4, 5, 8, 11, 16, 22, 44, 88: clean signal decodes exactly', () => {
   for (const speed of DOMINO_SPEEDS) {
     const t = speed === 'DOM-M' ? 'CQ K1ABC\n' : speed === 'DOM4' || speed === 'DOM5' ? SHORT : TEXT;
     assert.equal(decode(signal(t, { speed }), { speed }).text, printed(t), speed);
@@ -183,7 +183,7 @@ function resample(x: Float32Array, from: number, to: number, tail: number) {
 
 test('reads fldigi\'s DominoEX transmitter (written out from dominoex.cxx at its own rate), and ours sends the same', () => {
   const msg = 'CQ DE K1ABC FLDIGI DOMINOEX 0123';
-  for (const [speed, rate, symlen, ds, f0] of [['DOM11', 11025, 1024, 1, 1400], ['DOM16', 8000, 512, 1, 1600], ['DOM8', 8000, 1024, 2, 1100]] as const) {
+  for (const [speed, rate, symlen, ds, f0] of [['DOM11', 11025, 1024, 1, 1400], ['DOM16', 8000, 512, 1, 1600], ['DOM8', 8000, 1024, 2, 1100], ['DOM44', 11025, 256, 2, 1500], ['DOM88', 11025, 128, 1, 1500]] as const) {
     const fl = fldigiDominoEx({ rate, symlen, doublespaced: ds, txfreq: f0 }, msg);
     // fldigi sends a single idle first: start the audio with a little silence and the receiver settles on its CR STX CR
     const x = resample(join([new Float32Array(500), fl]), rate, 12000, 24000);

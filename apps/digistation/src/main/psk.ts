@@ -109,9 +109,9 @@ export class VaricodeDecoder {
 
 // ---------------------------------------------------------------- transmit
 
-export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
+export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', 'PSK63F', 'PSK125C12', 'PSK250C6', 'PSK500C2', 'PSK500C4', 'PSK800C2', 'PSK1000C2', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2'] as const;
 export type PskMode = typeof PSK_MODES[number];
-export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000, '8PSK125F': 125, '8PSK125FL': 125, '8PSK250F': 250, '8PSK250FL': 250, '8PSK500F': 500, '8PSK1000F': 1000, '8PSK1200F': 16000 / 13, PSK63RC4: 62.5, PSK63RC5: 62.5, PSK63RC10: 62.5, PSK63RC20: 62.5, PSK63RC32: 62.5, PSK125RC4: 125, PSK125RC5: 125, PSK125RC10: 125, PSK125RC12: 125, PSK125RC16: 125, PSK250RC2: 250, PSK250RC3: 250, PSK250RC5: 250, PSK250RC6: 250, PSK250RC7: 250, PSK500RC2: 500, PSK500RC3: 500, PSK500RC4: 500, PSK800RC2: 800, PSK1000RC2: 1000 };
+export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, PSK63F: 62.5, PSK125C12: 125, PSK250C6: 250, PSK500C2: 500, PSK500C4: 500, PSK800C2: 800, PSK1000C2: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000, '8PSK125F': 125, '8PSK125FL': 125, '8PSK250F': 250, '8PSK250FL': 250, '8PSK500F': 500, '8PSK1000F': 1000, '8PSK1200F': 16000 / 13, PSK63RC4: 62.5, PSK63RC5: 62.5, PSK63RC10: 62.5, PSK63RC20: 62.5, PSK63RC32: 62.5, PSK125RC4: 125, PSK125RC5: 125, PSK125RC10: 125, PSK125RC12: 125, PSK125RC16: 125, PSK250RC2: 250, PSK250RC3: 250, PSK250RC5: 250, PSK250RC6: 250, PSK250RC7: 250, PSK500RC2: 500, PSK500RC3: 500, PSK500RC4: 500, PSK800RC2: 800, PSK1000RC2: 1000 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
 export const isQpsk = (m: PskMode) => m.startsWith('Q');
 
@@ -122,7 +122,11 @@ export const isQpsk = (m: PskMode) => m.startsWith('Q');
  * interleaved pair as two BPSK symbols (the low bit first); the preamble is 1 0 pairs through the code,
  * the idle a NUL, a 1 and 32 zeros, the end 1 1 pairs.
  */
-export const isPskr = (m: PskMode) => m.endsWith('R');
+export const isPskr = (m: PskMode) => m.endsWith('R') || m === 'PSK63F';
+/**
+ * PSK63F (fldigi's BPSK63F, as MultiPSK's PSK63 with FEC): PSK-R at 62.5 baud, but with no interleaver (fldigi's
+ * tx_bit and rx_pskr skip it for this mode); fldigi does not clear the code at its preamble either.
+ */
 
 /**
  * 8PSK without error correction (fldigi's 8PSK125 … 8PSK1000, psk.cxx with _disablefec): three bits a symbol,
@@ -195,14 +199,26 @@ export const PSKR_MC: Record<string, { n: number; dcd: number; depth: number }> 
   PSK1000RC2: { n: 2, dcd: 1024, depth: 160 },
 };
 export const isPskrMc = (m: PskMode) => m in PSKR_MC;
+/**
+ * fldigi's plain multi-carrier PSK (PSK125C12 … PSK1000C2: 12xPSK125, 6xPSK250, 2x and 4xPSK500, 2xPSK800,
+ * 2xPSK1000; psk.cxx): n BPSK carriers 1.4 baud apart as PSK-R's, with no code: PSK's own Varicode bits (and the
+ * two 0s after each character) as symbols, to the carriers in turn, read back in that order. Preamble: fldigi's
+ * DCD length in reversals; end: as many steady symbols.
+ */
+export const PSK_MC: Record<string, { n: number; dcd: number }> = {
+  PSK125C12: { n: 12, dcd: 128 }, PSK250C6: { n: 6, dcd: 512 }, PSK500C2: { n: 2, dcd: 512 }, PSK500C4: { n: 4, dcd: 512 },
+  PSK800C2: { n: 2, dcd: 512 }, PSK1000C2: { n: 2, dcd: 1024 },
+};
+export const isPskMc = (m: PskMode) => m in PSK_MC;
 /** a PSK mode's carriers, and how far its signal reaches each side of the frequency (Hz): one carrier's main
  * lobe (± a baud); several, the outer carriers and half a baud (their lobes overlap, so that holds the text) */
-export const pskCarriers = (m: PskMode) => PSKR_MC[m]?.n ?? 1;
+export const pskCarriers = (m: PskMode) => PSKR_MC[m]?.n ?? PSK_MC[m]?.n ?? 1;
 export const pskHalfWidth = (m: PskMode) => pskCarriers(m) > 1 ? ((pskCarriers(m) - 1) * 1.4 * PSK_BAUD[m]) / 2 + PSK_BAUD[m] / 2 : PSK_BAUD[m];
 /** PSK-R's depth and DCD length, one carrier or several */
 const rShape = (m: string) => PSKR_SHAPE[m] ?? PSKR_MC[m];
 /** fldigi's interleaver depth and DCD length (preamble bits) */
 export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
+  PSK63F: { depth: 0, dcd: 64 },   // (depth 0: the interleaver passes everything straight through)
   PSK125R: { depth: 40, dcd: 128 }, PSK250R: { depth: 80, dcd: 256 }, PSK500R: { depth: 160, dcd: 512 }, PSK1000R: { depth: 160, dcd: 512 },
 };
 
@@ -429,6 +445,7 @@ export class PskModulator {
       this.acc = this.accN = 0;
       return this.join([this.turns(new Array(PSK8_DCD[this.p.mode]).fill(turn8(0))), this.sym8(this.rchars([0]))]);
     }
+    if (isPskMc(this.p.mode)) { this.mcq = []; this.mcAcc = 0; return this.bits(new Array(PSK_MC[this.p.mode].dcd).fill(0)); }
     if (!this.pskr) return this.idle(Math.round(this.baud));
     this.renc = new ConvEncoder();
     this.inlv().flush();
@@ -442,7 +459,8 @@ export class PskModulator {
 
   /** Audio for these data bits (BPSK: 0 = reversal; QPSK: through the code, 0s idle as reversals). */
   bits(bits: number[]): Float32Array {
-    return this.turns(bits.map(b => this.qpsk ? QPSK_TURN[this.enc.encode(b)] : b ? QPSK_TURN[2] : QPSK_TURN[0]));
+    const t = bits.map(b => this.qpsk ? QPSK_TURN[this.enc.encode(b)] : b ? QPSK_TURN[2] : QPSK_TURN[0]);
+    return this.carriers > 1 ? this.mcTurns(t) : this.turns(t);
   }
 
   /** Audio for these phase changes, each a (cos, sin) multiplier of the carrier. */
@@ -496,7 +514,7 @@ export class PskModulator {
     return this.bpsk(this.rbits(data));
   }
   /** steady carrier (no phase changes) */
-  carrier(symbols: number) { return this.turns(new Array(symbols).fill(QPSK_TURN[2])); }
+  carrier(symbols: number) { const t = new Array(symbols).fill(QPSK_TURN[2]); return this.carriers > 1 ? this.mcTurns(t) : this.turns(t); }
   /**
    * The end of a transmission, faded out. BPSK: a few reversals to end the last character, then
    * steady carrier, as fldigi. QPSK: zeros through the code (fldigi sends 32), which push the last
@@ -517,6 +535,8 @@ export class PskModulator {
       const bits = new Array(Math.floor(ovhd / 2) + rShape(this.p.mode).dcd).fill(1);
       return PskModulator.fadeOut(this.bpsk(this.rbits(bits)), this.rate);
     }
+    // several carriers: fldigi's DCD length in steady symbols (which also sends the last part group)
+    if (isPskMc(this.p.mode)) return PskModulator.fadeOut(this.carrier(PSK_MC[this.p.mode].dcd), this.rate);
     const a = this.idle(4), b = PskModulator.fadeOut(this.carrier(Math.round(this.baud / 2)), this.rate);
     const out = new Float32Array(a.length + b.length);
     out.set(a); out.set(b, a.length);
@@ -748,7 +768,7 @@ export class PskDemodulator {
   }
 
   /** several carriers: what each needs, and the last filtered and previous symbol per carrier */
-  private mc: { n: number; sep: number; fir: Float64Array; ph: Float64Array; accI: Float64Array; accQ: Float64Array; bufI: Float64Array[]; bufQ: Float64Array[]; I: Float64Array; Q: Float64Array; prevI: Float64Array; prevQ: Float64Array; cs: number; sn: number } | null = null;
+  private mc: { n: number; sep: number; fir: Float64Array; ph: Float64Array; accI: Float64Array; accQ: Float64Array; bufI: Float64Array[]; bufQ: Float64Array[]; I: Float64Array; Q: Float64Array; prevI: Float64Array; prevQ: Float64Array; cs: number; sn: number; on?: boolean; slowC?: number; slowS?: number } | null = null;
 
   /** several carriers: mix each down, decimate, filter; the timing from them all together (as fldigi) */
   private pushMc(samples: Int16Array | Float32Array, scale: number) {
@@ -808,11 +828,32 @@ export class PskDemodulator {
     // 10 symbols; off tune they all turn the same way, so its size says a signal is there and its angle how far off
     mc.cs = mc.cs * 0.9 + (cs / N) * 0.1; mc.sn = mc.sn * 0.9 + (sn / N) * 0.1;
     this.qual = mc.cs;
-    if (this.o.afcHz > 0 && Math.hypot(mc.cs, mc.sn) > 0.3) {
+    // plain (no code): also a slower average (about 50 symbols, however many carriers) for whether a signal is
+    // there; its size does not depend on the tuning. The AFC moves only once it clearly is: in noise the quick
+    // one passes 0.3 now and then, and the AFC would chase the noise until its phases looked clean
+    const a = Math.min(0.5, 0.02 * N);
+    mc.slowC = (mc.slowC ?? 0) * (1 - a) + (cs / N) * a; mc.slowS = (mc.slowS ?? 0) * (1 - a) + (sn / N) * a;
+    const found = this.rx !== null || mc.on || Math.hypot(mc.slowC, mc.slowS) > 0.42;
+    if (this.o.afcHz > 0 && found && Math.hypot(mc.cs, mc.sn) > 0.3) {
       const hz = (Math.atan2(mc.sn, mc.cs) / 2) * PSK_BAUD[this.o.mode] / (2 * Math.PI);
       this.afc = Math.max(-this.o.afcHz, Math.min(this.o.afcHz, this.afc + hz * 0.1));
     }
-    for (let c = 0; c < N; c++) this.pskrSymbol(re[c], im[c], mc.I[c] * mc.I[c] + mc.Q[c] * mc.Q[c]);
+    if (this.rx) { for (let c = 0; c < N; c++) this.pskrSymbol(re[c], im[c], mc.I[c] * mc.I[c] + mc.Q[c] * mc.Q[c]); return; }
+    // plain (no code): each carrier's bit, lowest first, into PSK's Varicode; printed as one carrier's BPSK.
+    // A group far below the signal's usual size is its fading tail (or silence): no bits, so it prints no junk
+    this.quality = Math.max(0, mc.cs);
+    let pw = 0;
+    for (let c = 0; c < N; c++) pw += mc.I[c] * mc.I[c] + mc.Q[c] * mc.Q[c];
+    this.level = this.level ? this.level + (pw - this.level) / 50 : pw;
+    if (pw < this.level * 0.1) return;
+    // on above 0.42, off below 0.2, from the slower average: noise seldom reaches it. While off, what the decoder
+    // holds is noise or start-up: drop it, so it cannot join the first character
+    mc.on = mc.on ? mc.slowC >= 0.2 : mc.slowC >= 0.42;
+    if (!mc.on) { this.varicode.reset(); return; }
+    for (let c = 0; c < N; c++) {
+      const ch = this.varicode.push(re[c] > 0 ? 1 : 0);
+      if (ch && !this.outside && mc.cs >= this.o.squelch) this.onChar(ch, mc.cs);
+    }
   }
 
   /** 4 / 3 the rate: at 4 × the input there are three zeros between samples; low-pass; keep every third */
