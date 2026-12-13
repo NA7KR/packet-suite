@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.27 — 2026-12-13
 
 ### Added
 - **More of fldigi's modes:**
@@ -20,6 +20,7 @@
 - **DominoEX 44 and 88:** decode clean, read a copy of fldigi's transmitter written out from `dominoex.cxx`, and ours sends the same audio. They copy at -6 and -3 dB SNR.
 - **PSK63F:** goes through every PSK-R test (any timing, anywhere in the passband, fldigi's transmitter written out). It copies at -6 dB.
 - **Plain multi-carrier PSK:** decodes clean, any timing, a little off tune. It copies at +9 dB (PSK500C2, PSK800C2) and +12 (the rest). Noise alone and the end print nothing (also checked over 10 × 30 s of noise per mode). It sends what fldigi's transmitter, written out from `psk.cxx`, sends, and reads that back. An engine test sends PSK500C2 end to end.
+- **OFDM:** decodes clean, any timing, on fldigi's frequency or elsewhere, 4 Hz off tune. It copies at +3 dB (500F), +6 (750F), +15 (2000F), +21 (2000) and +24 (3500); noise alone prints nothing. It sends what fldigi's transmitter, written out from `psk.cxx`, sends, and reads its whole transmission. An engine test sends OFDM750F end to end, and the real-app test runs OFDM500F and OFDM750F (receive, AFC, send, log).
 - **RSID:** the new modes switch.
 - **SSTV narrow modes:**
   - Every narrow VIS code is heard as itself and nothing else; one not known is named.
