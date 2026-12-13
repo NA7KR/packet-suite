@@ -86,6 +86,7 @@ import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
 import { MFSK_DEFAULT, MfskDemodulator, MfskModulator } from './mfsk';
 import { spectrumRow } from './ft8';
 import { RsidDetector, rsidFor, rsidWave, type Detector } from './rsid';
+import { ScanRunner, scanHere, type Found } from './scanner';
 import { modeHzKey } from '../shared/types';
 import type { KeyboardMode, RttySettings, RttyStatus } from '../shared/types';
 
@@ -182,6 +183,10 @@ export class RttyEngine extends EventEmitter {
    *  whatever the mode, and what it finds goes to the screen as a 'detect' event */
   private rsid = new RsidDetector(12000);
   private detectors: Detector[] = [this.rsid, this.sstv];
+  /** the mode scanner (Settings: scanRx); `scanWith` runs a scan, in a process of its own in the app */
+  scanWith: (x: Float32Array) => Promise<Found[]> = scanHere;
+  private scanner = new ScanRunner(() => this.scanWith, signals => { if (this.running && this.d.settings().scanRx) this.emit('scan', signals); });
+  private scanOn = false;
 
   constructor(private d: RttyDeps) {
     super();
@@ -354,6 +359,8 @@ export class RttyEngine extends EventEmitter {
     if (!this.running) return;
     if (this.isSstv()) this.sstv.end('stopped');   // saved, if it has a few lines
     this.running = false;
+    this.scanner.reset();
+    if (this.scanOn) { this.scanOn = false; this.emit('scan', []); }
     this.d.audioStop();
     this.changed();
   }
@@ -402,6 +409,10 @@ export class RttyEngine extends EventEmitter {
     // while we transmit, the receiver hears ourselves (or nothing): don't print it
     // (SSTV hears every picture's VIS code itself, whatever RxID says, and needs no notice of it)
     if (!this.transmitting) {
+      const scan = !!this.d.settings().scanRx;
+      if (scan) this.scanner.push(samples);
+      else if (this.scanOn) { this.scanner.reset(); this.emit('scan', []); }
+      this.scanOn = scan;
       const listen = (this.d.settings().rsidRx ?? 'show') !== 'off', sstv = this.isSstv();
       for (const det of this.detectors) {
         if (!listen && !(sstv && det === this.sstv)) continue;

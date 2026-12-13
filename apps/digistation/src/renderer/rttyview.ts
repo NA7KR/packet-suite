@@ -147,6 +147,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const rxidSel = h('select', { class: 'band', title: "Mode IDs heard (fldigi's RSID, SSTV's VIS code): show which mode it is and where, or switch to it" },
     h('option', { value: 'off' }, 'RxID off'), h('option', { value: 'show' }, 'RxID'), h('option', { value: 'switch' }, 'RxID + switch')) as HTMLSelectElement;
   const txidBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const scanBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const detectText = h('span');
   const detectGo = h('button', { class: 'small' }, 'Switch') as HTMLButtonElement;
   const detectBar = h('div', { class: 'ft8-status note rsid-bar', hidden: true }, detectText, ' ', detectGo,
@@ -172,6 +173,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   pilotBox.onchange = () => set({ pskPilot: pilotBox.checked });
   rxidSel.onchange = () => set({ rsidRx: rxidSel.value as RttySettings['rsidRx'] });
   txidBox.onchange = () => set({ rsidTx: txidBox.checked });
+  scanBox.onchange = () => set({ scanRx: scanBox.checked });
   /** go to what a detector found: its mode, speed and frequency (a hidden mode too) */
   const goTo = (d: Detection) => {
     if (!d.mode) return;
@@ -272,7 +274,26 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const spaceLine = h('div', { class: 'wf-tone space', title: 'Space' });
   const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
     h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
-  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (RTTY: between its two tones; Olivia, THOR and DominoEX: the middle of the signal, within a few Hz; MT63: the middle of the block, within about 10 Hz; Throb: the middle, within a few Hz; CW: on the tone, within about 20 Hz)' }, canvas, markLine, spaceLine, axis);
+  // the mode scanner: what each signal is, over it on the waterfall and in a list under it (click one to go to it)
+  const scanMarks = h('div', { class: 'wf-scan' });
+  const scanList = h('div', { class: 'scan-list', hidden: true });
+  const showScan = (signals: Detection[]) => {
+    const list = [...signals].sort((a, b) => a.hz - b.hz);
+    scanMarks.replaceChildren(...list.map(d => h('span', {
+      class: `wf-scan-mark${d.sure ? ' sure' : ''}`, title: `${d.label} at ${Math.round(d.hz)} Hz${d.measured ? `: ${d.measured}` : ''}`,
+      style: `left:${(d.hz / WF_MAX_HZ) * 100}%;width:${Math.max(0.4, ((d.width ?? 0) / WF_MAX_HZ) * 100)}%`,
+    }, h('b', {}, d.label.replace(/ \(.*\)$/, '').split(' or ')[0] + (d.label.includes(' or ') ? ' …' : '')))));
+    scanList.replaceChildren(...list.map(d => {
+      const row = h('button', {
+        class: `small scan-item${d.sure ? ' sure' : ''}`, disabled: !d.mode,
+        title: d.mode ? `Go to ${d.label.split(' or ')[0]} at ${Math.round(d.hz)} Hz${d.measured ? `\n${d.measured}` : ''}` : (d.measured ?? 'Not a mode DigiStation has'),
+      }, `${Math.round(d.hz)} Hz · ${d.label}`) as HTMLButtonElement;
+      row.onclick = () => goTo(d);
+      return row;
+    }));
+    scanList.hidden = !list.length;
+  };
+  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (RTTY: between its two tones; Olivia, THOR and DominoEX: the middle of the signal, within a few Hz; MT63: the middle of the block, within about 10 Hz; Throb: the middle, within a few Hz; CW: on the tone, within about 20 Hz)' }, canvas, scanMarks, markLine, spaceLine, axis);
   canvas.addEventListener('click', e => {
     if (isSstv()) return;    // SSTV is read wherever it is: 1200 … 2300 Hz
     const r = canvas.getBoundingClientRect();
@@ -453,14 +474,15 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   abortBtn.onclick = () => void api.rttyAbort();
 
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
+  const scanLabel = h('label', { class: 'check', title: 'Mode scanner: name every signal heard (its mode, from its shape) over it on the waterfall and in a list; click one in the list to go to it. A guess, not a decode: "or" names modes that sound the same. Off by default (it takes some CPU)' }, scanBox, 'Scan');
   const txidLabel = h('label', { class: 'check', title: "Send RSID (fldigi's mode ID) at the start of each transmission, so fldigi users see the mode. Off by default, as in fldigi; some speeds have none" }, txidBox, 'TxID');
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
-      revLabel, pilotLabel, rxidSel, txidLabel,
+      revLabel, pilotLabel, rxidSel, txidLabel, scanLabel,
       sqlLabel, meter, freqText),
-    statusLine, detectBar, wf, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
+    statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
@@ -572,6 +594,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     pilotBox.checked = !!s.pskPilot;
     rxidSel.value = s.rsidRx ?? 'show';
     txidBox.checked = !!s.rsidTx;
+    scanBox.checked = !!s.scanRx;
+    if (!s.scanRx) showScan([]);
     // modes that cannot send, or have no RSID
     txidLabel.hidden = ['NAVTEX', 'WEFAX', 'SSTV', 'JTTY', 'FSQ'].includes(mode);
     oliviaSel.hidden = !olivia || contestia;
@@ -813,6 +837,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'sstv': drawSstv(e); break;
       case 'notice': toast(e.text, e.level === 'error' ? 'err' : ''); break;
       case 'detect': detected(e.detection); break;
+      case 'scan': showScan(e.signals); break;
     }
   });
   setInterval(async () => {

@@ -1,5 +1,12 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Mode scanner:** **Scan** in the keyboard screen's toolbar (off by default) names every signal on the waterfall
+  from its shape (tones, carriers, speed, keying), over it on the waterfall and in a list; click one to go to it.
+  Modes that sound alike are named together. It runs in its own process. It hasn't been tried on the air yet.
+
 ## 0.1.28 — 2026-12-13
 
 ### Fixed

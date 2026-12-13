@@ -390,6 +390,24 @@ what you are sending. It is off by default, as in fldigi. Some speeds have no RS
 and X9, MFSK4, and RTTY other than 45.45 and 50 Bd at
 170 Hz, 75 Bd at 850 Hz, and fldigi's two ASCII settings); FSQ, JTTY, NAVTEX, WEFAX and SSTV have none.
 
+## Mode scanner
+
+**Scan** in the keyboard screen's toolbar (off by default) names every signal on the waterfall from its shape,
+without a mode ID: it works out how many tones or carriers a signal has, how far apart, how fast it keys and
+whether it changes phase or tone, and matches that to the modes DigiStation knows. Every 2 s it looks at the last
+6 s of receive audio, in a process of its own, so the receiver doesn't slow down.
+
+Each signal's name is shown over it on the waterfall (a green line when the scanner is sure), and in a list under
+the waterfall. Click one in the list to go to that mode, speed and frequency. Some modes sound exactly alike (PSK31
+and PSK63F, Olivia 8/250 and Contestia 8/250, DominoEX and THOR at the same speed); then it names them all, for
+example "Olivia 8/250 or Contestia 8/250 or MFSK31 (likely Olivia 8/250)". A signal it can't match is shown as
+"Unknown" with its width.
+
+It is a guess, not a decode. In tests with our own transmitters at 6 dB SNR it names RTTY, PSK (one carrier and
+fldigi's multi-carrier PSK-R and OFDM), Olivia, Contestia, MFSK, DominoEX, THOR, MT63, Throb, IFKP, CW, Feld Hell
+and NAVTEX. It doesn't yet tell apart Hell's faster modes, FSK Hell or Hell 80, and slow FSQ and IFKP-0.5 are hit
+and miss. It hasn't been tried on the air yet.
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode
