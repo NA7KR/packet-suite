@@ -47,7 +47,8 @@
  * start a few ms out are corrected as the picture comes in; when it ends, the whole picture is drawn again with
  * the final fit. A picture can also be started by hand (no VIS heard): the line start is found from the syncs.
  *
- * sstvWave sends a picture the same way, for the tests (and for sending SSTV later).
+ * Sending: sstvTones (the VIS code, AVT's header, then the lines, as MMSSTV sends them), made into audio by
+ * SstvSender a piece at a time; sstvWave all at once (the tests).
  */
 
 import type { Detection } from '../shared/types';
@@ -757,10 +758,10 @@ export class SstvReceiver implements Detector {
   }
 }
 
-// ------------------------------------------------------------------ sending (the tests)
+// ------------------------------------------------------------------ sending
 
-/** a picture (RGB, width × height × 3) as SSTV audio, with its VIS code first */
-export function sstvWave(m: SstvMode, rgb: Uint8Array, rate: number, amp = 0.3, vis = true): Float32Array {
+/** a picture (RGB, width × height × 3) as SSTV tones [ms, Hz] (0 Hz: nothing), with its VIS code first */
+export function sstvTones(m: SstvMode, rgb: Uint8Array, vis = true): [number, number][] {
   const tones: [number, number][] = [];      // [ms, Hz]
   if (vis && m.vis < 0) for (let i = 0; i < 1220; i++) tones.push([2.05, 1500], [2.05, 2300]);   // FAX480's start
   else if (vis && m.kind === 'narrow') {
@@ -811,17 +812,40 @@ export function sstvWave(m: SstvMode, rgb: Uint8Array, rate: number, amp = 0.3, 
       }
     }
   }
-  const total = tones.reduce((s, t) => s + t[0], 0);
-  const out = new Float32Array(Math.ceil((total * rate) / 1000));
-  let k = 0, end = tones[0][0], ph = 0;
-  for (let i = 0; i < out.length; i++) {
-    const t = (i * 1000) / rate;
-    while (t >= end && k < tones.length - 1) end += tones[++k][0];
-    ph += (2 * Math.PI * tones[k][1]) / rate;
-    if (ph > Math.PI) ph -= 2 * Math.PI;
-    out[i] = tones[k][1] ? amp * Math.sin(ph) : 0;
+  return tones;
+}
+
+/** SSTV audio from its tones, a piece at a time (a picture takes up to 7 minutes), the phase running on from one
+ *  tone to the next */
+export class SstvSender {
+  readonly samples: number;
+  private i = 0; private k = 0; private end: number; private ph = 0;
+  constructor(private tones: [number, number][], private rate: number, private amp = 0.3) {
+    this.samples = Math.ceil((tones.reduce((s, t) => s + t[0], 0) * rate) / 1000);
+    this.end = tones[0][0];
   }
-  return out;
+  /** how much has been made, 0 … 1 */
+  get done() { return this.samples ? this.i / this.samples : 1; }
+  /** the next `ms` (the rest if less), or null when all is sent */
+  next(ms: number): Float32Array | null {
+    const n = Math.min(this.samples - this.i, Math.max(1, Math.round((ms * this.rate) / 1000)));
+    if (n <= 0) return null;
+    const out = new Float32Array(n), tones = this.tones;
+    for (let j = 0; j < n; j++, this.i++) {
+      const t = (this.i * 1000) / this.rate;
+      while (t >= this.end && this.k < tones.length - 1) this.end += tones[++this.k][0];
+      this.ph += (2 * Math.PI * tones[this.k][1]) / this.rate;
+      if (this.ph > Math.PI) this.ph -= 2 * Math.PI;
+      out[j] = tones[this.k][1] ? this.amp * Math.sin(this.ph) : 0;
+    }
+    return out;
+  }
+}
+
+/** a picture (RGB, width × height × 3) as SSTV audio, with its VIS code first */
+export function sstvWave(m: SstvMode, rgb: Uint8Array, rate: number, amp = 0.3, vis = true): Float32Array {
+  const s = new SstvSender(sstvTones(m, rgb, vis), rate, amp);
+  return s.next((s.samples * 1000) / rate) ?? new Float32Array(0);
 }
 
 /** an RGB picture as a PNG (colour type 2) */

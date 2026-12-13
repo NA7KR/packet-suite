@@ -161,6 +161,7 @@ const api: PacketApi = {
   rttyRx: () => call('rttyRx'),
   rttyAbort: () => call('rttyAbort'),
   rttyPicture: (what: 'start' | 'end') => call('rttyPicture', what),
+  rttySendPicture: (rgb: string, id: string) => call('rttySendPicture', rgb, id),
   rttyLog: q => call('rttyLog', q),
   onRtty: cb => { listeners.rtty.push(cb as Listener); },
   wrlTest: key => call('wrlTest', key ?? ''),

@@ -96,7 +96,7 @@ export class WebServer {
       this.error = `Certificate: ${(e as Error).message}`;
       return;
     }
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 3 * 1024 * 1024 });   // an SSTV picture to send: up to 800 × 616 RGB, base64
     this.server.on('upgrade', (req, sock, head) => {
       if (req.url !== '/ws' || !this.authed(req) || !this.sameOrigin(req)) { sock.destroy(); return; }
       this.wss!.handleUpgrade(req, sock, head, ws => this.client(ws));
@@ -361,6 +361,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'rttyRx': return c.rttyRx();
       case 'rttyAbort': return c.rttyAbort();
       case 'rttyPicture': return c.rttyPicture(a[0] === 'end' ? 'end' : 'start');
+      case 'rttySendPicture': return c.rttySendPicture(str(0), str(1));
       case 'rttyLog': return c.rttyLog((a[0] ?? {}) as Parameters<Core['rttyLog']>[0]);
       case 'wrlTest': return c.wrlTest(str(0));
       case 'netInterfaces': return c.netInterfaces();

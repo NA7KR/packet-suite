@@ -99,7 +99,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const wefaxName = (m: string) => (m === 'WEFAX288' ? 'WEFAX IOC 288' : 'WEFAX IOC 576');
   const wefaxSel = h('select', { class: 'band', title: 'WEFAX index of cooperation: 576 (1809 pixels a line) is what almost every station sends; 288 (904) is rare. Receive only: put the dial 1.9 kHz below the station\'s frequency, USB' },
     ...WEFAX_KEYBOARD_MODES.map(m => h('option', { value: m }, m === 'WEFAX288' ? 'IOC 288' : 'IOC 576'))) as HTMLSelectElement;
-  const sstvSel = h('select', { class: 'band', title: 'SSTV: the mode a picture started with Start picture is read in. A picture with a VIS code (most are) picks its own mode.' },
+  const sstvSel = h('select', { class: 'band', title: 'SSTV: the mode a picture is sent in, and the one a picture started with Start picture is read in. A picture heard with a VIS code (most are) picks its own mode.' },
     ...SSTV_KEYBOARD_MODES.map(([id, name]) => h('option', { value: id }, name))) as HTMLSelectElement;
   const sstvName = (id: string | undefined) => SSTV_KEYBOARD_MODES.find(m => m[0] === id)?.[1] ?? 'Martin 1';
   const picBtn = h('button', { title: 'SSTV: read a picture now in the mode chosen (for one whose VIS code was missed), or end the one coming in (it is saved)' }, 'Start picture') as HTMLButtonElement;
@@ -201,9 +201,61 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   ifkpSel.onchange = () => set({ ifkpSpeed: ifkpSel.value });
   navtexSel.onchange = () => set({ navtexMode: navtexSel.value });
   wefaxSel.onchange = () => set({ wefaxMode: wefaxSel.value });
-  sstvSel.onchange = () => set({ sstvMode: sstvSel.value });
+  sstvSel.onchange = async () => { await set({ sstvMode: sstvSel.value }); sstvPrepare(); };
   picBtn.onclick = async () => { try { st = await api.rttyPicture(st?.sstvReceiving ? 'end' : 'start'); render(); } catch (e) { toast(clean(e), 'err'); } };
   lpmSel.onchange = () => set({ wefaxLpm: Number(lpmSel.value) });
+  // SSTV send: a picture chosen, fitted to the mode's size (filling it, the middle kept), the text on it top left
+  const sstvFile = h('input', { type: 'file', accept: 'image/*', hidden: true }) as HTMLInputElement;
+  const sstvPickBtn = h('button', { title: 'SSTV: choose a picture to send (it is fitted to the mode chosen, filling it)' }, 'Picture…') as HTMLButtonElement;
+  const sstvTextIn = h('input', { class: 'band', size: 10, maxlength: 40, placeholder: 'Text on it', style: 'width: 9em; flex: none', title: 'SSTV: text written on the picture sent, top left (your call, by default); empty for none' }) as HTMLInputElement;
+  const sstvSendBtn = h('button', { title: 'SSTV: send the picture in the mode chosen (its VIS code first), or stop sending' }, 'Send picture') as HTMLButtonElement;
+  let sstvImg: ImageBitmap | null = null;
+  const sstvTextNow = () => rs().sstvText ?? settings().mycall ?? '';
+  /** the picture to send at the mode's size, as RGB; also shown on the SSTV screen */
+  const sstvPrepare = (): { rgb: Uint8Array; id: string } | null => {
+    if (!sstvImg) return null;
+    const id = sstvSel.value, mode = SSTV_KEYBOARD_MODES.find(m => m[0] === id);
+    if (!mode) return null;
+    const [, , w, ht] = mode;
+    const c = document.createElement('canvas'); c.width = w; c.height = ht;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, ht);
+    const k = Math.max(w / sstvImg.width, ht / sstvImg.height);
+    g.drawImage(sstvImg, (w - sstvImg.width * k) / 2, (ht - sstvImg.height * k) / 2, sstvImg.width * k, sstvImg.height * k);
+    const text = sstvTextNow().trim();
+    if (text) {
+      g.font = `bold ${Math.round(ht / 8)}px sans-serif`; g.textBaseline = 'top';
+      g.lineWidth = Math.max(2, ht / 60); g.strokeStyle = '#000'; g.fillStyle = '#fff'; g.lineJoin = 'round';
+      g.strokeText(text, w * 0.03, ht * 0.03, w * 0.94); g.fillText(text, w * 0.03, ht * 0.03, w * 0.94);
+    }
+    const px = g.getImageData(0, 0, w, ht).data, rgb = new Uint8Array(w * ht * 3);
+    for (let i = 0, j = 0; i < w * ht; i++, j += 4) { rgb[3 * i] = px[j]; rgb[3 * i + 1] = px[j + 1]; rgb[3 * i + 2] = px[j + 2]; }
+    // the black and white modes send its brightness: shown so
+    if (['BW8', 'BW12', 'FAX480'].includes(id)) {
+      for (let j = 0; j < px.length; j += 4) px[j] = px[j + 1] = px[j + 2] = Math.round(0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]);
+    }
+    if (sstvCanvas.width !== w || sstvCanvas.height !== ht) { sstvCanvas.width = w; sstvCanvas.height = ht; }
+    sg.putImageData(new ImageData(px, w, ht), 0, 0);
+    return { rgb, id };
+  };
+  sstvPickBtn.onclick = () => sstvFile.click();
+  sstvFile.onchange = async () => {
+    const file = sstvFile.files?.[0];
+    if (!file) return;
+    try { sstvImg = await createImageBitmap(file); sstvPrepare(); render(); } catch { toast('That file is not a picture', 'err'); }
+    sstvFile.value = '';
+  };
+  sstvTextIn.onchange = async () => { await set({ sstvText: sstvTextIn.value }); sstvPrepare(); };
+  sstvSendBtn.onclick = async () => {
+    try {
+      if (st?.sstvSending) { await api.rttyAbort(); return; }
+      const p = sstvPrepare();
+      if (!p) { toast('Choose a picture first', 'err'); return; }
+      let bin = '';
+      for (let i = 0; i < p.rgb.length; i += 0x8000) bin += String.fromCharCode(...p.rgb.subarray(i, i + 0x8000));
+      st = await api.rttySendPicture(btoa(bin), p.id); render();
+    } catch (e) { toast(clean(e), 'err'); }
+  };
   hellSel.onchange = () => set({ hellMode: hellSel.value, ...(hellSel.value === 'HELLX9' ? { hellHz: 1700 } : {}) });
   mfskSel.onchange = () => set({ mfskSpeed: mfskSel.value });
   squelch.onchange = () => set({ squelch: Number(squelch.value) });
@@ -405,7 +457,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel,
       sqlLabel, meter, freqText),
     statusLine, detectBar, wf, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
@@ -500,6 +552,13 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     sstvCanvas.hidden = !sstv;
     picBtn.hidden = !sstv || !st.running;
     picBtn.textContent = st.sstvReceiving ? 'End picture' : 'Start picture';
+    picBtn.disabled = !!st.sstvSending;
+    sstvPickBtn.hidden = sstvTextIn.hidden = !sstv;
+    sstvSendBtn.hidden = !sstv || !st.running;
+    sstvSendBtn.textContent = st.sstvSending ? 'Stop sending' : 'Send picture';
+    sstvSendBtn.classList.toggle('danger', !!st.sstvSending);
+    sstvSendBtn.disabled = !st.sstvSending && (!sstvImg || st.transmitting);
+    if (document.activeElement !== sstvTextIn) sstvTextIn.value = sstvTextNow();
     hellSel.value = s.hellMode ?? 'FELDHELL';
     mfskSel.value = s.mfskSpeed ?? 'MFSK16';
     hellCanvas.hidden = !hell;
@@ -621,7 +680,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       spaceLine.hidden = false;
       spaceLine.style.left = `${(1500 / WF_MAX_HZ) * 100}%`;
       spaceLine.title = 'Black (1500 Hz)';
-      const what = st.sstvReceiving ? `${st.sstvReceiving}, line ${st.sstvLines ?? 0}` : st.running ? 'waiting for a picture (its VIS code)' : '';
+      const what = st.sstvSending ? `sending ${st.sstvSending}, ${st.sstvSent ?? 0} %` : st.sstvReceiving ? `${st.sstvReceiving}, line ${st.sstvLines ?? 0}` : st.running ? 'waiting for a picture (its VIS code)' : '';
       const saved = st.sstvSaved ? ` · ${st.sstvPictures ?? 0} saved, last ${st.sstvSaved.split(/[\\/]/).pop()}` : '';
       freqText.textContent = `${what}${saved}`;
       freqText.title = st.sstvSaved ? `The last picture: ${st.sstvSaved}` : 'SSTV: a picture starts on its VIS code (the mode is in it), or with Start picture. The slant from a sound card a little fast or slow is put right as it comes in.';
@@ -730,9 +789,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxBtn.disabled = !st.transmitting;
     abortBtn.disabled = !st.transmitting;
     statusLine.textContent = st.error ? st.error
-      : !st.running && sstv ? 'Press Start to listen. A picture starts by itself on its VIS code; for one whose VIS code was missed, choose its mode and press Start picture.'
+      : !st.running && sstv ? 'Press Start to listen. A picture starts by itself on its VIS code; for one whose VIS code was missed, choose its mode and press Start picture. To send one: Picture…, then Send picture (in the mode chosen).'
       : !st.running ? `Press Start to listen. Click the middle of ${cw ? 'a CW' : jtty ? 'a JTTY' : mfsk ? 'an MFSK' : hell ? `a ${hellName(s.hellMode ?? 'FELDHELL')}` : thor ? 'a THOR' : domino ? 'a DominoEX' : mt63 ? 'an MT63' : throb ? 'a Throb' : fsq ? 'an FSQ' : ifkp ? 'an IFKP' : navtex ? 'a NAVTEX' : wefax ? 'a WEFAX' : contestia ? 'a Contestia' : olivia ? 'an Olivia' : psk ? 'a PSK' : 'an RTTY'} signal on the waterfall.`
         : st.transmitting && jtty ? `Transmitting · JTTY sends each line when it is ended (Enter)${st.queued ? ` · ${st.queued} characters waiting` : ''}`
+        : st.transmitting && st.sstvSending ? `Sending an SSTV picture, ${st.sstvSending} · Stop sending (or Esc) to stop`
         : st.transmitting ? `Transmitting${st.queued ? ` · ${st.queued} characters to go` : ' · type, or RX to finish'}`
           : psk ? `Listening · ${shown} · ${(s.pskSideband ?? 'USB') === 'leave' ? 'radio mode left as it is' : s.pskSideband ?? 'USB'}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`
             : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${framingText(s)}${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;

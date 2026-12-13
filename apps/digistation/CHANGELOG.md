@@ -11,6 +11,9 @@
 - **More SSTV modes (receive), 48 in all:**
   - **MMSSTV's narrow modes:** MN73, MN110, MN140, MC110, MC140 and MC180. They use 1900 to 2300 Hz and have their own 24-bit VIS code.
   - **AVT 90:** it has no sync pulses, so where its lines start is read from the coded header sent after its VIS code. As in MMSSTV, its slant is not put right.
+- **SSTV send:**
+  - **Picture…** chooses a picture. It is fitted to the mode's size and shown, with your call (or any text) written on it.
+  - **Send picture** keys the radio and sends the picture in the mode chosen (any of the 48), VIS code first. **Stop sending** (or Esc) stops it.
 
 ### Testing
 - **DominoEX 44 and 88:** decode clean, read a copy of fldigi's transmitter written out from `dominoex.cxx`, and ours sends the same audio. They copy at -6 and -3 dB SNR.
@@ -24,6 +27,10 @@
   - It comes back to within 4 of 255 whether the audio starts at its first, second or third VIS code, and with most of the header lost under noise.
   - It is started by hand during the header, and it still comes back weak (about 8 dB SNR).
 - **SSTV noise:** ten minutes of noise at three levels starts no picture.
+- **SSTV send:**
+  - Sent a piece at a time, it is the same audio as all at once.
+  - The engine keys up, sends a Robot B&W 8 picture that reads back as sent, and keys down. A wrong-size picture is refused. Stop keys down at once.
+  - The screen test chooses a picture, checks the preview, sends it (the fake radio keys up, then down when it has gone), and stops a second one.
 
 ## 0.1.26 — 2026-12-12
 

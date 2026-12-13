@@ -43,8 +43,9 @@
  * end ("  \b  ").
  * NAVTEX and SITOR-B: receive only.
  * WEFAX: receive only; each picture line is handed on ('wefax-row'), and the picture when it ends ('wefax-image').
- * SSTV: receive only; started by its VIS code (heard in every mode, as RSID is) or by hand (picture('start')); the
- * lines as they come ('sstv-rows'), and the whole picture drawn again when it ends ('sstv-image').
+ * SSTV: started by its VIS code (heard in every mode, as RSID is) or by hand (picture('start')); the lines as they
+ * come ('sstv-rows'), and the whole picture drawn again when it ends ('sstv-image'). sendPicture sends one (its VIS
+ * code, then the lines; no TxID, the VIS code says the mode), a piece at a time, and keys down when it ends.
  * IFKP, as fldigi sends it: two idle symbols, the text (idles while waiting), one idle symbol.
  * Throb and ThrobX, as fldigi sends them: 4 idles, the text (idles while waiting), one idle and one more
  * so the last character is clear of the key-up. No error correction.
@@ -78,7 +79,7 @@ import { THROB_DEFAULT, ThrobDemodulator, ThrobModulator } from './throb';
 import { FSQ_DEFAULT, FsqDemodulator, FsqModulator } from './fsq';
 import { IFKP_DEFAULT, IfkpDemodulator, IfkpModulator } from './ifkp';
 import { NAVTEX_DEFAULT, NavtexDemodulator, navtexSubject } from './navtex';
-import { SSTV_DEFAULT, SstvReceiver, type SstvMode, type SstvPicture } from './sstv';
+import { SSTV_DEFAULT, SstvReceiver, SstvSender, sstvMode, sstvTones, type SstvMode, type SstvPicture } from './sstv';
 import { WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, WefaxDemodulator } from './wefax';
 import { MT63_DEFAULT, Mt63Demodulator, Mt63Modulator, mt63DefaultHz } from './mt63';
 import { HELL_DEFAULT, HellDemodulator, HellModulator } from './hell';
@@ -157,6 +158,8 @@ export class RttyEngine extends EventEmitter {
   });
   private sstvPictures = 0;
   private sstvSaved = '';
+  /** SSTV: the picture being sent, and its mode's name */
+  private sstvTx: { sender: SstvSender; name: string } | null = null;
   private domino: DominoDemodulator;
   private mt63: Mt63Demodulator;
   private hell: HellDemodulator;
@@ -233,6 +236,57 @@ export class RttyEngine extends EventEmitter {
     else this.sstv.end('ended');
     this.changed();
   }
+  /** SSTV: send a picture (RGB, the mode's width × height × 3) in mode `id`; keys down when it has gone */
+  async sendPicture(rgb: Uint8Array, id: string) {
+    if (!this.running || !this.isSstv()) throw new Error('Start SSTV first');
+    if (this.transmitting) throw new Error('Already transmitting');
+    const m = sstvMode(id);
+    if (!m) throw new Error(`No SSTV mode ${id}`);
+    if (rgb.length !== m.width * m.height * 3) throw new Error(`${m.name} pictures are ${m.width} × ${m.height}`);
+    this.sstv.end('a new picture');   // one coming in is saved (if it has a few lines)
+    this.sstvTx = { sender: new SstvSender(sstvTones(m, rgb), RATE_OUT, this.d.txLevel()), name: m.name };
+    this.transmitting = true;
+    this.finishing = false;
+    this.changed();
+    try {
+      await this.d.ptt(true);
+    } catch (e) {
+      this.transmitting = false; this.sstvTx = null;
+      this.error = `PTT: ${(e as Error).message}`;
+      this.changed();
+      throw e;
+    }
+    this.aheadUntil = this.now() + 150;
+    this.pump = setInterval(() => this.sstvFill(), 100);
+    this.sstvFill();
+  }
+  private sstvLastPct = -1;
+  private sstvFill() {
+    const tx = this.sstvTx;
+    if (!this.transmitting || !tx) return;
+    while (this.aheadUntil - this.now() < AHEAD_MS) {
+      const w = tx.sender.next(300);
+      if (!w) { void this.sstvFinish(); return; }
+      this.queueAudio(w, '');
+    }
+    const pct = Math.floor(tx.sender.done * 100);
+    if (pct !== this.sstvLastPct) { this.sstvLastPct = pct; this.changed(); }
+  }
+  private async sstvFinish() {
+    if (this.finishing) return;
+    this.finishing = true;
+    if (this.pump) clearInterval(this.pump);
+    this.pump = null;
+    await new Promise(r => setTimeout(r, Math.max(0, this.aheadUntil - this.now()) + 150));
+    if (!this.finishing) return;   // aborted meanwhile
+    this.finishing = false;
+    this.transmitting = false;
+    this.sstvTx = null;
+    this.sstv.reset();             // it heard nothing while we sent
+    await this.d.ptt(false).catch(() => undefined);
+    this.emit('tx-end');
+    this.changed();
+  }
   /** WEFAX: the file the last picture was saved to (shown on the screen) */
   wefaxSavedTo(file: string) { this.wefaxSaved = file; this.changed(); }
   private isHell() { return this.mode() === 'HELL'; }
@@ -268,6 +322,8 @@ export class RttyEngine extends EventEmitter {
       sstvLines: this.isSstv() && this.running && this.sstv.receiving ? this.sstv.lines : undefined,
       sstvPictures: this.isSstv() ? this.sstvPictures : undefined,
       sstvSaved: this.isSstv() && this.sstvSaved ? this.sstvSaved : undefined,
+      sstvSending: this.sstvTx ? this.sstvTx.name : undefined,
+      sstvSent: this.sstvTx ? Math.floor(this.sstvTx.sender.done * 100) : undefined,
       throbSnr: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.snrDb) : undefined,
       throbOffsetHz: this.isThrob() && this.running && this.throb.heard ? Math.round(this.throb.offsetHz * 10) / 10 : undefined,
       mt63OffsetHz: this.isMt63() && this.running && this.mt63.heard ? Math.round(this.mt63.offsetHz * 10) / 10 : undefined,
@@ -371,7 +427,7 @@ export class RttyEngine extends EventEmitter {
     if (!this.running) throw new Error(`Start ${this.mode()} first`);
     if (this.isNavtex()) throw new Error('NAVTEX is receive only');
     if (this.isWefax()) throw new Error('WEFAX is receive only');
-    if (this.isSstv()) throw new Error('SSTV is receive only (for now)');
+    if (this.isSstv()) throw new Error('SSTV sends pictures: use Send picture');
     const parts = text.split(/<RX>/i);
     this.queue += parts[0].replace(/<TX>/gi, '');
     if (parts.length > 1) this.endAfterQueue = true;
@@ -430,6 +486,7 @@ export class RttyEngine extends EventEmitter {
     // FSQ: the receiver starts afresh after our own signal
     if (was && this.isFsq()) this.fsq.reset();
     if (was && this.isIfkp()) this.ifkp.reset();
+    if (this.sstvTx) { this.sstvTx = null; this.sstv.reset(); }
     if (was) { this.d.streamStop(); void this.d.ptt(false).catch(() => undefined); this.emit('tx-end'); this.changed(); }
     this.pskMod = null;
     this.oliviaMod = null;
