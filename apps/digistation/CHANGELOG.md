@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+- The DominoEX line in the sidebar now reads "Micro, 4 … 88" (it still said 22 after DominoEX 44 and 88 came in).
+
 ## 0.1.27 — 2026-12-13
 
 ### Added
