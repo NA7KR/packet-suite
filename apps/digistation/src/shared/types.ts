@@ -298,6 +298,8 @@ export interface RttySettings {
   rsidRx?: 'off' | 'show' | 'switch';
   /** send RSID at the start of each transmission (default off, as fldigi), so fldigi users see the mode */
   rsidTx?: boolean;
+  /** the mode scanner: name every signal heard (its mode, from its shape) on the waterfall and in a list (default off) */
+  scanRx?: boolean;
   /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
@@ -459,14 +461,16 @@ export type RttyEvent =
   | { type: 'sstv'; mode: string; width: number; height: number; first: number; rows: string; final?: boolean }
   | { type: 'notice'; text: string; level?: 'info' | 'error' }
   /** a detector (RSID, …) heard something */
-  | { type: 'detect'; detection: Detection };
+  | { type: 'detect'; detection: Detection }
+  /** the mode scanner: every signal it hears now (every 2 s; none when it is turned off) */
+  | { type: 'scan'; signals: Detection[] };
 
 /**
  * What a detector heard: RSID now; SSTV's VIS code, packet and others later. `mode` and `settings` are set
  * when we have that mode, so the screen can switch to it; otherwise it can only say what it is.
  */
 export interface Detection {
-  /** which detector: 'rsid' (fldigi's mode ID) or 'vis' (SSTV's VIS code) */
+  /** which detector: 'rsid' (fldigi's mode ID), 'vis' (SSTV's VIS code) or 'scan' (the mode scanner) */
   source: string;
   /** what it is, for people: "Olivia 8/250", "Packet 300 Bd" */
   label: string;
@@ -480,6 +484,11 @@ export interface Detection {
   reverse?: boolean;
   /** RSID's end of transmission */
   eot?: boolean;
+  /** the mode scanner's: the signal's width (Hz), one mode or a best guess, what it measured, every mode it may be */
+  width?: number;
+  sure?: boolean;
+  measured?: string;
+  guesses?: string[];
 }
 
 export interface RttyQso {

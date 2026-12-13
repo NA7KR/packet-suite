@@ -16,12 +16,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, utilityProcess, type UtilityProcess } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
 import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
+import type { Found } from './scanner';
 import { appVersion } from './update';
 import { Core } from './core';
 import { WebServer } from './web';
@@ -45,6 +46,23 @@ core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
 core.on('rtty', e => toWindow('rtty', e));
+
+// ---------------------------------------------------------------- the mode scanner's own process
+// (started when it is first needed; started again if it ends)
+let scanProc: UtilityProcess | null = null, scanId = 0;
+const scanWaiting = new Map<number, (found: Found[]) => void>();
+core.rtty.scanWith = x => new Promise(done => {
+  if (!scanProc) {
+    const p = utilityProcess.fork(path.join(__dirname, 'scanworker.js'), [], { serviceName: 'DigiStation mode scanner' });
+    p.on('message', (m: { id: number; found: Found[] }) => { scanWaiting.get(m.id)?.(m.found); scanWaiting.delete(m.id); });
+    p.on('exit', () => { if (scanProc === p) scanProc = null; for (const f of scanWaiting.values()) f([]); scanWaiting.clear(); });
+    scanProc = p;
+  }
+  const id = ++scanId;
+  scanWaiting.set(id, done);
+  scanProc.postMessage({ id, x });
+});
+app.on('will-quit', () => scanProc?.kill());
 core.on('mail', e => toWindow('mail', e));
 // a WSJT-X UDP request was acted on and Settings → Reporting says to bring the window forward
 core.on('restore-window', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
