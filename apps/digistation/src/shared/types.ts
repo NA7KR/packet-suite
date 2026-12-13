@@ -267,6 +267,9 @@ export const SSTV_KEYBOARD_MODES: readonly (readonly [id: string, name: string, 
   ['MR73', 'MMSSTV MR73', 320, 256], ['MR90', 'MMSSTV MR90', 320, 256], ['MR115', 'MMSSTV MR115', 320, 256], ['MR140', 'MMSSTV MR140', 320, 256], ['MR175', 'MMSSTV MR175', 320, 256],
   ['MP73', 'MMSSTV MP73', 320, 256], ['MP115', 'MMSSTV MP115', 320, 256], ['MP140', 'MMSSTV MP140', 320, 256], ['MP175', 'MMSSTV MP175', 320, 256],
   ['ML180', 'MMSSTV ML180', 640, 496], ['ML240', 'MMSSTV ML240', 640, 496], ['ML280', 'MMSSTV ML280', 640, 496], ['ML320', 'MMSSTV ML320', 640, 496],
+  ['MN73', 'MMSSTV MN73', 320, 256], ['MN110', 'MMSSTV MN110', 320, 256], ['MN140', 'MMSSTV MN140', 320, 256],
+  ['MC110', 'MMSSTV MC110', 320, 256], ['MC140', 'MMSSTV MC140', 320, 256], ['MC180', 'MMSSTV MC180', 320, 256],
+  ['AVT90', 'AVT 90', 320, 240],
   ['FAX480', 'FAX480', 512, 500],
 ];
 /** RTTY: fldigi's speeds (baud) and shifts (Hz); any other shift from 20 to 1000 Hz is a custom one */

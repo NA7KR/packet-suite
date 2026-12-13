@@ -8,12 +8,22 @@
   - **PSK63F**, PSK63 with error correction and no interleaver (MultiPSK's PSK63 FEC).
   - **Plain multi-carrier PSK:** PSK125C12, PSK250C6, PSK500C2, PSK500C4, PSK800C2 and PSK1000C2 (fldigi's 12xPSK125 … 2xPSK1000), 2 to 12 BPSK carriers with no error correction.
   - All of them switch on fldigi's RSID, log as ADIF (DOMINO / PSK with that submode), and are in the PSK and DominoEX lists.
+- **More SSTV modes (receive), 48 in all:**
+  - **MMSSTV's narrow modes:** MN73, MN110, MN140, MC110, MC140 and MC180. They use 1900 to 2300 Hz and have their own 24-bit VIS code.
+  - **AVT 90:** it has no sync pulses, so where its lines start is read from the coded header sent after its VIS code. As in MMSSTV, its slant is not put right.
 
 ### Testing
 - **DominoEX 44 and 88:** decode clean, read a copy of fldigi's transmitter written out from `dominoex.cxx`, and ours sends the same audio. They copy at -6 and -3 dB SNR.
 - **PSK63F:** goes through every PSK-R test (any timing, anywhere in the passband, fldigi's transmitter written out). It copies at -6 dB.
 - **Plain multi-carrier PSK:** decodes clean, any timing, a little off tune. It copies at +9 dB (PSK500C2, PSK800C2) and +12 (the rest). Noise alone and the end print nothing (also checked over 10 × 30 s of noise per mode). It sends what fldigi's transmitter, written out from `psk.cxx`, sends, and reads that back. An engine test sends PSK500C2 end to end.
 - **RSID:** the new modes switch.
+- **SSTV narrow modes:**
+  - Every narrow VIS code is heard as itself and nothing else; one not known is named.
+  - They come back 60 Hz off tune (both ways), with the sound card 0.2 % fast or slow, and started by hand.
+- **SSTV AVT 90:**
+  - It comes back to within 4 of 255 whether the audio starts at its first, second or third VIS code, and with most of the header lost under noise.
+  - It is started by hand during the header, and it still comes back weak (about 8 dB SNR).
+- **SSTV noise:** ten minutes of noise at three levels starts no picture.
 
 ## 0.1.26 — 2026-12-12
 
