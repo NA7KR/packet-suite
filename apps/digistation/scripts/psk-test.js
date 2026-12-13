@@ -18,7 +18,7 @@
  */
 /*
  * End-to-end test of PSK on the keyboard screen in the real app: a PSK31 recording (or the speed in
- * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F) through
+ * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, OFDM500F, OFDM750F) through
  * Chromium's fake microphone (made here, with noise, 8 Hz off where we click, so the AFC has to pull
  * in), a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and a fake World Radio League API.
  *   npm run build && npx electron scripts/psk-test.js [screenshot folder]
@@ -52,7 +52,9 @@ if (!isPskMode(MODE)) throw new Error('PSK_MODE: ' + MODE);
 const TEXT = 'cq cq cq de K1ABC K1ABC K1ABC pse k\n';
 // PSK_PILOT=1 (8PSK): the recording carries fldigi's pilot tone, and the test turns on the Pilot box
 const PILOT = process.env.PSK_PILOT === '1';
-const mod = new PskModulator({ mode: MODE, centerHz: 1508, pilot: PILOT }, 48000, 0.3);
+// OFDM500F and OFDM750F: 4 Hz off (their AFC holds within half a phase step, 7.8 Hz)
+const SIG = MODE.startsWith('OFDM') ? 1504 : 1508;
+const mod = new PskModulator({ mode: MODE, centerHz: SIG, pilot: PILOT }, 48000, 0.3);
 const parts = [mod.pskr || mod.psk8 ? mod.preamble() : mod.idle(40), mod.text(TEXT.repeat(4)), mod.idle(8), mod.postamble()];
 const n = parts.reduce((a, b) => a + b.length, 0);
 const pcm = Buffer.alloc(44 + n * 2);
@@ -142,8 +144,8 @@ app.whenReady().then(async () => {
   // the click lands within a few Hz of 1500 (one waterfall pixel); the AFC must put us on 1508
   const st = await js(`window.packet.rttyStatus()`);
   const hz = (await js(`window.packet.getSettings()`)).rtty.pskHz;
-  if (!(Math.abs(hz + st.afcHz - 1508) < 1.5)) return fail(`AFC did not find the signal at 1508 Hz: clicked ${hz}, AFC ${st.afcHz}`);
-  console.log(`AFC OK — clicked ${hz} Hz, AFC ${st.afcHz > 0 ? '+' : ''}${st.afcHz} Hz → on the signal at 1508`);
+  if (!(Math.abs(hz + st.afcHz - SIG) < 1.5)) return fail(`AFC did not find the signal at ${SIG} Hz: clicked ${hz}, AFC ${st.afcHz}`);
+  console.log(`AFC OK — clicked ${hz} Hz, AFC ${st.afcHz > 0 ? '+' : ''}${st.afcHz} Hz → on the signal at ${SIG}`);
 
   // grab the call with a double-click, answer with F2, back to receive
   await js(`(() => { const c = document.querySelector('.rtty-view .rtty-qso input'); c.value = 'K1ABC'; c.dispatchEvent(new Event('input')); })()`);
@@ -166,14 +168,15 @@ app.whenReady().then(async () => {
   if (!(await waitFor(() => hrd.length && wrl.length, 10000))) return fail(`not logged everywhere (HRD ${hrd.length}, WRL ${wrl.length})`);
   const adif = fs.readFileSync(path.join(tmp, 'data', 'Logs', 'digistation.adi'), 'utf8');
   const last = adif.trim().split('\n').pop();
-  if (!new RegExp(`<call:5>K1ABC .*<mode:3>PSK <submode:${MODE.length}>${MODE} .*<band:3>20m .*<name:3>BOB `).test(adif)) return fail('ADIF: ' + last);
+  const AMODE = MODE.startsWith('OFDM') ? 'OFDM' : 'PSK';
+  if (!new RegExp(`<call:5>K1ABC .*<mode:${AMODE.length}>${AMODE} <submode:${MODE.length}>${MODE} .*<band:3>20m .*<name:3>BOB `).test(adif)) return fail('ADIF: ' + last);
   // dial 14.082 + about 1508 Hz audio, on USB
   const f = /<freq:\d+>([\d.]+)/.exec(last);
-  if (!f || Math.abs(Number(f[1]) - 14.083508) > 0.000005) return fail('ADIF frequency: ' + last);
+  if (!f || Math.abs(Number(f[1]) - (14.082 + SIG / 1e6)) > 0.000005) return fail('ADIF frequency: ' + last);
   if (!hrd[0].includes(`<submode:${MODE.length}>${MODE}`)) return fail('HRD: ' + hrd[0]);
   const c = wrl[0].body;
   if (wrl[0].auth !== 'Bearer wrl_live_testkey' || c.call !== 'K1ABC' || c.mode !== MODE || c.band !== '20m' || c.name !== 'BOB') return fail('WRL: ' + JSON.stringify(wrl[0]));
-  console.log(`log OK — ADIF (PSK / ${MODE}), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
+  console.log(`log OK — ADIF (${AMODE} / ${MODE}), HRD Logbook and World Radio League (${c.freq} MHz ${c.mode} ${c.call})`);
 
   // back to RTTY from the mode list: the radio goes to LSB, the PSK controls go away
   await js(`(() => { const s = document.querySelector('.rtty-view .toolbar select'); s.value = 'RTTY'; s.dispatchEvent(new Event('change')); })()`);

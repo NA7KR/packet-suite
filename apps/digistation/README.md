@@ -114,6 +114,18 @@ decoder is the heaviest thing here: 8PSK250F takes about a third of one CPU core
 that we send what fldigi's transmitter, written out from `psk.cxx`, sends, and reads its whole transmission. Logged
 as ADIF PSK with submode 8PSK125F … 8PSK1200F.
 
+**OFDM500F, OFDM750F, OFDM2000F, OFDM2000 and OFDM3500** are fldigi's OFDM modes: its 8PSK (500F: 4PSK, fldigi's
+xPSK) on 3 to 8 carriers two baud apart, the symbols going to the carriers in turn. 500F (4 carriers at 62.5 baud,
+K=15 code), 750F (3 at 125 baud, K=13) and 2000F (8 at 125 baud, punctured K=11) have error correction and long
+interleavers; 2000 (4 at 250 baud) and 3500 (7 at 250 baud, 3250 Hz wide) have none. As fldigi, 2000 and 2000F stay
+on 1325 Hz and 3500 on 2250 Hz; 500F and 750F tune anywhere. With FEC a transmission starts with five NULs and a new
+line through the code (no reversals: the receiver opens on the signal's SNR) and ends with fldigi's run of NULs.
+In the tests (SNR in 3 kHz against the peak) 500F copies at +3 dB, 750F at +6, 2000F at +15, 2000 at +21 and 3500
+at +24; noise alone prints nothing. They switch on fldigi's RSID (500F, 750F, 2000F, 2000; fldigi has none for
+3500). fldigi's pilot is not sent with them. A test checks that we send what fldigi's transmitter, written out from
+`psk.cxx`, sends, and reads its whole transmission. Logged as ADIF OFDM (fldigi's export mode) with submode
+OFDM500F … OFDM3500.
+
 **Pilot** (in the toolbar for the 8PSK modes, off by default as in fldigi) sends fldigi's pilot tone: a weak
 carrier one baud below the signal, 30 dB down, added and the sum divided by 1 + its level as fldigi does. fldigi's
 8PSK tunes itself only on that pilot, with its own pilot option on, so turn it on when working fldigi. With it on, we

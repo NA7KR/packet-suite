@@ -61,7 +61,7 @@ import { MT63_DEFAULT, isMt63Speed, mt63DefaultHz, mt63Shape } from './mt63';
 import { HELL_DEFAULT, hellShape, isHellMode } from './hell';
 import { MFSK_DEFAULT, isMfskSpeed, mfskShape } from './mfsk';
 import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
-import { isPskMode, pskHalfWidth } from './psk';
+import { isPskMode, pskHalfWidth, OFDM } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
 import type { MailEvent, MailRules, MailView } from '../shared/types';
@@ -590,6 +590,9 @@ export class Core extends EventEmitter {
     if (!['off', 'show', 'switch'].includes(next.rsidRx ?? '')) next.rsidRx = cur.rsidRx ?? 'show';
     next.rsidTx = !!next.rsidTx;
     next.pskHz = Math.min(Math.min(3000, 3100 - pskHalf), Math.max(Math.max(200, 100 + pskHalf), Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
+    // fldigi's OFDM-2000 and 2000F stay on 1325 Hz and OFDM-3500 (3250 Hz wide) on 2250 Hz, as fldigi
+    const ofdmHz = isPskMode(next.mode) ? OFDM[next.mode]?.hz : undefined;
+    if (ofdmHz) next.pskHz = ofdmHz;
     if (!OLIVIA_PRESETS.includes(next.oliviaPreset as OliviaPreset)) next.oliviaPreset = cur.oliviaPreset ?? OLIVIA_DEFAULT;
     // the whole band has to fit between 200 and 3200 Hz
     const half = oliviaShape(next.oliviaPreset ?? OLIVIA_DEFAULT).bw / 2;
