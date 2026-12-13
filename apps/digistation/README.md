@@ -2,7 +2,7 @@
 
 An all-in-one amateur-radio **digital-mode station** for **Windows and Linux**: packet with **automatic 7PLUS**,
 the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, MSK144, WSPR, plus FST4/FST4W receive) with rig control and
-HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), SSTV (receive, 41 modes), MFSK4 to MFSK128, Feld Hell and its variants,
+HRD logging, RTTY, PSK31 to PSK1000, QPSK31 to QPSK500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX and SITOR-B (receive), WEFAX (receive), SSTV (receive, 48 modes), MFSK4 to MFSK128, Feld Hell and its variants,
 and an optional **web interface**.
 
 It was called *Packet Terminal* until 2026-11-18. On first start it moves the old settings, the
@@ -274,24 +274,27 @@ lines up; two minutes of noise start nothing.
 
 ## SSTV
 
-**SSTV** (under *Digital*) receives slow-scan TV pictures. It reads 41 modes:
+**SSTV** (under *Digital*) receives slow-scan TV pictures. It reads 48 modes:
 
 - Martin 1 to 4, Scottie 1 to 4 and DX;
 - Robot 24, 36 and 72, and Robot B&W 8 and 12;
 - PD 50, 90, 120, 160, 180, 240 and 290;
 - Wraase SC2-60, SC2-120 and SC2-180, and Pasokon P3, P5 and P7;
 - MMSSTV's own modes MR73 to MR175, MP73 to MP175 and ML180 to ML320 (their 16-bit VIS code is read too);
+- MMSSTV's narrow modes MN73, MN110, MN140, MC110, MC140 and MC180 (1900 to 2300 Hz, with their own 24-bit VIS code);
+- AVT 90 (no sync pulses in its lines: where they start is read from the coded header after its VIS code);
 - FAX480 (black and white, 512 × 500).
 
-It does not read AVT (its lines have no sync pulses) or MMSSTV's narrow modes (MN and MC). It is receive only. Put the radio on USB at the usual SSTV frequency, for example 14.230 MHz; there is nothing to click, because
+It is receive only. Put the radio on USB at the usual SSTV frequency, for example 14.230 MHz; there is nothing to click, because
 a picture is read wherever it is in 1200 to 2300 Hz.
 
 - **Starting a picture:** a picture starts by itself on its VIS code, which carries its mode. FAX480 has no VIS
   code; it starts by itself on its start signal, 5 s of 1500 and 2300 Hz in turn. For one whose VIS code was missed, choose its mode in the toolbar and press **Start picture**; the start of each line is then
-  found from the sync pulses.
+  found from the sync pulses. AVT 90 has none: started by hand during its header, the header still gives the start;
+  started after it, the picture is drawn from where **Start picture** was pressed.
 - **While it comes in:** it shows on the screen line by line, and **End picture** ends it early.
 - **Slant and tuning:** a sound card running a little fast or slow, and a signal up to 250 Hz off tune, are put
-  right as the picture comes in. After a dropout in the audio it finds the lines again, and only the lines next to
+  right as the picture comes in (AVT 90 has no sync pulses to do this from, so its slant is not put right, as in MMSSTV). After a dropout in the audio it finds the lines again, and only the lines next to
   it are spoiled.
 - **When it ends:** the picture is drawn once more with the final timing and saved as a PNG in the data folder's
   `SSTV` folder, named by the time and the mode. The toolbar shows the lines so far, how many were saved and the
@@ -303,7 +306,9 @@ a picture is read wherever it is in 1200 to 2300 Hz.
 The mode timings are MMSSTV's, from its source (FAX480's are QSSTV's); `src/main/sstv.ts` is written here.
 In the tests every mode comes back within 3 of 255 per colour of the picture sent, with or without the sound
 card 0.2 % fast. A picture 60 Hz off tune comes back as well, one at about 8 dB SNR (3 kHz) is still clear, and
-a minute of noise starts nothing. Sending SSTV is not done yet.
+a minute of noise starts nothing (ten minutes in a check while writing). The narrow modes carry the same noise three
+times as far into the picture, since they swing 256 Hz from black to white, not 800. AVT 90's header is still read
+with most of it lost under noise, and from whichever of its three VIS codes is heard. Sending SSTV is not done yet.
 
 ## MFSK
 

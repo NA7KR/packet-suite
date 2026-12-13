@@ -60,6 +60,20 @@ function air(w: Float32Array, noise: number, clock = 1, shiftHz = 0): Float32Arr
   }
   return out;
 }
+/** moved `hz` exactly (a 201-tap Hilbert pair), with noise: air()'s quick shift is good to a few Hz only near 1800 Hz,
+ *  enough for 800 Hz wide pictures but not the narrow modes' 256 Hz */
+function shifted(w: Float32Array, hz: number, noise: number): Float32Array {
+  const N = 201, h = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const k = i - 100; h[i] = k % 2 ? (2 / (Math.PI * k)) * (0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (N - 1))) : 0; }
+  const out = new Float32Array(w.length + RATE);
+  for (let n = 0; n < w.length; n++) {
+    let q = 0;
+    for (let i = 0; i < N; i++) { const j = n - i + 100; if (j >= 0 && j < w.length) q += h[i] * w[j]; }
+    const ph = (2 * Math.PI * hz * n) / RATE;
+    out[n + RATE / 2] = w[n] * Math.cos(ph) - q * Math.sin(ph) + noise * rnd();
+  }
+  return out;
+}
 function receive(audio: Float32Array, start?: string): { pics: SstvPicture[]; names: string[]; rows: number } {
   const pics: SstvPicture[] = []; let rows = 0;
   const r = new SstvReceiver(RATE, { image: p => pics.push(p), rows: (_f, rs) => { rows += rs.length; } });
@@ -90,7 +104,8 @@ test('sstv: every mode, with its VIS code, comes back as sent', () => {
     assert.equal(pics[0].rows.length, m.height, m.name);
     assert.equal(pics[0].why, 'complete');
     const d = diff(m, img, pics[0].rows);
-    assert.ok(d < 6, `${m.name}: off by ${d.toFixed(1)}`);
+    // the narrow modes swing 256 Hz from black to white, not 800, so the same noise moves them three times as far
+    assert.ok(d < (m.kind === 'narrow' ? 9 : 6), `${m.name}: off by ${d.toFixed(1)}`);
   }
 });
 
@@ -122,7 +137,7 @@ test('sstv: MMSSTV 16-bit VIS codes: weak still read, one not known is named, an
   const unknown = { ...sstvMode('MR73')!, vis: 0x2399, height: 16 };
   assert.deepEqual(receive(air(sstvWave(unknown, picture(unknown), RATE), 0.02)).names, ['SSTV (VIS code 0x23 0x99, a mode DigiStation does not have)']);
   // every 16-bit code we have: heard as itself and nothing else
-  for (const mm of SSTV_MODES.filter(x => x.vis > 0xff)) {
+  for (const mm of SSTV_MODES.filter(x => x.vis > 0xff && x.vis <= 0xffff)) {
     const short = { ...mm, height: 2 * mm.rows };
     assert.deepEqual(receive(air(sstvWave(short, picture(short), RATE), 0.02)).names, [`SSTV ${mm.name}`]);
   }
@@ -183,12 +198,16 @@ test('sstv: the timings are the published ones; the PNG is a colour PNG of the p
     M1: 114.3, M2: 58.1, S1: 109.6, S2: 71.1, SDX: 268.9, M3: 57.1, M4: 29, S3: 54.8, S4: 35.6, R24: 24, R36: 36, R72: 72, BW8: 8, BW12: 12,
     PD50: 49.7, PD90: 90, PD120: 126.1, PD160: 160.9, PD180: 187.1, PD240: 248, PD290: 288.7, SC260: 61.5, SC2120: 121.7, SC2180: 182,
     P3: 203, P5: 304.6, P7: 406.1, MR73: 73.3, MR90: 90.2, MR115: 115.3, MR140: 140.4, MR175: 175.2, MP73: 73, MP115: 115.5, MP140: 139.5,
-    MP175: 175.4, ML180: 180.2, ML240: 239.7, ML280: 280.4, ML320: 320.1, FAX480: 133.6,
+    MP175: 175.4, ML180: 180.2, ML240: 239.7, ML280: 280.4, ML320: 320.1, MN73: 73, MN110: 109.8, MN140: 139.5, MC110: 109.7,
+    MC140: 140.4, MC180: 180.4, FAX480: 133.6,
+    // AVT 90: 90 s of picture, after the two more VIS codes and the header (7.1 s)
+    AVT90: 97.1,
   });
   // and each line as long as MMSSTV's (QSSTV's for FAX480), ms
   const line: Record<string, number> = { M3: 446.446, M4: 226.798, S3: 428.22, S4: 277.692, R24: 200, BW8: 66.89709, BW12: 100, SC260: 240.3846,
     SC2120: 475.52248, SC2180: 711.0437, MR73: 286.3, MR90: 352.3, MR115: 450.3, MR140: 548.3, MR175: 684.3, MP73: 570, MP115: 902, MP140: 1090,
-    MP175: 1370, ML180: 363.3, ML240: 483.3, ML280: 565.3, ML320: 645.3, FAX480: 267.266 };
+    MP175: 1370, ML180: 363.3, ML240: 483.3, ML280: 565.3, ML320: 645.3, MN73: 570, MN110: 858, MN140: 1090, MC110: 428.5, MC140: 548.5,
+    MC180: 704.5, AVT90: 375, FAX480: 267.266 };
   for (const [id, ms] of Object.entries(line)) assert.ok(Math.abs(sstvMode(id)!.unitMs - ms) < 1e-6, `${id}: ${sstvMode(id)!.unitMs}`);
   assert.equal(new Set(SSTV_MODES.map(m => m.vis)).size, SSTV_MODES.length);
   // the screen's list is the same modes, in the same order
@@ -248,3 +267,49 @@ test('sstv: Robot 36 after a dropout: every line after it is still its own line 
   }
 });
 
+
+test('sstv: MMSSTV narrow modes: every VIS heard as itself and no other, one not known named, off tune, slant, by hand', () => {
+  for (const mm of SSTV_MODES.filter(x => x.kind === 'narrow')) {
+    const short = { ...mm, height: 2 * mm.rows };
+    assert.deepEqual(receive(air(sstvWave(short, picture(short), RATE), 0.02)).names, [`SSTV ${mm.name}`]);
+  }
+  // as MMSSTV checks it: 0x2D, 0x15, then the code and the code xor 0x15; 7 is not a mode
+  const unknown = { ...sstvMode('MN73')!, vis: 0x56d | (7 << 12) | ((7 ^ 0x15) << 18), height: 16 };
+  assert.deepEqual(receive(air(sstvWave(unknown, picture(unknown), RATE), 0.02)).names, ['SSTV (VIS code 0x48756D, narrow, a mode DigiStation does not have)']);
+  for (const [id, shift, clock] of [['MN73', 60, 1], ['MC110', -60, 1], ['MC140', 0, 1.002], ['MN110', 0, 0.998]] as const) {
+    const m = sstvMode(id)!, img = picture(m), w = sstvWave(m, img, RATE);
+    const { pics, names } = receive(shift ? shifted(w, shift, 0.02) : air(w, 0.02, clock));
+    assert.deepEqual(names, [`SSTV ${m.name}`]);
+    assert.ok(diff(m, img, pics[0].rows) < 16, `${m.name} ${shift} Hz, clock ${clock}: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  }
+  for (const id of ['MN73', 'MC180']) {
+    const m = sstvMode(id)!, img = picture(m);
+    const { pics } = receive(air(sstvWave(m, img, RATE, 0.3, false), 0.02), id);
+    assert.ok(pics[0].rows.length >= m.height - 4 && diff(m, img, pics[0].rows) < 16, `${m.name} by hand: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  }
+});
+
+test('sstv: AVT 90: its lines found from the header, whichever of its three VIS codes is heard, with words lost, or started by hand', () => {
+  const m = sstvMode('AVT90')!, img = picture(m), w = sstvWave(m, img, RATE);
+  for (const cutMs of [0, 910, 1820]) {
+    // the audio from the first, second or third VIS code: heard once, the same picture
+    const { pics, names } = receive(air(w.subarray(Math.round((cutMs * RATE) / 1000)), 0.02));
+    assert.deepEqual(names, ['SSTV AVT 90'], `from ${cutMs} ms`);
+    assert.equal(pics.length, 1);
+    assert.equal(pics[0].rows.length, 240);
+    assert.ok(diff(m, img, pics[0].rows) < 4, `from ${cutMs} ms: ${diff(m, img, pics[0].rows).toFixed(1)}`);
+  }
+  // most of the header lost under a burst of noise: the words left still give it
+  const a = air(w, 0.02), from = RATE / 2 + Math.round(2.75 * RATE);
+  for (let i = from; i < from + 4 * RATE; i++) a[i] += 2 * rnd();
+  let r = receive(a);
+  assert.ok(diff(m, img, r.pics[0].rows) < 4, `header mostly lost: ${diff(m, img, r.pics[0].rows).toFixed(1)}`);
+  // weak
+  r = receive(air(w, 0.4));
+  assert.deepEqual(r.names, ['SSTV AVT 90']);
+  assert.ok(diff(m, img, r.pics[0].rows) < 32, `weak: ${diff(m, img, r.pics[0].rows).toFixed(1)}`);
+  // started by hand during the header (no VIS heard)
+  r = receive(air(w.subarray(Math.round(3.5 * RATE)), 0.02), 'AVT90');
+  assert.deepEqual(r.names, []);
+  assert.ok(diff(m, img, r.pics[0].rows) < 4, `by hand: ${diff(m, img, r.pics[0].rows).toFixed(1)}`);
+});
