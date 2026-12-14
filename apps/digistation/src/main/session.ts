@@ -23,6 +23,7 @@ import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './tra
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
 import { encode7plus } from './sevenplus';
 import { Js8Transport } from './js8api';
+import { HfLinkTransport } from './hflinks';
 import { KissTransport } from './kiss';
 import { YappReceiver, YappSender, YappProgress } from './yapp';
 import { dirs } from './settings';
@@ -194,6 +195,18 @@ export class Session {
           return;
         }
         t = this.kissTransport(false);
+        break;
+      case 'ardop':
+      case 'vara':
+        if (!s.mycall) {
+          this.sys(`Set your callsign in Settings before connecting over ${p.kind === 'ardop' ? 'ARDOP' : 'VARA'}.`, 'error');
+          this.emit({ id: this.id, type: 'state', state: 'closed' });
+          return;
+        }
+        t = new HfLinkTransport({
+          modem: p.kind, host: p.host || '127.0.0.1', port: p.port || (p.kind === 'ardop' ? 8515 : 8300), mycall: s.mycall,
+          target: (p.target || '').toUpperCase(), via: (p.via || '').split(/[\s,]+/).filter(Boolean), bandwidth: p.hfBandwidth,
+        });
         break;
       case 'js8':
         t = new Js8Transport(p.host || '127.0.0.1', p.port || 2442);

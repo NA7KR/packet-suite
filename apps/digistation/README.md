@@ -29,6 +29,11 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   acked, up to 5 times), a status, and a position beacon (set a latitude, longitude and an interval of 10 minutes or
   more; no beacon goes out unless you set one). Type `:CALL text` to send a message, `/beacon`, `/status text`,
   `/stations` for who was heard.
+- **ARDOP, VARA HF, VARA FM, FreeDATA and Mercury**: connected links to a BBS or node through the modem's host interface, as
+  Pat and Winlink Express use it. ARDOP is ardopcf (commands on 8515, data on 8516); VARA is VARA HF or VARA FM
+  (8300/8301), and FreeDATA (its socket interface switched on) and Mercury work the same way. Set the station to
+  call and the bandwidth; the modem runs the radio. Mail, 7PLUS and YAPP work over them as over any connection.
+  Tested against stand-in modems, not yet a real one.
 - **JS8** through JS8Call's API (in JS8Call: Settings → Reporting → enable the TCP server API, port 2442, and accept
   TCP requests): a connection tab shows directed messages with SNR and offset (band activity with `/activity on`), and
   what you type goes out as a JS8 message. `/freq 7.078`, `/speed normal|fast|turbo|slow`, `/grid`. JS8Call runs the
