@@ -28,6 +28,7 @@ import net from 'node:net';
 import { Ax25Link, decodeFrame, frameToText, kissEncode, KissDecoder, callText } from './ax25';
 import { serialModule, Transport } from './transports';
 import type { PacketFec, PacketSpeed } from './soundmodem';
+import { AprsStation, type AprsOptions } from './aprs';
 
 export interface KissLinkSpec {
   /** soundcard: DigiStation's own modem, on the sound card and radio set in Settings */
@@ -161,12 +162,15 @@ export interface KissSessionOptions extends KissLinkSpec {
   paclen?: number;
   window?: number;
   monitor?: boolean;
+  /** APRS: decode what is heard, send messages and beacons (a monitor that can send) */
+  aprs?: AprsOptions;
 }
 
 /** A Transport for Session: a connected AX.25 session (or a monitor) over a shared KISS TNC. */
 export class KissTransport extends EventEmitter implements Transport {
   private port: KissPort | null = null;
   private link: Ax25Link | null = null;
+  private aprs: AprsStation | null = null;
   private released = false;
 
   constructor(private o: KissSessionOptions) { super(); }
@@ -195,12 +199,24 @@ export class KissTransport extends EventEmitter implements Transport {
     if (port !== (this.o.kissPort ?? 0)) return;
     const f = decodeFrame(frame);
     if (!f) return;
+    if (this.aprs) { this.aprs.heard(f); return; }
     if (this.o.monitor) { this.emit('data', Buffer.from(frameToText(f) + '\r', 'latin1')); return; }
     if (this.link && this.link.accepts(f)) this.link.receive(f);
   };
 
   private start() {
     const o = this.o;
+    if (o.aprs) {
+      const port = o.kissPort ?? 0;
+      this.aprs = new AprsStation(o.mycall, o.aprs, b => this.port?.write(kissEncode(b, port)), (line, kind) => {
+        if (kind === 'info') this.emit('system', line);
+        else this.emit('data', Buffer.from((kind === 'mine' ? '» ' : '') + line + '\r', 'latin1'));
+      });
+      this.emit('system', `APRS on KISS port ${port} as ${o.mycall}. ":CALL text" sends a message; /help for more.`);
+      this.emit('open');
+      this.aprs.start();
+      return;
+    }
     if (o.monitor) {
       this.emit('system', `Monitoring KISS port ${o.kissPort ?? 0}.`);
       this.emit('open');
@@ -240,11 +256,15 @@ export class KissTransport extends EventEmitter implements Transport {
     this.port = null;
   }
 
-  write(buf: Buffer) { this.link?.write(buf); }
+  write(buf: Buffer) {
+    if (this.aprs) { for (const l of buf.toString('latin1').split(/\r\n|\r|\n/)) this.aprs.command(l); return; }
+    this.link?.write(buf);
+  }
 
   queued() { return this.link?.queued() ?? 0; }
 
   close() {
+    this.aprs?.stop(); this.aprs = null;
     if (this.link && this.link.state !== 'disconnected') { this.link.disconnect(); return; }
     this.detach();
     this.emit('close');

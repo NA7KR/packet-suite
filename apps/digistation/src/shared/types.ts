@@ -18,7 +18,7 @@
  */
 // Types shared by the main process, preload and renderer.
 
-export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster';
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs';
 
 export interface Profile {
   id: string;
@@ -49,6 +49,14 @@ export interface Profile {
   txDelayMs?: number;
   /** soundcard: send plain AX.25, FX.25 or IL2P (error correction); all three are heard */
   packetFec?: 'none' | 'fx25' | 'il2p';
+  /** APRS: our position (decimal degrees), symbol (table and code, e.g. /- home), beacon comment and interval, path */
+  aprsLat?: number;
+  aprsLon?: number;
+  aprsSymbol?: string;
+  aprsComment?: string;
+  /** minutes between position beacons; 0 or unset = no beacon (10 at least) */
+  aprsBeaconMin?: number;
+  aprsPath?: string;
   kissPort?: number;
   kissInit?: string;
   paclen?: number;

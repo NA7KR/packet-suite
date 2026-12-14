@@ -194,6 +194,14 @@ export class Session {
         }
         t = this.kissTransport(false);
         break;
+      case 'aprs':
+        if (!s.mycall) {
+          this.sys('Set your callsign in Settings before using APRS.', 'error');
+          this.emit({ id: this.id, type: 'state', state: 'closed' });
+          return;
+        }
+        t = this.kissTransport(true, true);
+        break;
       case 'monitor':
         if (p.monitorVia === 'kiss') { t = this.kissTransport(true); break; }
       // falls through: monitor over AGW
@@ -251,7 +259,7 @@ export class Session {
     t.open();
   }
 
-  private kissTransport(monitor: boolean): Transport {
+  private kissTransport(monitor: boolean, aprs = false): Transport {
     const p = this.profile;
     return new KissTransport({
       link: p.kissLink ?? 'tcp', speed: p.packetSpeed ?? '1200', txDelayMs: p.txDelayMs, fec: p.packetFec ?? 'none',
@@ -262,6 +270,7 @@ export class Session {
       target: monitor ? undefined : p.target,
       via: (p.via || '').split(/[\s,]+/).filter(Boolean),
       paclen: p.paclen, window: p.maxframe, monitor,
+      aprs: aprs ? { lat: p.aprsLat, lon: p.aprsLon, symbol: p.aprsSymbol, comment: p.aprsComment, beaconMin: p.aprsBeaconMin, path: p.aprsPath } : undefined,
     });
   }
 
@@ -314,7 +323,7 @@ export class Session {
   // ------------------------------------------------------------ YAPP
 
   private yappAllowed() {
-    return this.profile.kind !== 'monitor' && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
+    return this.profile.kind !== 'monitor' && this.profile.kind !== 'aprs' && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
   }
 
   private yappEvent(dir: 'rx' | 'tx', p: YappProgress, state: 'active' | 'done' | 'error') {
@@ -349,7 +358,7 @@ export class Session {
   /** Send a file with YAPP. Start the upload on the other side first (FBB: YU). */
   async sendYapp(filePath: string) {
     if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
-    if (this.profile.kind === 'monitor') return;
+    if (this.profile.kind === 'monitor' || this.profile.kind === 'aprs') return;
     if (this.tap || this.sending) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
     const data = fs.readFileSync(filePath);
     const name = path.basename(filePath);

@@ -23,6 +23,12 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   *Send as* picks plain AX.25, FX.25 (plain stations still read the frame inside) or IL2P (both ends need it). In
   tests on noisy audio they get frames through where plain AX.25 loses them, most of all at 9600 Bd. Tested against
   itself and the mode scanner's packet decoder, not yet on the air or against Direwolf.
+- **APRS** (a connection of its own, over any KISS link, DigiStation's sound card included): what is heard is decoded
+  to a line (positions plain, compressed and Mic-E with distance and bearing from you, the symbol, speed and altitude;
+  status, objects, items), messages to you are shown and acked, and you can send messages (numbered, sent again until
+  acked, up to 5 times), a status, and a position beacon (set a latitude, longitude and an interval of 10 minutes or
+  more; no beacon goes out unless you set one). Type `:CALL text` to send a message, `/beacon`, `/status text`,
+  `/stations` for who was heard.
 - **Serial TNC** in its own command mode (KPC, PK-232, TNC-2 clones …), with RTS/CTS.
 - **Monitor** tab showing everything heard, through an AGW engine or a KISS TNC. A monitor and connected sessions can
   share one KISS TNC.

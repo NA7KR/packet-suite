@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **APRS:** a connection type of its own over any KISS link (DigiStation's sound card too): positions (plain,
+  compressed, Mic-E) with distance and bearing, status, objects and items; messages to you acked; messages you send
+  are numbered and retried until acked; a position beacon if you set one.
 - **DigiStation's own packet modem:** a KISS connection or monitor can use *DigiStation's sound card* instead of
   Direwolf or a TNC: 1200 Bd AFSK (VHF/UHF FM, APRS), 300 Bd AFSK (HF) or 9600 Bd G3RUH, with the sound card and radio
   from Settings. It waits for a clear channel before sending. Not yet tried on the air.
