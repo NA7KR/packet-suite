@@ -26,6 +26,7 @@ const api = window.packet;
 import { h, $, toast, Attrs } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
+import { createFreeDvView } from './freedvview.js';
 import { openMail, mailEvent } from './mailview.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR', js8: 'JS8', ardop: 'ARD', vara: 'VAR' };
@@ -194,7 +195,7 @@ function removeView(id: string) {
   views.delete(id);
   if (active === id) {
     const next = [...views.keys()].pop();
-    if (next) activate(next); else if (ft8.open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+    if (next) activate(next); else if (ft8.open) activate(FT8_ID); else if (freedvOpen) activate(FREEDV_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
   }
 }
 
@@ -297,7 +298,40 @@ function activate(id: string) {
     rttyScreen.tab.classList.toggle('active', id === RTTY_ID);
     rttyScreen.view.classList.toggle('active', id === RTTY_ID);
   }
-  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open || rttyOpen);
+  if (freedvScreen) {
+    freedvScreen.tab.classList.toggle('active', id === FREEDV_ID);
+    freedvScreen.view.classList.toggle('active', id === FREEDV_ID);
+  }
+  $('#welcome').classList.toggle('hidden', views.size > 0 || ft8Open || rttyOpen || freedvOpen);
+}
+
+// ---------------------------------------------------------------- FreeDV screen (one)
+
+const FREEDV_ID = 'freedv';
+let freedvScreen: ReturnType<typeof createFreeDvView> | null = null;
+let freedvOpen = false;
+
+function openFreedv() {
+  freedvScreen ??= createFreeDvView(api, () => settings, closeFreedv, () => activate(FREEDV_ID));
+  if (!freedvOpen) {
+    $('#tabs').prepend(freedvScreen.tab);
+    $('#views').append(freedvScreen.view);
+    freedvOpen = true;
+  }
+  activate(FREEDV_ID);
+  freedvScreen.shown();
+}
+
+/** Closing the tab only hides the screen; receiving keeps going until Stop. */
+function closeFreedv() {
+  if (!freedvScreen || !freedvOpen) return;
+  freedvScreen.tab.remove();
+  freedvScreen.view.remove();
+  freedvOpen = false;
+  if (active === FREEDV_ID) {
+    const next = [...views.keys()].pop();
+    if (next) activate(next); else if (rttyOpen) activate(RTTY_ID); else if (ft8Open) activate(FT8_ID); else if (freedvOpen) activate(FREEDV_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+  }
 }
 
 // ---------------------------------------------------------------- RTTY screen (one, shared)
@@ -327,7 +361,7 @@ function closeRtty() {
   rttyOpen = false;
   if (active === RTTY_ID) {
     const next = [...views.keys()].pop();
-    if (next) activate(next); else if (ft8Open) activate(FT8_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
+    if (next) activate(next); else if (ft8Open) activate(FT8_ID); else if (freedvOpen) activate(FREEDV_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
   }
 }
 
@@ -358,7 +392,7 @@ function closeFt8() {
   ft8Open = false;
   if (active === FT8_ID) {
     const next = [...views.keys()].pop();
-    if (next) activate(next); else { active = null; $('#welcome').classList.remove('hidden'); }
+    if (next) activate(next); else if (freedvOpen) activate(FREEDV_ID); else { active = null; $('#welcome').classList.remove('hidden'); }
   }
 }
 
@@ -1504,6 +1538,7 @@ async function boot() {
   $('#open-sstv').onclick = () => openRtty('SSTV');
   $('#open-mfsk').onclick = () => openRtty('MFSK');
   $('#open-hell').onclick = () => openRtty('HELL');
+  $('#open-freedv').onclick = () => openFreedv();
   api.onFt8(e => {
     if (e.type !== 'status') return;
     const s = e.status;

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- **FreeDV digital voice:** RADE V1/V2 and codec2 700D, 700E, 1600, 700C, 2400A/B and 800XA through the codec2 and
+  rade_c command-line tools, with its own speaker and microphone and a Talk button.
 - **ARDOP, VARA HF/FM, FreeDATA and Mercury:** connected links to a BBS or node through ardopcf's or VARA's host interface
   (FreeDATA and Mercury through their VARA-style ones).
 - **JS8 through JS8Call:** a connection to JS8Call's TCP API: directed messages shown, typed lines sent as JS8

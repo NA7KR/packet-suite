@@ -24,7 +24,7 @@
 import type { PacketApi, PickedFile } from '../shared/types';
 
 type Listener = (d: never) => void;
-const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [], rtty: [] };
+const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [], rtty: [], freedv: [] };
 const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
 const queue: string[] = [];
 let ws: WebSocket | null = null;
@@ -156,6 +156,12 @@ const api: PacketApi = {
   rttyStart: () => call('rttyStart'),
   rttyStop: () => call('rttyStop'),
   rttyStatus: () => call('rttyStatus'),
+  freedvStatus: () => call('freedvStatus'),
+  freedvStart: () => call('freedvStart'),
+  freedvStop: () => call('freedvStop'),
+  freedvSet: p => call('freedvSet', p),
+  freedvTalk: on => call('freedvTalk', on),
+  onFreedv: cb => { listeners.freedv.push(cb as Listener); },
   rttySet: p => call('rttySet', p),
   rttySend: t => call('rttySend', t),
   rttyRx: () => call('rttyRx'),

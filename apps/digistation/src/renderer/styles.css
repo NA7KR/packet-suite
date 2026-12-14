@@ -724,6 +724,18 @@ body.login-page, body.files-page { overflow: auto; }
 .rtty-view.mfsk .wf-tone.mark, .rtty-view.mfsk .wf-tone.space { border-left: 2px solid #38bdf8; }
 .rtty-view.mfsk .wf-tone.mark::after { content: 'MFSK'; color: #38bdf8; }
 .rtty-view.mfsk .wf-tone.space::after { content: ''; }
+.profile .kind.freedv { color: #38bdf8; background: color-mix(in srgb, #38bdf8 13%, transparent); }
+.freedv-view .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.freedv-sync { padding: 4px 10px; border-radius: 6px; background: var(--panel-2, #1e293b); color: var(--muted, #94a3b8); font-size: 13px; }
+.freedv-sync.sync { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.freedv-sync.tx { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+.freedv-talk { min-width: 120px; font-weight: 600; }
+.freedv-talk.on { background: var(--err); color: #fff; border-color: var(--err); }
+.freedv-body { padding: 14px 18px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.freedv-problem { color: var(--err); }
+.freedv-setup { display: grid; gap: 12px; max-width: 760px; }
+.freedv-row { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; align-items: center; }
+.freedv-row small { grid-column: 2; }
 .profile .kind.hell { color: #a3e635; background: color-mix(in srgb, #a3e635 13%, transparent); }
 .rtty-view.hell .wf-tone.mark, .rtty-view.hell .wf-tone.space { border-left: 2px solid #a3e635; }
 .rtty-view.hell .wf-tone.mark::after { content: 'Hell'; color: #a3e635; }

@@ -132,6 +132,8 @@ export interface Settings {
   /** Settings → Clock: NTP check and the system time service */
   clock?: ClockSettings;
   rtty?: RttySettings;
+  /** FreeDV digital voice (its own screen) */
+  freedv?: FreeDvSettings;
   /** look for a new version on the DigiStation page (default on) */
   updateCheck?: boolean;
   /** where each extra window was last (DX cluster windows), by window key */
@@ -279,6 +281,7 @@ export const MODE_FAMILIES: readonly ModeFamily[] = ([
   { id: 'sstv', name: 'SSTV', modes: ['SSTV'] },
   { id: 'mfsk', name: 'MFSK', modes: ['MFSK'] },
   { id: 'hell', name: 'Hell', modes: ['HELL'] },
+  { id: 'freedv', name: 'FreeDV', modes: [] },
 ] as ModeFamily[]).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 /** the modes in the order the sidebar and the mode list show them: those kept at the top A to Z, then the rest A to Z */
 export const orderedModes = (top?: readonly string[]): ModeFamily[] => {
@@ -512,6 +515,43 @@ export interface RttyStatus {
   /** radio dial, Hz, when the radio says */
   dialHz?: number;
 }
+
+/** FreeDV voice modes: RADE (FreeDV 2.0) through rade_c's tools, the rest through codec2's */
+export type FreeDvMode = 'RADE' | 'RADE2' | '700D' | '700E' | '1600' | '700C' | '2400A' | '2400B' | '800XA';
+export const FREEDV_MODES: readonly { id: FreeDvMode; label: string; note: string }[] = [
+  { id: 'RADE', label: 'RADE V1', note: 'FreeDV 2.0 (RADE): what most FreeDV stations use now; HF' },
+  { id: 'RADE2', label: 'RADE V2', note: 'RADE V2: newer, not in every FreeDV program yet' },
+  { id: '700D', label: '700D', note: 'codec2 700D: OFDM, works at low SNR; HF' },
+  { id: '700E', label: '700E', note: 'codec2 700E: OFDM, for fast fading; HF' },
+  { id: '1600', label: '1600', note: 'codec2 1600: the first FreeDV mode; HF' },
+  { id: '700C', label: '700C', note: 'codec2 700C: HF' },
+  { id: '2400A', label: '2400A', note: 'codec2 2400A: FSK, VHF/UHF FM radios' },
+  { id: '2400B', label: '2400B', note: 'codec2 2400B: FSK, VHF/UHF FM radios' },
+  { id: '800XA', label: '800XA', note: 'codec2 800XA: VHF/UHF' },
+];
+export interface FreeDvSettings {
+  mode?: FreeDvMode;
+  /** folder with codec2's freedv_rx and freedv_tx (its build folder will do) */
+  codec2Dir?: string;
+  /** folder with rade_c's rade_rx_iq, rade_tx_iq and lpcnet_demo (its build folder will do) */
+  radeDir?: string;
+  /** where received voice is heard (an output's label); empty = the computer's default */
+  speakerLabel?: string;
+  /** the microphone for Talk (an input's label); empty = the computer's default */
+  micLabel?: string;
+}
+export interface FreeDvStatus {
+  running: boolean;
+  talking: boolean;
+  mode: FreeDvMode;
+  /** the decoder is locked on a FreeDV signal */
+  sync: boolean;
+  snr?: number;
+  error?: string;
+  /** tools the mode needs that aren't in the folders set */
+  missing?: string[];
+}
+export type FreeDvEvent = { type: 'status'; status: FreeDvStatus };
 
 export type RttyEvent =
   | { type: 'status'; status: RttyStatus }
@@ -979,6 +1019,16 @@ export interface PacketApi {
   rttySendPicture(rgb: string, id: string): Promise<RttyStatus>;
   rttyLog(q: RttyQso): Promise<string>;
   onRtty(cb: (e: RttyEvent) => void): void;
+  // FreeDV voice (its own screen; the radio and sound card shared with the other digital screens)
+  freedvStatus(): Promise<FreeDvStatus>;
+  /** receive: the radio's audio through the decoder to the speaker */
+  freedvStart(): Promise<FreeDvStatus>;
+  freedvStop(): Promise<FreeDvStatus>;
+  /** change the mode, the tools' folders, the speaker or microphone (saved) */
+  freedvSet(p: Partial<FreeDvSettings>): Promise<FreeDvStatus>;
+  /** talk (key the radio, microphone through the encoder) or back to receiving */
+  freedvTalk(on: boolean): Promise<FreeDvStatus>;
+  onFreedv(cb: (e: FreeDvEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
   /** mode scanner: save a clip (WAV, picture, what it measured) of one signal from its last 6 s */

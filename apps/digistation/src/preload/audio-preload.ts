@@ -20,6 +20,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('audioBridge', {
   samples: (buf: ArrayBuffer, endMs: number, rate: number) => ipcRenderer.send('audio:samples', buf, endMs, rate),
+  mic: (buf: ArrayBuffer, rate: number) => ipcRenderer.send('audio:mic', buf, rate),
+  micError: (text: string) => ipcRenderer.send('audio:micerr', text),
   status: (s: unknown) => ipcRenderer.send('audio:status', s),
   devices: (d: unknown) => ipcRenderer.send('audio:devices', d),
   played: (id: number, error?: string) => ipcRenderer.send('audio:played', id, error),
