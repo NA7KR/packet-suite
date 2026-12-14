@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
+import type { AiSettings, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
 import { PSK_KEYBOARD_MODES, MODE_FAMILIES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
@@ -1028,6 +1028,31 @@ async function editSettings() {
     field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
   ];
 
+  // the mode scanner's AI: asked what a clip's signal is, only when the user clicks Ask in Clips…
+  const ai = s.scanAi ?? { provider: 'off' as const };
+  const aiProv = h('select', {},
+    h('option', { value: 'off' }, 'Off (nothing is ever sent)'), h('option', { value: 'claude' }, 'Claude (Anthropic API)'),
+    h('option', { value: 'openai' }, 'OpenAI-style chat API (ChatGPT, Gemini, a local model …)')) as HTMLSelectElement;
+  aiProv.value = ai.provider;
+  const aiModel = h('input', { value: ai.model ?? '', spellcheck: false }) as HTMLInputElement;
+  const aiUrl = h('input', { value: ai.endpoint ?? '', placeholder: 'https://api.openai.com/v1', spellcheck: false }) as HTMLInputElement;
+  const aiKey = h('input', { type: 'password', autocomplete: 'off', placeholder: ai.hasKey ? '•••••• (saved)' : 'your API key', value: '' }) as HTMLInputElement;
+  const aiUrlField = field('API address', aiUrl, 'full', 'The base URL, without /chat/completions. ChatGPT: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1');
+  const aiShow = () => {
+    const p = aiProv.value;
+    aiUrlField.hidden = p !== 'openai';
+    aiModel.placeholder = p === 'claude' ? 'claude-opus-5-5 (empty: this)' : 'e.g. the model name your service lists';
+  };
+  aiProv.onchange = aiShow; aiShow();
+  const aiSection = [
+    h('div', { class: 'full section-title' }, 'Mode scanner AI'),
+    h('div', { class: 'full note' }, 'With Scan on in the keyboard screen, Clip saves a 6 s clip of a signal (WAV, a picture of it and what the scanner measured) in the data folder\'s "Scan clips" folder. In Clips…, Ask sends that one clip\'s picture and measurements to the AI set here and shows its answer. Nothing is sent unless you click Ask. The service may charge for each question, on your own account.'),
+    field('AI', aiProv, 'full'),
+    aiUrlField,
+    field('Model', aiModel, 'full', 'It has to read pictures.'),
+    field('API key', aiKey, 'full', 'From the service\'s own site (Claude: the Claude Console → API keys). A local model may need none. Stored encrypted on this computer.'),
+  ];
+
   // Reporting: PSK Reporter and the WSJT-X UDP server (WSJT-X's Settings → Reporting)
   const rp = s.reporting ?? {};
   const pskOn = h('input', { type: 'checkbox', checked: !!rp.pskReporter }) as HTMLInputElement;
@@ -1200,6 +1225,7 @@ async function editSettings() {
     ['radio', 'Radio', noTitle(rigSection)],
     ['logging', 'Logging', noTitle(logSection)],
     ['reporting', 'Reporting', noTitle(reportSection)],
+    ['scanai', 'Mode scanner AI', noTitle(aiSection)],
     ['clock', 'Clock', clockSection],
     ['web', 'Web access', noTitle(webSection)],
   ];
@@ -1264,6 +1290,10 @@ async function editSettings() {
       hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
       wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
       operator: opCall.value.trim().toUpperCase() || undefined, modeAsRtty: asRtty.checked, dbToComments: dbCmt.checked, clearAfterLog: clearDx.checked,
+    };
+    s.scanAi = {
+      provider: aiProv.value as AiSettings['provider'], model: aiModel.value.trim() || undefined,
+      endpoint: aiUrl.value.trim() || undefined, key: aiKey.value.trim() || undefined, hasKey: ai.hasKey,
     };
     s.reporting = {
       pskReporter: pskOn.checked, pskReporterTcp: pskTcp.checked, pskAllStations: pskAll.checked,

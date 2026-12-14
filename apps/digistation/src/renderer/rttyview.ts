@@ -21,7 +21,7 @@
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
-import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, Settings } from '../shared/types';
+import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, ScanClip, Settings } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
@@ -301,7 +301,14 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         title: d.mode ? `Go to ${d.label.split(' or ')[0]} at ${Math.round(d.hz)} Hz${d.measured ? `\n${d.measured}` : ''}` : (d.measured ?? 'Not a mode DigiStation has'),
       }, `${Math.round(d.hz)} Hz · ${d.label}${scanAction(rs().scanActions, d) === 'decode' ? ' · Decode' : ''}`) as HTMLButtonElement;
       row.onclick = () => goTo(d);
-      return row;
+      // a clip of it (WAV, picture, what was measured), to look at later or ask an AI about
+      const clip = h('button', { class: 'small ghost scan-clip', title: `Save a 6 s clip of the signal at ${Math.round(d.hz)} Hz (WAV, a picture of it and what the scanner measured), to look at later or ask an AI what it is` }, 'Clip') as HTMLButtonElement;
+      clip.onclick = async () => {
+        clip.disabled = true;
+        try { const c = await api.scanClip(d); toast(`Clip saved: ${c.id}`, 'ok'); } catch (e) { toast(clean(e), 'err'); }
+        clip.disabled = false;
+      };
+      return h('span', { class: 'scan-row' }, row, clip);
     }));
     scanList.hidden = !list.length;
   };
@@ -488,12 +495,13 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const scanLabel = h('label', { class: 'check', title: 'Mode scanner: name every signal heard (its mode, from its shape) over it on the waterfall and in a list; click one in the list to go to it. A guess, not a decode: "or" names modes that sound the same. Off by default (it takes some CPU)' }, scanBox, 'Scan');
   const scanSetBtn = h('button', { class: 'ghost small', title: 'What the scanner does with each mode: Decode (go to it when the receiver is free), Show or Ignore', onclick: () => editScan() }, 'Scan modes…') as HTMLButtonElement;
+  const clipsBtn = h('button', { class: 'ghost small', title: 'The clips saved from the scanner: ask an AI what one is (only when you click Ask), open the folder', onclick: () => showClips() }, 'Clips…') as HTMLButtonElement;
   const txidLabel = h('label', { class: 'check', title: "Send RSID (fldigi's mode ID) at the start of each transmission, so fldigi users see the mode. Off by default, as in fldigi; some speeds have none" }, txidBox, 'TxID');
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
-      revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn,
+      revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn, clipsBtn,
       sqlLabel, meter, freqText),
     statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
@@ -565,6 +573,40 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     dlg.addEventListener('close', () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
+  }
+
+  /** the scanner's clips: what each was, what an AI said, Ask (sends that clip to the AI set in Settings) */
+  async function showClips() {
+    const dlg = h('dialog', { class: 'modal' }) as HTMLDialogElement;
+    const list = h('div', { class: 'body clip-list' }, h('div', { class: 'full note' }, 'Loading…'));
+    const when = (t: number) => { const d = new Date(t), z = (n: number) => String(n).padStart(2, '0'); return `${d.getUTCFullYear()}-${z(d.getUTCMonth() + 1)}-${z(d.getUTCDate())} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}Z`; };
+    const row = (c: ScanClip): HTMLElement => {
+      const answer = h('div', { class: 'clip-answer' }, c.answer ? `${c.answer.by}: ${c.answer.text}` : '');
+      answer.hidden = !c.answer;
+      const ask = h('button', { class: 'small', title: 'Send this clip\'s picture and what the scanner measured to the AI set in Settings → Mode scanner AI, and show its answer. Nothing is sent until you click.' }, c.answer ? 'Ask again' : 'Ask AI') as HTMLButtonElement;
+      ask.onclick = async () => {
+        ask.disabled = true; ask.textContent = 'Asking…';
+        try { const d = await api.scanAsk(c.id); el.replaceWith(row(d)); } catch (e) { toast(clean(e), 'err'); ask.disabled = false; ask.textContent = c.answer ? 'Ask again' : 'Ask AI'; }
+      };
+      const el = h('div', { class: 'full clip-row' },
+        h('div', { class: 'clip-head' }, h('b', {}, `${c.hz} Hz`), ` · ${c.label} · ${when(c.at)}`, ask),
+        c.measured ? h('div', { class: 'note' }, c.measured) : '', answer);
+      return el;
+    };
+    const form = h('form', { method: 'dialog' },
+      h('h2', {}, 'Scan clips'),
+      list,
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: () => void api.openFolder('clips') }, 'Open folder'),
+        h('button', { type: 'submit', class: 'primary' }, 'Close')));
+    dlg.append(form);
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    try {
+      const clips = await api.scanClips();
+      list.replaceChildren(...(clips.length ? clips.map(row) : [h('div', { class: 'full note' }, 'No clips yet. With Scan on, click Clip next to a signal in the list under the waterfall.')]));
+    } catch (e) { list.replaceChildren(h('div', { class: 'full note' }, clean(e))); }
   }
 
   // ---------------- status
@@ -640,7 +682,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxidSel.value = s.rsidRx ?? 'show';
     txidBox.checked = !!s.rsidTx;
     scanBox.checked = !!s.scanRx;
-    scanSetBtn.hidden = !s.scanRx;
+    scanSetBtn.hidden = !s.scanRx; clipsBtn.hidden = !s.scanRx;
     if (!s.scanRx) showScan([]);
     // modes that cannot send, or have no RSID
     txidLabel.hidden = ['NAVTEX', 'WEFAX', 'SSTV', 'JTTY', 'FSQ'].includes(mode);

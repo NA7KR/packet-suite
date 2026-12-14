@@ -1030,6 +1030,13 @@ export class ScanRunner {
     this.run()(x, at).then(found => this.out(found.map(f => toDetection(f, at))), () => { /* the next scan */ }).finally(() => { this.busy = false; });
   }
   reset() { this.ring.fill(0); this.total = 0; this.since = 0; }
+  /** the last 6 s, oldest first (null until there are 6 s) */
+  latest(): Float32Array | null {
+    if (this.total < this.ring.length) return null;
+    const x = new Float32Array(this.ring.length);
+    for (let i = 0; i < x.length; i++) x[i] = this.ring[(this.total + i) % this.ring.length];
+    return x;
+  }
 }
 
 export class ModeScanner implements Detector {

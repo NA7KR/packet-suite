@@ -31,6 +31,7 @@ any later version (see `LICENSE`). It builds on the work below.
 - **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).
 - **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
   (`src/renderer/flags/LICENSE`).
+- **Anthropic TypeScript SDK** (`@anthropic-ai/sdk`, Apache License 2.0) for asking Claude about the mode scanner's clips, with the packages it needs: @opentelemetry/api (Apache 2.0), json-schema-to-ts, ts-algebra, @babel/runtime, standardwebhooks and @stablelib/base64 (MIT) and fast-sha256 (Unlicense).
 - The DX cluster window's country, band and mode lookup and its look come from the NA7KR Packet Suite's DXCluster-NG
   (same author, GPL).
 

@@ -364,6 +364,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'rttySendPicture': return c.rttySendPicture(str(0), str(1));
       case 'rttyLog': return c.rttyLog((a[0] ?? {}) as Parameters<Core['rttyLog']>[0]);
       case 'wrlTest': return c.wrlTest(str(0));
+      case 'scanClip': return c.scanClip((a[0] ?? {}) as Parameters<Core['scanClip']>[0]);
+      case 'scanClips': return c.scanClips();
+      case 'scanAsk': return c.scanAsk(str(0));
       case 'netInterfaces': return c.netInterfaces();
       case 'hamlibModels': return c.hamlibModels();
       case 'mailView': return c.mailView(str(0));

@@ -20,11 +20,12 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { LogSettings, Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
+import type { AiSettings, LogSettings, Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
 type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string };
+type StoredAi = AiSettings & { keyEnc?: string; keyPlain?: string };
 type StoredSettings = Omit<Settings, 'profiles' | 'web' | 'logging'> & { profiles: StoredProfile[]; web: StoredWeb; logging?: StoredLog };
 
 const defaultWeb = (): StoredWeb => ({ enabled: false, port: 8073, bindAll: false, username: '' });
@@ -100,7 +101,15 @@ export function getSettings(): Settings {
       ...p, hasPassword: !!(loginPassEnc || loginPassPlain),
     })),
     logging: s.logging ? (({ wrlKeyEnc, wrlKeyPlain, wrlKey, ...l }) => ({ ...l, hasWrlKey: !!(wrlKeyEnc || wrlKeyPlain) }))(s.logging) : undefined,
+    scanAi: s.scanAi ? (({ keyEnc, keyPlain, key, ...a }) => ({ ...a, hasKey: !!(keyEnc || keyPlain) }))(s.scanAi as StoredAi) : undefined,
   };
+}
+
+/** The AI's API key, for asking about the mode scanner's clips (never given to the windows). */
+export function aiSecret(): string | undefined {
+  const a = load().scanAi as StoredAi | undefined;
+  if (a?.keyEnc) { try { return safeStorage.decryptString(Buffer.from(a.keyEnc, 'base64')); } catch { return undefined; } }
+  return a?.keyPlain;
 }
 
 /** The World Radio League API key, for sending QSOs (never given to the windows). */
@@ -148,8 +157,22 @@ export function saveSettings(next: Settings): Settings {
       logging.wrlKeyPlain = old.logging.wrlKeyPlain;
     }
   }
+  // the AI key: the same way
+  let scanAi: StoredAi | undefined;
+  if (next.scanAi) {
+    const { key, hasKey, ...a } = next.scanAi;
+    scanAi = { ...a, provider: (['claude', 'openai'] as const).find(p => p === a.provider) ?? 'off' };
+    const was = old.scanAi as StoredAi | undefined;
+    if (key) {
+      if (safeStorage.isEncryptionAvailable()) scanAi.keyEnc = safeStorage.encryptString(key.trim()).toString('base64');
+      else scanAi.keyPlain = key.trim();
+    } else if (hasKey !== false && was) {
+      scanAi.keyEnc = was.keyEnc;
+      scanAi.keyPlain = was.keyPlain;
+    }
+  }
   // window places are kept by the main process; the renderer's copy may be older
-  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, windowBounds: old.windowBounds });
+  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, scanAi, windowBounds: old.windowBounds });
   return getSettings();
 }
 
@@ -179,6 +202,7 @@ export const dirs = {
   mail: () => path.join(load().dataDir, 'Mail'),
   ft8: () => path.join(load().dataDir, 'FT8'),
   wefax: () => path.join(load().dataDir, 'WEFAX'),
+  clips: () => path.join(load().dataDir, 'Scan clips'),
   sstv: () => path.join(load().dataDir, 'SSTV'),
   ft8Work: () => path.join(app.getPath('temp'), 'digistation-jt9'),
 };

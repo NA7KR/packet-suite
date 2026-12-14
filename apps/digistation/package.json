@@ -17,6 +17,7 @@
     "dist:linux-tar": "npm run build && electron-builder --linux tar.gz"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0",
     "serialport": "^13.0.0",
     "ws": "^8.23.0"
   },
