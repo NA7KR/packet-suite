@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.29 — 2026-12-14
 
 ### Added
 - **Mode scanner:** **Scan** in the keyboard screen's toolbar (off by default) names every signal on the waterfall
@@ -16,6 +16,11 @@
   clips" folder; **Clips…** lists them, and **Ask AI** sends one clip's picture and measurements to the AI you set
   in Settings → Mode scanner AI (Claude, or an OpenAI-style API: ChatGPT, Gemini, a local model) and keeps its
   answer. Nothing is sent unless you click Ask; the key is stored encrypted.
+
+### Known issues
+- The mode scanner has only been tried with our own transmitters, not on the air. It doesn't yet tell apart Hell's
+  faster modes, FSK Hell or Hell 80, and slow FSQ and IFKP-0.5 are hit and miss. Ask AI has only been tried against a
+  stand-in server, not a real AI service.
 
 ## 0.1.28 — 2026-12-13
 
