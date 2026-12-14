@@ -51,7 +51,7 @@ core.on('rtty', e => toWindow('rtty', e));
 // (started when it is first needed; started again if it ends)
 let scanProc: UtilityProcess | null = null, scanId = 0;
 const scanWaiting = new Map<number, (found: Found[]) => void>();
-core.rtty.scanWith = x => new Promise(done => {
+core.rtty.scanWith = (x, endMs) => new Promise(done => {
   if (!scanProc) {
     const p = utilityProcess.fork(path.join(__dirname, 'scanworker.js'), [], { serviceName: 'DigiStation mode scanner' });
     p.on('message', (m: { id: number; found: Found[] }) => { scanWaiting.get(m.id)?.(m.found); scanWaiting.delete(m.id); });
@@ -60,7 +60,7 @@ core.rtty.scanWith = x => new Promise(done => {
   }
   const id = ++scanId;
   scanWaiting.set(id, done);
-  scanProc.postMessage({ id, x });
+  scanProc.postMessage({ id, x, endMs });
 });
 app.on('will-quit', () => scanProc?.kill());
 core.on('mail', e => toWindow('mail', e));

@@ -24,10 +24,10 @@
  */
 import { scanAudio } from './scanner';
 
-interface Port { on(ev: 'message', fn: (e: { data: { id: number; x: Float32Array } }) => void): void; postMessage(m: unknown): void }
+interface Port { on(ev: 'message', fn: (e: { data: { id: number; x: Float32Array; endMs?: number } }) => void): void; postMessage(m: unknown): void }
 const port = (process as unknown as { parentPort: Port }).parentPort;
 port.on('message', ({ data }) => {
   let found: ReturnType<typeof scanAudio> = [];
-  try { found = scanAudio(data.x); } catch { /* nothing, this time */ }
+  try { found = scanAudio(data.x, data.endMs); } catch { /* nothing, this time */ }
   port.postMessage({ id: data.id, found });
 });

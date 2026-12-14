@@ -45,6 +45,9 @@
  */
 import type { Detection, KeyboardMode, RttySettings } from '../shared/types';
 import type { Detector } from './rsid';
+import { packetHeard, navtexLocks } from './scandetect';
+import { SSTV_MODES } from './sstv';
+import { WEFAX_LPMS } from './wefax';
 import { PSK_MODES, PSK_BAUD, pskCarriers, pskSep, is8psk, isQpsk, isXpsk, type PskMode } from './psk';
 import { OLIVIA_PRESETS, CONTESTIA_PRESETS, oliviaShape } from './olivia';
 import { DOMINO_SPEEDS, DOMINO_TONES, dominoShape } from './dominoex';
@@ -779,7 +782,152 @@ export function humps(seg: Seg, psd: Float64Array, kernelHz: number): { hz: numb
 }
 
 /** Everything in a stretch of 12 kHz audio. */
-export function scanAudio(x: ArrayLike<number>): Found[] {
+/**
+ * Every signal in these 6 s of audio (12 kHz), named by its shape, and then by what only some modes send (packet's
+ * frames with a right FCS, …: scandetect.ts), which are sure.
+ */
+export function scanAudio(x: ArrayLike<number>, endMs?: number): Found[] {
+  let found = scanShapes(x);
+  if (!found.length) return found;
+  // packet: Bell 202 always (its two tones can look like anything); HF packet on any signal of about its width
+  // (in noise its shape passes for RTTY or MFSK)
+  const hf = found.filter(f => f.width > 120 && f.width < 700 && !/^(PSK|QPSK|8PSK|OFDM|MT63)/.test(f.label));
+  for (const p of packetHeard(x, hf.map(f => f.hz))) {
+    const lo = p.markHz - p.baud / 2, hi = p.spaceHz + p.baud / 2;
+    const who = [...new Set(p.frames)];
+    const f: Found = {
+      hz: (lo + hi) / 2, width: hi - lo, label: `Packet ${p.baud} Bd (AX.25 ${who.slice(0, 2).join(', ')}${who.length > 2 ? ' …' : ''})`,
+      guesses: [{ label: `Packet ${p.baud} Bd` }], sure: true, snrDb: Math.max(0, ...found.map(q => q.snrDb)),
+      measured: `${p.frames.length} frame${p.frames.length > 1 ? 's' : ''} with a right FCS, ${p.markHz} / ${p.spaceHz} Hz`,
+    };
+    // the packet signal's pieces, as the shape saw them (between its tones, and just outside), go
+    found = found.filter(q => !(q.hz > p.markHz - 100 && q.hz < p.spaceHz + 100));
+    found.push(f);
+  }
+  // a picture: everything in 1100 … 2700 Hz (its band and its strongest sidebands) is the one signal, whatever its
+  // pieces looked like
+  if (found.some(f => f.hz > 1300 && f.hz < 2500 && !/^Packet/.test(f.label))) {
+    const pic = picture(x);
+    if (pic) {
+      pic.snrDb = Math.max(0, ...found.filter(q => q.hz > 1100 && q.hz < 2700).map(q => q.snrDb));
+      found = found.filter(q => !(q.hz > 1100 && q.hz < 2700 && !/^Packet/.test(q.label)));
+      // and its weaker sidebands further out: single lines, keyed as the picture goes
+      found = found.filter(q => !(q.width < 60 && /^(Unknown|CW)/.test(q.label)));
+      found.push(pic);
+    }
+  }
+  // FT8 and FT4: on the clock's slots, for their length (when the 6 s ending at endMs show where one starts or ends)
+  if (endMs !== undefined) found = found.map(f => (/^FT[48]$/.test(f.label) ? onSlots(x, f, endMs) : f)).filter((f): f is Found => !!f);
+  // NAVTEX: our receiver locks on
+  for (const f of found.filter(q => /^NAVTEX/.test(q.label))) {
+    const l = navtexLocks(x, f.hz);
+    if (l.locked) Object.assign(f, { sure: true, label: 'NAVTEX / SITOR-B', measured: `${f.measured}; our receiver locked on (${l.chars} characters)` });
+  }
+  return found.sort((p, q) => p.hz - q.hz);
+}
+
+/**
+ * A picture on 1500 … 2300 Hz (FM): which one, from its frequency over time.
+ *  - WEFAX's APT start or stop: black and white alternating 300 (IOC 576), 675 (IOC 288) or 450 (stop) times a second.
+ *  - SSTV: a sync at 1200 Hz (below black) at the start of every line, as often as its mode's lines come.
+ *  - WEFAX picture: no sync below black, and the picture repeating at one of WEFAX's line rates.
+ */
+export function picture(x: ArrayLike<number>): Found | null {
+  const b = baseband(x, 1850, 700), fs = b.fs, n = b.re.length;
+  // the frequency, sample by sample (where there is signal)
+  const f = new Float32Array(n), on = new Uint8Array(n);
+  let pw = 0;
+  for (let i = 0; i < n; i++) pw += b.re[i] * b.re[i] + b.im[i] * b.im[i];
+  pw /= n;
+  for (let i = 1; i < n; i++) {
+    const re = b.re[i] * b.re[i - 1] + b.im[i] * b.im[i - 1], im = b.im[i] * b.re[i - 1] - b.re[i] * b.im[i - 1];
+    f[i] = 1850 + (Math.atan2(im, re) * fs) / (2 * Math.PI);
+    on[i] = b.re[i] * b.re[i] + b.im[i] * b.im[i] > 0.1 * pw ? 1 : 0;
+  }
+  // (smoothed over 2 ms: noise makes the frequency jump about; SSTV's shortest sync is 4.9 ms)
+  const k = Math.max(1, Math.round(0.002 * fs));
+  for (let i = n - 1; i >= k; i--) { let t = 0; for (let j = 0; j < k; j++) t += f[i - j]; f[i] = t / k; }
+  const lit = on.reduce((a, v) => a + v, 0);
+  if (lit < 0.3 * n) return null;
+  const hz = 1900, width = 800, snrDb = 0;
+  // APT: the strongest second of a ±1 square wave (white or black) at each rate
+  const sq = Float32Array.from(f, v => (v > 1900 ? 1 : -1)), sec = Math.round(fs);
+  const apt = (rate: number) => {
+    let best = 0;
+    for (let a = 0; a + sec <= n; a += Math.round(sec / 2)) {
+      let sr = 0, si = 0;
+      for (let i = a; i < a + sec; i++) { sr += sq[i] * Math.cos((2 * Math.PI * rate * i) / fs); si -= sq[i] * Math.sin((2 * Math.PI * rate * i) / fs); }
+      best = Math.max(best, Math.hypot(sr, si) / sec);
+    }
+    return best;
+  };
+  for (const [rate, label, settings] of [[300, 'WEFAX IOC 576, APT start', { wefaxMode: 'WEFAX576' }], [675, 'WEFAX IOC 288, APT start', { wefaxMode: 'WEFAX288' }], [450, 'WEFAX, APT stop (the chart ends)', {}]] as const) {
+    const a = apt(rate);
+    if (a > 0.4) return result({ hz, width, snrDb }, [{ label, mode: 'WEFAX', settings }], `black and white ${rate} times a second (${a.toFixed(2)})`, true);
+  }
+  // how alike the signal is one period apart
+  const alike = (v: Float32Array, lagS: number) => {
+    const lag = Math.round(lagS * fs);
+    if (lag >= n / 2) return 0;
+    let m = 0;
+    for (let i = 0; i < n; i++) m += v[i];
+    m /= n;
+    let sab = 0, saa = 0, sbb = 0;
+    for (let i = lag; i < n; i++) { const p = v[i] - m, q = v[i - lag] - m; sab += p * q; saa += p * p; sbb += q * q; }
+    return saa && sbb ? sab / Math.sqrt(saa * sbb) : 0;
+  };
+  // SSTV: syncs below black
+  const sync = Float32Array.from(f, (v, i) => (on[i] && v < 1350 ? 1 : 0));
+  const syncShare = sync.reduce((a, v) => a + v, 0) / lit;
+  if (syncShare > 0.005 && syncShare < 0.2) {
+    const scored = SSTV_MODES.filter(m => m.syncHz === 1200 && m.kind !== 'avt').map(m => ({ m, c: alike(sync, m.unitMs / 1000) }));
+    const top = Math.max(...scored.map(q => q.c));
+    if (top > 0.4) {
+      // a mode's lines repeat at its multiples too (Robot 36's syncs every 150 ms fit Scottie DX's 1050): the
+      // shortest that fits about as well; modes with the same line timing (Martin 1 and 3, …) can't be told apart
+      const pick = scored.filter(q => q.c > top - 0.1).sort((p, q) => p.m.unitMs - q.m.unitMs)[0];
+      const ms = scored.filter(q => q.c > pick.c - 0.02 && Math.abs(q.m.unitMs - pick.m.unitMs) < 1);
+      const guesses = ms.map(q => ({ label: `SSTV ${q.m.name}`, mode: 'SSTV' as KeyboardMode, settings: { sstvMode: q.m.id } }));
+      return result({ hz, width, snrDb }, guesses, `a 1200 Hz sync every ${ms[0].m.unitMs.toFixed(1)} ms (${pick.c.toFixed(2)})`, true, ms.length > 1 ? 'the same line timing; the VIS code tells which' : undefined);
+    }
+  } else if (syncShare <= 0.005) {
+    const scored = WEFAX_LPMS.map(lpm => ({ lpm, c: alike(f, 60 / lpm) }));
+    const best = scored.reduce((p, q) => (q.c > p.c ? q : p));
+    // (a line rate's multiples repeat too: the fastest that does)
+    const pick = [...scored].sort((p, q) => q.lpm - p.lpm).find(q => q.c > best.c - 0.05)!;
+    if (pick.c > 0.5) return result({ hz, width, snrDb }, [{ label: `WEFAX, ${pick.lpm} lines a minute`, mode: 'WEFAX', settings: { wefaxLpm: pick.lpm } }], `the picture repeats every ${(60000 / pick.lpm).toFixed(0)} ms (${pick.c.toFixed(2)})`, true);
+  }
+  return null;
+}
+
+/**
+ * FT8 (15 s slots, 12.64 s long) and FT4 (7.5 s slots, 4.48 s long) start half a second after a slot starts (give or
+ * take the clocks: ±2 s here). Where the 6 s ending at `endMs` (ms since 1970, UTC) show the signal start or stop:
+ * on time, it says so; a burst of another length is not FT8 or FT4 (null); off time, it may be, if a clock is wrong.
+ */
+export function onSlots(x: ArrayLike<number>, f: Found, endMs: number): Found | null {
+  const ft8 = f.label === 'FT8', slot = ft8 ? 15 : 7.5, len = ft8 ? 12.64 : 4.48;
+  const b = baseband(x, f.hz, f.width / 2 + 10), blk = Math.round(b.fs * 0.05), env: number[] = [];
+  for (let a = 0; a + blk <= b.re.length; a += blk) { let p = 0; for (let i = a; i < a + blk; i++) p += b.re[i] * b.re[i] + b.im[i] * b.im[i]; env.push(p / blk); }
+  const sorted = [...env].sort((p, q) => p - q), lo = sorted[Math.floor(env.length * 0.1)], hi = sorted[Math.floor(env.length * 0.9)];
+  if (hi < 4 * lo) return f;     // on all the time (or too weak to see an edge): nothing to go by
+  const mid = Math.sqrt(lo * hi), startS = (endMs - x.length / (RATE / 1000)) / 1000;
+  const smooth = env.map((_, i) => { let t = 0, c = 0; for (let j = Math.max(0, i - 2); j <= Math.min(env.length - 1, i + 2); j++) { t += env[j]; c++; } return t / c; });
+  let on = -1, off = -1;
+  for (let i = 1; i < smooth.length; i++) {
+    if (on < 0 && smooth[i - 1] < mid && smooth[i] >= mid) on = i * 0.05;
+    if (smooth[i - 1] >= mid && smooth[i] < mid) off = i * 0.05;
+  }
+  const late = (t: number) => { const s = ((((startS + t - 0.5) % slot) + slot) % slot); return s > slot / 2 ? s - slot : s; };
+  if (on >= 0 && off > on && Math.abs(off - on - len) > 1) return null;
+  const notes: string[] = [];
+  const offTime = (d: number) => ({ ...f, sure: false, label: `${f.label}? (not on the ${slot} s slots: is the PC's clock right?)`, measured: `${f.measured}; ${d.toFixed(1)} s off its slot` });
+  if (on >= 0) { const d = late(on); if (Math.abs(d) > 2) return offTime(d); notes.push(`starts on the ${slot} s slot (${d >= 0 ? '+' : ''}${d.toFixed(1)} s)`); }
+  if (off >= 0) { const d = late(off - len); if (Math.abs(d) > 2) return offTime(d); notes.push(`ends ${len} s after its slot (${d >= 0 ? '+' : ''}${d.toFixed(1)} s)`); }
+  return notes.length ? { ...f, sure: true, measured: `${f.measured}; ${notes.join(', ')}` } : f;
+}
+
+function scanShapes(x: ArrayLike<number>): Found[] {
   const psd = spectrum(x);
   const { segs, floorDb } = findSignals(psd);
   const found: Found[] = [];
@@ -856,7 +1004,7 @@ export function toDetection(f: Found, at: number): Detection {
 }
 
 /** scanAudio on the next turn of the event loop (where there is no scanner process) */
-export const scanHere = (x: Float32Array): Promise<Found[]> => new Promise(done => setImmediate(() => done(scanAudio(x))));
+export const scanHere = (x: Float32Array, endMs?: number): Promise<Found[]> => new Promise(done => setImmediate(() => done(scanAudio(x, endMs))));
 
 /**
  * The receive screen's scanner: keeps the last 6 s of audio and every 2 s has `run` scan it (in a process of its
@@ -867,7 +1015,7 @@ export class ScanRunner {
   private total = 0;
   private since = 0;
   private busy = false;
-  constructor(private run: () => (x: Float32Array) => Promise<Found[]>, private out: (found: Detection[]) => void, private now = () => Date.now()) {}
+  constructor(private run: () => (x: Float32Array, endMs: number) => Promise<Found[]>, private out: (found: Detection[]) => void, private now = () => Date.now()) {}
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i] * scale;
@@ -879,7 +1027,7 @@ export class ScanRunner {
     for (let i = 0; i < x.length; i++) x[i] = this.ring[(this.total + i) % this.ring.length];
     const at = this.now();
     this.busy = true;
-    this.run()(x).then(found => this.out(found.map(f => toDetection(f, at))), () => { /* the next scan */ }).finally(() => { this.busy = false; });
+    this.run()(x, at).then(found => this.out(found.map(f => toDetection(f, at))), () => { /* the next scan */ }).finally(() => { this.busy = false; });
   }
   reset() { this.ring.fill(0); this.total = 0; this.since = 0; }
 }
