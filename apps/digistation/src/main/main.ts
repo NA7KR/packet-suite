@@ -95,12 +95,8 @@ function allowAudio(wc: Electron.WebContents | null, permission: string) {
   return permission === 'media' && !!audioWin && !audioWin.isDestroyed() && wc === audioWin.webContents;
 }
 
-ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number) => {
-  if (audioWin && e.sender === audioWin.webContents) {
-    const s = new Int16Array(buf);
-    core.ft8.push(s, endMs);
-    core.rtty.push(s);
-  }
+ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number, rate?: number) => {
+  if (audioWin && e.sender === audioWin.webContents) core.audioIn(new Int16Array(buf), endMs, rate ?? 12000);
 });
 ipcMain.on('audio:status', (_e, s: { running: boolean; device?: string; error?: string }) => {
   core.ft8.device = s.device;
@@ -122,7 +118,7 @@ ipcMain.on('audio:played', (_e, id: number, error?: string) => {
 });
 
 core.audio = {
-  start: label => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label })); },
+  start: (label, rate) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label, rate })); },
   stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
   play: (samples, rate, startMs, label) => new Promise<void>((resolve, reject) => {
     const id = ++playId;

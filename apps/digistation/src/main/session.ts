@@ -254,7 +254,7 @@ export class Session {
   private kissTransport(monitor: boolean): Transport {
     const p = this.profile;
     return new KissTransport({
-      link: p.kissLink ?? 'tcp',
+      link: p.kissLink ?? 'tcp', speed: p.packetSpeed ?? '1200', txDelayMs: p.txDelayMs, fec: p.packetFec ?? 'none',
       host: p.host || '127.0.0.1', port: p.port || 8001,
       serialPath: p.serialPath, baud: p.baud || 9600, init: p.kissInit,
       kissPort: p.kissPort ?? 0,

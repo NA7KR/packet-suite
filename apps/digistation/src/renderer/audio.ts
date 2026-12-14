@@ -24,11 +24,11 @@
 interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
 interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
 interface AudioBridge {
-  samples(buf: ArrayBuffer, endMs: number): void;
+  samples(buf: ArrayBuffer, endMs: number, rate: number): void;
   status(s: { running: boolean; device?: string; error?: string }): void;
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
   played(id: number, error?: string): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop'; label?: string } | PlayCmd | StreamCmd) => void): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop'; label?: string; rate?: number } | PlayCmd | StreamCmd) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -54,7 +54,8 @@ async function stop() {
   ctx = null;
 }
 
-async function start(label?: string) {
+/** the input at `rate` (12 kHz for everything but 9600 Bd packet, which needs 48 kHz) */
+async function start(label?: string, rate = 12000) {
   await stop();
   try {
     const { inputs } = await listDevices();
@@ -67,7 +68,7 @@ async function start(label?: string) {
         echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1,
       },
     });
-    ctx = new AudioContext({ sampleRate: 12000 });
+    ctx = new AudioContext({ sampleRate: rate });
     await ctx.audioWorklet.addModule('capture.worklet.js');
     const src = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, 'capture');
@@ -75,7 +76,7 @@ async function start(label?: string) {
       const f = e.data;
       const out = new Int16Array(f.length);
       for (let i = 0; i < f.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(f[i] * 32767)));
-      bridge.samples(out.buffer, Date.now());
+      bridge.samples(out.buffer, Date.now(), rate);
     };
     // Keep the graph pulled: route through a silent gain to the output.
     const mute = ctx.createGain();
@@ -172,7 +173,7 @@ bridge.onCommand(async c => {
   if (c.cmd === 'stream') { await streamChunk(c); return; }
   if (c.cmd === 'streamStop') { streamStop(); return; }
   if (c.cmd === 'stopPlay') { stopPlay(); return; }
-  if (c.cmd === 'start') await start(c.label);
+  if (c.cmd === 'start') await start(c.label, c.rate);
   else if (c.cmd === 'stop') { await stop(); bridge.status({ running: false }); }
   else if (c.cmd === 'devices') {
     try { bridge.devices(await listDevices()); } catch { bridge.devices({ inputs: [], outputs: [] }); }

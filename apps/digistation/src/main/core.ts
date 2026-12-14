@@ -77,6 +77,8 @@ import { addCountries, countryOf } from './country';
 import { DataFiles } from './datafiles';
 import { Clock } from './clock';
 import { cleanScanActions } from '../shared/scanactions';
+import { Decimator, SoundModem, SPEED, type PacketSpeed } from './soundmodem';
+import { setSoundModemProvider, type KissLinkSpec, type SoundLink } from './kiss';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -85,7 +87,8 @@ interface Entry { session: Session; info: SessionInfo; state: SessionSnapshot['s
 
 /** Audio capture lives in an Electron window; the core only needs these. */
 export interface AudioAdapter {
-  start(label?: string): void;
+  /** the input, at 12 kHz unless asked (48 kHz for 9600 Bd packet) */
+  start(label?: string, rate?: number): void;
   stop(): void;
   devices(): Promise<AudioDevices>;
   /** play to the output device `label`, starting at wall time startMs; resolves when done */
@@ -121,6 +124,7 @@ export class Core extends EventEmitter {
 
   constructor() {
     super();
+    setSoundModemProvider(spec => this.openPacket(spec));
     this.setMaxListeners(100);
     this.store.on('update', (t: TransferStatus) => this.emit('transfer', t));
     this.mini.on('mail', (e: MailEvent) => this.emit('mail', e));
@@ -180,8 +184,8 @@ export class Core extends EventEmitter {
     const rs = () => ({ ...RTTY_DEFAULTS, ...getSettings().rtty });
     this.rtty = new RttyEngine({
       settings: rs,
-      audioStart: () => this.audio?.start(f().inputLabel),
-      audioStop: () => this.audio?.stop(),
+      audioStart: () => this.audioUse('rtty', true),
+      audioStop: () => this.audioUse('rtty', false),
       stream: (w, rate) => this.audio?.stream(w, rate, f().outputLabel),
       streamStop: () => this.audio?.streamStop(),
       txLevel: () => f().txLevel ?? 0.3,
@@ -528,6 +532,61 @@ export class Core extends EventEmitter {
     return where.join(', ').replace(/, ([^,]*)$/, ' and $1');
   }
 
+  // ------------------------------------------------------------ the sound card, shared
+
+  /** who is listening (FT8, the keyboard screen, the packet modem) and at what rate */
+  private audioUsers = new Map<string, number>();
+  private audioNow = '';
+  /** the input runs while anyone listens, at the highest rate asked; `force` starts it again (a new device) */
+  audioUse(who: string, on: boolean, force = false, rate = 12000) {
+    if (who) { if (on) this.audioUsers.set(who, rate); else this.audioUsers.delete(who); }
+    if (!this.audio) return;
+    if (!this.audioUsers.size) { if (this.audioNow) this.audio.stop(); this.audioNow = ''; return; }
+    const r = Math.max(...this.audioUsers.values()), label = getSettings().ft8?.inputLabel;
+    const key = `${label ?? ''}@${r}`;
+    if (key === this.audioNow && !force) return;
+    this.audioNow = key;
+    this.audio.start(label, r);
+  }
+  private decim: { rate: number; d: Decimator } | null = null;
+
+  /** DigiStation's own packet modem, while a connection or monitor uses it (one at a time: one sound card) */
+  packet: SoundModem | null = null;
+  private openPacket(spec: KissLinkSpec): SoundLink {
+    const speed: PacketSpeed = spec.speed ?? '1200';
+    if (this.packet) throw new Error(`it is already in use at ${this.packet.spec.baud} Bd`);
+    if (!this.audio) throw new Error('audio is not available');
+    const f = () => getSettings().ft8;
+    const m = new SoundModem({ speed, fec: spec.fec ?? 'none', txDelayMs: spec.txDelayMs ?? 300, level: f()?.txLevel ?? 0.3 }, async (wave, rate) => {
+      if (!this.rig) await this.openRig(false);
+      const r = this.rig;
+      if (r) await r.ptt(true);
+      try { await this.audio!.play(wave, rate, Date.now() + 30, f()?.outputLabel); } finally { if (r) await r.ptt(false).catch(() => undefined); }
+    });
+    this.packet = m;
+    this.audioUse('packet', true, false, m.rate);
+    void this.openRig(false).catch(() => undefined);
+    const link = Object.assign(new EventEmitter(), {
+      describe: `DigiStation's sound card, ${SPEED[speed].label}${spec.fec === 'fx25' ? ', sending FX.25' : spec.fec === 'il2p' ? ', sending IL2P' : ''}`,
+      send: (fr: Buffer) => m.send(fr),
+      close: () => { m.close(); if (this.packet === m) this.packet = null; this.audioUse('packet', false); },
+    }) as SoundLink;
+    m.on('frame', (fr: Buffer) => link.emit('frame', fr));
+    m.on('error', (e: Error) => link.emit('system', `Sound card modem: ${e.message}`));
+    return link;
+  }
+  /** receive audio from the sound card: to FT8 and the keyboard screen at 12 kHz, to the packet modem at its rate */
+  audioIn(s: Int16Array, endMs: number, rate: number) {
+    if (this.packet && this.packet.rate === rate) this.packet.push(s);
+    let x = s;
+    if (rate !== 12000) {
+      if (!this.decim || this.decim.rate !== rate) this.decim = { rate, d: new Decimator(rate / 12000) };
+      x = this.decim.d.push(s);
+    }
+    this.ft8.push(x, endMs);
+    this.rtty.push(x);
+  }
+
   // ------------------------------------------------------------ FT8 / FT4
 
   ft8Status(): Ft8Status { return this.ft8.status(true); }
@@ -536,7 +595,7 @@ export class Core extends EventEmitter {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.rtty.running) this.rttyStop();
     this.ft8.start();
-    this.audio.start(getSettings().ft8?.inputLabel);
+    this.audioUse('ft8', true);
     this.tx.start();
     void this.openRig();
     return this.ft8.status();
@@ -545,7 +604,7 @@ export class Core extends EventEmitter {
   ft8Stop(): Ft8Status {
     this.tx.stop();
     this.closeRig();
-    this.audio?.stop();
+    this.audioUse('ft8', false);
     this.ft8.stop();
     return this.ft8.status();
   }
@@ -768,7 +827,7 @@ export class Core extends EventEmitter {
   saveSettings(s: Settings): Settings {
     const prev = getSettings();
     const saved = saveSettings(s);
-    if (this.ft8.running && saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audio?.start(saved.ft8?.inputLabel);
+    if (saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audioUse('', false, true);
     if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();

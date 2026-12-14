@@ -14,6 +14,15 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
 - **AGW**: connected sessions through Direwolf, UZ7HO SoundModem, BPQ's AGW port or AGW Packet Engine, digipeaters included.
 - **KISS**: the app runs AX.25 itself (connect, windowed I-frames, acks, retries, disconnect) over a serial KISS TNC
   (with optional init commands for TNCs that boot in command mode) or Direwolf/SoundModem's KISS TCP port.
+- **DigiStation's own sound card modem** (KISS → *DigiStation's sound card*): packet with no Direwolf or TNC, on the
+  sound card and radio set in Settings → Digital modes (PTT from the radio, or VOX). 1200 Bd Bell 202 AFSK (VHF/UHF FM,
+  APRS), 300 Bd AFSK on 1600/1800 Hz (HF, on SSB) or 9600 Bd G3RUH (a radio's 9600 data port; the sound card then
+  runs at 48 kHz, and FT8 and the keyboard modes still get 12 kHz). Connections and the monitor work over it as over
+  any KISS TNC; it waits for a clear channel before sending. One sound card connection at a time.
+  **FX.25 and IL2P** (Reed-Solomon error correction, as Direwolf and UZ7HO SoundModem send them) are always heard;
+  *Send as* picks plain AX.25, FX.25 (plain stations still read the frame inside) or IL2P (both ends need it). In
+  tests on noisy audio they get frames through where plain AX.25 loses them, most of all at 9600 Bd. Tested against
+  itself and the mode scanner's packet decoder, not yet on the air or against Direwolf.
 - **Serial TNC** in its own command mode (KPC, PK-232, TNC-2 clones …), with RTS/CTS.
 - **Monitor** tab showing everything heard, through an AGW engine or a KISS TNC. A monitor and connected sessions can
   share one KISS TNC.

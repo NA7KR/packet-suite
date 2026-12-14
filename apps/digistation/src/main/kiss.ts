@@ -27,9 +27,16 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { Ax25Link, decodeFrame, frameToText, kissEncode, KissDecoder, callText } from './ax25';
 import { serialModule, Transport } from './transports';
+import type { PacketFec, PacketSpeed } from './soundmodem';
 
 export interface KissLinkSpec {
-  link: 'tcp' | 'serial';
+  /** soundcard: DigiStation's own modem, on the sound card and radio set in Settings */
+  link: 'tcp' | 'serial' | 'soundcard';
+  /** soundcard: the speed, and the key-up delay before the first frame */
+  speed?: PacketSpeed;
+  txDelayMs?: number;
+  /** soundcard: how frames are sent (all three are heard) */
+  fec?: PacketFec;
   host?: string;
   port?: number;
   serialPath?: string;
@@ -38,7 +45,13 @@ export interface KissLinkSpec {
   init?: string;
 }
 
-const keyOf = (s: KissLinkSpec) => (s.link === 'tcp' ? `tcp:${s.host}:${s.port}` : `serial:${s.serialPath}`);
+const keyOf = (s: KissLinkSpec) => (s.link === 'tcp' ? `tcp:${s.host}:${s.port}` : s.link === 'soundcard' ? `sound:${s.speed ?? '1200'}` : `serial:${s.serialPath}`);
+
+/** DigiStation's own modem as a TNC: 'frame' (an AX.25 frame heard, Buffer), 'system' (text) */
+export interface SoundLink extends EventEmitter { send(frame: Buffer): void; close(): void; describe: string }
+let soundProvider: ((spec: KissLinkSpec) => SoundLink) | null = null;
+/** the core gives the sound card modem (it owns the sound card and the radio) */
+export function setSoundModemProvider(p: (spec: KissLinkSpec) => SoundLink) { soundProvider = p; }
 
 /** Events: 'open', 'frame' ({port, frame: Buffer}), 'system' (text), 'close'. */
 class KissPort extends EventEmitter {
@@ -47,6 +60,8 @@ class KissPort extends EventEmitter {
   private sock: net.Socket | null = null;
   private serial: { write(b: Buffer): void; close(): void; isOpen: boolean } | null = null;
   private dec = new KissDecoder();
+  private sound: SoundLink | null = null;
+  private txDec = new KissDecoder();
 
   constructor(readonly spec: KissLinkSpec) { super(); this.setMaxListeners(50); }
 
@@ -54,6 +69,20 @@ class KissPort extends EventEmitter {
     const s = this.spec;
     const onData = (d: Buffer) => { for (const f of this.dec.push(d)) this.emit('frame', f); };
     const opened = (what: string) => { this.isOpen = true; this.emit('system', `KISS TNC ready (${what}).`); this.emit('open'); };
+    if (s.link === 'soundcard') {
+      try {
+        if (!soundProvider) throw new Error('the sound card is not available');
+        const m = soundProvider(s);
+        this.sound = m;
+        m.on('frame', (frame: Buffer) => this.emit('frame', { port: 0, frame }));
+        m.on('system', (t: string) => this.emit('system', t));
+        setImmediate(() => opened(m.describe));
+      } catch (e) {
+        this.emit('system', `DigiStation's sound card modem: ${(e as Error).message}`);
+        setImmediate(() => this.emit('close'));
+      }
+      return;
+    }
     if (s.link === 'tcp') {
       const host = s.host || '127.0.0.1', port = s.port || 8001;
       this.emit('system', `Connecting to KISS TNC at ${host}:${port} …`);
@@ -89,11 +118,13 @@ class KissPort extends EventEmitter {
   }
 
   write(kissFrame: Buffer) {
+    if (this.sound) { for (const f of this.txDec.push(kissFrame)) this.sound.send(f.frame); return; }
     if (this.sock) this.sock.write(kissFrame);
     else if (this.serial?.isOpen) this.serial.write(kissFrame);
   }
 
   close() {
+    if (this.sound) { this.sound.close(); this.sound = null; this.isOpen = false; this.emit('close'); return; }
     this.sock?.end();
     if (this.serial?.isOpen) this.serial.close();
   }

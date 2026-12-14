@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- **DigiStation's own packet modem:** a KISS connection or monitor can use *DigiStation's sound card* instead of
+  Direwolf or a TNC: 1200 Bd AFSK (VHF/UHF FM, APRS), 300 Bd AFSK (HF) or 9600 Bd G3RUH, with the sound card and radio
+  from Settings. It waits for a clear channel before sending. Not yet tried on the air.
+- **FX.25 and IL2P** on that modem: always heard, and *Send as* picks plain AX.25, FX.25 or IL2P. Error correction gets
+  frames through noise that plain AX.25 loses.
 - **Mode scanner, Hell:** every Hell mode is named, and sure: Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105
   and Hell 80 as well as Feld Hell. Hell's letters give it away: its font draws each row twice, so read at the right
   speed by our own Hell receiver the pixels pair up down each column.
