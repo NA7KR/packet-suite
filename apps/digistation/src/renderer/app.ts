@@ -30,7 +30,7 @@ import { openMail, mailEvent } from './mailview.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC' };
 
-const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : `${p.serialPath || '?'}`);
+const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : p.kissLink === 'soundcard' ? `sound card, ${p.packetSpeed ?? '1200'} Bd` : `${p.serialPath || '?'}`);
 
 function profileSub(p: Profile) {
   switch (p.kind) {
@@ -510,11 +510,24 @@ async function editProfile(existing?: Profile) {
 
   /** Where the KISS TNC is: Direwolf/SoundModem over TCP, or a TNC on a serial port. */
   const kissFields = (): HTMLElement[] => {
-    const link = h('div', { class: 'kinds two' }, ...(['tcp', 'serial'] as const).map(l => h('button', {
+    const link = h('div', { class: 'kinds three' }, ...(['tcp', 'serial', 'soundcard'] as const).map(l => h('button', {
       type: 'button', class: (p.kissLink ?? 'tcp') === l ? 'sel' : '',
+      title: l === 'soundcard' ? 'DigiStation\'s own packet modem: no Direwolf or TNC needed. It uses the sound card and radio set in Settings → Digital modes (PTT from the radio, or VOX).' : '',
       onclick: () => { collect(); p.kissLink = l; draw(); },
-    }, l === 'tcp' ? 'TCP (Direwolf, SoundModem)' : 'Serial KISS TNC')));
+    }, l === 'tcp' ? 'TCP (Direwolf, SoundModem)' : l === 'serial' ? 'Serial KISS TNC' : 'DigiStation\'s sound card')));
     const out: HTMLElement[] = [field('KISS TNC', link, 'full')];
+    if (p.kissLink === 'soundcard') {
+      const sp = h('select', {}, ...([['1200', '1200 Bd AFSK: VHF/UHF FM, APRS'], ['300', '300 Bd AFSK 1600/1800 Hz: HF, on SSB'], ['9600', '9600 Bd G3RUH: a radio\'s 9600 data port']] as const)
+        .map(([v, t]) => h('option', { value: v, selected: (p.packetSpeed ?? '1200') === v }, t))) as HTMLSelectElement;
+      inputs['packetSpeed'] = sp;
+      const fe = h('select', {}, ...([['none', 'Plain AX.25'], ['fx25', 'FX.25 (AX.25 with error correction; plain stations still read it)'], ['il2p', 'IL2P (error correction; both ends need IL2P)']] as const)
+        .map(([v, t]) => h('option', { value: v, selected: (p.packetFec ?? 'none') === v }, t))) as HTMLSelectElement;
+      inputs['packetFec'] = fe;
+      out.push(field('Speed', sp, 'full'), field('Send as', fe, 'full', 'Plain AX.25, FX.25 and IL2P are all heard, whichever is chosen here'),
+        field('Key-up delay (ms)', inp('txDelayMs', { type: 'number', min: 50, max: 2000, placeholder: '300' }), '', 'Flags sent while the radio switches to transmit'),
+        h('div', { class: 'note full' }, 'Uses the sound card and radio (PTT) set in Settings → Digital modes. One sound card connection at a time.'));
+      return out;
+    }
     if ((p.kissLink ?? 'tcp') === 'tcp') {
       out.push(field('Host', inp('host', { placeholder: '127.0.0.1', required: true })),
         field('KISS port', inp('port', { type: 'number', min: 1, max: 65535, placeholder: '8001' }), '', 'Direwolf: KISSPORT, default 8001'));
@@ -648,6 +661,9 @@ async function editProfile(existing?: Profile) {
     if (inputs.charset) p.charset = val('charset') as Profile['charset'];
     if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
     if (inputs.kissPort) p.kissPort = num('kissPort') ?? 0;
+    if (inputs.packetSpeed) p.packetSpeed = val('packetSpeed') as Profile['packetSpeed'];
+    if (inputs.packetFec) p.packetFec = val('packetFec') as Profile['packetFec'];
+    if (inputs.txDelayMs) p.txDelayMs = num('txDelayMs');
     if (inputs.kissInit) p.kissInit = (inputs.kissInit as HTMLInputElement).value.split('/').map(s => s.trim()).filter(Boolean).join('\n');
     if (inputs.paclen) p.paclen = num('paclen');
     if (inputs.maxframe) p.maxframe = num('maxframe');

@@ -41,7 +41,14 @@ export interface Profile {
   baud?: number;
   rtscts?: boolean;
   // kiss (and monitor when monitorVia is 'kiss')
-  kissLink?: 'tcp' | 'serial';
+  /** soundcard: DigiStation's own packet modem (no TNC), on the sound card and radio in Settings */
+  kissLink?: 'tcp' | 'serial' | 'soundcard';
+  /** soundcard: 1200 (VHF/UHF FM), 300 (HF) or 9600 Bd (G3RUH) */
+  packetSpeed?: '1200' | '300' | '9600';
+  /** soundcard: flags sent while the radio keys up, ms (300) */
+  txDelayMs?: number;
+  /** soundcard: send plain AX.25, FX.25 or IL2P (error correction); all three are heard */
+  packetFec?: 'none' | 'fx25' | 'il2p';
   kissPort?: number;
   kissInit?: string;
   paclen?: number;
