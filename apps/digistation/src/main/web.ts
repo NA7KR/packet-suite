@@ -266,7 +266,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
   }
 
   private listing(res: http.ServerResponse, which: string) {
-    const getDir = { downloads: dirs.downloads, incoming: dirs.incoming, outgoing: dirs.outgoing, logs: dirs.logs, data: dirs.data }[which];
+    const getDir = { downloads: dirs.downloads, incoming: dirs.incoming, outgoing: dirs.outgoing, logs: dirs.logs, data: dirs.data, sstv: dirs.sstv }[which];
     if (!getDir) { res.writeHead(404); res.end(); return; }
     const d = getDir();
     fs.mkdirSync(d, { recursive: true });
@@ -367,6 +367,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'scanClip': return c.scanClip((a[0] ?? {}) as Parameters<Core['scanClip']>[0]);
       case 'scanClips': return c.scanClips();
       case 'scanAsk': return c.scanAsk(str(0));
+      case 'sstvPictures': return c.sstvPictures();
+      case 'sstvPicture': return c.sstvPicture(str(0));
+      case 'sstvDelete': return c.sstvDelete(str(0));
       case 'netInterfaces': return c.netInterfaces();
       case 'hamlibModels': return c.hamlibModels();
       case 'mailView': return c.mailView(str(0));

@@ -21,7 +21,7 @@
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
  */
-import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, ScanClip, Settings } from '../shared/types';
+import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, ScanClip, Settings, SstvPic } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
@@ -213,6 +213,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const sstvFile = h('input', { type: 'file', accept: 'image/*', hidden: true }) as HTMLInputElement;
   const sstvPickBtn = h('button', { title: 'SSTV: choose a picture to send (it is fitted to the mode chosen, filling it)' }, 'Picture…') as HTMLButtonElement;
   const sstvTextIn = h('input', { class: 'band', size: 10, maxlength: 40, placeholder: 'Text on it', style: 'width: 9em; flex: none', title: 'SSTV: text written on the picture sent, top left (your call, by default); empty for none' }) as HTMLInputElement;
+  const sstvGalleryBtn = h('button', { class: 'ghost', title: 'SSTV: the pictures received, newest first, with when, the mode and the frequency', onclick: () => void showGallery() }, 'Gallery…') as HTMLButtonElement;
   const sstvSendBtn = h('button', { title: 'SSTV: send the picture in the mode chosen (its VIS code first), or stop sending' }, 'Send picture') as HTMLButtonElement;
   let sstvImg: ImageBitmap | null = null;
   const sstvTextNow = () => rs().sstvText ?? settings().mycall ?? '';
@@ -500,7 +501,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
-      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
+      titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvGalleryBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn, clipsBtn,
       sqlLabel, meter, freqText),
     statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
@@ -609,6 +610,51 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } catch (e) { list.replaceChildren(h('div', { class: 'full note' }, clean(e))); }
   }
 
+  /** the SSTV pictures received: a grid of small ones, click for the big one; Delete asks first */
+  async function showGallery() {
+    const dlg = h('dialog', { class: 'modal wide' }) as HTMLDialogElement;
+    const grid = h('div', { class: 'body sstv-gallery' }, h('div', { class: 'note' }, 'Loading…'));
+    const big = h('div', { class: 'sstv-big' }) as HTMLElement;
+    big.hidden = true;
+    const when = (t: number) => { const d = new Date(t), z = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+    const caption = (p: SstvPic) => [when(p.at), p.mode, p.dialHz ? `${(p.dialHz / 1e6).toFixed(p.dialHz % 1000 ? 4 : 3)} MHz` : ''].filter(Boolean).join(' · ');
+    const open = (p: SstvPic, url: string, tile: HTMLElement) => {
+      const del = h('button', { type: 'button', class: 'ghost small danger' }, 'Delete') as HTMLButtonElement;
+      del.onclick = async () => {
+        if (!confirm(`Delete ${p.name}? It can't be undone.`)) return;
+        try { await api.sstvDelete(p.name); tile.remove(); big.hidden = true; grid.hidden = false; } catch (e) { toast(clean(e), 'err'); }
+      };
+      big.replaceChildren(h('img', { src: url, alt: caption(p) }),
+        h('div', { class: 'sstv-big-bar' }, h('span', {}, `${caption(p)} · ${p.name}`),
+          del, h('button', { type: 'button', class: 'small', onclick: () => { big.hidden = true; grid.hidden = false; } }, 'Back')));
+      grid.hidden = true; big.hidden = false;
+    };
+    const form = h('form', { method: 'dialog' },
+      h('h2', {}, 'SSTV pictures'), grid, big,
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: () => void api.openFolder('sstv') }, 'Open folder'),
+        h('button', { type: 'submit', class: 'primary' }, 'Close')));
+    dlg.append(form);
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    try {
+      const pics = await api.sstvPictures();
+      if (!pics.length) { grid.replaceChildren(h('div', { class: 'note' }, 'No pictures yet. With SSTV on and Start pressed, each picture heard is saved here when it ends.')); return; }
+      const tiles = pics.map(p => {
+        const img = h('img', { alt: caption(p), loading: 'lazy' }) as HTMLImageElement;
+        const tile = h('button', { type: 'button', class: 'sstv-tile', title: p.name }, img, h('span', {}, caption(p))) as HTMLButtonElement;
+        tile.onclick = () => { if (img.src) open(p, img.src, tile); };
+        return { p, img, tile };
+      });
+      grid.replaceChildren(...tiles.map(t => t.tile));
+      for (const t of tiles) {   // one at a time, so a big folder doesn't hold everything up
+        if (!dlg.open) break;
+        try { t.img.src = await api.sstvPicture(t.p.name); } catch { t.tile.classList.add('bad'); }
+      }
+    } catch (e) { grid.replaceChildren(h('div', { class: 'note' }, clean(e))); }
+  }
+
   // ---------------- status
   function render() {
     if (!st) return;
@@ -662,7 +708,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     picBtn.hidden = !sstv || !st.running;
     picBtn.textContent = st.sstvReceiving ? 'End picture' : 'Start picture';
     picBtn.disabled = !!st.sstvSending;
-    sstvPickBtn.hidden = sstvTextIn.hidden = !sstv;
+    sstvPickBtn.hidden = sstvTextIn.hidden = sstvGalleryBtn.hidden = !sstv;
     sstvSendBtn.hidden = !sstv || !st.running;
     sstvSendBtn.textContent = st.sstvSending ? 'Stop sending' : 'Send picture';
     sstvSendBtn.classList.toggle('danger', !!st.sstvSending);

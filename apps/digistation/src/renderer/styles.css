@@ -733,3 +733,15 @@ body.login-page, body.files-page { overflow: auto; }
 .clock-line.warn { color: #f59e0b; }
 .clock-line.bad { color: #ef4444; }
 .clock-msg { white-space: pre-wrap; font-family: var(--mono, monospace); margin: 0; }
+
+/* SSTV picture gallery */
+.modal.wide { width: min(940px, 94vw); }
+.modal .body.sstv-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; max-height: 62vh; overflow: auto; }
+.sstv-gallery .note { grid-column: 1 / -1; }
+.sstv-tile { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel-2, #131a2a); border: 1px solid var(--line, #26314a); border-radius: 8px; cursor: pointer; text-align: left; }
+.sstv-tile img { width: 100%; aspect-ratio: 5 / 4; object-fit: contain; background: #000; border-radius: 4px; }
+.sstv-tile span { font-size: 12px; color: var(--muted, #9aa4b8); }
+.sstv-tile.bad { opacity: .5; }
+.sstv-big img { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; image-rendering: auto; background: #000; }
+.sstv-big-bar { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; }
+.sstv-big-bar span { flex: 1; color: var(--muted, #9aa4b8); }

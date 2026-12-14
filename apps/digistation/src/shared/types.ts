@@ -148,6 +148,17 @@ export interface AiSettings {
 }
 
 /** a clip of one signal the mode scanner heard (the data folder's "Scan clips" folder) */
+/** an SSTV picture saved in the SSTV folder (the gallery) */
+export interface SstvPic {
+  /** the file name */
+  name: string;
+  at: number;
+  /** the mode's id, from the file name ('' for a file not named by DigiStation) */
+  mode: string;
+  /** the radio's dial frequency when it was heard, if DigiStation knew it */
+  dialHz?: number;
+}
+
 export interface ScanClip {
   /** the file name without .wav / .png / .json */
   id: string;
@@ -917,7 +928,7 @@ export interface PacketApi {
   updateDataFile(which: DataFileKind): Promise<DataFilesStatus>;
   /** open a DX cluster connection's window (desktop app only) */
   openCluster(profileId: string): Promise<void>;
-  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data' | 'clips'): Promise<void>;
+  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data' | 'clips' | 'sstv'): Promise<void>;
   showFile(p: string): Promise<void>;
   chooseDataDir(): Promise<string | null>;
   appInfo(): Promise<AppInfo>;
@@ -959,6 +970,12 @@ export interface PacketApi {
   scanClips(): Promise<ScanClip[]>;
   /** mode scanner: send one clip's picture and measurements to the AI set in Settings and keep its answer */
   scanAsk(id: string): Promise<ScanClip>;
+  /** SSTV: the saved pictures, newest first */
+  sstvPictures(): Promise<SstvPic[]>;
+  /** SSTV: one saved picture as a data: URL */
+  sstvPicture(name: string): Promise<string>;
+  /** SSTV: delete one saved picture */
+  sstvDelete(name: string): Promise<void>;
   /** IPv4 network interfaces (for the WSJT-X UDP server's multicast) */
   netInterfaces(): Promise<{ name: string; address: string; loopback: boolean }[]>;
   /** radio models Hamlib's rigctld knows */
