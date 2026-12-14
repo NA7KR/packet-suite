@@ -12,6 +12,10 @@
 - **Mode scanner, what to do with each mode:** **Scan modes…** sets each mode to Show (the usual), Ignore (left
   out) or Decode (the receiver goes to a signal of that mode the scanner is sure of, but only when it is free: not
   on a signal still heard, not sending, and not changed by you in the last 20 s).
+- **Mode scanner clips:** **Clip** saves 6 s of one signal (WAV, a picture of it, what was measured) in the "Scan
+  clips" folder; **Clips…** lists them, and **Ask AI** sends one clip's picture and measurements to the AI you set
+  in Settings → Mode scanner AI (Claude, or an OpenAI-style API: ChatGPT, Gemini, a local model) and keeps its
+  answer. Nothing is sent unless you click Ask; the key is stored encrypted.
 
 ## 0.1.28 — 2026-12-13
 

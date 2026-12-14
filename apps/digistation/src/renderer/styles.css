@@ -489,6 +489,13 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .scan-list[hidden] { display: none; }
 .scan-item { font-family: var(--mono); }
 .scan-item.sure { border-color: #34d399; }
+.scan-row { display: inline-flex; gap: 2px; }
+.scan-clip { padding-left: 6px; padding-right: 6px; }
+.clip-list { max-height: 60vh; overflow-y: auto; }
+.clip-row { border-bottom: 1px solid var(--border); padding: 6px 0; }
+.clip-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-family: var(--mono); }
+.clip-head button { margin-left: auto; }
+.clip-answer { white-space: pre-wrap; margin-top: 4px; padding: 6px 8px; border-left: 3px solid #34d399; }
 .wf-tone.mark::after { content: 'M'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: #f87171; }
 .wf-tone.space::after { content: 'S'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: #fbbf24; }
 .rtty-rx { flex: 1; min-height: 120px; overflow-y: auto; background: var(--term-bg); padding: 8px 14px; font: var(--term-size, 14px)/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--text); }

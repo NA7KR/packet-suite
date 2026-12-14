@@ -428,6 +428,18 @@ and miss. It hasn't been tried on the air yet.
   Packet, FT8 / FT4 and unknown signals can only be shown or ignored here (the keyboard screen has no receiver for
   them).
 
+**Clip** (next to each signal in the list) saves the last 6 s of just that signal in the data folder's
+**Scan clips** folder: a WAV (the signal and 50 Hz either side), a picture of it (frequency across, time down) and
+what the scanner measured. **Clips…** lists them. **Ask AI** sends one clip's picture and measurements to the AI
+set in **Settings → Mode scanner AI** and shows its answer, which is kept with the clip. Nothing is sent unless
+you click Ask. The AI can be:
+- **Claude**, through Anthropic's API, with your own API key (the model is claude-opus-5-5 unless you set another).
+- **An OpenAI-style chat API**: ChatGPT (https://api.openai.com/v1), Gemini
+  (https://generativelanguage.googleapis.com/v1beta/openai), or a model on your own computer (Ollama
+  http://localhost:11434/v1, LM Studio http://localhost:1234/v1). Set the model; it has to read pictures.
+
+The key is stored encrypted on this computer. The service may charge for each question, on your own account.
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode

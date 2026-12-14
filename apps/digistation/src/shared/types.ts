@@ -108,6 +108,8 @@ export interface Settings {
   ft8?: Ft8Settings;
   rig?: RigSettings;
   logging?: LogSettings;
+  /** asking an AI what an unknown signal is (the mode scanner's clips); off by default */
+  scanAi?: AiSettings;
   /** PSK Reporter and the WSJT-X UDP server (Settings → Reporting) */
   reporting?: ReportSettings;
   /** Settings → Clock: NTP check and the system time service */
@@ -128,6 +130,41 @@ export interface UpdateInfo {
   date?: string;
   page: string;
   available: boolean;
+}
+
+/**
+ * The AI the mode scanner's clips can be sent to, only when the user asks: Claude (Anthropic's API) or any
+ * service with an OpenAI-style chat API (ChatGPT, Gemini's OpenAI endpoint, a local model).
+ */
+export interface AiSettings {
+  provider: 'off' | 'claude' | 'openai';
+  /** the model; empty = the provider's default here */
+  model?: string;
+  /** OpenAI-style: the API's base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1 */
+  endpoint?: string;
+  /** write-only from the renderer: the API key; stored encrypted */
+  key?: string;
+  hasKey?: boolean;
+}
+
+/** a clip of one signal the mode scanner heard (the data folder's "Scan clips" folder) */
+export interface ScanClip {
+  /** the file name without .wav / .png / .json */
+  id: string;
+  at: number;
+  hz: number;
+  width: number;
+  /** what the scanner said it is */
+  label: string;
+  measured?: string;
+  snrDb?: number;
+  seconds: number;
+  /** the band kept in the WAV, Hz */
+  bandHz: [number, number];
+  /** the PNG: frequency left to right, time top to bottom */
+  picture: { loHz: number; hiHz: number; rowMs: number };
+  /** what an AI said it is, when the user asked */
+  answer?: { by: string; at: number; text: string };
 }
 
 export interface LogSettings {
@@ -880,7 +917,7 @@ export interface PacketApi {
   updateDataFile(which: DataFileKind): Promise<DataFilesStatus>;
   /** open a DX cluster connection's window (desktop app only) */
   openCluster(profileId: string): Promise<void>;
-  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data'): Promise<void>;
+  openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data' | 'clips'): Promise<void>;
   showFile(p: string): Promise<void>;
   chooseDataDir(): Promise<string | null>;
   appInfo(): Promise<AppInfo>;
@@ -916,6 +953,12 @@ export interface PacketApi {
   onRtty(cb: (e: RttyEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
+  /** mode scanner: save a clip (WAV, picture, what it measured) of one signal from its last 6 s */
+  scanClip(d: Detection): Promise<ScanClip>;
+  /** mode scanner: the saved clips, newest first */
+  scanClips(): Promise<ScanClip[]>;
+  /** mode scanner: send one clip's picture and measurements to the AI set in Settings and keep its answer */
+  scanAsk(id: string): Promise<ScanClip>;
   /** IPv4 network interfaces (for the WSJT-X UDP server's multicast) */
   netInterfaces(): Promise<{ name: string; address: string; loopback: boolean }[]>;
   /** radio models Hamlib's rigctld knows */

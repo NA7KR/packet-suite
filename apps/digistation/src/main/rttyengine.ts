@@ -187,6 +187,8 @@ export class RttyEngine extends EventEmitter {
   scanWith: (x: Float32Array, endMs: number) => Promise<Found[]> = scanHere;
   private scanner = new ScanRunner(() => this.scanWith, signals => { if (this.running && this.d.settings().scanRx) this.emit('scan', signals); });
   private scanOn = false;
+  /** the scanner's last 6 s of receive audio (12 kHz), for a clip; null when it isn't scanning or has less */
+  scanAudio(): Float32Array | null { return this.scanOn && this.running ? this.scanner.latest() : null; }
 
   constructor(private d: RttyDeps) {
     super();

@@ -30,14 +30,17 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, RttyEvent, RttyQso, RttySettings, RttyStatus,
+  Detection, ScanClip, RttyEvent, RttyQso, RttySettings, RttyStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
-import { getSettings, saveSettings, profileSecret, dirs, wrlSecret } from './settings';
+import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret } from './settings';
+import { askText, listClips, readClip, saveClip, writeClip } from './scanclip';
+import { askAi } from './scanai';
+import { askClaude } from './scanclaude';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
 import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
@@ -680,6 +683,27 @@ export class Core extends EventEmitter {
     const where = await this.logQso(qso);
     this.worked.set.add(`call|${call}|${bandOf(freqHz)}`); this.worked.set.add(`call|${call}|*`);
     return where;
+  }
+
+  /** mode scanner: a clip of one signal it heard, from its last 6 s */
+  scanClip(d: Detection): ScanClip {
+    const x = this.rtty.scanAudio();
+    if (!x) throw new Error('Turn Scan on and listen for 6 s first');
+    const hz = Number(d?.hz), width = Number(d?.width) || 0;
+    if (!(hz > 0 && hz < 6000)) throw new Error('No signal there');
+    return saveClip(dirs.clips(), x, { source: 'scan', at: Date.now(), label: String(d.label ?? 'Unknown').slice(0, 200), hz, width,
+      ...(d.measured ? { measured: String(d.measured).slice(0, 500) } : {}), ...(Number.isFinite(d.snrDb) ? { snrDb: Number(d.snrDb) } : {}) });
+  }
+  scanClips(): ScanClip[] { return listClips(dirs.clips()); }
+  /** mode scanner: ask the AI set in Settings what a clip is (only ever when the user asks) */
+  async scanAsk(id: string): Promise<ScanClip> {
+    const folder = dirs.clips(), c = readClip(folder, String(id));
+    if (!c) throw new Error('That clip is gone');
+    const png = fs.readFileSync(path.join(folder, `${c.id}.png`));
+    const a = await askAi(getSettings().scanAi, aiSecret(), png, askText(c), askClaude);
+    const done: ScanClip = { ...c, answer: { by: a.by, at: Date.now(), text: a.text } };
+    writeClip(folder, done);
+    return done;
   }
 
   async wrlTest(key?: string): Promise<string> {
