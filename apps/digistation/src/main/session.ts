@@ -22,6 +22,7 @@ import type { Profile, SessionEvent, Settings } from '../shared/types';
 import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
 import { encode7plus } from './sevenplus';
+import { Js8Transport } from './js8api';
 import { KissTransport } from './kiss';
 import { YappReceiver, YappSender, YappProgress } from './yapp';
 import { dirs } from './settings';
@@ -194,6 +195,9 @@ export class Session {
         }
         t = this.kissTransport(false);
         break;
+      case 'js8':
+        t = new Js8Transport(p.host || '127.0.0.1', p.port || 2442);
+        break;
       case 'aprs':
         if (!s.mycall) {
           this.sys('Set your callsign in Settings before using APRS.', 'error');
@@ -323,7 +327,7 @@ export class Session {
   // ------------------------------------------------------------ YAPP
 
   private yappAllowed() {
-    return this.profile.kind !== 'monitor' && this.profile.kind !== 'aprs' && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
+    return !['monitor', 'aprs', 'js8'].includes(this.profile.kind) && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
   }
 
   private yappEvent(dir: 'rx' | 'tx', p: YappProgress, state: 'active' | 'done' | 'error') {
@@ -358,7 +362,7 @@ export class Session {
   /** Send a file with YAPP. Start the upload on the other side first (FBB: YU). */
   async sendYapp(filePath: string) {
     if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
-    if (this.profile.kind === 'monitor' || this.profile.kind === 'aprs') return;
+    if (['monitor', 'aprs', 'js8'].includes(this.profile.kind)) return;
     if (this.tap || this.sending) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
     const data = fs.readFileSync(filePath);
     const name = path.basename(filePath);

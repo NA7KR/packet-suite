@@ -29,6 +29,10 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   acked, up to 5 times), a status, and a position beacon (set a latitude, longitude and an interval of 10 minutes or
   more; no beacon goes out unless you set one). Type `:CALL text` to send a message, `/beacon`, `/status text`,
   `/stations` for who was heard.
+- **JS8** through JS8Call's API (in JS8Call: Settings → Reporting → enable the TCP server API, port 2442, and accept
+  TCP requests): a connection tab shows directed messages with SNR and offset (band activity with `/activity on`), and
+  what you type goes out as a JS8 message. `/freq 7.078`, `/speed normal|fast|turbo|slow`, `/grid`. JS8Call runs the
+  modem and the radio. Tested against a stand-in JS8Call, not yet a real one.
 - **Serial TNC** in its own command mode (KPC, PK-232, TNC-2 clones …), with RTS/CTS.
 - **Monitor** tab showing everything heard, through an AGW engine or a KISS TNC. A monitor and connected sessions can
   share one KISS TNC.

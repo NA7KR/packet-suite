@@ -180,6 +180,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .profile .kind.agw { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .profile .kind.serial { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
 .profile .kind.monitor { color: var(--sys); background: color-mix(in srgb, var(--sys) 13%, transparent); }
+.profile .kind.js8 { color: #a78bfa; background: color-mix(in srgb, #a78bfa 13%, transparent); }
 .profile .kind.aprs { color: #34d399; background: color-mix(in srgb, #34d399 13%, transparent); }
 .profile .kind.dxcluster { color: #fbbf24; background: color-mix(in srgb, #fbbf24 13%, transparent); }
 .profile .meta { min-width: 0; flex: 1; }

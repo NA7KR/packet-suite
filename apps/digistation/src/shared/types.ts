@@ -18,7 +18,7 @@
  */
 // Types shared by the main process, preload and renderer.
 
-export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs';
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8';
 
 export interface Profile {
   id: string;
