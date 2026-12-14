@@ -3,8 +3,17 @@
 ## Unreleased
 
 ### Added
+- **Mode scanner, Hell:** every Hell mode is named, and sure: Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105
+  and Hell 80 as well as Feld Hell. Hell's letters give it away: its font draws each row twice, so read at the right
+  speed by our own Hell receiver the pixels pair up down each column.
+- **Mode scanner:** IFKP-0.5 and the slow FSQ speeds (1.5, 2, 3) are named.
 - **SSTV gallery:** **Gallery…** in the SSTV toolbar shows the pictures received, newest first, with when, the mode
   and the frequency; click one for it full size, or delete it.
+
+### Fixed
+- **Mode scanner:** IFKP was named "SSTV Robot B&W 8" and slow FSQ "WEFAX", both as sure (so a mode set to Decode
+  could switch to them): a picture is now only one when the band holds more than one narrow signal. Slow Hell and
+  FSK Hell-105 were named FT4 as sure: FT8 and FT4 are now sure only from their time slots.
 
 ### Changed
 - **SSTV:** a picture's file name now has the radio's dial frequency when the radio is connected
