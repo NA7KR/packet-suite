@@ -28,9 +28,9 @@ import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
 import { openMail, mailEvent } from './mailview.js';
 
-const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR' };
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR', js8: 'JS8' };
 /** connections that are not a BBS session: no mail, 7PLUS or YAPP */
-const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs'];
+const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs', 'js8'];
 
 const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : p.kissLink === 'soundcard' ? `sound card, ${p.packetSpeed ?? '1200'} Bd` : `${p.serialPath || '?'}`);
 
@@ -41,6 +41,7 @@ function profileSub(p: Profile) {
     case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
     case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
     case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+    case 'js8': return `JS8Call · ${p.host || '127.0.0.1'}:${p.port || 2442}`;
     case 'aprs': return `APRS · ${kissWhere(p)}${p.aprsBeaconMin ? ` · beacon ${Math.max(10, p.aprsBeaconMin)} min` : ''}`;
     case 'dxcluster': return p.clusterView === 'native'
       ? `${p.host || '?'}:${p.port || 7300} · own window`
@@ -207,7 +208,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const sendbar = h('div', { class: 'sendbar' });
   const input = h('textarea', {
     rows: 1, spellcheck: false,
-    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : info.kind === 'aprs' ? ':CALL text sends a message · /beacon · /status text · /stations · /help' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
+    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : info.kind === 'aprs' ? ':CALL text sends a message · /beacon · /status text · /stations · /help' : info.kind === 'js8' ? 'A JS8 message, e.g. N1CALL: HELLO or @ALLCALL CQ · /freq · /speed · /activity · /help' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
     disabled: info.kind === 'monitor',
   }) as HTMLTextAreaElement;
   const connectBtn = h('button', { onclick: () => toggleConnect(info.id) }, 'Disconnect') as HTMLButtonElement;
@@ -547,20 +548,20 @@ async function editProfile(existing?: Profile) {
 
   const draw = () => {
     for (const k of Object.keys(inputs)) delete inputs[k];
-    const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs'] as ConnKind[]).map(k =>
+    const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs', 'js8'] as ConnKind[]).map(k =>
       h('button', {
         type: 'button', class: p.kind === k ? 'sel' : '',
         onclick: () => {
           collect();
           const was = p.kind;
           p.kind = k;
-          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' || kind === 'aprs' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' || kind === 'aprs' ? 8001 : kind === 'js8' ? 2442 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
           if (!p.port || p.port === defPort(was)) p.port = defPort(k);
           if (k !== 'telnet' && k !== 'serial' && k !== 'dxcluster') p.host ||= '127.0.0.1';
           if (k === 'dxcluster') { p.clusterView ??= 'console'; p.loginUser ||= settings.mycall; }
           draw();
         },
-      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster', aprs: 'APRS' }[k])));
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster', aprs: 'APRS', js8: 'JS8Call' }[k])));
     const kids: HTMLElement[] = [
       field('Type', kindBtns, 'full', {
         telnet: 'A BBS or node over the network.',
@@ -569,6 +570,7 @@ async function editProfile(existing?: Profile) {
         serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
         monitor: 'Watch everything heard on the radio port.',
         dxcluster: 'Spots in a window of their own (put it on another monitor). Click a spot to tune the radio.',
+        js8: 'JS8 through JS8Call (in JS8Call: Settings → Reporting → enable the TCP server API and accept TCP requests). JS8Call runs the radio.',
         aprs: 'APRS through a KISS TNC, Direwolf, or DigiStation\'s own sound card modem: positions, messages, your beacon.',
       }[p.kind]),
       field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
@@ -597,9 +599,9 @@ async function editProfile(existing?: Profile) {
         field('Path', inp('aprsPath', { placeholder: 'WIDE1-1,WIDE2-1' }), 'full', 'Digipeaters for what you send'),
       );
     }
-    if (p.kind === 'telnet' || p.kind === 'agw' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
+    if (p.kind === 'telnet' || p.kind === 'agw' || p.kind === 'js8' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
       kids.push(
-        field(p.kind === 'telnet' ? 'Host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
+        field(p.kind === 'telnet' ? 'Host' : p.kind === 'js8' ? 'JS8Call host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
         field('Port', inp('port', { type: 'number', min: 1, max: 65535 })),
       );
     }
