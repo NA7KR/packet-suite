@@ -30,8 +30,10 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode,
 } from '../shared/types';
+import { FREEDV_MODES } from '../shared/types';
+import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
@@ -97,6 +99,12 @@ export interface AudioAdapter {
   /** queue audio straight after what is already queued (RTTY's continuous transmit) */
   stream(samples: Float32Array, rate: number, label?: string): void;
   streamStop(): void;
+  /** a second input (FreeDV's microphone), apart from the radio's */
+  micStart?(label: string | undefined, rate: number): void;
+  micStop?(): void;
+  /** a second output stream (FreeDV's speaker), apart from the radio's */
+  speak?(samples: Float32Array, rate: number, label?: string): void;
+  speakStop?(): void;
 }
 
 /**
@@ -121,6 +129,7 @@ export class Core extends EventEmitter {
   readonly ft8: Ft8Engine;
   audio: AudioAdapter | null = null;
   readonly rtty: RttyEngine;
+  readonly freedv: FreeDvStation;
 
   constructor() {
     super();
@@ -199,6 +208,22 @@ export class Core extends EventEmitter {
         await this.rig.setMode(want === 'DATA' ? 'DATA' : want);
       },
     });
+    // FreeDV voice: the same sound card and radio, its own speaker and microphone
+    const fd = () => getSettings().freedv ?? {};
+    this.freedv = new FreeDvStation({
+      settings: fd,
+      level: () => f().txLevel ?? 0.3,
+      radioIn: on => this.audioUse('freedv', on),
+      speak: (s, rate) => this.audio?.speak?.(s, rate, fd().speakerLabel || undefined),
+      speakStop: () => this.audio?.speakStop?.(),
+      mic: (on, rate) => { if (on) this.audio?.micStart?.(fd().micLabel || undefined, rate); else this.audio?.micStop?.(); },
+      radioOut: (s, rate) => this.audio?.stream(s, rate, f().outputLabel),
+      radioOutStop: () => this.audio?.streamStop(),
+      ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
+      openRig: async () => { if (!this.rig) await this.openRig(false); },
+    });
+    this.freedv.on('status', (status: FreeDvStatus) => this.emit('freedv', { type: 'status', status }));
+
     const rev = (e: RttyEvent) => this.emit('rtty', e);
     this.rtty.on('scan', (signals: Detection[]) => rev({ type: 'scan', signals }));
     let rx = '', rxTimer: NodeJS.Timeout | null = null;
@@ -585,7 +610,10 @@ export class Core extends EventEmitter {
     }
     this.ft8.push(x, endMs);
     this.rtty.push(x);
+    this.freedv.radioAudio(s, rate);
   }
+  /** FreeDV's microphone */
+  micIn(s: Int16Array, rate: number) { this.freedv.micAudio(s, rate); }
 
   // ------------------------------------------------------------ FT8 / FT4
 
@@ -594,6 +622,7 @@ export class Core extends EventEmitter {
   ft8Start(): Ft8Status {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.rtty.running) this.rttyStop();
+    if (this.freedv.isRunning) void this.freedv.stop();
     this.ft8.start();
     this.audioUse('ft8', true);
     this.tx.start();
@@ -616,6 +645,7 @@ export class Core extends EventEmitter {
   async rttyStart(): Promise<RttyStatus> {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.ft8.running) this.ft8Stop();
+    if (this.freedv.isRunning) await this.freedv.stop();
     await this.rtty.start();
     return this.rttyStatus();
   }
@@ -624,6 +654,31 @@ export class Core extends EventEmitter {
     this.rtty.stop();
     if (!this.ft8.running) this.closeRig();
     return this.rttyStatus();
+  }
+
+  // ------------------------------------------------------------ FreeDV voice
+
+  freedvStatus(): FreeDvStatus { return this.freedv.status(); }
+  freedvStart(): FreeDvStatus {
+    if (!this.audio) throw new Error('Audio is not available');
+    if (this.ft8.running) this.ft8Stop();
+    if (this.rtty.running) this.rttyStop();
+    return this.freedv.start();
+  }
+  freedvStop(): Promise<FreeDvStatus> { return this.freedv.stop(); }
+  freedvTalk(on: boolean): Promise<FreeDvStatus> {
+    if (on && !this.freedv.isRunning) this.freedvStart();
+    return this.freedv.talk(on);
+  }
+  async freedvSet(p: Partial<FreeDvSettings>): Promise<FreeDvStatus> {
+    const s = getSettings();
+    const cur: FreeDvSettings = s.freedv ?? {};
+    const next: FreeDvSettings = { ...cur };
+    if (p.mode !== undefined && FREEDV_MODES.some(m => m.id === p.mode)) next.mode = p.mode as FreeDvMode;
+    for (const k of ['codec2Dir', 'radeDir', 'speakerLabel', 'micLabel'] as const) if (p[k] !== undefined) next[k] = String(p[k]).trim().slice(0, 500);
+    saveSettings({ ...s, freedv: next });
+    const restart = next.mode !== cur.mode || next.codec2Dir !== cur.codec2Dir || next.radeDir !== cur.radeDir;
+    return restart ? this.freedv.reconfigure() : this.freedv.status();
   }
 
   rttySet(p: Partial<RttySettings>): RttyStatus {

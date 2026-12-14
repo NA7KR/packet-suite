@@ -23,12 +23,16 @@
  */
 interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
 interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
+interface SpeakCmd { cmd: 'speak'; samples: Float32Array; rate: number; label?: string }
+interface MicCmd { cmd: 'micStart'; label?: string; rate: number }
 interface AudioBridge {
   samples(buf: ArrayBuffer, endMs: number, rate: number): void;
+  mic(buf: ArrayBuffer, rate: number): void;
+  micError(text: string): void;
   status(s: { running: boolean; device?: string; error?: string }): void;
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
   played(id: number, error?: string): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop'; label?: string; rate?: number } | PlayCmd | StreamCmd) => void): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop' | 'micStop' | 'speakStop'; label?: string; rate?: number } | PlayCmd | StreamCmd | SpeakCmd | MicCmd) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -168,7 +172,83 @@ function streamStop() {
   streamEnd = 0;
 }
 
+// ---------------------------------------------------------------- FreeDV: a microphone and a speaker, apart from the radio
+
+let mic: { ctx: AudioContext; stream: MediaStream } | null = null;
+async function micStop() {
+  if (!mic) return;
+  const m = mic;
+  mic = null;
+  m.stream.getTracks().forEach(t => t.stop());
+  await m.ctx.close().catch(() => undefined);
+}
+async function micStart(c: MicCmd) {
+  await micStop();
+  try {
+    const { inputs } = await listDevices();
+    const dev = (c.label && inputs.find(d => d.label === c.label)) || inputs.find(d => d.id === 'default') || inputs[0];
+    if (!dev) throw new Error('No microphone found');
+    // voice: the browser's echo and noise processing stays off, as for the radio input
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: dev.id }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const ctx = new AudioContext({ sampleRate: c.rate });
+    await ctx.audioWorklet.addModule('capture.worklet.js');
+    const node = new AudioWorkletNode(ctx, 'capture');
+    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const f = e.data, o = new Int16Array(f.length);
+      for (let i = 0; i < f.length; i++) o[i] = Math.max(-32768, Math.min(32767, Math.round(f[i] * 32767)));
+      bridge.mic(o.buffer, c.rate);
+    };
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    ctx.createMediaStreamSource(s).connect(node).connect(mute).connect(ctx.destination);
+    await ctx.resume();
+    mic = { ctx, stream: s };
+  } catch (e) {
+    bridge.micError(`Microphone: ${(e as Error).message}`);
+  }
+}
+
+let spk: { ctx: AudioContext; label: string; rate: number; end: number; srcs: AudioBufferSourceNode[] } | null = null;
+async function speak(c: SpeakCmd) {
+  try {
+    const label = c.label ?? '';
+    if (!spk || spk.label !== label || spk.rate !== c.rate || spk.ctx.state === 'closed') {
+      if (spk) await spk.ctx.close().catch(() => undefined);
+      const ctx = new AudioContext({ sampleRate: c.rate, latencyHint: 'playback' });
+      if (label) {
+        const { outputs } = await listDevices();
+        const dev = outputs.find(d => d.label === label);
+        if (dev) await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(dev.id);
+      }
+      spk = { ctx, label, rate: c.rate, end: 0, srcs: [] };
+    }
+    const sp = spk;
+    await sp.ctx.resume();
+    const buf = sp.ctx.createBuffer(1, c.samples.length, c.rate);
+    buf.copyToChannel(new Float32Array(c.samples), 0);
+    const src = sp.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(sp.ctx.destination);
+    // the decoder's output comes in bursts: start a quarter second ahead so it plays smoothly
+    if (sp.end < sp.ctx.currentTime + 0.02) sp.end = sp.ctx.currentTime + 0.25;
+    src.start(sp.end);
+    sp.end += buf.duration;
+    sp.srcs.push(src);
+    src.onended = () => { sp.srcs = sp.srcs.filter(x => x !== src); };
+  } catch { /* the next chunk tries again */ }
+}
+function speakStop() {
+  if (!spk) return;
+  for (const s of spk.srcs) { try { s.stop(); } catch { /* not started */ } }
+  spk.srcs = [];
+  spk.end = 0;
+}
+
 bridge.onCommand(async c => {
+  if (c.cmd === 'micStart') { await micStart(c); return; }
+  if (c.cmd === 'micStop') { await micStop(); return; }
+  if (c.cmd === 'speak') { await speak(c); return; }
+  if (c.cmd === 'speakStop') { speakStop(); return; }
   if (c.cmd === 'play') { await play(c); return; }
   if (c.cmd === 'stream') { await streamChunk(c); return; }
   if (c.cmd === 'streamStop') { streamStop(); return; }

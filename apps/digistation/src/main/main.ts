@@ -46,6 +46,7 @@ core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
 core.on('rtty', e => toWindow('rtty', e));
+core.on('freedv', e => toWindow('freedv', e));
 
 // ---------------------------------------------------------------- the mode scanner's own process
 // (started when it is first needed; started again if it ends)
@@ -98,6 +99,12 @@ function allowAudio(wc: Electron.WebContents | null, permission: string) {
 ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number, rate?: number) => {
   if (audioWin && e.sender === audioWin.webContents) core.audioIn(new Int16Array(buf), endMs, rate ?? 12000);
 });
+ipcMain.on('audio:mic', (e, buf: ArrayBuffer, rate: number) => {
+  if (audioWin && e.sender === audioWin.webContents) core.micIn(new Int16Array(buf), rate);
+});
+ipcMain.on('audio:micerr', (e, text: string) => {
+  if (audioWin && e.sender === audioWin.webContents) core.freedv.problem(String(text).slice(0, 300));
+});
 ipcMain.on('audio:status', (_e, s: { running: boolean; device?: string; error?: string }) => {
   core.ft8.device = s.device;
   if (s.error) core.ft8.fail(s.error);
@@ -130,6 +137,10 @@ core.audio = {
   stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
   stream: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'stream', samples, rate, label })); },
   streamStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'streamStop' }); },
+  micStart: (label, rate) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'micStart', label, rate })); },
+  micStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'micStop' }); },
+  speak: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'speak', samples, rate, label })); },
+  speakStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'speakStop' }); },
   devices: () => new Promise(resolve => {
     devicesWaiting.push(resolve);
     audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
@@ -263,6 +274,11 @@ ipcMain.handle('ft8:txState', () => core.ft8TxState());
 ipcMain.handle('rtty:start', () => core.rttyStart());
 ipcMain.handle('rtty:stop', () => core.rttyStop());
 ipcMain.handle('rtty:status', () => core.rttyStatus());
+ipcMain.handle('freedv:status', () => core.freedvStatus());
+ipcMain.handle('freedv:start', () => core.freedvStart());
+ipcMain.handle('freedv:stop', () => core.freedvStop());
+ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
+ipcMain.handle('freedv:talk', (_e, on: boolean) => core.freedvTalk(!!on));
 ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
 ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
 ipcMain.handle('rtty:rx', () => core.rttyRx());
