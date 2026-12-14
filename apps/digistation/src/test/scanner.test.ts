@@ -39,6 +39,9 @@ import { ThorModulator } from '../main/thor';
 import { Mt63Modulator } from '../main/mt63';
 import { HellModulator } from '../main/hell';
 import { NavtexModulator } from '../main/navtex';
+import { IfkpModulator, IFKP_SPEEDS } from '../main/ifkp';
+import { FsqModulator, FSQ_SPEEDS } from '../main/fsq';
+import { hellHeard } from '../main/scanhell';
 
 const TEXT = 'CQ CQ CQ DE N0CALL N0CALL PSE K THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789 ';
 const LONG = TEXT.repeat(6);
@@ -115,6 +118,49 @@ for (const [name, make, hz, want] of cases) {
     assert.match(f.label, want, `${f.label} (${f.measured})`);
   });
 }
+
+// every Hell mode, by its letters' doubled rows (scanhell.ts): named and sure, and nothing else named over it
+const HELLS = [['FELDHELL', /^Feld Hell$/], ['SLOWHELL', /^Slow Hell$/], ['HELLX5', /^Feld Hell X5$/], ['HELLX9', /^Feld Hell X9$/],
+  ['FSKH245', /^FSK Hell-245$/], ['FSKH105', /^FSK Hell-105$/], ['HELL80', /^Hell 80$/]] as const;
+test('scanner: every Hell mode, sure, at 15 and 5 dB', () => {
+  for (const [mode, want] of HELLS) {
+    const x = enough(t => new HellModulator({ centerHz: 1000, mode }, 12000, 0.5).text(t));
+    for (const snr of [15, 5]) {
+      const found = scanAudio(cut(x, snr));
+      const f = one(found, 1000, 120);
+      assert.match(f.label, want, `${mode} at ${snr} dB: ${f.label} (${f.measured})`);
+      assert.ok(f.sure, `${mode} at ${snr} dB not sure`);
+      assert.equal(found.length, 1, `${mode}: ${found.map(q => q.label).join(' | ')}`);
+    }
+  }
+});
+
+test('scanner: no Hell found in signals that are not Hell', () => {
+  const others: [string, Float32Array, number][] = [
+    ['PSK31', psk('PSK31', 1000), 60], ['CW', enough(t => new CwModulator({ centerHz: 1000, wpm: 30 }, 12000, 0.5).text(t)), 80],
+    ['RTTY', rtty(45.45, 170, 1000), 250], ['MFSK16', enough(t => { const m = new MfskModulator({ speed: 'MFSK16', centerHz: 1000 }, 12000, 0.5); return join([m.preamble(), m.text(t)]); }), 300],
+  ];
+  for (const [name, x, width] of others) for (const seed of [7, 8]) assert.equal(hellHeard(cut(x, 15, seed), 1000, width), null, name);
+});
+
+// IFKP and FSQ, every speed: named (the slow ones send too few symbols in 6 s to be sure), and never taken for a picture
+test('scanner: IFKP and FSQ at every speed, not SSTV or WEFAX', () => {
+  for (const sp of IFKP_SPEEDS) {
+    const x = enough(t => { const m = new IfkpModulator({ speed: sp, centerHz: 1500 }, 12000, 0.5); return join([m.preamble(), m.text(t)]); });
+    const f = one(scanAudio(cut(x, 15)), 1500, 80);
+    assert.match(f.label, new RegExp(`^IFKP ${sp.slice(5).replace('.', '\\.')}$`), `${sp}: ${f.label} (${f.measured})`);
+  }
+  for (const sp of FSQ_SPEEDS) {
+    const x = enough(t => { const m = new FsqModulator({ speed: sp, centerHz: 1500, mycall: 'N0CALL' }, 12000, 0.5); return join([m.preamble(), m.text(t)]); });
+    const f = one(scanAudio(cut(x, 15)), 1500, 80);
+    assert.match(f.label, new RegExp(`^FSQ ${sp.slice(4).replace('.', '\\.')}$`), `${sp}: ${f.label} (${f.measured})`);
+  }
+});
+
+test('scanner: FT8 / FT4 by their tones alone are not sure (their time slots make them sure)', () => {
+  const x = enough(t => new HellModulator({ centerHz: 1000, mode: 'FSKH105' }, 12000, 0.5).text(t));
+  for (const f of scanAudio(cut(x, 15))) assert.ok(!(/^FT[48]$/.test(f.label) && f.sure), f.label);
+});
 
 test('scanner: noise alone names nothing', () => {
   const x = new Float32Array(6 * SEC), r = rng(3);

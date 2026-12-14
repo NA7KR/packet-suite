@@ -47,6 +47,8 @@ import type { Detection, KeyboardMode, RttySettings } from '../shared/types';
 import type { Detector } from './rsid';
 import { packetHeard, navtexLocks } from './scandetect';
 import { SSTV_MODES } from './sstv';
+import { hellShape } from './hell';
+import { hellHeard } from './scanhell';
 import { WEFAX_LPMS } from './wefax';
 import { PSK_MODES, PSK_BAUD, pskCarriers, pskSep, is8psk, isQpsk, isXpsk, type PskMode } from './psk';
 import { OLIVIA_PRESETS, CONTESTIA_PRESETS, oliviaShape } from './olivia';
@@ -545,7 +547,9 @@ function manyTones(b: Base, seg: Seg): Found | null {
   const guesses = ordered.map(s => ({ label: s.t.label, mode: s.t.mode, settings: s.t.settings }));
   const measured = `${top.t.tones} tones ${top.t.spacing.toFixed(1)} Hz apart, ${SPEED_OF(top.t.baud)} Bd${top.t.ifk ? ', IFK (no tone twice)' : ''} (fit ${top.score.toFixed(2)})`;
   // sure only with enough symbols seen (the slowest modes send a handful in 6 s)
-  return { ...result(seg, guesses, measured, guesses.length === 1 && top.score > 0.5 && top.syms >= 20), fit: top.score };
+  // (FT8 and FT4 are sure only from their time slots: onSlots. Other signals have 4 or 8 tones too: Slow Hell, FSK Hell)
+  const ft = top.t.family === 'ft8' || top.t.family === 'ft4';
+  return { ...result(seg, guesses, measured, !ft && guesses.length === 1 && top.score > 0.5 && top.syms >= 20), fit: top.score };
 }
 /** when two families send the same tones, the more used first */
 const PREFER = ['olivia', 'mfsk', 'domino', 'ifkp', 'fsq', 'throb', 'ft8', 'ft4'];
@@ -789,6 +793,24 @@ export function humps(seg: Seg, psd: Float64Array, kernelHz: number): { hz: numb
 export function scanAudio(x: ArrayLike<number>, endMs?: number): Found[] {
   let found = scanShapes(x);
   if (!found.length) return found;
+  // Hell: its letters' doubled rows, read by our own receiver (scanhell.ts). Its fast modes are wide and come in
+  // pieces (each named something else): the strongest piece is tried, and the others it covers go
+  for (const f of [...found].sort((p, q) => q.snrDb - p.snrDb)) {
+    // (not where a signal is sure by what Hell can't have: a PSK clock, a multi-carrier set, RTTY's bits)
+    if (!found.includes(f) || (f.sure && /^(PSK|QPSK|8PSK|OFDM|MT63|RTTY|NAVTEX)/.test(f.label))) continue;
+    const h = hellHeard(x, f.hz, f.width);
+    if (!h) {
+      if (/Hell/.test(f.label)) f.sure = false;   // on/off keyed at Hell's speed, but not its letters
+      continue;
+    }
+    // (hard-keyed X5 and X9 spread further than their filter: their side pieces too)
+    const w = hellShape(h.mode).width, reach = (/X[59]/.test(h.mode) ? 0.7 : 0.5) * w + 60;
+    found = found.filter(q => q === f || /^Packet/.test(q.label) || Math.abs(q.hz - h.hz) > reach);
+    Object.assign(f, {
+      hz: h.hz, width: Math.max(f.width, w), label: h.label, sure: true, guesses: [{ label: h.label, mode: 'HELL', settings: { hellMode: h.mode } }],
+      measured: `${f.measured}; its letters' rows pair up in our Hell receiver (${h.pairing.toFixed(2)})`,
+    });
+  }
   // packet: Bell 202 always (its two tones can look like anything); HF packet on any signal of about its width
   // (in noise its shape passes for RTTY or MFSK)
   const hf = found.filter(f => f.width > 120 && f.width < 700 && !/^(PSK|QPSK|8PSK|OFDM|MT63)/.test(f.label));
@@ -806,7 +828,10 @@ export function scanAudio(x: ArrayLike<number>, endMs?: number): Found[] {
   }
   // a picture: everything in 1100 … 2700 Hz (its band and its strongest sidebands) is the one signal, whatever its
   // pieces looked like
-  if (found.some(f => f.hz > 1300 && f.hz < 2500 && !/^Packet/.test(f.label))) {
+  // (one signal a few hundred Hz wide, or Hell, isn't a picture: IFKP and slow FSQ were taken for SSTV or WEFAX)
+  const band = found.filter(f => f.hz > 1100 && f.hz < 2700 && !/^Packet|Hell/.test(f.label));
+  const span = band.length ? Math.max(...band.map(f => f.hz + f.width / 2)) - Math.min(...band.map(f => f.hz - f.width / 2)) : 0;
+  if (band.some(f => f.hz > 1300 && f.hz < 2500) && span > 450) {
     const pic = picture(x);
     if (pic) {
       pic.snrDb = Math.max(0, ...found.filter(q => q.hz > 1100 && q.hz < 2700).map(q => q.snrDb));
@@ -972,7 +997,8 @@ function scanShapes(x: ArrayLike<number>): Found[] {
   for (const { seg, shift } of pairs(x, left)) {
     if (shift) {
       const b = baseband(x, seg.hz, seg.width / 2 + 20);
-      one.push({ seg, f: twoTone(b, seg, shift, 0) ?? result(seg, [], `2 tones, shift ${Math.round(shift)} Hz, no usual baud`, false) });
+      // (two pieces that take turns but fit no FSK baud: a slow IFK mode, IFKP-0.5 or FSQ-1.5, seen as two tones)
+      one.push({ seg, f: twoTone(b, seg, shift, 0) ?? manyTones(b, seg) ?? result(seg, [], `2 tones, shift ${Math.round(shift)} Hz, no usual baud`, false) });
     } else one.push({ seg, f: classify(x, seg, psd, floorDb) });
   }
   // neighbouring narrow pieces nobody is sure of: the tones of one slow or wide MFSK signal, seen apart in noise

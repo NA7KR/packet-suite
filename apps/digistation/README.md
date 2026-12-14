@@ -413,13 +413,17 @@ For some modes it reads something only that mode sends, and then it is sure:
 - **SSTV**: the sync at the start of every line, as often as its mode's lines come ("SSTV PD 120"; modes with the
   same line timing, such as Martin 1 and 3, are named together).
 - **NAVTEX**: our own receiver locks on to it.
+- **Hell**, every kind (Feld Hell, Slow Hell, X5, X9, FSK Hell-245 and -105, Hell 80): its letters. Hell's font draws
+  every row twice, so read by our own Hell receiver at the right speed the lit pixels come in pairs down each column;
+  at any other speed, or on a signal that isn't Hell, they don't. Down to about 3 dB SNR (X5 and X9, which are
+  wide, need more).
 - **FT8 and FT4**: a signal that starts or ends on the 15 s (FT8) or 7.5 s (FT4) slots. One that starts off the
   slots is shown as "FT8?", with a hint to check the PC's clock; a short burst of another kind is not taken for FT8.
 
 Otherwise it is a guess, not a decode. In tests with our own transmitters at 6 dB SNR it names RTTY, PSK (one carrier and
-fldigi's multi-carrier PSK-R and OFDM), Olivia, Contestia, MFSK, DominoEX, THOR, MT63, Throb, IFKP, CW, Feld Hell
-and NAVTEX. It doesn't yet tell apart Hell's faster modes, FSK Hell or Hell 80, and slow FSQ and IFKP-0.5 are hit
-and miss. It hasn't been tried on the air yet.
+fldigi's multi-carrier PSK-R and OFDM), Olivia, Contestia, MFSK, DominoEX, THOR, MT63, Throb, IFKP and FSQ (every
+speed; the slowest, IFKP-0.5 and FSQ-1.5 to 3, send too few symbols in 6 s to be sure), CW and NAVTEX. It hasn't been
+tried on the air yet.
 
 **Scan modes…** (next to Scan) sets what the scanner does with each mode:
 - **Show** (the usual): name it on the waterfall and in the list.
