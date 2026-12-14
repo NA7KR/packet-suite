@@ -28,7 +28,9 @@ import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
 import { openMail, mailEvent } from './mailview.js';
 
-const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC' };
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR' };
+/** connections that are not a BBS session: no mail, 7PLUS or YAPP */
+const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs'];
 
 const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : p.kissLink === 'soundcard' ? `sound card, ${p.packetSpeed ?? '1200'} Bd` : `${p.serialPath || '?'}`);
 
@@ -39,6 +41,7 @@ function profileSub(p: Profile) {
     case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
     case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
     case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+    case 'aprs': return `APRS · ${kissWhere(p)}${p.aprsBeaconMin ? ` · beacon ${Math.max(10, p.aprsBeaconMin)} min` : ''}`;
     case 'dxcluster': return p.clusterView === 'native'
       ? `${p.host || '?'}:${p.port || 7300} · own window`
       : `${(p.webUrl || '?').replace(/^https?:\/\//, '').replace(/\/$/, '')} · console`;
@@ -98,7 +101,7 @@ function renderProfiles() {
       onclick: () => p.kind === 'dxcluster' ? void api.openCluster(p.id).catch(e => toast(String((e as Error).message ?? e), 'err')) : openSession(p.id) },
       h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
       h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
-      p.kind !== 'monitor' && p.kind !== 'dxcluster' ? h('button', {
+      !NOT_BBS.includes(p.kind) ? h('button', {
         class: 'icon-btn mail', title: 'Mail: read downloaded messages (no connection needed)',
         onclick: (e: Event) => {
           e.stopPropagation();
@@ -204,7 +207,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const sendbar = h('div', { class: 'sendbar' });
   const input = h('textarea', {
     rows: 1, spellcheck: false,
-    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
+    placeholder: info.kind === 'monitor' ? 'Monitor only — nothing is sent' : info.kind === 'aprs' ? ':CALL text sends a message · /beacon · /status text · /stations · /help' : 'Type and press Enter · ↑/↓ history · Shift+Enter new line',
     disabled: info.kind === 'monitor',
   }) as HTMLTextAreaElement;
   const connectBtn = h('button', { onclick: () => toggleConnect(info.id) }, 'Disconnect') as HTMLButtonElement;
@@ -212,9 +215,9 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const view = h('section', { class: 'view' },
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
-      info.kind !== 'monitor' ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
-      info.kind !== 'monitor' ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
-      info.kind !== 'monitor' ? h('button', { title: 'Send a file with YAPP (binary, no 7PLUS). Start the upload on the BBS first: on FBB type YU, then press this.', onclick: () => void sendYapp(info.id) }, '⇡ YAPP') : null,
+      !NOT_BBS.includes(info.kind) ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
+      !NOT_BBS.includes(info.kind) ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
+      !NOT_BBS.includes(info.kind) ? h('button', { title: 'Send a file with YAPP (binary, no 7PLUS). Start the upload on the BBS first: on FBB type YU, then press this.', onclick: () => void sendYapp(info.id) }, '⇡ YAPP') : null,
       h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
       connectBtn),
     h('div', { class: 'term-wrap' }, term, jump, sendbar),
@@ -544,20 +547,20 @@ async function editProfile(existing?: Profile) {
 
   const draw = () => {
     for (const k of Object.keys(inputs)) delete inputs[k];
-    const kindBtns = h('div', { class: 'kinds six' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster'] as ConnKind[]).map(k =>
+    const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs'] as ConnKind[]).map(k =>
       h('button', {
         type: 'button', class: p.kind === k ? 'sel' : '',
         onclick: () => {
           collect();
           const was = p.kind;
           p.kind = k;
-          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' || kind === 'aprs' ? 8001 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
           if (!p.port || p.port === defPort(was)) p.port = defPort(k);
           if (k !== 'telnet' && k !== 'serial' && k !== 'dxcluster') p.host ||= '127.0.0.1';
           if (k === 'dxcluster') { p.clusterView ??= 'console'; p.loginUser ||= settings.mycall; }
           draw();
         },
-      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster' }[k])));
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster', aprs: 'APRS' }[k])));
     const kids: HTMLElement[] = [
       field('Type', kindBtns, 'full', {
         telnet: 'A BBS or node over the network.',
@@ -566,6 +569,7 @@ async function editProfile(existing?: Profile) {
         serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
         monitor: 'Watch everything heard on the radio port.',
         dxcluster: 'Spots in a window of their own (put it on another monitor). Click a spot to tune the radio.',
+        aprs: 'APRS through a KISS TNC, Direwolf, or DigiStation\'s own sound card modem: positions, messages, your beacon.',
       }[p.kind]),
       field('Name', inp('name', { placeholder: 'e.g. W7XYZ BBS', required: true }), 'full'),
     ];
@@ -582,7 +586,17 @@ async function editProfile(existing?: Profile) {
       }, m === 'agw' ? 'AGW engine' : 'KISS TNC')));
       kids.push(field('Monitor through', via, 'full'));
     }
-    if (p.kind === 'kiss' || (p.kind === 'monitor' && p.monitorVia === 'kiss')) kids.push(...kissFields());
+    if (p.kind === 'kiss' || p.kind === 'aprs' || (p.kind === 'monitor' && p.monitorVia === 'kiss')) kids.push(...kissFields());
+    if (p.kind === 'aprs') {
+      kids.push(
+        field('Latitude', inp('aprsLat', { type: 'number', step: 'any', min: -90, max: 90, placeholder: 'e.g. 47.6062' }), '', 'Decimal degrees, south negative'),
+        field('Longitude', inp('aprsLon', { type: 'number', step: 'any', min: -180, max: 180, placeholder: 'e.g. -122.3321' }), '', 'West negative'),
+        field('Symbol', inp('aprsSymbol', { placeholder: '/-', maxlength: 2 }), '', '/- home, /> car, /[ walker, /# digi'),
+        field('Beacon every (min)', inp('aprsBeaconMin', { type: 'number', min: 0, max: 1440, placeholder: '0 = off' }), '', '10 or more; 0 sends none'),
+        field('Beacon comment', inp('aprsComment', { placeholder: 'e.g. DigiStation' }), 'full'),
+        field('Path', inp('aprsPath', { placeholder: 'WIDE1-1,WIDE2-1' }), 'full', 'Digipeaters for what you send'),
+      );
+    }
     if (p.kind === 'telnet' || p.kind === 'agw' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
       kids.push(
         field(p.kind === 'telnet' ? 'Host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
@@ -661,6 +675,12 @@ async function editProfile(existing?: Profile) {
     if (inputs.charset) p.charset = val('charset') as Profile['charset'];
     if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
     if (inputs.kissPort) p.kissPort = num('kissPort') ?? 0;
+    if (inputs.aprsLat) p.aprsLat = num('aprsLat');
+    if (inputs.aprsLon) p.aprsLon = num('aprsLon');
+    if (inputs.aprsSymbol) p.aprsSymbol = val('aprsSymbol') || undefined;
+    if (inputs.aprsBeaconMin) p.aprsBeaconMin = num('aprsBeaconMin');
+    if (inputs.aprsComment) p.aprsComment = val('aprsComment') || undefined;
+    if (inputs.aprsPath) p.aprsPath = val('aprsPath') || undefined;
     if (inputs.packetSpeed) p.packetSpeed = val('packetSpeed') as Profile['packetSpeed'];
     if (inputs.packetFec) p.packetFec = val('packetFec') as Profile['packetFec'];
     if (inputs.txDelayMs) p.txDelayMs = num('txDelayMs');
@@ -711,8 +731,8 @@ const destLabel = (d: SendDestination) =>
 /** A connected session to send on: the open tab if it's connected, else the first connected one. */
 function sendTarget(): string | null {
   const a = active ? views.get(active) : undefined;
-  if (a && a.state === 'connected' && a.info.kind !== 'monitor') return a.info.id;
-  for (const v of views.values()) if (v.state === 'connected' && v.info.kind !== 'monitor') return v.info.id;
+  if (a && a.state === 'connected' && !NOT_BBS.includes(a.info.kind)) return a.info.id;
+  for (const v of views.values()) if (v.state === 'connected' && !NOT_BBS.includes(v.info.kind)) return v.info.id;
   return null;
 }
 
