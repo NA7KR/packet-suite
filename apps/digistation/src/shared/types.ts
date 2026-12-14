@@ -18,7 +18,7 @@
  */
 // Types shared by the main process, preload and renderer.
 
-export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8';
+export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8' | 'ardop' | 'vara';
 
 export interface Profile {
   id: string;
@@ -57,6 +57,8 @@ export interface Profile {
   /** minutes between position beacons; 0 or unset = no beacon (10 at least) */
   aprsBeaconMin?: number;
   aprsPath?: string;
+  /** ARDOP: 200, 500, 1000 or 2000 Hz (the most it may use); VARA HF: 500, 2300 or 2750; empty for VARA FM and FreeDATA */
+  hfBandwidth?: string;
   kissPort?: number;
   kissInit?: string;
   paclen?: number;

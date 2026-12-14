@@ -28,7 +28,7 @@ import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
 import { openMail, mailEvent } from './mailview.js';
 
-const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR', js8: 'JS8' };
+const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR', js8: 'JS8', ardop: 'ARD', vara: 'VAR' };
 /** connections that are not a BBS session: no mail, 7PLUS or YAPP */
 const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs', 'js8'];
 
@@ -41,6 +41,7 @@ function profileSub(p: Profile) {
     case 'kiss': return `${(p.target || '?').toUpperCase()}${p.via ? ' via ' + p.via.toUpperCase() : ''} · ${kissWhere(p)}`;
     case 'monitor': return p.monitorVia === 'kiss' ? `KISS ${kissWhere(p)}` : `${p.host || '127.0.0.1'}:${p.port || 8000}`;
     case 'serial': return `${p.serialPath || '?'} · ${p.baud || 9600}`;
+    case 'ardop': case 'vara': return `${(p.target || '?').toUpperCase()} · ${p.kind === 'ardop' ? 'ARDOP' : 'VARA'} ${p.host || '127.0.0.1'}:${p.port || (p.kind === 'ardop' ? 8515 : 8300)}`;
     case 'js8': return `JS8Call · ${p.host || '127.0.0.1'}:${p.port || 2442}`;
     case 'aprs': return `APRS · ${kissWhere(p)}${p.aprsBeaconMin ? ` · beacon ${Math.max(10, p.aprsBeaconMin)} min` : ''}`;
     case 'dxcluster': return p.clusterView === 'native'
@@ -548,20 +549,20 @@ async function editProfile(existing?: Profile) {
 
   const draw = () => {
     for (const k of Object.keys(inputs)) delete inputs[k];
-    const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs', 'js8'] as ConnKind[]).map(k =>
+    const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs', 'js8', 'ardop', 'vara'] as ConnKind[]).map(k =>
       h('button', {
         type: 'button', class: p.kind === k ? 'sel' : '',
         onclick: () => {
           collect();
           const was = p.kind;
           p.kind = k;
-          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' || kind === 'aprs' ? 8001 : kind === 'js8' ? 2442 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
+          const defPort = (kind: ConnKind) => kind === 'telnet' ? 23 : kind === 'agw' ? 8000 : kind === 'kiss' || kind === 'aprs' ? 8001 : kind === 'js8' ? 2442 : kind === 'ardop' ? 8515 : kind === 'vara' ? 8300 : kind === 'monitor' ? (p.monitorVia === 'kiss' ? 8001 : 8000) : kind === 'dxcluster' ? 7300 : undefined;
           if (!p.port || p.port === defPort(was)) p.port = defPort(k);
           if (k !== 'telnet' && k !== 'serial' && k !== 'dxcluster') p.host ||= '127.0.0.1';
           if (k === 'dxcluster') { p.clusterView ??= 'console'; p.loginUser ||= settings.mycall; }
           draw();
         },
-      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster', aprs: 'APRS', js8: 'JS8Call' }[k])));
+      }, { telnet: 'Telnet', agw: 'AGW', kiss: 'KISS', serial: 'Serial TNC', monitor: 'Monitor', dxcluster: 'DX cluster', aprs: 'APRS', js8: 'JS8Call', ardop: 'ARDOP', vara: 'VARA-style' }[k])));
     const kids: HTMLElement[] = [
       field('Type', kindBtns, 'full', {
         telnet: 'A BBS or node over the network.',
@@ -570,6 +571,8 @@ async function editProfile(existing?: Profile) {
         serial: 'A hardware TNC in its own command mode; you type its commands (C, D, MY …).',
         monitor: 'Watch everything heard on the radio port.',
         dxcluster: 'Spots in a window of their own (put it on another monitor). Click a spot to tune the radio.',
+        ardop: 'A connected HF link through ardopcf (Ardop), as Pat and Winlink Express use it: a BBS or node over HF.',
+        vara: 'A connected link through VARA HF, VARA FM, FreeDATA (its socket interface on) or Mercury: all speak the VARA host interface. The modem runs the radio.',
         js8: 'JS8 through JS8Call (in JS8Call: Settings → Reporting → enable the TCP server API and accept TCP requests). JS8Call runs the radio.',
         aprs: 'APRS through a KISS TNC, Direwolf, or DigiStation\'s own sound card modem: positions, messages, your beacon.',
       }[p.kind]),
@@ -599,9 +602,19 @@ async function editProfile(existing?: Profile) {
         field('Path', inp('aprsPath', { placeholder: 'WIDE1-1,WIDE2-1' }), 'full', 'Digipeaters for what you send'),
       );
     }
-    if (p.kind === 'telnet' || p.kind === 'agw' || p.kind === 'js8' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
+    if (p.kind === 'ardop' || p.kind === 'vara') {
+      const bws = p.kind === 'ardop' ? [['200', '200 Hz'], ['500', '500 Hz'], ['1000', '1000 Hz'], ['2000', '2000 Hz']] : [['', 'As the modem has it (VARA FM, FreeDATA, Mercury)'], ['500', '500 Hz'], ['2300', '2300 Hz'], ['2750', '2750 Hz']];
+      const bw = h('select', {}, ...bws.map(([v, t]) => h('option', { value: v, selected: (p.hfBandwidth ?? (p.kind === 'ardop' ? '500' : '')) === v }, t))) as HTMLSelectElement;
+      inputs['hfBandwidth'] = bw;
       kids.push(
-        field(p.kind === 'telnet' ? 'Host' : p.kind === 'js8' ? 'JS8Call host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
+        field('Connect to', inp('target', { placeholder: 'W7XYZ-10', required: true })),
+        field('Bandwidth', bw, '', p.kind === 'ardop' ? 'The most the link may use' : 'VARA HF'),
+      );
+      if (p.kind === 'vara') kids.push(field('Via (VARA FM digipeaters)', inp('via', { placeholder: 'optional' }), 'full'));
+    }
+    if (p.kind === 'telnet' || p.kind === 'agw' || p.kind === 'js8' || p.kind === 'ardop' || p.kind === 'vara' || (p.kind === 'monitor' && p.monitorVia !== 'kiss')) {
+      kids.push(
+        field(p.kind === 'telnet' ? 'Host' : p.kind === 'js8' ? 'JS8Call host' : p.kind === 'ardop' ? 'ardopcf host' : p.kind === 'vara' ? 'Modem host' : 'AGW host', inp('host', { placeholder: p.kind === 'telnet' ? 'bbs.example.org' : '127.0.0.1', required: true })),
         field('Port', inp('port', { type: 'number', min: 1, max: 65535 })),
       );
     }
@@ -677,6 +690,7 @@ async function editProfile(existing?: Profile) {
     if (inputs.charset) p.charset = val('charset') as Profile['charset'];
     if (inputs.lineDelayMs) p.lineDelayMs = num('lineDelayMs');
     if (inputs.kissPort) p.kissPort = num('kissPort') ?? 0;
+    if (inputs.hfBandwidth) p.hfBandwidth = val('hfBandwidth') || undefined;
     if (inputs.aprsLat) p.aprsLat = num('aprsLat');
     if (inputs.aprsLon) p.aprsLon = num('aprsLon');
     if (inputs.aprsSymbol) p.aprsSymbol = val('aprsSymbol') || undefined;

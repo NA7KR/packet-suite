@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- **ARDOP, VARA HF/FM, FreeDATA and Mercury:** connected links to a BBS or node through ardopcf's or VARA's host interface
+  (FreeDATA and Mercury through their VARA-style ones).
 - **JS8 through JS8Call:** a connection to JS8Call's TCP API: directed messages shown, typed lines sent as JS8
   messages, frequency and speed from the box.
 - **APRS:** a connection type of its own over any KISS link (DigiStation's sound card too): positions (plain,
