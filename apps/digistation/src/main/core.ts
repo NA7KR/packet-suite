@@ -72,6 +72,7 @@ import { appVersion } from './update';
 import { addCountries, countryOf } from './country';
 import { DataFiles } from './datafiles';
 import { Clock } from './clock';
+import { cleanScanActions } from '../shared/scanactions';
 
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
@@ -591,6 +592,7 @@ export class Core extends EventEmitter {
     if (!['off', 'show', 'switch'].includes(next.rsidRx ?? '')) next.rsidRx = cur.rsidRx ?? 'show';
     next.rsidTx = !!next.rsidTx;
     next.scanRx = !!next.scanRx;
+    next.scanActions = cleanScanActions(next.scanActions ?? cur.scanActions);
     next.pskHz = Math.min(Math.min(3000, 3100 - pskHalf), Math.max(Math.max(200, 100 + pskHalf), Math.round(Number(next.pskHz) || cur.pskHz || 1500)));
     // fldigi's OFDM-2000 and 2000F stay on 1325 Hz and OFDM-3500 (3250 Hz wide) on 2250 Hz, as fldigi
     const ofdmHz = isPskMode(next.mode) ? OFDM[next.mode]?.hz : undefined;
