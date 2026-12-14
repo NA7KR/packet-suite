@@ -419,6 +419,15 @@ fldigi's multi-carrier PSK-R and OFDM), Olivia, Contestia, MFSK, DominoEX, THOR,
 and NAVTEX. It doesn't yet tell apart Hell's faster modes, FSK Hell or Hell 80, and slow FSQ and IFKP-0.5 are hit
 and miss. It hasn't been tried on the air yet.
 
+**Scan modes…** (next to Scan) sets what the scanner does with each mode:
+- **Show** (the usual): name it on the waterfall and in the list.
+- **Ignore**: leave it out, for example unknown signals or packet on a busy band.
+- **Decode**: when the scanner is sure of a signal of this mode, the receiver goes to it (mode, speed and frequency)
+  and a line under the toolbar says so. It only does that when the receiver is free: not on a signal that is still
+  heard, not sending, and not changed by you in the last 20 seconds. When there are several, the strongest wins.
+  Packet, FT8 / FT4 and unknown signals can only be shown or ignored here (the keyboard screen has no receiver for
+  them).
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode

@@ -9,6 +9,9 @@
 - **Mode scanner, sure detections:** packet (a frame with a right checksum, and who sent it, at 1200 or 300 Bd),
   WEFAX (start and stop tones, or the picture's line rate), SSTV (its line timing), NAVTEX (our receiver locks on),
   and FT8 / FT4 (on their time slots; off the slots it asks whether the PC's clock is right).
+- **Mode scanner, what to do with each mode:** **Scan modes…** sets each mode to Show (the usual), Ignore (left
+  out) or Decode (the receiver goes to a signal of that mode the scanner is sure of, but only when it is free: not
+  on a signal still heard, not sending, and not changed by you in the last 20 s).
 
 ## 0.1.28 — 2026-12-13
 

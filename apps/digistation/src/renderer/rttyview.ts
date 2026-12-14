@@ -25,6 +25,7 @@ import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySett
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
+import { SCAN_KINDS, scanAction, scanPlan, tunedOf, type ScanAction } from '../shared/scanactions.js';
 import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
@@ -158,7 +159,9 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const freqText = h('span', { class: 'clock', title: 'Tones (mark / space), Hz' }, '');
   const statusLine = h('div', { class: 'ft8-status note' });
 
-  const set = async (p: Partial<RttySettings>) => { try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
+  /** when the user last changed the receiver (the scanner's Decode leaves it alone for a while after) */
+  let userAt = 0;
+  const set = async (p: Partial<RttySettings>, auto = false) => { if (!auto) userAt = Date.now(); try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
   baudSel.onchange = () => set({ baud: Number(baudSel.value) });
   bitsSel.onchange = () => set({ rttyBits: Number(bitsSel.value) as RttySettings['rttyBits'] });
   paritySel.onchange = () => set({ rttyParity: paritySel.value as RttySettings['rttyParity'] });
@@ -175,10 +178,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   txidBox.onchange = () => set({ rsidTx: txidBox.checked });
   scanBox.onchange = () => set({ scanRx: scanBox.checked });
   /** go to what a detector found: its mode, speed and frequency (a hidden mode too) */
-  const goTo = (d: Detection) => {
+  const goTo = (d: Detection, auto = false) => {
     if (!d.mode) return;
     const key = modeHzKey(d.mode);
-    void set({ mode: d.mode, ...(d.settings ?? {}), ...(key ? { [key]: Math.round(d.hz) } : {}) });
+    void set({ mode: d.mode, ...(d.settings ?? {}), ...(key ? { [key]: Math.round(d.hz) } : {}) }, auto);
   };
   const detected = (d: Detection) => {
     if (d.eot) return;
@@ -278,7 +281,16 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const scanMarks = h('div', { class: 'wf-scan' });
   const scanList = h('div', { class: 'scan-list', hidden: true });
   const showScan = (signals: Detection[]) => {
-    const list = [...signals].sort((a, b) => a.hz - b.hz);
+    // Decode: go to a sure signal of a kind set to decode, when the receiver is free; Ignore: leave it out
+    const plan = st ? scanPlan(signals, rs().scanActions, tunedOf(st.settings), { now: Date.now(), userAt, transmitting: st.transmitting }) : { shown: signals };
+    if (plan.go) {
+      const d = plan.go, t = new Date(), z = (n: number) => String(n).padStart(2, '0');
+      detectText.textContent = `Scan ${z(t.getUTCHours())}:${z(t.getUTCMinutes())}:${z(t.getUTCSeconds())}Z: ${d.label} at ${Math.round(d.hz)} Hz: switched to it (Decode)`;
+      detectGo.hidden = true;
+      detectBar.hidden = false;
+      goTo(d, true);
+    }
+    const list = [...plan.shown].sort((a, b) => a.hz - b.hz);
     scanMarks.replaceChildren(...list.map(d => h('span', {
       class: `wf-scan-mark${d.sure ? ' sure' : ''}`, title: `${d.label} at ${Math.round(d.hz)} Hz${d.measured ? `: ${d.measured}` : ''}`,
       style: `left:${(d.hz / WF_MAX_HZ) * 100}%;width:${Math.max(0.4, ((d.width ?? 0) / WF_MAX_HZ) * 100)}%`,
@@ -287,7 +299,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       const row = h('button', {
         class: `small scan-item${d.sure ? ' sure' : ''}`, disabled: !d.mode,
         title: d.mode ? `Go to ${d.label.split(' or ')[0]} at ${Math.round(d.hz)} Hz${d.measured ? `\n${d.measured}` : ''}` : (d.measured ?? 'Not a mode DigiStation has'),
-      }, `${Math.round(d.hz)} Hz · ${d.label}`) as HTMLButtonElement;
+      }, `${Math.round(d.hz)} Hz · ${d.label}${scanAction(rs().scanActions, d) === 'decode' ? ' · Decode' : ''}`) as HTMLButtonElement;
       row.onclick = () => goTo(d);
       return row;
     }));
@@ -475,12 +487,13 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   const revLabel = h('label', { class: 'check', title: 'Swap mark and space' }, revBox, 'Reverse');
   const scanLabel = h('label', { class: 'check', title: 'Mode scanner: name every signal heard (its mode, from its shape) over it on the waterfall and in a list; click one in the list to go to it. A guess, not a decode: "or" names modes that sound the same. Off by default (it takes some CPU)' }, scanBox, 'Scan');
+  const scanSetBtn = h('button', { class: 'ghost small', title: 'What the scanner does with each mode: Decode (go to it when the receiver is free), Show or Ignore', onclick: () => editScan() }, 'Scan modes…') as HTMLButtonElement;
   const txidLabel = h('label', { class: 'check', title: "Send RSID (fldigi's mode ID) at the start of each transmission, so fldigi users see the mode. Off by default, as in fldigi; some speeds have none" }, txidBox, 'TxID');
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
-      revLabel, pilotLabel, rxidSel, txidLabel, scanLabel,
+      revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn,
       sqlLabel, meter, freqText),
     statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
@@ -514,6 +527,38 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       e.preventDefault();
       const macros: RttyMacro[] = rows.filter(r => r.label.value.trim() && r.text.value.trim()).map(r => ({ label: r.label.value.trim(), text: r.text.value }));
       await set({ macros, myName: myName.value.trim(), myQth: myQth.value.trim(), exch: exch.value.trim() });
+      dlg.close();
+    });
+    dlg.append(form);
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  /** the scanner's per-mode actions: Decode, Show or Ignore */
+  function editScan() {
+    const dlg = h('dialog', { class: 'modal' }) as HTMLDialogElement;
+    const cur = rs().scanActions ?? {};
+    const sels = SCAN_KINDS.map(k => {
+      const sel = h('select', { class: 'band' },
+        ...(k.decode ? [h('option', { value: 'decode' }, 'Decode')] : []),
+        h('option', { value: 'show' }, 'Show'), h('option', { value: 'ignore' }, 'Ignore')) as HTMLSelectElement;
+      sel.value = cur[k.id] ?? 'show';
+      return { k, sel };
+    });
+    const form = h('form', { method: 'dialog' },
+      h('h2', {}, 'Scan: what to do with each mode'),
+      h('div', { class: 'body' },
+        h('div', { class: 'full note' }, 'Decode: when the scanner is sure of a signal of this mode, the receiver goes to it (its mode, speed and frequency), but only when it is free: not on a signal that is still heard, not sending, and not changed by you in the last 20 seconds. The strongest wins. Show: name it on the waterfall and in the list (the usual). Ignore: leave it out. Packet, FT8/FT4 and unknown signals can only be shown or ignored here.'),
+        ...sels.map(({ k, sel }) => h('label', { class: 'field' }, h('span', {}, k.name), sel))),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
+        h('button', { type: 'submit', class: 'primary' }, 'Save')));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const scanActions: Record<string, ScanAction> = {};
+      for (const { k, sel } of sels) if (sel.value !== 'show') scanActions[k.id] = sel.value as ScanAction;
+      await set({ scanActions });
       dlg.close();
     });
     dlg.append(form);
@@ -595,6 +640,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     rxidSel.value = s.rsidRx ?? 'show';
     txidBox.checked = !!s.rsidTx;
     scanBox.checked = !!s.scanRx;
+    scanSetBtn.hidden = !s.scanRx;
     if (!s.scanRx) showScan([]);
     // modes that cannot send, or have no RSID
     txidLabel.hidden = ['NAVTEX', 'WEFAX', 'SSTV', 'JTTY', 'FSQ'].includes(mode);

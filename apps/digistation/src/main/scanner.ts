@@ -999,7 +999,7 @@ function scanShapes(x: ArrayLike<number>): Found[] {
 export function toDetection(f: Found, at: number): Detection {
   return {
     source: 'scan', label: f.label, hz: f.hz, at, mode: f.guesses[0]?.mode, settings: f.guesses[0]?.settings,
-    width: f.width, sure: f.sure, measured: f.measured, guesses: f.guesses.map(g => g.label),
+    width: f.width, sure: f.sure, measured: f.measured, guesses: f.guesses.map(g => g.label), snrDb: f.snrDb,
   };
 }
 

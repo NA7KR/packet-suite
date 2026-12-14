@@ -300,6 +300,8 @@ export interface RttySettings {
   rsidTx?: boolean;
   /** the mode scanner: name every signal heard (its mode, from its shape) on the waterfall and in a list (default off) */
   scanRx?: boolean;
+  /** what the mode scanner does with each kind of signal (shared/scanactions.ts SCAN_KINDS ids): 'decode' goes to it when the receiver is free, 'ignore' hides it; 'show' (the default) is left out */
+  scanActions?: Record<string, 'decode' | 'show' | 'ignore'>;
   /** Olivia: tones / bandwidth, "8/250" · "8/500" · "16/500" · "16/1000" · "32/1000" (default 16/500) */
   oliviaPreset?: string;
   /** Olivia: audio frequency of the middle of the band, Hz */
@@ -489,6 +491,8 @@ export interface Detection {
   sure?: boolean;
   measured?: string;
   guesses?: string[];
+  /** how far above the noise, dB */
+  snrDb?: number;
 }
 
 export interface RttyQso {
