@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, RttyEvent, RttyQso, RttySettings, RttyStatus,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus,
 } from '../shared/types';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
@@ -57,6 +57,7 @@ import { THROB_DEFAULT, isThrobSpeed, throbShape } from './throb';
 import { FSQ_BW, FSQ_DEFAULT, isFsqSpeed } from './fsq';
 import { IFKP_BW, IFKP_DEFAULT, isIfkpSpeed } from './ifkp';
 import { NAVTEX_BW, NAVTEX_DEFAULT, isNavtexMode } from './navtex';
+import { deleteSstv, listSstv, readSstv, sstvFileName } from './sstvfiles';
 import { SSTV_DEFAULT, sstvMode, sstvPng, type SstvMode, type SstvPicture } from './sstv';
 import { WEFAX_BW, WEFAX_CARRIER, WEFAX_DEFAULT, WEFAX_DEFAULT_LPM, isWefaxLpm, isWefaxMode, wefaxPng } from './wefax';
 import { deflateSync } from 'node:zlib';
@@ -250,8 +251,7 @@ export class Core extends EventEmitter {
       try {
         const folder = dirs.sstv();
         fs.mkdirSync(folder, { recursive: true });
-        const t = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
-        const name = `sstv_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}_${p2(t.getHours())}${p2(t.getMinutes())}${p2(t.getSeconds())}_${m.id}.png`;
+        const name = sstvFileName(new Date(), m.id, this.rigDial);
         fs.writeFileSync(path.join(folder, name), sstvPng(p.rows, m.width, b => deflateSync(b)));
         this.rtty.sstvSavedTo(path.join(folder, name));
       } catch (e) { console.error('SSTV: the picture was not saved', e); }
@@ -695,6 +695,10 @@ export class Core extends EventEmitter {
       ...(d.measured ? { measured: String(d.measured).slice(0, 500) } : {}), ...(Number.isFinite(d.snrDb) ? { snrDb: Number(d.snrDb) } : {}) });
   }
   scanClips(): ScanClip[] { return listClips(dirs.clips()); }
+
+  sstvPictures(): SstvPic[] { return listSstv(dirs.sstv()); }
+  sstvPicture(name: string): string { return readSstv(dirs.sstv(), String(name)); }
+  sstvDelete(name: string): void { deleteSstv(dirs.sstv(), String(name)); }
   /** mode scanner: ask the AI set in Settings what a clip is (only ever when the user asks) */
   async scanAsk(id: string): Promise<ScanClip> {
     const folder = dirs.clips(), c = readClip(folder, String(id));

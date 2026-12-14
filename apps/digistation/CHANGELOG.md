@@ -1,5 +1,15 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **SSTV gallery:** **Gallery…** in the SSTV toolbar shows the pictures received, newest first, with when, the mode
+  and the frequency; click one for it full size, or delete it.
+
+### Changed
+- **SSTV:** a picture's file name now has the radio's dial frequency when the radio is connected
+  (`sstv_20261214_183501_M1_14230kHz.png`).
+
 ## 0.1.29 — 2026-12-14
 
 ### Added

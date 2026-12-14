@@ -307,8 +307,10 @@ a picture is read wherever it is in 1200 to 2300 Hz.
   right as the picture comes in (AVT 90 has no sync pulses to do this from, so its slant is not put right, as in MMSSTV). After a dropout in the audio it finds the lines again, and only the lines next to
   it are spoiled.
 - **When it ends:** the picture is drawn once more with the final timing and saved as a PNG in the data folder's
-  `SSTV` folder, named by the time and the mode. The toolbar shows the lines so far, how many were saved and the
-  last file.
+  `SSTV` folder, named by the time, the mode and, when the radio is connected, its dial frequency (for example
+  `sstv_20261214_183501_M1_14230kHz.png`). The toolbar shows the lines so far, how many were saved and the last file.
+- **Gallery…** shows the pictures received, newest first, with when, the mode and the frequency. Click one for it
+  full size, with **Delete** (it asks first); **Open folder** opens the SSTV folder.
 - **Heard while on another mode:** with **RxID** on (the default), a VIS code heard on any other mode is shown
   like an RSID, for example "VIS 14:02:11Z: SSTV Martin 1 at 1900 Hz". **RxID + switch** goes straight to SSTV
   and still gets that picture from its start.
