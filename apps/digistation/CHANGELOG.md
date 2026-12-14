@@ -6,6 +6,9 @@
 - **Mode scanner:** **Scan** in the keyboard screen's toolbar (off by default) names every signal on the waterfall
   from its shape (tones, carriers, speed, keying), over it on the waterfall and in a list; click one to go to it.
   Modes that sound alike are named together. It runs in its own process. It hasn't been tried on the air yet.
+- **Mode scanner, sure detections:** packet (a frame with a right checksum, and who sent it, at 1200 or 300 Bd),
+  WEFAX (start and stop tones, or the picture's line rate), SSTV (its line timing), NAVTEX (our receiver locks on),
+  and FT8 / FT4 (on their time slots; off the slots it asks whether the PC's clock is right).
 
 ## 0.1.28 — 2026-12-13
 

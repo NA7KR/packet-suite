@@ -184,7 +184,7 @@ export class RttyEngine extends EventEmitter {
   private rsid = new RsidDetector(12000);
   private detectors: Detector[] = [this.rsid, this.sstv];
   /** the mode scanner (Settings: scanRx); `scanWith` runs a scan, in a process of its own in the app */
-  scanWith: (x: Float32Array) => Promise<Found[]> = scanHere;
+  scanWith: (x: Float32Array, endMs: number) => Promise<Found[]> = scanHere;
   private scanner = new ScanRunner(() => this.scanWith, signals => { if (this.running && this.d.settings().scanRx) this.emit('scan', signals); });
   private scanOn = false;
 

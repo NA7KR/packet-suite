@@ -24,6 +24,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanAudio, scanHere, ScanRunner, type Found } from '../main/scanner';
 import type { Detection } from '../shared/types';
+import { fcs, fcsOk, packetHeard } from '../main/scandetect';
+import { encodeFrame } from '../main/ax25';
+import { WefaxModulator } from '../main/wefax';
+import { sstvMode, sstvWave } from '../main/sstv';
+import { ft8Wave } from '../main/ft8tx';
 import { RttyModulator, encodeRtty, rttyIdle } from '../main/rtty';
 import { PskModulator, type PskMode } from '../main/psk';
 import { OliviaModulator, oliviaChars } from '../main/olivia';
@@ -101,7 +106,7 @@ const cases: [string, () => Float32Array, number, RegExp][] = [
   ['THOR 22', () => enough(t => { const m = new ThorModulator({ speed: 'THOR22', centerHz: 1500 }, 12000, 0.5); return join([m.preamble(), m.text(t)]); }), 1500, /THOR22/],
   ['MT63-1K', () => enough(t => { const m = new Mt63Modulator({ speed: 'MT63-1KL', centerHz: 1500 }, 12000, 0.5); return join([m.preamble(), m.text(t)]); }), 1500, /^MT63-1000/],
   ['Feld Hell', () => enough(t => { const m = new HellModulator({ centerHz: 1000 }, 12000, 0.5); return m.text(t); }), 1000, /^Feld Hell$/],
-  ['NAVTEX', () => enough(t => new NavtexModulator(1000, 12000, 0.5).message(t)), 1000, /^NAVTEX/],
+  ['NAVTEX', () => enough(t => new NavtexModulator(1000, 12000, 0.5).message(t)), 1000, /^NAVTEX \/ SITOR-B$/],
 ];
 
 for (const [name, make, hz, want] of cases) {
@@ -149,4 +154,112 @@ test('scanner: the receive screen\'s runner scans every 2 s, off the audio path'
   assert.equal(d.label, 'PSK31');
   assert.equal(d.mode, 'PSK31');
   assert.equal(d.at, 1000);
+});
+
+// ---------------------------------------------------------------- the exact detectors
+
+/** AX.25 frames as AFSK: flags, each frame with its FCS and bit stuffing, NRZI, phase-continuous tones */
+function afsk(frames: Buffer[], mark: number, space: number, baud: number): Float32Array {
+  const bits: number[] = [], flag = () => bits.push(0, 1, 1, 1, 1, 1, 1, 0);
+  for (let i = 0; i < Math.round((baud * 0.15) / 8); i++) flag();
+  for (const f of frames) {
+    const c = fcs(f);
+    let ones = 0;
+    for (const v of [...f, c & 255, c >> 8]) for (let i = 0; i < 8; i++) {
+      const b = (v >> i) & 1;
+      bits.push(b);
+      if (b && ++ones === 5) { bits.push(0); ones = 0; } else if (!b) ones = 0;
+    }
+    flag(); flag();
+  }
+  const out: number[] = [];
+  let tone = 0, ph = 0, t = 0;
+  for (const b of bits) {
+    if (!b) tone ^= 1;
+    const end = Math.round(++t * (SEC / baud));
+    while (out.length < end) { ph += (2 * Math.PI * (tone ? space : mark)) / SEC; out.push(0.5 * Math.sin(ph)); }
+  }
+  return Float32Array.from(out);
+}
+const aprs = (ssid: number) => encodeFrame({ dest: { call: 'APRS', ssid: 0 }, src: { call: 'N0CALL', ssid }, command: true, control: 0x03, pid: 0xf0, info: Buffer.from(`!4740.00N/12200.00W-test ${ssid}`) });
+/** 6 s: a second of quiet, the burst, quiet; noise for the SNR during the burst */
+function burst(w: Float32Array, snrDb: number, seed = 3) {
+  const x = new Float32Array(6 * SEC);
+  x.set(w.subarray(0, 5 * SEC), SEC);
+  let pw = 0;
+  for (const v of w) pw += v * v;
+  const r = rng(seed), sigma = Math.sqrt(((pw / w.length) / 10 ** (snrDb / 10)) * 2);
+  for (let i = 0; i < x.length; i++) x[i] += sigma * gauss(r);
+  return x;
+}
+
+test('scanner: AX.25 FCS (CRC-16/X.25)', () => {
+  const b = Buffer.from('123456789');
+  assert.equal(fcs(b), 0x906e);
+  const c = fcs(b);
+  assert.ok(fcsOk(Buffer.concat([b, Buffer.from([c & 255, c >> 8])])));
+  assert.ok(!fcsOk(Buffer.concat([b, Buffer.from([c & 255, (c >> 8) ^ 1])])));
+});
+
+test('scanner: packet 1200 Bd (Bell 202) is read and named by who sent it', () => {
+  const found = scanAudio(burst(afsk([aprs(1), aprs(2)], 1200, 2200, 1200), 10), 1_800_000_003_000);
+  const f = one(found, 1700, 50);
+  assert.match(f.label, /^Packet 1200 Bd \(AX\.25 N0CALL-1>APRS, N0CALL-2>APRS\)$/);
+  assert.ok(f.sure);
+  assert.equal(found.length, 1, found.map(q => `${Math.round(q.hz)}/${Math.round(q.width)}:${q.label}${q.sure ? "*" : ""} [${q.measured}]`).join(" | "));
+});
+
+test('scanner: packet 300 Bd (HF, 200 Hz shift)', () => {
+  const f = one(scanAudio(burst(afsk([aprs(7)], 1600, 1800, 300), 6)), 1700, 50);
+  assert.match(f.label, /^Packet 300 Bd \(AX\.25 N0CALL-7>APRS\)$/);
+});
+
+test('scanner: noise and an RTTY signal have no packet in them', () => {
+  const x = cut(rtty(45.45, 170, 1500), 10);
+  assert.deepEqual(packetHeard(x, [1500]), []);
+});
+
+test('scanner: WEFAX start tones and line rate', () => {
+  const W = 200, H = 60, pixels = new Uint8Array(W * H).map((_, i) => (Math.floor(i / W) * 7 + (i % W) * 3) % 256);
+  for (const [mode, lpm, label] of [['WEFAX576', 120, /^WEFAX IOC 576, APT start$/], ['WEFAX288', 60, /^WEFAX IOC 288, APT start$/]] as const) {
+    const w = new WefaxModulator(mode, lpm, SEC, 0.5).chart({ width: W, height: H, pixels });
+    assert.match(one(scanAudio(cut(w.subarray(0, 8 * SEC), 6)), 1900, 50).label, label);
+    const pic = w.subarray(Math.round(SEC * (5 + (23 * 60) / lpm)));
+    const f = one(scanAudio(cut(pic.subarray(0, 8 * SEC), 6)), 1900, 50);
+    assert.equal(f.label, `WEFAX, ${lpm} lines a minute`);
+    assert.equal(f.guesses[0].settings?.wefaxLpm, lpm);
+  }
+});
+
+test('scanner: SSTV by its line timing', () => {
+  for (const [id, label] of [['M1', /^SSTV Martin 1 or SSTV Martin 3/], ['R36', /^SSTV Robot 36/], ['PD120', /^SSTV PD 120$/]] as const) {
+    const m = sstvMode(id)!;
+    const w = sstvWave(m, new Uint8Array(m.width * m.height * 3).map((_, i) => (i * 13) % 256), SEC);
+    const found = scanAudio(cut(w.subarray(3 * SEC, 11 * SEC), 6));
+    const f = one(found, 1900, 50);
+    assert.match(f.label, label);
+    assert.equal(f.guesses[0].settings?.sstvMode, f.guesses[0].label === `SSTV ${m.name}` ? id : f.guesses[0].settings?.sstvMode);
+  }
+});
+
+test('scanner: FT8 on its 15 s slots (and a clock that is off)', () => {
+  const r = rng(5), C = [3, 1, 4, 0, 6, 5, 2], d = Array.from({ length: 58 }, () => Math.floor(r() * 8));
+  const T0 = 1_800_000_000_000;      // a minute's start
+  const x = new Float32Array(20 * SEC);
+  x.set(ft8Wave([...C, ...d.slice(0, 29), ...C, ...d.slice(29), ...C], 1000, SEC, 0.3), 2.5 * SEC);   // T0 + 0.5 s
+  for (let i = 0; i < x.length; i++) x[i] += 0.02 * gauss(r);
+  const start = x.subarray(0, 6 * SEC);    // T0 − 2 s … T0 + 4 s
+  let f = one(scanAudio(start, T0 + 4000), 1000, 40);
+  assert.equal(f.label, 'FT8');
+  assert.match(f.measured, /starts on the 15 s slot/);
+  f = one(scanAudio(x.subarray(10 * SEC, 16 * SEC), T0 + 14000), 1000, 40);
+  assert.match(f.measured, /ends 12\.64 s after its slot/);
+  f = one(scanAudio(start, T0 + 9000), 1000, 40);
+  assert.match(f.label, /^FT8\? \(not on the 15 s slots/);
+  assert.ok(!f.sure);
+});
+
+test('scanner: a short burst is not FT4 or FT8', () => {
+  const found = scanAudio(burst(afsk([aprs(1), aprs(2)], 1200, 2200, 1200), 6), 1_800_000_003_000);
+  assert.ok(!found.some(f => /^FT[48]/.test(f.label)), found.map(q => q.label).join(' | '));
 });

@@ -403,7 +403,18 @@ and PSK63F, Olivia 8/250 and Contestia 8/250, DominoEX and THOR at the same spee
 example "Olivia 8/250 or Contestia 8/250 or MFSK31 (likely Olivia 8/250)". A signal it can't match is shown as
 "Unknown" with its width.
 
-It is a guess, not a decode. In tests with our own transmitters at 6 dB SNR it names RTTY, PSK (one carrier and
+For some modes it reads something only that mode sends, and then it is sure:
+- **Packet** (AX.25, 1200 Bd on 1200 / 2200 Hz, or 300 Bd HF packet): a frame whose checksum (FCS) is right, named
+  with who sent it, for example "Packet 1200 Bd (AX.25 N0CALL-1>APRS)".
+- **WEFAX**: the start tones (IOC 576 or 288) and the stop tone, or, in the picture, its line rate ("WEFAX, 120
+  lines a minute").
+- **SSTV**: the sync at the start of every line, as often as its mode's lines come ("SSTV PD 120"; modes with the
+  same line timing, such as Martin 1 and 3, are named together).
+- **NAVTEX**: our own receiver locks on to it.
+- **FT8 and FT4**: a signal that starts or ends on the 15 s (FT8) or 7.5 s (FT4) slots. One that starts off the
+  slots is shown as "FT8?", with a hint to check the PC's clock; a short burst of another kind is not taken for FT8.
+
+Otherwise it is a guess, not a decode. In tests with our own transmitters at 6 dB SNR it names RTTY, PSK (one carrier and
 fldigi's multi-carrier PSK-R and OFDM), Olivia, Contestia, MFSK, DominoEX, THOR, MT63, Throb, IFKP, CW, Feld Hell
 and NAVTEX. It doesn't yet tell apart Hell's faster modes, FSK Hell or Hell 80, and slow FSQ and IFKP-0.5 are hit
 and miss. It hasn't been tried on the air yet.
