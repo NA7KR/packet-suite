@@ -4,7 +4,11 @@
 
 ### Added
 - **FreeDV digital voice:** RADE V1/V2 and codec2 700D, 700E, 1600, 700C, 2400A/B and 800XA through the codec2 and
-  rade_c command-line tools, with its own speaker and microphone and a Talk button.
+  rade_c command-line tools, with its own speaker and microphone and a Talk button. Works on Windows: a script
+  (`scripts/freedv-tools-windows.ps1`) builds the tools there with a portable compiler.
+- **M17 digital voice** on the same screen, through m17-tools (`m17-mod`, `m17-demod`) and an FM radio's 9600 Bd data
+  port: sends your callsign, shows who is calling; channel access number and an "inverts" option for radios that flip
+  the signal.
 - **ARDOP, VARA HF/FM, FreeDATA and Mercury:** connected links to a BBS or node through ardopcf's or VARA's host interface
   (FreeDATA and Mercury through their VARA-style ones).
 - **JS8 through JS8Call:** a connection to JS8Call's TCP API: directed messages shown, typed lines sent as JS8

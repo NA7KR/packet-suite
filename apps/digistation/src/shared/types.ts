@@ -281,7 +281,7 @@ export const MODE_FAMILIES: readonly ModeFamily[] = ([
   { id: 'sstv', name: 'SSTV', modes: ['SSTV'] },
   { id: 'mfsk', name: 'MFSK', modes: ['MFSK'] },
   { id: 'hell', name: 'Hell', modes: ['HELL'] },
-  { id: 'freedv', name: 'FreeDV', modes: [] },
+  { id: 'freedv', name: 'FreeDV · M17', modes: [] },
 ] as ModeFamily[]).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 /** the modes in the order the sidebar and the mode list show them: those kept at the top A to Z, then the rest A to Z */
 export const orderedModes = (top?: readonly string[]): ModeFamily[] => {
@@ -517,7 +517,7 @@ export interface RttyStatus {
 }
 
 /** FreeDV voice modes: RADE (FreeDV 2.0) through rade_c's tools, the rest through codec2's */
-export type FreeDvMode = 'RADE' | 'RADE2' | '700D' | '700E' | '1600' | '700C' | '2400A' | '2400B' | '800XA';
+export type FreeDvMode = 'RADE' | 'RADE2' | '700D' | '700E' | '1600' | '700C' | '2400A' | '2400B' | '800XA' | 'M17';
 export const FREEDV_MODES: readonly { id: FreeDvMode; label: string; note: string }[] = [
   { id: 'RADE', label: 'RADE V1', note: 'FreeDV 2.0 (RADE): what most FreeDV stations use now; HF' },
   { id: 'RADE2', label: 'RADE V2', note: 'RADE V2: newer, not in every FreeDV program yet' },
@@ -528,6 +528,7 @@ export const FREEDV_MODES: readonly { id: FreeDvMode; label: string; note: strin
   { id: '2400A', label: '2400A', note: 'codec2 2400A: FSK, VHF/UHF FM radios' },
   { id: '2400B', label: '2400B', note: 'codec2 2400B: FSK, VHF/UHF FM radios' },
   { id: '800XA', label: '800XA', note: 'codec2 800XA: VHF/UHF' },
+  { id: 'M17', label: 'M17', note: 'M17: digital voice on VHF/UHF FM. Needs the radio\'s 9600 Bd data port (flat audio, no pre-emphasis), as 9600 Bd packet does' },
 ];
 export interface FreeDvSettings {
   mode?: FreeDvMode;
@@ -535,6 +536,12 @@ export interface FreeDvSettings {
   codec2Dir?: string;
   /** folder with rade_c's rade_rx_iq, rade_tx_iq and lpcnet_demo (its build folder will do) */
   radeDir?: string;
+  /** folder with m17-tools' m17-mod and m17-demod (its build folder will do) */
+  m17Dir?: string;
+  /** M17 channel access number, 0–15 (default 10) */
+  m17Can?: number;
+  /** M17: the radio inverts the signal (send and receive inverted) */
+  m17Invert?: boolean;
   /** where received voice is heard (an output's label); empty = the computer's default */
   speakerLabel?: string;
   /** the microphone for Talk (an input's label); empty = the computer's default */
@@ -547,6 +554,8 @@ export interface FreeDvStatus {
   /** the decoder is locked on a FreeDV signal */
   sync: boolean;
   snr?: number;
+  /** M17: the callsign of the station heard last */
+  caller?: string;
   error?: string;
   /** tools the mode needs that aren't in the folders set */
   missing?: string[];

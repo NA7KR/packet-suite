@@ -213,7 +213,8 @@ export class Core extends EventEmitter {
     this.freedv = new FreeDvStation({
       settings: fd,
       level: () => f().txLevel ?? 0.3,
-      radioIn: on => this.audioUse('freedv', on),
+      radioIn: (on, rate) => this.audioUse('freedv', on, false, rate),
+      mycall: () => getSettings().mycall ?? '',
       speak: (s, rate) => this.audio?.speak?.(s, rate, fd().speakerLabel || undefined),
       speakStop: () => this.audio?.speakStop?.(),
       mic: (on, rate) => { if (on) this.audio?.micStart?.(fd().micLabel || undefined, rate); else this.audio?.micStop?.(); },
@@ -675,9 +676,11 @@ export class Core extends EventEmitter {
     const cur: FreeDvSettings = s.freedv ?? {};
     const next: FreeDvSettings = { ...cur };
     if (p.mode !== undefined && FREEDV_MODES.some(m => m.id === p.mode)) next.mode = p.mode as FreeDvMode;
-    for (const k of ['codec2Dir', 'radeDir', 'speakerLabel', 'micLabel'] as const) if (p[k] !== undefined) next[k] = String(p[k]).trim().slice(0, 500);
+    for (const k of ['codec2Dir', 'radeDir', 'm17Dir', 'speakerLabel', 'micLabel'] as const) if (p[k] !== undefined) next[k] = String(p[k]).trim().slice(0, 500);
+    if (p.m17Can !== undefined) next.m17Can = Math.max(0, Math.min(15, Math.round(Number(p.m17Can)) || 0));
+    if (p.m17Invert !== undefined) next.m17Invert = !!p.m17Invert;
     saveSettings({ ...s, freedv: next });
-    const restart = next.mode !== cur.mode || next.codec2Dir !== cur.codec2Dir || next.radeDir !== cur.radeDir;
+    const restart = next.mode !== cur.mode || next.codec2Dir !== cur.codec2Dir || next.radeDir !== cur.radeDir || next.m17Dir !== cur.m17Dir || next.m17Invert !== cur.m17Invert;
     return restart ? this.freedv.reconfigure() : this.freedv.status();
   }
 

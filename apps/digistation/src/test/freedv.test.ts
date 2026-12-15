@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { FreeDvRx, FreeDvStation, FreeDvTx, Resampler, findTools, missingTools, type Spawn } from '../main/freedv';
+import { FreeDvRx, FreeDvStation, FreeDvTx, Resampler, findTools, missingTools, modemRate, type Spawn } from '../main/freedv';
 import type { FreeDvMode, FreeDvSettings, FreeDvStatus } from '../shared/types';
 
 const tone = (hz: number, rate: number, n: number, a = 10000) => Int16Array.from({ length: n }, (_, i) => Math.round(a * Math.sin(2 * Math.PI * hz * i / rate)));
@@ -32,7 +32,9 @@ test('resampler: tones keep their level and frequency, what the new rate cannot 
 
 test('tools: found in the folder or its build folder, .exe on Windows; what a mode lacks is named', () => {
   const have = new Set([path.join('/c2', 'build/src', 'freedv_rx.exe'), path.join('/c2', 'build/src', 'freedv_tx.exe'), path.join('/rade', 'src', 'rade_rx_iq.exe')]);
-  const t = findTools({ codec2Dir: '/c2', radeDir: '/rade' }, p => have.has(p), true);
+  have.add(path.join('/m17', 'build/apps', 'm17-mod.exe')).add(path.join('/m17', 'build/apps', 'm17-demod.exe'));
+  const t = findTools({ codec2Dir: '/c2', radeDir: '/rade', m17Dir: '/m17' }, p => have.has(p), true);
+  assert.deepEqual(missingTools('M17', t), []);
   assert.equal(t.freedv_rx, path.join('/c2', 'build/src', 'freedv_rx.exe'));
   assert.deepEqual(missingTools('700D', t), []);
   assert.deepEqual(missingTools('RADE', t), ['rade_tx_iq', 'lpcnet_demo']);
@@ -44,7 +46,8 @@ test('tools: found in the folder or its build folder, .exe on Windows; what a mo
 /** fake codec2 tools: freedv_rx passes audio through and reports sync; freedv_tx passes audio through */
 const FAKE = `
 const tool = process.argv[2];
-if (tool === 'freedv_rx') { let n = 0; process.stdin.on('data', d => { process.stdout.write(d); if (++n % 2 === 1) process.stderr.write('frame: ' + n + '  sync: 1  nin: 1280 snr: 12.50 dB  bit errors: 0\\n'); }); }
+if (tool === 'm17-demod') { let n = 0; process.stdin.on('data', d => { process.stdout.write(d.subarray(0, d.length - (d.length % 12))); if (++n === 1) process.stderr.write('dcd: 1, evm: 0.5%, deviation: 1.6, freq offset: 0, locked:   true, clock: 1, sample: 0, 0, 0, cost: 0\\r\\nSRC: N1CALL, DEST: BROADCAST, STR:V/V, ENC:NONE, CAN:10\\n'); }); }
+else if (tool === 'freedv_rx') { let n = 0; process.stdin.on('data', d => { process.stdout.write(d); if (++n % 2 === 1) process.stderr.write('frame: ' + n + '  sync: 1  nin: 1280 snr: 12.50 dB  bit errors: 0\\n'); }); }
 else process.stdin.pipe(process.stdout);
 process.stdin.on('end', () => setTimeout(() => process.exit(0), 50));
 `;
@@ -52,7 +55,7 @@ process.stdin.on('end', () => setTimeout(() => process.exit(0), 50));
 function standIns() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fdv-'));
   const exe = process.platform === 'win32' ? '.exe' : '';
-  for (const t of ['freedv_rx', 'freedv_tx']) fs.writeFileSync(path.join(dir, t + exe), '');
+  for (const t of ['freedv_rx', 'freedv_tx', 'm17-mod', 'm17-demod']) fs.writeFileSync(path.join(dir, t + exe), '');
   const script = path.join(dir, 'fake.js');
   fs.writeFileSync(script, FAKE);
   const sp: Spawn = (cmd, _args, opts) => spawn(process.execPath, [script, path.basename(cmd, exe)], opts);
@@ -100,6 +103,41 @@ test('station: receive to the speaker with sync, talk keys the radio and sends t
   assert.equal(st.status().running, false);
 });
 
+test('station: M17 needs a callsign, listens at 48 kHz, and names the station heard', async () => {
+  const { dir, sp } = standIns();
+  let call = '', rate = 0;
+  const st = new FreeDvStation({
+    settings: () => ({ mode: 'M17', m17Dir: dir }), level: () => 0.3, mycall: () => call,
+    radioIn: (on, r) => { if (on) rate = r; }, speak: () => undefined, speakStop: () => undefined, mic: () => undefined,
+    radioOut: () => undefined, radioOutStop: () => undefined, ptt: async () => undefined, openRig: async () => undefined, spawn: sp,
+  });
+  let s = st.start();
+  assert.equal(s.running, false);
+  assert.match(s.error ?? '', /callsign/);
+  call = 'N0CALL';
+  s = st.start();
+  assert.equal(s.running, true);
+  assert.equal(rate, 48000);
+  for (let i = 0; i < 4; i++) st.radioAudio(tone(1000, 48000, 4800), 48000);
+  await until(() => st.status().sync && st.status().caller === 'N1CALL');
+  assert.equal(st.status().snr, undefined);
+  await st.stop();
+});
+
+test('station: Talk with nothing from the microphone says so', async () => {
+  const { dir, sp } = standIns();
+  const st = new FreeDvStation({
+    settings: () => ({ mode: '700D', codec2Dir: dir }), level: () => 0.3,
+    radioIn: () => undefined, speak: () => undefined, speakStop: () => undefined, mic: () => undefined,
+    radioOut: () => undefined, radioOutStop: () => undefined, ptt: async () => undefined, openRig: async () => undefined, spawn: sp,
+  });
+  await st.talk(true);
+  const s = await st.talk(false);
+  assert.equal(s.talking, false);
+  assert.match(s.error ?? '', /No sound came from the microphone/);
+  await st.stop();
+});
+
 test('station: a mode whose tools are missing says so and does not start', () => {
   const st = new FreeDvStation({
     settings: () => ({ mode: 'RADE', radeDir: path.join(os.tmpdir(), 'no-such-rade') }), level: () => 0.3,
@@ -131,29 +169,41 @@ function voice(rate: number, seconds: number) {
 }
 
 async function roundTrip(mode: FreeDvMode, tools: ReturnType<typeof findTools>) {
-  const rate = mode.startsWith('RADE') ? 16000 : 8000;
-  const tx = new FreeDvTx(mode, tools, 0.5);
+  const rate = mode.startsWith('RADE') ? 16000 : 8000, mr = modemRate(mode), card = mode === 'M17' ? 48000 : 12000;
+  const opts = { mycall: 'N0CALL', m17Can: 10 };
+  const tx = new FreeDvTx(mode, tools, 0.5, undefined, opts);
   const modem: Float32Array[] = [];
   tx.on('modem', (m: Float32Array) => modem.push(m));
   const v = voice(rate, 6);
   for (let i = 0; i < v.length; i += 1600) tx.push(v.subarray(i, i + 1600), rate);
   await tx.end();
   const all = Float32Array.from(modem.flatMap(m => [...m]));
-  // through the sound card at 12 kHz, with a little noise, then the receiver
-  const up = new Resampler(8000, 12000).push(all, 32767);
-  const rx = new FreeDvRx(mode, tools);
-  let speech = 0, synced = false, snr = NaN;
+  // through the sound card (12 kHz, or 48 kHz for M17), with a little noise, then the receiver
+  const up = new Resampler(mr, card).push(all, 32767);
+  const rx = new FreeDvRx(mode, tools, undefined, undefined, opts);
+  let speech = 0, synced = false, snr = NaN, caller = '';
+  rx.on('caller', (c: string) => { caller = c; });
   rx.on('speech', (s: Int16Array) => { speech += s.length; });
   rx.on('sync', (x: { sync: boolean; snr?: number }) => { if (x.sync) { synced = true; snr = x.snr ?? NaN; } });
   const noisy = Int16Array.from(up, x => Math.round(x + (Math.random() - 0.5) * 300));
-  for (let i = 0; i < noisy.length; i += 1200) rx.push(noisy.subarray(i, i + 1200), 12000);
-  rx.push(new Int16Array(12000 * 2), 12000);
+  // exact silence first, as a virtual cable or a squelched radio gives (m17-demod never locked after it)
+  rx.push(new Int16Array(card), card);
+  for (let i = 0; i < noisy.length; i += card / 10) rx.push(noisy.subarray(i, i + card / 10), card);
+  rx.push(new Int16Array(card * 2), card);
   await until(() => synced && speech > rate * 3, 30000).catch(() => undefined);
   rx.close();
-  return { secs: all.length / 8000, peak: all.reduce((a, b) => Math.max(a, Math.abs(b)), 0), synced, snr, speech: speech / rate };
+  return { secs: all.length / mr, peak: all.reduce((a, b) => Math.max(a, Math.abs(b)), 0), synced, snr, speech: speech / rate, caller };
 }
 
-const C2 = process.env.FREEDV_CODEC2, RD = process.env.FREEDV_RADE;
+const C2 = process.env.FREEDV_CODEC2, RD = process.env.FREEDV_RADE, M17 = process.env.FREEDV_M17;
+test('real M17 tools: out and back in through the sound card, with the callsign', { skip: !M17 && 'set FREEDV_M17 to the m17-tools build folder' }, async () => {
+  const r = await roundTrip('M17', findTools({ m17Dir: M17 }));
+  assert.ok(r.secs > 5, `modem ${r.secs} s`);
+  assert.ok(r.peak > 0.3 && r.peak <= 1, `peak ${r.peak}`);
+  assert.ok(r.synced, 'no lock');
+  assert.equal(r.caller, 'N0CALL');
+  assert.ok(r.speech > 3, `speech ${r.speech} s`);
+});
 for (const mode of ['700D', '700E', '1600'] as FreeDvMode[]) {
   test(`real codec2 tools: ${mode} out and back in through the sound card`, { skip: !C2 && 'set FREEDV_CODEC2 to the codec2 build folder' }, async () => {
     const r = await roundTrip(mode, findTools({ codec2Dir: C2 }));

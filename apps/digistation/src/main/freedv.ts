@@ -37,30 +37,36 @@ import path from 'path';
 import type { FreeDvMode, FreeDvSettings, FreeDvStatus } from '../shared/types';
 
 export const isRade = (m: FreeDvMode) => m === 'RADE' || m === 'RADE2';
+export const isM17 = (m: FreeDvMode) => m === 'M17';
 /** speech in and out: 16 kHz for RADE, 8 kHz for the codec2 modes */
 export const speechRate = (m: FreeDvMode) => (isRade(m) ? 16000 : 8000);
-/** the modem audio on the radio side, every mode */
-export const MODEM_RATE = 8000;
+/** the modem audio on the radio side: 8 kHz, but M17's baseband is 48 kHz */
+export const modemRate = (m: FreeDvMode) => (isM17(m) ? 48000 : 8000);
+
+/** what the M17 tools need besides audio */
+export interface VoiceOpts { mycall?: string; m17Can?: number; m17Invert?: boolean }
 const RADE_SCALE = 16384;
 
-export type FreeDvTool = 'freedv_rx' | 'freedv_tx' | 'rade_rx_iq' | 'rade_tx_iq' | 'lpcnet_demo';
+export type FreeDvTool = 'freedv_rx' | 'freedv_tx' | 'rade_rx_iq' | 'rade_tx_iq' | 'lpcnet_demo' | 'm17-mod' | 'm17-demod';
 const CODEC2_TOOLS: FreeDvTool[] = ['freedv_rx', 'freedv_tx'];
 const RADE_TOOLS: FreeDvTool[] = ['rade_rx_iq', 'rade_tx_iq', 'lpcnet_demo'];
-export const toolsFor = (m: FreeDvMode): FreeDvTool[] => (isRade(m) ? RADE_TOOLS : CODEC2_TOOLS);
+const M17_TOOLS: FreeDvTool[] = ['m17-mod', 'm17-demod'];
+export const toolsFor = (m: FreeDvMode): FreeDvTool[] => (isRade(m) ? RADE_TOOLS : isM17(m) ? M17_TOOLS : CODEC2_TOOLS);
 export type FreeDvTools = Partial<Record<FreeDvTool, string>>;
 
-/** the tools in a folder, its build folder (build/src) or src or bin; `.exe` on Windows */
-export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir'>, exists = (p: string) => fs.existsSync(p), win = process.platform === 'win32'): FreeDvTools {
+/** the tools in a folder, its build folder (build/src, build/apps) or src, apps or bin; `.exe` on Windows */
+export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir' | 'm17Dir'>, exists = (p: string) => fs.existsSync(p), win = process.platform === 'win32'): FreeDvTools {
   const out: FreeDvTools = {};
   const look = (dir: string | undefined, tools: FreeDvTool[]) => {
     if (!dir) return;
-    for (const t of tools) for (const sub of ['', 'build/src', 'src', 'bin', 'build/bin', 'build']) {
+    for (const t of tools) for (const sub of ['', 'build/src', 'build/apps', 'src', 'apps', 'bin', 'build/bin', 'build']) {
       const p = path.join(dir, sub, win ? `${t}.exe` : t);
       if (!out[t] && exists(p)) out[t] = p;
     }
   };
   look(s.codec2Dir, CODEC2_TOOLS);
   look(s.radeDir, RADE_TOOLS);
+  look(s.m17Dir, M17_TOOLS);
   return out;
 }
 export const missingTools = (m: FreeDvMode, t: FreeDvTools) => toolsFor(m).filter(x => !t[x]);
@@ -204,13 +210,15 @@ export class FreeDvRx extends EventEmitter {
   private rs: Resampler | null = null;
   private reader = new Int16Reader();
   private last = { sync: false, snr: NaN, at: 0 };
+  private lockAt = 0;
 
-  constructor(readonly mode: FreeDvMode, tools: FreeDvTools, spawnFn?: Spawn, private now = () => Date.now()) {
+  constructor(readonly mode: FreeDvMode, tools: FreeDvTools, spawnFn?: Spawn, private now = () => Date.now(), opts: VoiceOpts = {}) {
     super();
     const miss = missingTools(mode, tools);
     if (miss.length) throw new Error(`not found: ${miss.join(', ')}`);
     const steps: [string, string[]][] = isRade(mode)
       ? [[tools.rade_rx_iq!, mode === 'RADE2' ? ['--v2', '-v', '2'] : ['-v', '1']], [tools.lpcnet_demo!, ['-fargan-synthesis', '-', '-']]]
+      : isM17(mode) ? [[tools['m17-demod']!, ['-l', '-d', ...(opts.m17Invert ? ['-i'] : [])]]]
       : [[tools.freedv_rx!, ['-v', mode, '-', '-']]];
     this.chain = new Chain(steps, spawnFn);
     this.chain.on('data', (d: Buffer) => { const s = this.reader.read(d); if (s.length) this.emit('speech', s, speechRate(mode)); });
@@ -220,24 +228,31 @@ export class FreeDvRx extends EventEmitter {
 
   /**
    * freedv_rx -v: "frame: 3  sync: 1  nin: 1280 snr: 38.33 dB …"; rade_rx_iq -v 1 (V1): "82 state:  sync valid: 1 … SNRdB: 35.49";
-   * rade_rx_iq --v2 -v 2: "196   91 sync sig: 1 f_off:  0.07 snr:  20.7 dB …"
+   * rade_rx_iq --v2 -v 2: "196   91 sync sig: 1 f_off:  0.07 snr:  20.7 dB …";
+   * m17-demod -l -d: "dcd: 1, evm: 0.5%, … locked:   true, …" and "SRC: N0CALL, DEST: BROADCAST, …"
    */
   private statusLine(l: string) {
     let sync: boolean, snr: number;
+    const src = /\bSRC:\s*([A-Z0-9/-]+)/i.exec(l);
+    if (src) this.emit('caller', src[1].toUpperCase());
+    const m = /\blocked:\s*(true|false)\b/.exec(l);
     const c = /\bsync:\s*(\d)\b.*?\bsnr:\s*(-?[\d.]+)/.exec(l);
     const r = /\bstate:\s*(\w+).*?\bSNRdB:\s*(-?[\d.]+)/.exec(l) ?? /\b(\w+)\s+sig:\s*\d.*?\bsnr:\s*(-?[\d.]+)/.exec(l);
-    if (c) { sync = c[1] !== '0'; snr = Number(c[2]); }
+    if (m) { sync = m[1] === 'true'; snr = NaN; }
+    else if (c) { sync = c[1] !== '0'; snr = Number(c[2]); }
     else if (r) { sync = r[1] === 'sync'; snr = Number(r[2]); }
     else return;
     const t = this.now();
+    // m17-demod says "not locked" for a moment between frames: a lock is lost after a second without one
+    if (m) { if (sync) this.lockAt = t; else if (this.last.sync && t - this.lockAt < 1000) return; }
     if (sync === this.last.sync && t - this.last.at < 500) return;
     this.last = { sync, snr, at: t };
-    this.emit('sync', { sync, snr: sync ? snr : undefined });
+    this.emit('sync', { sync, snr: sync && Number.isFinite(snr) ? snr : undefined });
   }
 
   /** radio audio (int16 at any rate) */
   push(s: Int16Array, rate: number) {
-    if (!this.rs || this.rs.from !== rate) this.rs = new Resampler(rate, MODEM_RATE);
+    if (!this.rs || this.rs.from !== rate) this.rs = new Resampler(rate, modemRate(this.mode));
     const x = this.rs.push(s);
     if (!x.length) return;
     if (isRade(this.mode)) {
@@ -245,6 +260,8 @@ export class FreeDvRx extends EventEmitter {
       for (let i = 0; i < x.length; i++) f[2 * i] = (x[i] * 2) / RADE_SCALE;
       this.chain.write(Buffer.from(f.buffer));
     } else {
+      // m17-demod never locks again after exact digital silence (a virtual cable, a squelched radio): a little dither
+      if (isM17(this.mode)) for (let i = 0; i < x.length; i++) x[i] += (Math.random() - 0.5) * 4;
       this.chain.write(Buffer.from(toInt16(x).buffer));
     }
   }
@@ -255,7 +272,7 @@ export class FreeDvRx extends EventEmitter {
 // ---------------------------------------------------------------- transmit
 
 /**
- * Microphone in, modem audio out (Float32Array at 8 kHz, peaks near `level`): 'modem' events.
+ * Microphone in, modem audio out (Float32Array at modemRate(mode), peaks near `level`): 'modem' events.
  * end() lets the encoder finish (RADE sends its end-of-over) and resolves when it has.
  */
 export class FreeDvTx extends EventEmitter {
@@ -264,17 +281,19 @@ export class FreeDvTx extends EventEmitter {
   private reader = new Int16Reader();
   private iqCarry = Buffer.alloc(0);
 
-  constructor(readonly mode: FreeDvMode, tools: FreeDvTools, private level: number, spawnFn?: Spawn) {
+  constructor(readonly mode: FreeDvMode, tools: FreeDvTools, private level: number, spawnFn?: Spawn, opts: VoiceOpts = {}) {
     super();
     const miss = missingTools(mode, tools);
     if (miss.length) throw new Error(`not found: ${miss.join(', ')}`);
     const steps: [string, string[]][] = isRade(mode)
       ? [[tools.lpcnet_demo!, ['-features', '-', '-']], [tools.rade_tx_iq!, mode === 'RADE2' ? ['--v2'] : []]]
+      : isM17(mode) ? [[tools['m17-mod']!, ['-S', (opts.mycall || 'N0CALL').toUpperCase(), '-C', String(opts.m17Can ?? 10), ...(opts.m17Invert ? ['-i'] : [])]]]
       : [[tools.freedv_tx!, [mode, '-', '-']]];
     this.chain = new Chain(steps, spawnFn);
     this.chain.on('error', (e: Error) => this.emit('error', e));
     this.chain.on('data', (d: Buffer) => {
-      const g = this.level / RADE_SCALE;
+      // RADE and codec2 put their nominal level at 16384; m17-mod's baseband peaks near full scale
+      const g = this.level / (isM17(this.mode) ? 32000 : RADE_SCALE);
       let out: Float32Array;
       if (isRade(this.mode)) {
         const b = this.iqCarry.length ? Buffer.concat([this.iqCarry, d]) : d;
@@ -310,8 +329,10 @@ export interface FreeDvDeps {
   settings(): FreeDvSettings;
   /** transmit level, 0–1 (the digital modes' one) */
   level(): number;
-  /** the radio's audio input on or off */
-  radioIn(on: boolean): void;
+  /** the radio's audio input on or off, at least `rate` (48 kHz for M17's baseband) */
+  radioIn(on: boolean, rate: number): void;
+  /** your callsign (M17 sends it) */
+  mycall?(): string;
   /** received speech to the speaker; speakStop drops what is queued */
   speak(s: Float32Array, rate: number): void;
   speakStop(): void;
@@ -340,12 +361,16 @@ export class FreeDvStation extends EventEmitter {
   private talking = false;
   private sync = false;
   private snr?: number;
+  private caller?: string;
   private error?: string;
   private keyed = false;
   private held: Float32Array[] = [];
   private heldN = 0;
   private sentN = 0;
   private sendStart = 0;
+  private micN = 0;
+  private runRate = 12000;
+  private txRate = 8000;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -358,10 +383,13 @@ export class FreeDvStation extends EventEmitter {
   get mode(): FreeDvMode { return this.d.settings().mode ?? 'RADE'; }
   get isRunning() { return this.running; }
   private tools() { return findTools(this.d.settings()); }
+  private opts(): VoiceOpts { const s = this.d.settings(); return { mycall: this.d.mycall?.(), m17Can: s.m17Can, m17Invert: s.m17Invert }; }
+  /** the radio input's rate: a 48 kHz baseband for M17, else the usual 12 kHz */
+  private inRate(m = this.mode) { return isM17(m) ? 48000 : 12000; }
 
   status(): FreeDvStatus {
     const miss = missingTools(this.mode, this.tools());
-    return { running: this.running, talking: this.talking, mode: this.mode, sync: this.sync, snr: this.snr, error: this.error, missing: miss.length ? miss : undefined };
+    return { running: this.running, talking: this.talking, mode: this.mode, sync: this.sync, snr: this.snr, caller: this.caller, error: this.error, missing: miss.length ? miss : undefined };
   }
   private changed() { this.emit('status', this.status()); }
   /** a problem outside the tools (the microphone) */
@@ -373,7 +401,7 @@ export class FreeDvStation extends EventEmitter {
     this.rx = null;
     this.sync = false;
     this.snr = undefined;
-    const rx = new FreeDvRx(this.mode, this.tools(), this.d.spawn, this.now);
+    const rx = new FreeDvRx(this.mode, this.tools(), this.d.spawn, this.now, this.opts());
     rx.on('speech', (s: Int16Array, rate: number) => {
       if (this.talking) return;
       const f = new Float32Array(s.length);
@@ -381,6 +409,7 @@ export class FreeDvStation extends EventEmitter {
       this.d.speak(f, rate);
     });
     rx.on('sync', ({ sync, snr }: { sync: boolean; snr?: number }) => { this.sync = sync; this.snr = snr; this.changed(); });
+    rx.on('caller', (c: string) => { if (c !== this.caller) { this.caller = c; this.changed(); } });
     rx.on('error', (e: Error) => this.fail(e));
     this.rx = rx;
   }
@@ -391,9 +420,12 @@ export class FreeDvStation extends EventEmitter {
     this.error = undefined;
     // tools not there: status() names them (no error on top)
     if (missingTools(this.mode, this.tools()).length) { this.changed(); return this.status(); }
+    if (isM17(this.mode) && !this.d.mycall?.()) { this.fail('M17 sends your callsign: set it in Settings first.'); return this.status(); }
+    this.caller = undefined;
     try { this.openRx(); } catch (e) { this.fail(`FreeDV ${this.mode}: ${(e as Error).message}. Set the tools' folders on this screen.`); return this.status(); }
     this.running = true;
-    this.d.radioIn(true);
+    this.runRate = this.inRate();
+    this.d.radioIn(true, this.runRate);
     void this.d.openRig().catch(() => undefined);
     this.changed();
     return this.status();
@@ -403,7 +435,7 @@ export class FreeDvStation extends EventEmitter {
     if (this.talking) await this.talk(false);
     this.rx?.close();
     this.rx = null;
-    if (this.running) this.d.radioIn(false);
+    if (this.running) this.d.radioIn(false, this.runRate);
     this.running = false;
     this.sync = false;
     this.snr = undefined;
@@ -422,20 +454,20 @@ export class FreeDvStation extends EventEmitter {
   /** radio audio from the sound card */
   radioAudio(s: Int16Array, rate: number) { if (this.running && !this.talking) this.rx?.push(s, rate); }
   /** microphone audio */
-  micAudio(s: Int16Array, rate: number) { if (this.talking) this.tx?.push(s, rate); }
+  micAudio(s: Int16Array, rate: number) { if (this.talking) { this.micN += s.length; this.tx?.push(s, rate); } }
 
   private sendModem(m: Float32Array) {
     if (!this.keyed) {
       this.held.push(m);
       this.heldN += m.length;
-      if (this.heldN < TX_LEAD_S * MODEM_RATE) return;
+      if (this.heldN < TX_LEAD_S * this.txRate) return;
       this.keyed = true;
       this.sendStart = this.now();
-      for (const h of this.held) { this.d.radioOut(h, MODEM_RATE); this.sentN += h.length; }
+      for (const h of this.held) { this.d.radioOut(h, this.txRate); this.sentN += h.length; }
       this.held = [];
       return;
     }
-    this.d.radioOut(m, MODEM_RATE);
+    this.d.radioOut(m, this.txRate);
     this.sentN += m.length;
   }
 
@@ -446,13 +478,14 @@ export class FreeDvStation extends EventEmitter {
       if (!this.running) { this.start(); if (!this.running) return this.status(); }
       if (missingTools(this.mode, this.tools()).length) { this.changed(); return this.status(); }
       let tx: FreeDvTx;
-      try { tx = new FreeDvTx(this.mode, this.tools(), this.d.level(), this.d.spawn); } catch (e) { this.fail(`FreeDV ${this.mode}: ${(e as Error).message}`); return this.status(); }
+      try { tx = new FreeDvTx(this.mode, this.tools(), this.d.level(), this.d.spawn, this.opts()); } catch (e) { this.fail(`FreeDV ${this.mode}: ${(e as Error).message}`); return this.status(); }
       this.error = undefined;
       this.tx = tx;
       this.talking = true;
       this.keyed = false;
       this.held = [];
-      this.heldN = this.sentN = 0;
+      this.heldN = this.sentN = this.micN = 0;
+      this.txRate = modemRate(this.mode);
       this.d.speakStop();
       this.changed();
       tx.on('error', (e: Error) => this.fail(e));
@@ -464,10 +497,14 @@ export class FreeDvStation extends EventEmitter {
     const tx = this.tx!;
     this.d.mic(false, speechRate(this.mode));
     await tx.end();
+    // nothing came out: say why, as far as we can tell
+    const silent = this.sentN === 0 && this.heldN === 0;
+    const why = !silent ? '' : this.micN === 0 ? 'No sound came from the microphone (Microphone, on this screen).'
+      : `The ${this.mode} encoder gave no audio.${process.platform === 'win32' ? ' On Windows the tools must be built with binary stdin and stdout: scripts/freedv-tools-windows.ps1 does that.' : ''}`;
     // what is still held (a short over) goes now
-    if (!this.keyed && this.held.length) { this.keyed = true; this.sendStart = this.now(); for (const h of this.held) { this.d.radioOut(h, MODEM_RATE); this.sentN += h.length; } this.held = []; }
+    if (!this.keyed && this.held.length) { this.keyed = true; this.sendStart = this.now(); for (const h of this.held) { this.d.radioOut(h, this.txRate); this.sentN += h.length; } this.held = []; }
     // let what is queued play out (it starts about 0.1 s after the first chunk), then unkey
-    const endAt = this.sendStart + 100 + (this.sentN / MODEM_RATE) * 1000 + 200;
+    const endAt = this.sendStart + 100 + (this.sentN / this.txRate) * 1000 + 200;
     if (this.keyed) { const wait = endAt - this.now(); if (wait > 0) await this.sleep(wait); }
     this.d.radioOutStop();
     await this.d.ptt(false).catch(() => undefined);
@@ -476,6 +513,7 @@ export class FreeDvStation extends EventEmitter {
     this.keyed = false;
     // the decoder starts clean: it heard nothing while we talked
     if (this.running) { try { this.openRx(); } catch (e) { this.fail(e as Error); } }
+    if (why) this.error = why;
     this.changed();
     return this.status();
   }
