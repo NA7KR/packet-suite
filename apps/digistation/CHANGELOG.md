@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.30 — 2026-12-15
 
 ### Added
 - **FreeDV digital voice:** RADE V1/V2 and codec2 700D, 700E, 1600, 700C, 2400A/B and 800XA through the codec2 and
@@ -36,6 +36,13 @@
 ### Changed
 - **SSTV:** a picture's file name now has the radio's dial frequency when the radio is connected
   (`sstv_20261214_183501_M1_14230kHz.png`).
+
+### Known issues
+- Not yet tried on the air: DigiStation's own packet modem (1200, 300 and 9600 Bd, FX.25, IL2P), APRS, FreeDV and
+  M17. The modem has not been tried against Direwolf or a hardware TNC either.
+- JS8Call, ARDOP, VARA, FreeDATA and Mercury have only been tried against stand-ins of their interfaces, not the
+  real programs.
+- FreeDV and M17 need their tools built (on Windows with `scripts/freedv-tools-windows.ps1`); they are not included.
 
 ## 0.1.29 — 2026-12-14
 
