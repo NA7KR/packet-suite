@@ -23,6 +23,7 @@ import { PSK_KEYBOARD_MODES, MODE_FAMILIES, orderedModes } from '../shared/types
 declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
 
+import { COUNTRIES } from '../shared/bandplan.js';
 import { h, $, toast, Attrs } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
@@ -374,7 +375,7 @@ let ft8Open = false;
 const ft8 = { get open() { return ft8Open; } };
 
 function openFt8() {
-  ft8Screen ??= createFt8View(api, () => settings.mycall, closeFt8, () => activate(FT8_ID));
+  ft8Screen ??= createFt8View(api, () => settings, closeFt8, () => activate(FT8_ID));
   if (!ft8Open) {
     $('#tabs').prepend(ft8Screen.tab);
     $('#views').append(ft8Screen.view);
@@ -903,6 +904,7 @@ async function editSettings() {
   const info = await api.appInfo();
   const version = (await api.updateInfo().catch(() => null))?.current || info.version;
   const mycall = h('input', { value: s.mycall, placeholder: 'N0CALL', style: 'text-transform:uppercase' }) as HTMLInputElement;
+  const country = h('select', {}, h('option', { value: '' }, 'Not set'), ...COUNTRIES.map(c => h('option', { value: c.code, selected: s.country === c.code }, c.name))) as HTMLSelectElement;
   const theme = h('select', {}, ...(['dark', 'light', 'system'] as const).map(t => h('option', { value: t, selected: s.theme === t }, t[0].toUpperCase() + t.slice(1)))) as HTMLSelectElement;
   const font = h('input', { type: 'number', min: 10, max: 24, value: s.fontSize }) as HTMLInputElement;
   const auto = h('input', { type: 'checkbox', checked: s.auto7plus }) as HTMLInputElement;
@@ -1288,9 +1290,9 @@ async function editSettings() {
   const tabDefs: [string, string, (Node | null)[]][] = [
     ['general', 'General', [
       field('My callsign', mycall, '', 'Used for AGW and KISS connections, 7PLUS and the digital modes'),
+      field('Country', country, '', 'Whose bands apply: the mode screens offer the frequencies it allows'),
       field('Theme', theme),
       field('Terminal font size', font),
-      h('div'),
       h('label', { class: 'check full' }, logs, 'Write a log file for every session'),
       h('label', { class: 'check full' }, updates, `Tell me when a new version is out (checks packet.na7kr.radio every 6 hours) · this is ${version || 'DigiStation'}`),
       field('Data folder', h('div', { class: 'row' }, dataDir,
@@ -1347,6 +1349,7 @@ async function editSettings() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     s.mycall = mycall.value.trim().toUpperCase();
+    s.country = country.value || undefined;
     s.theme = theme.value as Settings['theme'];
     s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
     s.auto7plus = auto.checked;
@@ -1401,6 +1404,8 @@ async function editSettings() {
     settings = await api.saveSettings(s);
     renderProfiles();
     rttyScreen?.refresh();
+    freedvScreen?.refresh();
+    ft8Screen?.refresh();
     dlg.close();
     toast('Settings saved', 'ok');
     if (!api.isWeb && settings.web?.enabled) {

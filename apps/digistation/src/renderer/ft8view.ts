@@ -21,8 +21,10 @@
  * waterfall, and band activity. Works the same in the desktop app and in a
  * browser (all data comes through window.packet).
  */
-import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8TxState, PacketApi } from '../shared/types';
+import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8TxState, PacketApi, Settings } from '../shared/types';
 import { MODES, modeDef, DEFAULT_AUTO } from '../shared/modes.js';
+import { wsjtNow } from '../shared/bandplan.js';
+import { createFreqBar } from './freqbar.js';
 import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
@@ -50,9 +52,11 @@ export interface Ft8View {
   tab: HTMLElement;
   view: HTMLElement;
   shown(): void;
+  /** the app's settings changed (the country, the radio) */
+  refresh(): void;
 }
 
-export function createFt8View(api: PacketApi, mycall: () => string, onClose: () => void, onActivate: () => void): Ft8View {
+export function createFt8View(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): Ft8View {
   let status: Ft8Status = { running: false, mode: 'FT8', period: 15, dialHz: 14_074_000, jt9: null };
   let loaded = false;
   let cqOnly = false;
@@ -285,12 +289,17 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   cqBox.onchange = () => { cqOnly = cqBox.checked; list.classList.toggle('cq-only', cqOnly); };
   list.addEventListener('scroll', () => { stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 30; });
 
+  const freq = createFreqBar(api, settings, () => ({
+    mode: wsjtNow(status.mode, tx?.txFreq), dialHz: tx?.dialFromRig ?? status.dialHz, dialName: tx?.dialFromRig ? 'Radio on' : 'Dial',
+    pick: status.dialHz, busy: tx?.transmitting, rigMode: () => 'DATA',
+  }), async dialHz => { if (tx) tx = { ...tx, dialFromRig: dialHz }; status = await api.ft8Set({ dialHz }); renderStatus(); });
   const view = h('section', { class: 'view ft8-view' },
     h('div', { class: 'toolbar ft8-bar' },
       h('div', { class: 'title' }, h('span', {}, 'FT8'), h('span', { class: 'sub dial' })),
       modeBox, band, level,
       h('div', { class: 'slot', title: 'UTC time and position in the current slot' }, clock, h('div', { class: 'slot-bar' }, slotBar)),
       startBtn),
+    freq.el,
     statusLine,
     wf,
     h('div', { class: 'ft8-main' },
@@ -323,6 +332,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     band.replaceChildren(...bands.map(([name, hz]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}`)),
       ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));
     (view.querySelector('.dial') as HTMLElement).textContent = `${fmtMHz(s.dialHz)} MHz USB`;
+    freq.update();
     startBtn.textContent = s.running ? 'Stop' : 'Start';
     startBtn.classList.toggle('primary', !s.running);
     dot.className = `status-dot ${s.running ? (s.error ? 'connecting' : 'connected') : ''}`;
@@ -349,7 +359,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   };
 
   const addDecodes = (decodes: Ft8Decode[], live: boolean) => {
-    const me = mycall().toUpperCase();
+    const me = settings().mycall.toUpperCase();
     for (const d of decodes) {
       if (d.slot !== lastSlot) {
         lastSlot = d.slot;
@@ -410,7 +420,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
     if (e.type === 'decodes') addDecodes(e.decodes, true);
     else if (e.type === 'spectrum') drawRow(e.row);
     else if (e.type === 'status') { status = { ...e.status, recent: undefined }; renderStatus(); }
-    else if (e.type === 'tx') { tx = e.tx; renderTx(); }
+    else if (e.type === 'tx') { tx = e.tx; renderTx(); freq.update(); }
     else if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
     else if (e.type === 'logged') toast(`Logged ${e.qso.call} → ${e.where}`, 'ok');
     else if (e.type === 'level') {
@@ -432,6 +442,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
   renderStatus();
   return {
     tab, view,
+    refresh: () => freq.update(),
     async shown() {
       if (loaded) return;
       loaded = true;
@@ -440,6 +451,7 @@ export function createFt8View(api: PacketApi, mycall: () => string, onClose: () 
       status.recent = undefined;
       renderStatus();
       tx = await api.ft8TxState();
+      freq.update();
       renderTx();
     },
   };

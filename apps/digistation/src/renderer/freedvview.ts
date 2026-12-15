@@ -22,9 +22,11 @@
  */
 import type { FreeDvEvent, FreeDvSettings, FreeDvStatus, PacketApi, Settings } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types.js';
+import { voiceNow } from '../shared/bandplan.js';
+import { createFreqBar } from './freqbar.js';
 import { h, toast } from './ui.js';
 
-export interface FreeDvView { tab: HTMLElement; view: HTMLElement; shown(): void }
+export interface FreeDvView { tab: HTMLElement; view: HTMLElement; shown(): void; refresh(): void }
 
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -97,7 +99,10 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     row('Microphone', micSel, 'Your voice for Talk. The radio\'s own audio input and output stay as set in Settings → Digital modes.'),
   );
 
+  const freq = createFreqBar(api, settings, () => ({ mode: voiceNow(st.mode), dialHz: st.dialHz, busy: st.talking, rigMode: sb => sb }), dialHz => { st = { ...st, dialHz }; render(); });
+
   function render() {
+    freq.update();
     modeSel.value = st.mode;
     startBtn.textContent = st.running ? 'Stop' : 'Start';
     startBtn.classList.toggle('primary', !st.running);
@@ -116,9 +121,10 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, 'FreeDV · M17'), h('span', { class: 'sub' }, 'digital voice')),
       modeSel, syncBox, startBtn, talkBtn),
+    freq.el,
     h('div', { class: 'freedv-body' },
       modeNote, problem,
-      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now; 14.236 and 7.177 MHz are common. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The transmit level is the digital modes\' one (Settings → Digital modes).'),
+      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The transmit level is the digital modes\' one (Settings → Digital modes).'),
       setup));
 
   api.onFreedv((e: FreeDvEvent) => { if (e.type === 'status') { st = e.status; render(); } });
@@ -126,6 +132,8 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
 
   return {
     tab, view,
+    /** the app's settings changed (the country, the radio) */
+    refresh: () => freq.update(),
     shown: () => {
       void api.freedvStatus().then(s => { st = s; render(); }).catch(() => undefined);
       // the folders as saved now (they may have been set from another window or the web page)

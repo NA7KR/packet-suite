@@ -112,6 +112,8 @@ export interface Settings {
   hiddenModes?: string[];
   /** modes kept at the top of the sidebar and the mode list (MODE_FAMILIES ids), A to Z, before the rest */
   topModes?: string[];
+  /** the country whose bands apply (shared/bandplan.ts COUNTRIES code: US, CA, MX, GB, DE, FR); none: not checked */
+  country?: string;
   /** take files the other side sends with YAPP (FBB: YD) into Downloads; default on */
   yappAuto?: boolean;
   linesPerPart: number;
@@ -458,6 +460,8 @@ export interface RttySettings {
 }
 
 export interface RttyStatus {
+  /** where the signal is in the audio, as set now: its middle and width, Hz */
+  signal?: { mid: number; width: number };
   running: boolean;
   transmitting: boolean;
   /** 0..1, how clear the bits of the last characters were */
@@ -547,6 +551,8 @@ export interface FreeDvSettings {
   /** the microphone for Talk (an input's label); empty = the computer's default */
   micLabel?: string;
 }
+/** where to put the radio: its dial, and its mode (none: left as it is) */
+export interface RigTune { dialHz: number; mode?: 'USB' | 'LSB' | 'DATA' | 'FM' }
 export interface FreeDvStatus {
   running: boolean;
   talking: boolean;
@@ -559,6 +565,8 @@ export interface FreeDvStatus {
   error?: string;
   /** tools the mode needs that aren't in the folders set */
   missing?: string[];
+  /** the radio's dial, Hz (when it is connected) */
+  dialHz?: number;
 }
 export type FreeDvEvent = { type: 'status'; status: FreeDvStatus };
 
@@ -1038,6 +1046,8 @@ export interface PacketApi {
   /** talk (key the radio, microphone through the encoder) or back to receiving */
   freedvTalk(on: boolean): Promise<FreeDvStatus>;
   onFreedv(cb: (e: FreeDvEvent) => void): void;
+  /** put the radio on a frequency (the mode screens' usual ones); not while transmitting */
+  rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }>;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
   /** mode scanner: save a clip (WAV, picture, what it measured) of one signal from its last 6 s */

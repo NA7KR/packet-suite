@@ -160,6 +160,7 @@ const api: PacketApi = {
   freedvStart: () => call('freedvStart'),
   freedvStop: () => call('freedvStop'),
   freedvSet: p => call('freedvSet', p),
+  rigTune: p => call('rigTune', p),
   freedvTalk: on => call('freedvTalk', on),
   onFreedv: cb => { listeners.freedv.push(cb as Listener); },
   rttySet: p => call('rttySet', p),

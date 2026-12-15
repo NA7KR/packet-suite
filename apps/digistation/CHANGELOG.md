@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Usual frequencies on every mode screen:** a bar lists where each mode is found, band by band, and **Tune radio**
+  puts the radio there in the right mode (with HRD or Hamlib set up; without, it shows what to set by hand). The dial
+  follows your own audio frequency, so the signal lands where it should.
+- **Country** (Settings → General): USA, Canada, Mexico, United Kingdom, Germany and France. Only the frequencies the
+  country allows are offered, and the radio's dial is shown as in or out of range, counting the whole signal and what
+  is sent (data, pictures, voice). The limits are those of the highest licence class.
+
+### Fixed
+- **SSTV** now puts the radio on LSB below 10 MHz (not on 60 m), where SSTV is sent that way; it was always USB.
+- Tuning from the DX cluster no longer moves the radio while a keyboard mode or digital voice is transmitting.
+
 ## 0.1.30 — 2026-12-15
 
 ### Added

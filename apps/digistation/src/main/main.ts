@@ -278,6 +278,7 @@ ipcMain.handle('freedv:status', () => core.freedvStatus());
 ipcMain.handle('freedv:start', () => core.freedvStart());
 ipcMain.handle('freedv:stop', () => core.freedvStop());
 ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
+ipcMain.handle('rig:tune', (_e, p) => core.rigTune(p ?? {}));
 ipcMain.handle('freedv:talk', (_e, on: boolean) => core.freedvTalk(!!on));
 ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
 ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
