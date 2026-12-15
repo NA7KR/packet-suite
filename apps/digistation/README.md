@@ -29,12 +29,17 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   acked, up to 5 times), a status, and a position beacon (set a latitude, longitude and an interval of 10 minutes or
   more; no beacon goes out unless you set one). Type `:CALL text` to send a message, `/beacon`, `/status text`,
   `/stations` for who was heard.
-- **FreeDV digital voice** (its own screen): RADE V1 (FreeDV 2.0) and V2, and the codec2 modes 700D, 700E, 1600,
-  700C, 2400A, 2400B and 800XA. DigiStation runs the codec2 tools (`freedv_rx`, `freedv_tx`, from
-  github.com/drowe67/codec2) and the RADE tools (`rade_rx_iq`, `rade_tx_iq`, `lpcnet_demo`, from github.com/freedv/rade_c),
-  which you build and point it at. Receive plays the voice on a speaker you choose; Talk keys the radio and sends your
-  microphone. The radio's sound card is the one set for the digital modes. Tested with the real tools on Linux (out and
-  back in for 700D, 700E, 1600, RADE V1 and V2, and an off-air RADE recording); not yet on Windows or on the air.
+- **FreeDV and M17 digital voice** (their own screen): RADE V1 (FreeDV 2.0) and V2, the codec2 modes 700D, 700E, 1600,
+  700C, 2400A, 2400B and 800XA, and M17 (VHF/UHF FM, through the radio's 9600 Bd data port). DigiStation runs the codec2
+  tools (`freedv_rx`, `freedv_tx`, from github.com/drowe67/codec2), the RADE tools (`rade_rx_iq`, `rade_tx_iq`,
+  `lpcnet_demo`, from github.com/freedv/rade_c) and m17-tools (`m17-mod`, `m17-demod`, from
+  github.com/M17-Project/m17-tools), which you build and point it at. On Windows, `scripts/freedv-tools-windows.ps1`
+  builds all three in a folder you choose, with a portable compiler it downloads (nothing is installed); the tools are
+  linked so their audio pipes are binary, which Windows needs. Receive plays the voice on a speaker you choose; Talk keys
+  the radio and sends your microphone; M17 sends your callsign and shows the caller's. The radio's sound card is the one
+  set for the digital modes (48 kHz for M17). Tested with the real tools on Linux and Windows (out and back in for 700D,
+  700E, 1600, RADE V1 and V2 and M17, an off-air RADE recording, and on Windows receive and Talk through a virtual audio
+  cable); not yet on the air.
 - **ARDOP, VARA HF, VARA FM, FreeDATA and Mercury**: connected links to a BBS or node through the modem's host interface, as
   Pat and Winlink Express use it. ARDOP is ardopcf (commands on 8515, data on 8516); VARA is VARA HF or VARA FM
   (8300/8301), and FreeDATA (its socket interface switched on) and Mercury work the same way. Set the station to
