@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.31 — 2026-12-15
 
 ### Added
 - **Usual frequencies on every mode screen:** a bar lists where each mode is found, band by band, and **Tune radio**
@@ -13,6 +13,11 @@
 ### Fixed
 - **SSTV** now puts the radio on LSB below 10 MHz (not on 60 m), where SSTV is sent that way; it was always USB.
 - Tuning from the DX cluster no longer moves the radio while a keyboard mode or digital voice is transmitting.
+
+### Known issues
+- **Tune radio** has been tried with a stand-in for Hamlib's rigctld, not yet with a real radio or with HRD.
+- The limits are a help, not a licence check: power is not checked, lower licence classes have less, and nothing stops
+  you transmitting out of range. Mexico's table is from 2021.
 
 ## 0.1.30 — 2026-12-15
 
