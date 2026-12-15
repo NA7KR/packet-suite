@@ -360,6 +360,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'freedvStart': return c.freedvStart();
       case 'freedvStop': return c.freedvStop();
       case 'freedvSet': return c.freedvSet((a[0] ?? {}) as Parameters<Core['freedvSet']>[0]);
+      case 'rigTune': return c.rigTune((a[0] ?? {}) as Parameters<Core['rigTune']>[0]);
       case 'freedvTalk': return c.freedvTalk(!!a[0]);
       case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);
       case 'rttySend': return c.rttySend(str(0));

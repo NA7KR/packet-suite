@@ -66,6 +66,7 @@ const api: PacketApi = {
   freedvStart: () => ipcRenderer.invoke('freedv:start'),
   freedvStop: () => ipcRenderer.invoke('freedv:stop'),
   freedvSet: p => ipcRenderer.invoke('freedv:set', p),
+  rigTune: p => ipcRenderer.invoke('rig:tune', p),
   freedvTalk: on => ipcRenderer.invoke('freedv:talk', on),
   onFreedv: cb => { ipcRenderer.on('freedv', (_e, ev) => cb(ev)); },
   rttySet: p => ipcRenderer.invoke('rtty:set', p),

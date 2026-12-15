@@ -165,7 +165,7 @@ app.whenReady().then(async () => {
       if (attempt === 2) return { err: `the ${name} picture is off by ${(d / cnt).toFixed(1)}, twice` };
     }
   }
-  const r36 = await check('Robot 36', /^sstv_\d{8}_\d{6}_R36\.png$/, 320, 240, img, 12, (x, y) => (x * 8) % 320 < 16 && y < 160, 45000);
+  const r36 = await check('Robot 36', /^sstv_\d{8}_\d{6}_R36(_\d+kHz)?\.png$/, 320, 240, img, 12, (x, y) => (x * 8) % 320 < 16 && y < 160, 45000);
   if (r36.err) return fail(r36.err);
   console.log(`picture OK — saved ${r36.file}, 320 × 240, off by ${r36.off.toFixed(1)} of 255 from what was sent${r36.attempt > 1 ? ' (on the second loop)' : ''}`);
   if (!(await waitFor(() => js(`/\\d+ saved, last sstv_/.test(document.querySelector('.rtty-view .clock').textContent)`)))) return fail('the screen does not say it was saved');
@@ -175,7 +175,7 @@ app.whenReady().then(async () => {
   // the MMSSTV picture after it: 16-bit VIS, drawn and saved
   if (!fs.readdirSync(dir).some(f => /_MP73\.png$/.test(f) && !seen.has(f))
     && !(await waitFor(() => js(`window.packet.rttyStatus().then(s => s.sstvReceiving === 'MMSSTV MP73')`), 20000))) return fail('the MMSSTV MP73 picture did not start: ' + await js(`document.querySelector('.rtty-view .clock').textContent`));
-  const mp73 = await check('MP73', /^sstv_\d{8}_\d{6}_MP73\.png$/, 320, 32, img2, 16, x => (x * 8) % 320 < 16, 30000);
+  const mp73 = await check('MP73', /^sstv_\d{8}_\d{6}_MP73(_\d+kHz)?\.png$/, 320, 32, img2, 16, x => (x * 8) % 320 < 16, 30000);
   if (mp73.err) return fail(mp73.err);
   console.log(`MMSSTV OK — 16-bit VIS heard, saved ${mp73.file}, off by ${mp73.off.toFixed(1)}${mp73.attempt > 1 ? ' (on the second loop)' : ''}`);
 

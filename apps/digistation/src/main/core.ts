@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune,
 } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
@@ -52,6 +52,8 @@ import { MiniBbs } from './minibbs';
 import { UpdateChecker } from './update';
 import { tunePlan } from './tune';
 import { RttyEngine, RTTY_DEFAULTS } from './rttyengine';
+import { keyboardSignal } from './signal';
+import { keyboardNow, sidebandAt } from '../shared/bandplan';
 import { CONTESTIA_DEFAULT, CONTESTIA_PRESETS, OLIVIA_DEFAULT, OLIVIA_PRESETS, oliviaShape, type ContestiaPreset, type OliviaPreset } from './olivia';
 import { THOR_DEFAULT, isThorSpeed, thorShape } from './thor';
 import { DOMINO_DEFAULT, dominoShape, isDominoSpeed } from './dominoex';
@@ -205,7 +207,9 @@ export class Core extends EventEmitter {
         const r = rs();
         const want = (r.mode ?? 'RTTY') === 'RTTY' ? r.sideband : (r.pskSideband ?? 'USB');
         if (!this.rig || want === 'leave') return;
-        await this.rig.setMode(want === 'DATA' ? 'DATA' : want);
+        // SSTV is sent on LSB below 10 MHz (not on 60 m), as voice is
+        const lsb = r.mode === 'SSTV' && this.rigDial && sidebandAt(keyboardNow('SSTV', r, keyboardSignal(r)), this.rigDial) === 'LSB';
+        await this.rig.setMode(lsb ? 'LSB' : want);
       },
     });
     // FreeDV voice: the same sound card and radio, its own speaker and microphone
@@ -223,7 +227,7 @@ export class Core extends EventEmitter {
       ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
       openRig: async () => { if (!this.rig) await this.openRig(false); },
     });
-    this.freedv.on('status', (status: FreeDvStatus) => this.emit('freedv', { type: 'status', status }));
+    this.freedv.on('status', (status: FreeDvStatus) => this.emit('freedv', { type: 'status', status: { ...status, dialHz: this.rigDial } }));
 
     const rev = (e: RttyEvent) => this.emit('rtty', e);
     this.rtty.on('scan', (signals: Detection[]) => rev({ type: 'scan', signals }));
@@ -291,7 +295,7 @@ export class Core extends EventEmitter {
     this.rtty.on('detect', (detection: Detection) => rev({ type: 'detect', detection }));
     let rows = 0;
     this.rtty.on('spectrum', (row: Uint8Array) => { if (++rows % 2 === 0) rev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }); });
-    this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial } }));
+    this.rtty.on('status', (status: RttyStatus) => rev({ type: 'status', status: { ...status, dialHz: this.rigDial, signal: keyboardSignal(status.settings) } }));
 
     // Reporting: PSK Reporter spots and the WSJT-X UDP server
     this.udp = new WsjtxUdp(`DigiStation ${appVersion()}`);
@@ -416,6 +420,37 @@ export class Core extends EventEmitter {
     this.rigDial = undefined;
   }
 
+  /** the radio, opened if need be, to put on another frequency; throws when there is none or it is transmitting */
+  private async rigToTune(): Promise<Rig> {
+    const rs = getSettings().rig;
+    if (!rs || rs.kind === 'vox') throw new Error('No radio control is set up: Settings → Radio (HRD or Hamlib).');
+    const sending = () => this.tx.state().transmitting || this.rtty.transmitting || this.freedv.status().talking;
+    if (sending()) throw new Error('Transmitting: try again when the transmission ends.');
+    // data mode only for the WSJT-X screen: the others set their own
+    if (!this.rig) await this.openRig(this.ft8.running);
+    const rig = this.rig as Rig | null;
+    if (!rig) throw new Error(this.rigError ?? 'The radio did not answer.');
+    if (sending()) throw new Error('Transmitting: try again when the transmission ends.');
+    return rig;
+  }
+
+  /** Put the radio on one of the mode screens' usual frequencies. */
+  async rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const hz = Math.round(Number(p.dialHz));
+      if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error('That is not a frequency a radio can tune.');
+      const rig = await this.rigToTune();
+      await rig.setFreq(hz);
+      if (p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode)) await rig.setMode(p.mode);
+      this.rigDial = hz;
+      if (this.ft8.running) this.ft8.setDial(hz);
+      this.tx.emit('state', this.tx.state());
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
   /**
    * Tune the radio to a DX spot (the DX cluster windows). Opens the radio when the digital window
    * hasn't. A spot for FT8/FT4 on its usual dial also switches a running digital window to it.
@@ -423,12 +458,7 @@ export class Core extends EventEmitter {
   async tune(req: { freqKHz: number; mode?: string; call?: string }): Promise<{ ok: boolean; error?: string; note?: string }> {
     try {
       const plan = tunePlan(Number(req.freqKHz), String(req.mode ?? ''));
-      const rs = getSettings().rig;
-      if (!rs || rs.kind === 'vox') return { ok: false, error: 'No radio control is set up: Settings → Radio (HRD or Hamlib).' };
-      if (this.tx.state().transmitting) return { ok: false, error: 'Transmitting: try again when the transmission ends.' };
-      if (!this.rig) await this.openRig();
-      const rig = this.rig as Rig | null;
-      if (!rig) return { ok: false, error: this.rigError ?? 'The radio did not answer.' };
+      const rig = await this.rigToTune();
       if (plan.rtty) {
         // AFSK: put the dial so the spot (the mark) lands on the RTTY screen's mark tone
         const rs = { ...RTTY_DEFAULTS, ...getSettings().rtty };
@@ -641,7 +671,7 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ RTTY
 
-  rttyStatus(): RttyStatus { return { ...this.rtty.status(), dialHz: this.rigDial }; }
+  rttyStatus(): RttyStatus { const s = this.rtty.status(); return { ...s, dialHz: this.rigDial, signal: keyboardSignal(s.settings) }; }
 
   async rttyStart(): Promise<RttyStatus> {
     if (!this.audio) throw new Error('Audio is not available');
@@ -659,7 +689,7 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ FreeDV voice
 
-  freedvStatus(): FreeDvStatus { return this.freedv.status(); }
+  freedvStatus(): FreeDvStatus { return { ...this.freedv.status(), dialHz: this.rigDial }; }
   freedvStart(): FreeDvStatus {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.ft8.running) this.ft8Stop();

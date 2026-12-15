@@ -481,6 +481,23 @@ you click Ask. The AI can be:
 
 The key is stored encrypted on this computer. The service may charge for each question, on your own account.
 
+## Usual frequencies and your country
+
+Each mode screen has a bar with the mode's usual frequencies. Pick one and press **Tune radio**: the radio goes there,
+in the mode the screen uses. This needs radio control (Settings → Radio, HRD or Hamlib); without it, set the dial
+shown yourself. It does nothing while you are transmitting. The frequency shown is the radio's dial, worked out from
+the audio frequency you use.
+
+Set your country in Settings → General: USA, Canada, Mexico, United Kingdom, Germany or France. The list then has only
+what that country allows, and next to the button you see whether the radio is in range now. What is checked is the
+signal on the air, all of its width, not the dial: FT8 on 5.357 MHz is fine in the USA, but at 1500 Hz it falls outside the UK's
+segment. In the USA, where data, pictures and voice may go also counts.
+
+It is a help, not a licence check: the limits are those of the highest class in each country, power limits are not
+checked, and nothing stops you transmitting out of range. EU countries do not share one table (France's 160 m ends at
+1850 kHz, Germany's at 2000), so each has its own. `src/shared/bandplan.ts` names the source of each table; another
+country is one more entry there. NOAA has proposed closing the US weather-fax stations at the end of 2026, so those may be silent.
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode

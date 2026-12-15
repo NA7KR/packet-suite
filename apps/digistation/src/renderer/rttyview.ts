@@ -23,6 +23,8 @@
  */
 import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySettings, RttyStatus, ScanClip, Settings, SstvPic } from '../shared/types';
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
+import { keyboardNow } from '../shared/bandplan.js';
+import { createFreqBar } from './freqbar.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
 import { SCAN_KINDS, scanAction, scanPlan, tunedOf, type ScanAction } from '../shared/scanactions.js';
@@ -499,12 +501,21 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const clipsBtn = h('button', { class: 'ghost small', title: 'The clips saved from the scanner: ask an AI what one is (only when you click Ask), open the folder', onclick: () => showClips() }, 'Clips…') as HTMLButtonElement;
   const txidLabel = h('label', { class: 'check', title: "Send RSID (fldigi's mode ID) at the start of each transmission, so fldigi users see the mode. Off by default, as in fldigi; some speeds have none" }, txidBox, 'TxID');
   const pilotLabel = h('label', { class: 'check', title: "8PSK: send fldigi's pilot tone (a weak carrier one baud below the signal, 30 dB down) and tune on it. fldigi's 8PSK tunes itself only on a pilot, with its pilot option on; off by default, as in fldigi" }, pilotBox, 'Pilot');
+  const freq = createFreqBar(api, settings, () => {
+    if (!st?.signal) return null;
+    const s = st.settings, mode = s.mode ?? 'RTTY';
+    const want = mode === 'RTTY' ? s.sideband : s.pskSideband ?? 'USB';
+    return {
+      mode: keyboardNow(mode, s, st.signal), dialHz: st.dialHz, busy: st.transmitting,
+      rigMode: sb => (want === 'leave' ? undefined : sb === 'LSB' ? 'LSB' : want === 'DATA' ? 'DATA' : 'USB'),
+    };
+  }, dialHz => { if (st) { st = { ...st, dialHz }; render(); } });
   const view = h('section', { class: 'view ft8-view rtty-view' },
     h('div', { class: 'toolbar ft8-bar' },
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvGalleryBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn, clipsBtn,
       sqlLabel, meter, freqText),
-    statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
+    freq.el, statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
@@ -956,6 +967,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
             : `Listening · ${s.baud} Bd, ${s.shift} Hz shift, ${framingText(s)}${s.reverse ? 'reverse' : 'normal'} · ${s.sideband === 'leave' ? 'radio mode left as it is' : s.sideband}${st.dialHz ? ` · dial ${(st.dialHz / 1e6).toFixed(4)} MHz` : ''}`;
     statusLine.classList.toggle('error', !!st.error);
     drawMacros();
+    freq.update();
   }
   const setMeter = (q: number) => { meterBar.style.width = `${Math.round(Math.max(0, Math.min(1, (q - 0.3) / 0.6)) * 100)}%`; };
 
@@ -980,7 +992,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
         const s = await api.rttyStatus();
         setMeter(s.quality);
         // PSK: the AFC moves the carrier; follow it on the waterfall (and JTTY's last frame, CW's measured speed)
-        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.wefaxState !== st.wefaxState || s.wefaxLines !== st.wefaxLines || s.wefaxSaved !== st.wefaxSaved || s.sstvReceiving !== st.sstvReceiving || s.sstvLines !== st.sstvLines || s.sstvSaved !== st.sstvSaved || s.sstvPictures !== st.sstvPictures || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
+        if ((s.settings.mode ?? 'RTTY') !== 'RTTY' && (s.dialHz !== st.dialHz || s.afcHz !== st.afcHz || s.jttySnr !== st.jttySnr || s.jttyHz !== st.jttyHz || s.cwWpm !== st.cwWpm || s.mt63Snr !== st.mt63Snr || s.mt63OffsetHz !== st.mt63OffsetHz || s.throbSnr !== st.throbSnr || s.fsqSnr !== st.fsqSnr || s.fsqHeard !== st.fsqHeard || s.ifkpSnr !== st.ifkpSnr || s.ifkpHeard !== st.ifkpHeard || s.navtexSnr !== st.navtexSnr || s.navtexLocked !== st.navtexLocked || s.navtexHeader !== st.navtexHeader || s.navtexInMessage !== st.navtexInMessage || s.wefaxState !== st.wefaxState || s.wefaxLines !== st.wefaxLines || s.wefaxSaved !== st.wefaxSaved || s.sstvReceiving !== st.sstvReceiving || s.sstvLines !== st.sstvLines || s.sstvSaved !== st.sstvSaved || s.sstvPictures !== st.sstvPictures || s.throbOffsetHz !== st.throbOffsetHz)) { st = s; render(); }
       } catch { /* */ }
     }
   }, 700);

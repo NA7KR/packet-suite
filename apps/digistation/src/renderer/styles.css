@@ -764,3 +764,12 @@ body.login-page, body.files-page { overflow: auto; }
 .sstv-big img { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; image-rendering: auto; background: #000; }
 .sstv-big-bar { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; }
 .sstv-big-bar span { flex: 1; color: var(--muted, #9aa4b8); }
+
+/* the usual frequencies of the mode, on every mode screen */
+.freq-bar { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.freq-label { color: var(--muted); }
+.freq-sel { max-width: 100%; }
+.freq-state { font-family: var(--mono); color: var(--muted); }
+.freq-state.ok { color: var(--ok); }
+.freq-state.bad { color: var(--err); font-weight: 600; }
+.freq-bar [hidden] { display: none; }
