@@ -74,7 +74,7 @@ async function run() {
   const w = await waitFor(() => BrowserWindow.getAllWindows().find(x => x.isVisible()));
   w.setContentSize(1280, 820);
   const js = code => w.webContents.executeJavaScript(code);
-  const shot = async name => { if (shots) { await sleep(300); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, name + '.png'), (await w.webContents.capturePage()).toPNG()); } };
+  const shot = async name => { if (shots) { await js("document.querySelectorAll('.toast').forEach(t => t.remove())"); await sleep(300); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, name + '.png'), (await w.webContents.capturePage()).toPNG()); } };
   await waitFor(() => js("!!document.querySelector('#open-freedv')?.onclick"));
   const bar = () => js(`(() => { const b = document.querySelector('.view.active .freq-bar'); if (!b) return null;
     const s = b.querySelector('select'), st = b.querySelector('.freq-state'), t = b.querySelector('button');
@@ -83,8 +83,9 @@ async function run() {
     await js("document.querySelector('#open-settings').click()");
     const sel = "[...document.querySelectorAll('#settings-dialog label')].find(l => l.textContent.startsWith('Country')).querySelector('select')";
     await waitFor(() => js('!!' + sel));
+    await js(sel + ".value = '" + code + "'");
     if (code === 'US') await shot('settings');
-    await js(sel + ".value = '" + code + "'; document.querySelector('#settings-dialog button[type=submit]').click()");
+    await js("document.querySelector('#settings-dialog button[type=submit]').click()");
     if (!await waitFor(() => js("!document.querySelector('#settings-dialog').open"))) throw new Error('Settings did not close');
   };
   const open = async id => { await js("document.querySelector('#open-" + id + "').click()"); await sleep(400); return waitFor(bar); };
