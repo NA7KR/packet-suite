@@ -31,7 +31,7 @@ test('every mode has periods, a decoder and bands', () => {
   for (const m of MODES) {
     assert.ok(m.periods.includes(m.defaultPeriod), m.id);
     assert.ok(m.decoder === 'wsprd' || m.flag, m.id);
-    assert.ok(m.bands.length > 0, m.id);
+    assert.ok(m.bands.length > 0 || m.id === 'JT4', m.id);   // JT4: 2.3 GHz and up
     if (m.submodes) assert.ok(m.submodes.includes(m.defaultSubmode!), m.id);
   }
   assert.deepEqual(jt9Args({ mode: 'Q65', period: 30, submode: 'B' }, 'x.wav', 'w'),

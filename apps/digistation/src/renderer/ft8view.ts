@@ -74,10 +74,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const subSel = h('select', { class: 'band', title: 'Submode (tone spacing)' }) as HTMLSelectElement;
   const modeBox = h('div', { class: 'row' }, modeSel, periodSel, subSel);
   modeSel.onchange = async () => {
-    // keep the band when switching mode
+    // keep the band when switching mode; the radio stays where it is when the mode is not used on HF
     const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0];
     const def = modeDef(modeSel.value as DigiMode);
-    const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? def.bands[0][1];
+    const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? status.dialHz;
     status = await api.ft8Set({ mode: def.id, dialHz: hz });
     renderStatus();
   };
@@ -329,7 +329,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     txPanel.classList.toggle('no-tx', !def.tx);
     txPanel.classList.toggle('wspr', s.mode === 'WSPR');
     const bands = def.bands;
-    band.replaceChildren(...bands.map(([name, hz]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}`)),
+    band.replaceChildren(...bands.map(([name, hz, note]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}${note ? ` ${note}` : ''}`)),
       ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));
     (view.querySelector('.dial') as HTMLElement).textContent = `${fmtMHz(s.dialHz)} MHz USB`;
     freq.update();

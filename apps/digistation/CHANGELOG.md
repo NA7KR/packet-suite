@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.1.31 — 2026-12-15
+## 0.1.31 — 2026-12-16
 
 ### Added
 - **Usual frequencies on every mode screen:** a bar lists where each mode is found, band by band, and **Tune radio**
@@ -11,6 +11,8 @@
   is sent (data, pictures, voice). The limits are those of the highest licence class.
 
 ### Fixed
+- **JT4, Q65 and FST4** no longer list FT8's frequencies on HF. As in WSJT-X, FST4 has 2200, 630 and 160 m, Q65 6 m and
+  up, and JT4 none (it is used from 2.3 GHz up). Switching to a mode not used on HF leaves the radio where it is.
 - **SSTV** now puts the radio on LSB below 10 MHz (not on 60 m), where SSTV is sent that way; it was always USB.
 - Tuning from the DX cluster no longer moves the radio while a keyboard mode or digital voice is transmitting.
 
