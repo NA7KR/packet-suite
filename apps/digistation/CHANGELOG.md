@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.32 — 2026-12-16
 
 ### Fixed
 - **Tune radio** and tuning from the DX cluster could end 700 or 1400 Hz off: some radios (seen on an FTDX10) move
@@ -15,6 +15,11 @@
 - **FT8 and the other WSJT-X modes:** the **Log QSO** box is now right under the waterfall. It was at the bottom of the
   transmit panel, out of sight unless the window was large. In a small window the messages keep their width.
 - **MSK144** on 70 cm is 432.360 MHz, as in WSJT-X.
+
+### Known issues
+- **Tune radio** was tried on an FTDX10 through HRD with 0.1.31, where the new order (mode, then frequency) landed
+  right every time; this build itself has not been on a real radio yet.
+- The mode scanner's FT8 and FT4 were tried with simulated busy bands, not yet on the air.
 
 ## 0.1.31 — 2026-12-16
 
