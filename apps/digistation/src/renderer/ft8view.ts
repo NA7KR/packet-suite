@@ -236,7 +236,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     freeText,
     h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
-    logCard,
     h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
 
   const renderTx = () => {
@@ -302,6 +301,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     freq.el,
     statusLine,
     wf,
+    logCard,   // on its own, not in the transmit panel: there it was below what a small window shows
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
         h('div', { class: 'ft8-head' },

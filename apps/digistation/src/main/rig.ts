@@ -47,6 +47,22 @@ export interface Rig extends EventEmitter {
   ptt(on: boolean): Promise<void>;
 }
 
+/**
+ * Put the radio on a mode and a frequency, the mode first: many radios move the dial when the mode changes (an FTDX10
+ * 700 Hz between USB and DATA, 1400 Hz between USB and LSB), so the frequency is set after it.
+ */
+export async function tuneRig(rig: Rig, hz: number, mode?: RadioMode): Promise<void> {
+  if (mode) await rig.setMode(mode);
+  await rig.setFreq(hz);
+}
+
+/** Change only the mode: the dial is put back where it was, for the radios that move it. */
+export async function modeKeepDial(rig: Rig, mode: RadioMode): Promise<void> {
+  const hz = await rig.getFreq().catch(() => null);
+  await rig.setMode(mode);
+  if (hz) await rig.setFreq(hz);
+}
+
 /** HRD mode drop-down entries for each mode, best first. */
 const HRD_MODES: Record<RadioMode, RegExp[]> = {
   DATA: [/^(PKTUSB|USB-D|DATA-U|USB\(D\)|D-USB|USB-DATA)$/i, /^(USB\(N\)|USB)$/i],

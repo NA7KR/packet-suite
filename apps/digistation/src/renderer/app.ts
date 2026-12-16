@@ -1350,6 +1350,7 @@ async function editSettings() {
     e.preventDefault();
     s.mycall = mycall.value.trim().toUpperCase();
     s.country = country.value || undefined;
+    const themeWas = s.theme;
     s.theme = theme.value as Settings['theme'];
     s.fontSize = Math.min(24, Math.max(10, Number(font.value) || 14));
     s.auto7plus = auto.checked;
@@ -1402,6 +1403,11 @@ async function editSettings() {
       };
     }
     settings = await api.saveSettings(s);
+    // in a browser the theme comes with the stylesheet (the desktop app switches by itself)
+    if (api.isWeb && settings.theme !== themeWas) {
+      const css = document.querySelector<HTMLLinkElement>('link[rel=stylesheet][href*="styles.css"]');
+      if (css) css.href = `styles.css?theme=${settings.theme}`;
+    }
     renderProfiles();
     rttyScreen?.refresh();
     freedvScreen?.refresh();

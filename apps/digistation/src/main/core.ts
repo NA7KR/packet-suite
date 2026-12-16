@@ -37,7 +37,7 @@ import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
-import { makeRig, rigLabel, Rig, findRigctld, hamlibModels } from './rig';
+import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels } from './rig';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret } from './settings';
 import { askText, listClips, readClip, saveClip, writeClip } from './scanclip';
@@ -209,7 +209,7 @@ export class Core extends EventEmitter {
         if (!this.rig || want === 'leave') return;
         // SSTV is sent on LSB below 10 MHz (not on 60 m), as voice is
         const lsb = r.mode === 'SSTV' && this.rigDial && sidebandAt(keyboardNow('SSTV', r, keyboardSignal(r)), this.rigDial) === 'LSB';
-        await this.rig.setMode(lsb ? 'LSB' : want);
+        await modeKeepDial(this.rig, lsb ? 'LSB' : want);
       },
     });
     // FreeDV voice: the same sound card and radio, its own speaker and microphone
@@ -398,7 +398,7 @@ export class Core extends EventEmitter {
         this.tx.halt();
       });
       if (rs.kind !== 'vox') {
-        if (dataMode) await rig.setDataMode().catch(() => undefined);
+        if (dataMode) await modeKeepDial(rig, 'DATA').catch(() => undefined);
         const poll = async () => {
           const hz = await rig.getFreq().catch(() => null);
           if (hz && hz !== this.rigDial) { this.rigDial = hz; this.ft8.setDial(hz); this.tx.emit('state', this.tx.state()); }
@@ -440,8 +440,7 @@ export class Core extends EventEmitter {
       const hz = Math.round(Number(p.dialHz));
       if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error('That is not a frequency a radio can tune.');
       const rig = await this.rigToTune();
-      await rig.setFreq(hz);
-      if (p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode)) await rig.setMode(p.mode);
+      await tuneRig(rig, hz, p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode) ? p.mode : undefined);
       this.rigDial = hz;
       if (this.ft8.running) this.ft8.setDial(hz);
       this.tx.emit('state', this.tx.state());
@@ -469,13 +468,8 @@ export class Core extends EventEmitter {
         if (rs.reverse !== usb) this.rttySet({ reverse: usb });
         plan.note += ` (${plan.mode}, dial ${(plan.hz / 1000).toFixed(1)} kHz, mark at ${Math.round(markAudio)} Hz)`;
       }
-      if (plan.digi && this.ft8.running) {
-        this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
-        if (!getSettings().rig?.qsy) await rig.setFreq(plan.hz);
-      } else {
-        await rig.setFreq(plan.hz);
-      }
-      if (plan.mode) await rig.setMode(plan.mode);
+      if (plan.digi && this.ft8.running) this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
+      await tuneRig(rig, plan.hz, plan.mode);
       this.rigDial = plan.hz;
       return { ok: true, note: `${plan.note}${req.call ? ' · ' + String(req.call).slice(0, 20) : ''}` };
     } catch (e) {

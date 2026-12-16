@@ -118,7 +118,7 @@ export const MODES: ModeDef[] = [
   {
     id: 'MSK144', label: 'MSK144', blurb: 'Meteor scatter on 6 m and 2 m',
     periods: [15], defaultPeriod: 15, decoder: 'jt9', flag: '-k', decodeEarlyMs: 300, tx: true,
-    bands: [['10m', 28_145_000], ['6m', 50_260_000], ['4m', 70_230_000], ['2m', 144_150_000], ['1.25m', 222_065_000], ['70cm', 432_065_000]],
+    bands: [['10m', 28_145_000], ['6m', 50_260_000], ['4m', 70_230_000], ['2m', 144_150_000], ['1.25m', 222_065_000], ['70cm', 432_360_000]],
   },
   {
     id: 'WSPR', label: 'WSPR', blurb: 'Propagation beacons, 2-minute periods',
