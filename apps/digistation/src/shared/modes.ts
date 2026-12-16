@@ -63,8 +63,8 @@ export interface ModeDef {
   decodeEarlyMs: number;
   /** can DigiStation transmit it yet */
   tx: boolean;
-  /** usual dial frequencies, USB, Hz */
-  bands: [string, number][];
+  /** usual dial frequencies, USB, Hz, as in WSJT-X's own list; none when they are all above what a radio here tunes */
+  bands: [band: string, hz: number, note?: string][];
 }
 
 const FT8_BANDS: [string, number][] = [['160m', 1_840_000], ['80m', 3_573_000], ['60m', 5_357_000], ['40m', 7_074_000], ['30m', 10_136_000],
@@ -96,18 +96,19 @@ export const MODES: ModeDef[] = [
   {
     id: 'JT4', label: 'JT4', blurb: 'Microwave EME and tropo',
     periods: [60], defaultPeriod: 60, decoder: 'jt9', flag: '-4', submodes: ['A', 'B', 'C', 'D', 'E', 'F', 'G'], defaultSubmode: 'A', decodeEarlyMs: 8000, tx: true,
-    bands: FT8_BANDS,
+    bands: [],   // 2301 MHz and up
   },
   {
     id: 'Q65', label: 'Q65', blurb: 'Ionospheric/tropo scatter, EME and weak VHF+',
     periods: [15, 30, 60, 120, 300], defaultPeriod: 60, decoder: 'jt9', flag: '-3', submodes: ['A', 'B', 'C', 'D', 'E'], defaultSubmode: 'A',
     decodeEarlyMs: 1500, tx: true,
-    bands: [['6m', 50_275_000], ['2m', 144_116_000], ['70cm', 432_065_000], ...FT8_BANDS],
+    bands: [['6m', 50_275_000], ['6m', 50_211_000, 'EME'], ['2m', 144_180_000], ['2m', 144_116_000, 'EME'], ['1.25m', 222_065_000],
+      ['70cm', 432_065_000, 'EME'], ['33cm', 902_065_000], ['23cm', 1_296_065_000]],
   },
   {
-    id: 'FST4', label: 'FST4', blurb: 'Very weak signals on LF/MF/HF, 15 s to 30 min',
+    id: 'FST4', label: 'FST4', blurb: 'Very weak signals on LF/MF, 15 s to 30 min',
     periods: [15, 30, 60, 120, 300, 900, 1800], defaultPeriod: 60, decoder: 'jt9', flag: '-7', decodeEarlyMs: 1000, tx: false,
-    bands: [['2200m', 136_000], ['630m', 474_200], ['160m', 1_839_000], ...FT8_BANDS.slice(1)],
+    bands: [['2200m', 136_000], ['630m', 474_200], ['160m', 1_839_000]],
   },
   {
     id: 'FST4W', label: 'FST4W', blurb: 'Beacon reports like WSPR, very weak signals on LF/MF',

@@ -211,7 +211,8 @@ export function keyboardNow(mode: KeyboardMode, s: Pick<RttySettings, 'sideband'
 const WSJT_WIDTH: Record<DigiMode, number> = { FT8: 50, FT4: 84, JT65: 180, JT9: 16, JT4: 18, Q65: 65, FST4: 25, FST4W: 12, MSK144: 2400, WSPR: 6 };
 export function wsjtNow(mode: DigiMode, audioHz = 1500): ModeNow {
   const mid = mode === 'WSPR' || mode === 'FST4W' || mode === 'MSK144' ? 1500 : audioHz;
-  return { usual: modeDef(mode).bands.map(([band, hz]) => ({ band, dial: hz / 1000 })), kind: 'data', signal: { mid, width: WSJT_WIDTH[mode] }, sb: 'USB', name: mode };
+  return { usual: modeDef(mode).bands.map(([band, hz, note]) => ({ band, dial: hz / 1000, note })), kind: 'data', signal: { mid, width: WSJT_WIDTH[mode] }, sb: 'USB', name: mode,
+    note: mode === 'JT4' ? 'JT4 is used on the microwave bands, 2.3 GHz and up.' : undefined };
 }
 
 export function voiceNow(mode: FreeDvMode): ModeNow {

@@ -104,6 +104,15 @@ test('usual frequencies: none lands on FT8, but for the two on 17 m that say so'
   }
 });
 
+test('usual frequencies: no other WSJT-X mode is sent to FT8\'s', () => {
+  const ft8 = wsjtNow('FT8').usual.map(u => u.dial);
+  for (const m of MODES.filter(x => x.id !== 'FT8')) assert.deepEqual(wsjtNow(m.id).usual.filter(u => ft8.includes(u.dial)), [], m.id);
+  assert.deepEqual(choices(wsjtNow('FST4'), findCountry('US')).map(x => x.band), ['2200m', '630m', '160m']);
+  assert.deepEqual(choices(wsjtNow('Q65'), findCountry('DE')).map(x => x.dialHz), [50_275_000, 50_211_000, 144_180_000, 144_116_000, 432_065_000, 1_296_065_000]);
+  assert.deepEqual(choices(wsjtNow('JT4')), []);
+  assert.match(wsjtNow('JT4').note ?? '', /microwave/);
+});
+
 test('usual frequencies: the dial follows our own audio frequency', () => {
   // Olivia's 14.0715 is meant with the signal at 1500 Hz: at 1000 Hz the dial goes 500 Hz up
   assert.ok(dials(now('OLIVIA', { oliviaHz: 1500 }), 'US').includes(14_071_500));
