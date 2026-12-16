@@ -1,5 +1,21 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+- **Tune radio** and tuning from the DX cluster could end 700 or 1400 Hz off: some radios (seen on an FTDX10) move
+  their dial when the mode changes. The mode is now set first and the frequency after it, and starting a mode screen
+  leaves the dial where it was.
+- **Mode scanner:** FT8 and FT4 are now known by their sync tones, so a busy FT8 band is no longer taken for Contestia,
+  MFSK or MT63.
+- **Web interface:** saving Settings in a browser no longer cuts it off ("Connection to DigiStation lost"), and a new
+  password signs out whoever used the old one.
+- **Web interface:** it follows the Theme in Settings (it went by the browser's own light or dark). On a phone held
+  sideways the connections and modes can be reached again, and the Voice screen's fields fit a phone.
+- **FT8 and the other WSJT-X modes:** the **Log QSO** box is now right under the waterfall. It was at the bottom of the
+  transmit panel, out of sight unless the window was large. In a small window the messages keep their width.
+- **MSK144** on 70 cm is 432.360 MHz, as in WSJT-X.
+
 ## 0.1.31 — 2026-12-16
 
 ### Added

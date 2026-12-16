@@ -38,7 +38,8 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
-import { checkWebLogin, dirs, webConfig } from './settings';
+import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
+import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
 
 const SESSION_MS = 12 * 3600_000;
@@ -76,10 +77,22 @@ export class WebServer {
     }
   }
 
-  /** (Re)start or stop to match the current settings. */
+  /** the web settings the server runs with, and the sign-in they had */
+  private running = '';
+  private signIn = '';
+
+  /** (Re)start or stop to match the current settings; left alone when none of the web settings changed. */
   async apply() {
-    await this.stop();
     const w = webConfig();
+    const key = JSON.stringify([w.enabled, w.port, w.bindAll, w.username, w.passwordHash, w.certPath, w.keyPath]);
+    // (saving any other setting from a browser would cut that browser off)
+    if (this.server && key === this.running) return;
+    this.running = key;
+    // a new callsign or password: whoever signed in with the old one signs in again
+    const who = `${w.username} ${w.passwordHash}`;
+    if (who !== this.signIn) this.tokens.clear();
+    this.signIn = who;
+    await this.stop();
     this.error = undefined;
     this.urls = [];
     if (!w.enabled) return;
@@ -198,6 +211,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       const p = url.pathname;
       if (req.method === 'POST' && !this.sameOrigin(req)) { res.writeHead(403); res.end(); return; }
       // The sign-in page needs its stylesheet and icon before login; an installed app its manifest, icons and service worker.
+      if (p === '/styles.css') return this.styles(res);
       if (PUBLIC_FILES.has(p)) return this.static(res, p.slice(1));
       if (p === '/login') return req.method === 'POST' ? this.login(req, res) : this.loginPage(res);
       if (p === '/logout') {
@@ -230,6 +244,16 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     if (path.dirname(file) !== dir || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
     fs.createReadStream(file).pipe(res);
+  }
+
+  /**
+   * The stylesheet, in the theme set in Settings. In the desktop app Electron's nativeTheme makes the light-theme
+   * media queries follow it; a browser would go by its own device, so here they are answered for it.
+   */
+  private styles(res: http.ServerResponse) {
+    const css = themedCss(fs.readFileSync(path.join(this.rendererDir, 'styles.css'), 'utf8'), getSettings().theme);
+    res.writeHead(200, { 'Content-Type': TYPES['.css'], 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
+    res.end(css);
   }
 
   /** The desktop page, with the web API shim loaded before the app. */
@@ -279,7 +303,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(which)} — DigiStation</title><link rel="stylesheet" href="/styles.css"></head><body class="files-page">
-<h1>${esc(which[0].toUpperCase() + which.slice(1))}</h1><table><thead><tr><th>File</th><th>Bytes</th><th>Modified</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Empty</td></tr>'}</tbody></table></body></html>`);
+<h1>${esc(which === 'sstv' ? 'SSTV' : which[0].toUpperCase() + which.slice(1))}</h1><table><thead><tr><th>File</th><th>Bytes</th><th>Modified</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Empty</td></tr>'}</tbody></table></body></html>`);
   }
 
   // ------------------------------------------------------------ WebSocket API

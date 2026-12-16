@@ -45,7 +45,7 @@
  */
 import type { Detection, KeyboardMode, RttySettings } from '../shared/types';
 import type { Detector } from './rsid';
-import { packetHeard, navtexLocks } from './scandetect';
+import { ftHeard, packetHeard, navtexLocks } from './scandetect';
 import { SSTV_MODES } from './sstv';
 import { hellShape } from './hell';
 import { hellHeard } from './scanhell';
@@ -65,6 +65,8 @@ const RATE = 12000;
 const WINDOW_S = 6;
 /** how often, s */
 const EVERY_S = 2;
+/** how long an FT8 or FT4 signal heard by its sync is remembered, ms: its slot and the pause after it */
+const FT_KEEP_MS = 16_000;
 const NFFT = 4096;
 const BIN = RATE / NFFT;
 /** the band searched, Hz */
@@ -843,12 +845,47 @@ export function scanAudio(x: ArrayLike<number>, endMs?: number): Found[] {
   }
   // FT8 and FT4: on the clock's slots, for their length (when the 6 s ending at endMs show where one starts or ends)
   if (endMs !== undefined) found = found.map(f => (/^FT[48]$/.test(f.label) ? onSlots(x, f, endMs) : f)).filter((f): f is Found => !!f);
+  // and by their sync tones, which tell them apart from anything, also where they overlap
+  found = withFt(found, ftHeard(x).map(h => ({
+    hz: h.hz, width: h.width, label: h.label, guesses: [{ label: h.label }], sure: true,
+    snrDb: Math.max(0, ...found.filter(f => Math.abs(f.hz - h.hz) < (f.width + h.width) / 2).map(f => f.snrDb)),
+    measured: `its sync tones, ${h.db.toFixed(0)} dB above the others`,
+  })));
   // NAVTEX: our receiver locks on
   for (const f of found.filter(q => /^NAVTEX/.test(q.label))) {
     const l = navtexLocks(x, f.hz);
     if (l.locked) Object.assign(f, { sure: true, label: 'NAVTEX / SITOR-B', measured: `${f.measured}; our receiver locked on (${l.chars} characters)` });
   }
   return found.sort((p, q) => p.hz - q.hz);
+}
+
+/**
+ * What was found, with the FT8 and FT4 signals heard by their sync tones (`ft`) in place of what their shapes were
+ * taken for: an unsure signal any of them is in goes, and so does a sure one no wider than they are, or a tone grid
+ * (MFSK, Contestia …) they fill a quarter of: that is two or three of them side by side. A signal already
+ * named FT8 or FT4 on its own stays as it is (it may say more: that its clock is off). Between three or more of them,
+ * on a busy band, what nobody is sure of is the weaker ones, too many together to tell: not shown as another mode.
+ */
+export function withFt(found: Found[], ft: Found[]): Found[] {
+  if (!ft.length) return found;
+  const named = (f: Found) => /^FT[48]/.test(f.label) && f.width < 130;
+  const fresh = ft.filter(h => !found.some(f => named(f) && f.label.startsWith(h.label) && Math.abs(f.hz - h.hz) < h.width / 2));
+  const lo = Math.min(...ft.map(h => h.hz)) - 100, hi = Math.max(...ft.map(h => h.hz)) + 100;
+  const kept = found.filter(f => {
+    if (/^Packet .*AX\.25/.test(f.label)) return true;
+    // (its shape says FT4 where FT8's sync was heard, or the other way round: the sync is right)
+    if (named(f) && ft.some(h => f.label.startsWith(h.label))) return !ft.some(h => !f.label.startsWith(h.label) && Math.abs(f.hz - h.hz) < h.width / 2);
+    const over = ft.some(h => Math.abs(f.hz - h.hz) < (f.width + h.width) / 2);
+    if (f.sure) {
+      if (/ tones .* Hz apart/.test(f.measured)) {
+        const fill = ft.reduce((a, h) => a + Math.max(0, Math.min(f.hz + f.width / 2, h.hz + h.width / 2) - Math.max(f.hz - f.width / 2, h.hz - h.width / 2)), 0);
+        return fill < f.width / 4;
+      }
+      return !(over && f.width < 100 && ft.some(h => Math.abs(f.hz - h.hz) < h.width / 2));
+    }
+    return !over && !(ft.length >= 3 && f.hz > lo && f.hz < hi);
+  });
+  return [...kept, ...fresh];
 }
 
 /**
@@ -1041,6 +1078,8 @@ export class ScanRunner {
   private total = 0;
   private since = 0;
   private busy = false;
+  /** the FT8 and FT4 signals heard by their sync, for a slot after: not every 6 s show a whole sync */
+  private ft: { at: number; f: Found }[] = [];
   constructor(private run: () => (x: Float32Array, endMs: number) => Promise<Found[]>, private out: (found: Detection[]) => void, private now = () => Date.now()) {}
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -1053,9 +1092,19 @@ export class ScanRunner {
     for (let i = 0; i < x.length; i++) x[i] = this.ring[(this.total + i) % this.ring.length];
     const at = this.now();
     this.busy = true;
-    this.run()(x, at).then(found => this.out(found.map(f => toDetection(f, at))), () => { /* the next scan */ }).finally(() => { this.busy = false; });
+    this.run()(x, at).then(found => this.out(this.remember(found, at).map(f => toDetection(f, at))), () => { /* the next scan */ }).finally(() => { this.busy = false; });
   }
-  reset() { this.ring.fill(0); this.total = 0; this.since = 0; }
+  /** the signals of this scan, those where FT8 or FT4 was heard in the last slot still called that */
+  private remember(found: Found[], at: number): Found[] {
+    const now = found.filter(f => f.sure && /^FT[48]$/.test(f.label));
+    this.ft = this.ft.filter(q => at - q.at < FT_KEEP_MS && !now.some(f => Math.abs(f.hz - q.f.hz) < f.width / 2));
+    // (only where something is on now: between the slots there is nothing to name)
+    const still = this.ft.filter(q => found.some(f => (!f.sure || / tones .* Hz apart/.test(f.measured)) && Math.abs(f.hz - q.f.hz) < (f.width + q.f.width) / 2)).map(q => q.f);
+    const out = still.length ? withFt(found, [...now, ...still]) : found;
+    this.ft.push(...now.map(f => ({ at, f })));
+    return out.sort((p, q) => p.hz - q.hz);
+  }
+  reset() { this.ring.fill(0); this.total = 0; this.since = 0; this.ft = []; }
   /** the last 6 s, oldest first (null until there are 6 s) */
   latest(): Float32Array | null {
     if (this.total < this.ring.length) return null;

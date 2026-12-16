@@ -24,11 +24,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanAudio, scanHere, ScanRunner, type Found } from '../main/scanner';
 import type { Detection } from '../shared/types';
-import { fcs, fcsOk, packetHeard } from '../main/scandetect';
+import { fcs, fcsOk, ftHeard, packetHeard } from '../main/scandetect';
 import { encodeFrame } from '../main/ax25';
 import { WefaxModulator } from '../main/wefax';
 import { sstvMode, sstvWave } from '../main/sstv';
 import { ft8Wave } from '../main/ft8tx';
+import { ft4Wave, ft4Tones } from '../main/txmodes';
 import { RttyModulator, encodeRtty, rttyIdle } from '../main/rtty';
 import { PskModulator, type PskMode } from '../main/psk';
 import { OliviaModulator, oliviaChars } from '../main/olivia';
@@ -308,4 +309,52 @@ test('scanner: FT8 on its 15 s slots (and a clock that is off)', () => {
 test('scanner: a short burst is not FT4 or FT8', () => {
   const found = scanAudio(burst(afsk([aprs(1), aprs(2)], 1200, 2200, 1200), 6), 1_800_000_003_000);
   assert.ok(!found.some(f => /^FT[48]/.test(f.label)), found.map(q => q.label).join(' | '));
+});
+
+/** an FT8 signal's 79 tones, its data at random */
+const ft8Tones = (r: () => number) => {
+  const C = [3, 1, 4, 0, 6, 5, 2], d = Array.from({ length: 58 }, () => Math.floor(r() * 8));
+  return [...C, ...d.slice(0, 29), ...C, ...d.slice(29), ...C];
+};
+/** a busy FT8 band: two slots of signals from 12 to 30 dB apart in strength, some overlapping, in noise */
+function ft8Band(seed: number, per = 12) {
+  const r = rng(seed), x = new Float32Array(30 * SEC), at: number[] = [];
+  for (const slot of [0, 15]) for (let i = 0; i < per; i++) {
+    const hz = 300 + r() * 2300, amp = 0.3 * 10 ** (-(r() * 18) / 20), w = ft8Wave(ft8Tones(r), hz, SEC, amp);
+    at.push(hz);
+    const k = Math.round((slot + 0.5 + (r() - 0.5) * 0.6) * SEC);
+    for (let j = 0; j < w.length && k + j < x.length; j++) x[k + j] += w[j];
+  }
+  for (let i = 0; i < x.length; i++) x[i] += 0.15 * gauss(r);
+  return { x, at };
+}
+
+test('scanner: a busy FT8 band is FT8, not Contestia, Olivia or MT63', async () => {
+  const T0 = 1_800_000_000_000, names = new Map<string, number>();
+  for (const seed of [11, 12, 13]) {
+    const { x } = ft8Band(seed);
+    let t = 0;
+    const got: Detection[][] = [];
+    const run = new ScanRunner(() => scanHere, d => got.push(d), () => T0 + (t / SEC) * 1000);
+    for (; t < x.length;) { const n = got.length, part = x.subarray(t, t + SEC / 2); t += part.length; run.push(part); if (t >= 6 * SEC && t % (2 * SEC) === 0) for (let k = 0; k < 400 && got.length === n; k++) await new Promise(q => setTimeout(q, 10)); }
+    for (const d of got.flat()) { const k = d.label.replace(/\d+ Hz wide/, ''); names.set(k, (names.get(k) ?? 0) + 1); }
+  }
+  const all = [...names.values()].reduce((a, v) => a + v, 0), ft8 = names.get('FT8') ?? 0;
+  assert.ok(ft8 > 60 && ft8 / all > 0.9, `FT8 ${ft8} of ${all}: ${JSON.stringify([...names])}`);
+});
+
+test('scanner: FT8 and FT4 by their sync tones, and neither in noise or other modes', () => {
+  const r = rng(21), x = new Float32Array(6 * SEC);
+  x.set(ft8Wave(ft8Tones(r), 1200, SEC, 0.1).subarray(0, 5 * SEC), SEC);
+  for (let i = 0; i < x.length; i++) x[i] += 0.1 * gauss(r);
+  let h = ftHeard(x);
+  assert.deepEqual(h.map(q => q.label), ['FT8'], JSON.stringify(h));
+  assert.ok(Math.abs(h[0].hz - 1200 - 21.9) < 6, String(h[0].hz));
+  const y = new Float32Array(6 * SEC);
+  y.set(ft4Wave(ft4Tones(Array.from({ length: 77 }, () => Math.floor(r() * 2))), 900, SEC, 0.1).subarray(0, 5 * SEC), SEC / 2);
+  for (let i = 0; i < y.length; i++) y[i] += 0.1 * gauss(r);
+  h = ftHeard(y);
+  assert.deepEqual(h.map(q => q.label), ['FT4'], JSON.stringify(h));
+  for (let s = 0; s < 10; s++) assert.deepEqual(ftHeard(Float32Array.from({ length: 6 * SEC }, () => 0.1 * gauss(r))), [], 'noise');
+  for (const [name, make] of cases) assert.deepEqual(ftHeard(make().subarray(SEC, 7 * SEC)), [], name);
 });

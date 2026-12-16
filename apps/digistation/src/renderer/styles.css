@@ -18,7 +18,7 @@
  */
 /* Same palette, fonts and radius as the packet suite's web consoles (FBB-NG, URONode-NG,
    DXCluster-NG, Chat-NG). DigiStation's own accent is sky blue. The theme setting sets
-   Electron's nativeTheme, which drives prefers-color-scheme below. */
+   Electron's nativeTheme, which drives prefers-color-scheme below (for a browser, web.ts answers those queries). */
 :root {
   --bg: #0b1120;
   --bg2: #0f172a;
@@ -398,6 +398,14 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .modal .dest { grid-template-columns: 1fr; }
 }
 
+/* Low screens (a phone held sideways): the sidebar scrolls as one, or its lists would be squeezed to nothing. */
+@media (max-height: 640px) {
+  #sidebar { overflow: hidden auto; }
+  #sidebar > * { flex: none; }
+  #sidebar .profile-list, #sidebar .transfer-list { max-height: none; overflow-y: visible; }
+  #sidebar .side-foot { position: sticky; bottom: 0; flex-wrap: wrap; background: var(--bg2); }
+}
+
 /* ------------------------------------------------ FT8 / FT4 */
 .profile .kind.ft8 { color: #34d399; background: color-mix(in srgb, #34d399 13%, transparent); font-size: 9.5px; }
 .ft8-bar { flex-wrap: wrap; row-gap: 6px; }
@@ -426,9 +434,10 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .wf-axis span { position: absolute; top: 3px; transform: translateX(-50%); }
 .wf-axis span:first-child { transform: none; padding-left: 4px; }
 .ft8-head, .ft8-row {
-  display: grid; grid-template-columns: 64px 40px 40px 48px minmax(0, 1fr) minmax(0, 240px); gap: 6px; padding: 2px 14px;
+  display: grid; grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) minmax(0, 240px); gap: 6px; padding: 2px 14px;
   font: var(--term-size)/1.45 var(--mono);
 }
+.ft8-head .ctry { overflow: hidden; }
 .ft8-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding-top: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
 .ft8-head span:nth-child(2), .ft8-head span:nth-child(3), .ft8-head span:nth-child(4),
 .ft8-row span:nth-child(2), .ft8-row span:nth-child(3), .ft8-row span:nth-child(4) { text-align: right; }
@@ -558,7 +567,7 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 .ft8-tx.wspr .tx-dx, .ft8-tx.wspr .tx-msgs, .ft8-tx.wspr > input, .ft8-tx.wspr .tx-auto, .ft8-tx.wspr .tx-hint { display: none; }
 .ft8-tx.no-tx > *:not(.tx-head):not(.tx-hint) { opacity: .4; pointer-events: none; }
 .ft8-tx.no-tx .tx-head::after { content: 'Receive only in this mode for now'; font-size: 12px; color: var(--warn); }
-.tx-log { display: none; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); font-size: 12.5px; }
+.tx-log { display: none; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 6px 12px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); font-size: 12.5px; }
 .tx-log.show { display: flex; }
 .tx-hint { font-size: 11.5px; }
 @media (max-width: 1000px) {
@@ -574,8 +583,20 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 @media (max-width: 720px) {
   .ft8-head, .ft8-row { grid-template-columns: 50px 30px 32px 40px minmax(0, 1fr) 24px; gap: 4px; padding: 2px 8px; font-size: 12px; }
   .ft8-row .ctry .name, .ft8-head .ctry { font-size: 0; } /* narrow: the flag only (name on hover) */
+  .ft8-row .ctry .lotw, .ft8-row .ctry .dist, .ft8-row .ctry .state { display: none; }
   .level { display: none; }
   .wf { height: 120px; }
+}
+
+/* A phone held sideways: the toolbar and waterfall would take it all. The screen scrolls, a QSO to log comes first. */
+@media (max-height: 480px) {
+  .ft8-view:not(.rtty-view) { overflow-y: auto; }
+  .ft8-view:not(.rtty-view) > * { flex: none; }
+  .ft8-view:not(.rtty-view) > .tx-log { order: -1; position: sticky; top: 0; z-index: 2; background: var(--panel); }
+  .ft8-view:not(.rtty-view) .wf { height: 90px; }
+  .ft8-view:not(.rtty-view) > .ft8-main { height: auto; }
+  .ft8-view:not(.rtty-view) .ft8-rx { height: 260px; flex: none; }
+  .ft8-view:not(.rtty-view) .ft8-tx { max-height: none; }
 }
 
 /* Sign-in and file listing pages of the web interface. */
@@ -733,9 +754,13 @@ body.login-page, body.files-page { overflow: auto; }
 .freedv-talk.on { background: var(--err); color: #fff; border-color: var(--err); }
 .freedv-body { padding: 14px 18px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .freedv-problem { color: var(--err); }
-.freedv-setup { display: grid; gap: 12px; max-width: 760px; }
-.freedv-row { display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; align-items: center; }
-.freedv-row small { grid-column: 2; }
+.freedv-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 760px; }
+.freedv-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 12px; align-items: center; }
+.freedv-row small { grid-column: 2; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .freedv-row { grid-template-columns: minmax(0, 1fr); }
+  .freedv-row small { grid-column: 1; }
+}
 .freedv-inline { display: flex; align-items: center; gap: 16px; }
 .freedv-check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .freedv-check input { width: auto; flex: none; margin: 0; }
