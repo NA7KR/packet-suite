@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.34 — 2026-12-17
 
 ### Added
 - **SWR alarm** (Settings → Radio, under the SWR meter; off at first): while the SWR stays over the warning limit,
