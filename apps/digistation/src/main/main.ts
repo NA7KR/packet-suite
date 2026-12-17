@@ -47,6 +47,7 @@ core.on('sessions', e => toWindow('sessions', e));
 core.on('ft8', e => toWindow('ft8', e));
 core.on('rtty', e => toWindow('rtty', e));
 core.on('freedv', e => toWindow('freedv', e));
+core.on('radio', e => toWindow('radio', e));
 
 // ---------------------------------------------------------------- the mode scanner's own process
 // (started when it is first needed; started again if it ends)
@@ -178,7 +179,15 @@ function createWindow() {
     return { action: 'deny' };
   });
   // the cluster windows belong to DigiStation: they close with it
-  win.on('closed', () => { win = null; clusters.closeAll(); closeInAppWindows(); });
+  win.on('session-end', () => { void core.stopCatShare(); }); // Windows signs out or shuts down
+  win.on('closed', () => {
+    win = null;
+    clusters.closeAll();
+    closeInAppWindows();
+    // stop transmitting and receiving, then close the hidden audio window: left open, it kept DigiStation running unseen
+    core.disposeAll();
+    if (audioWin && !audioWin.isDestroyed()) audioWin.destroy();
+  });
 }
 
 async function openOne(title: string, filters?: Electron.FileFilter[]) {
@@ -279,6 +288,7 @@ ipcMain.handle('freedv:start', () => core.freedvStart());
 ipcMain.handle('freedv:stop', () => core.freedvStop());
 ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
 ipcMain.handle('rig:tune', (_e, p) => core.rigTune(p ?? {}));
+ipcMain.handle('rig:share', () => core.catShareStatus());
 ipcMain.handle('freedv:talk', (_e, on: boolean) => core.freedvTalk(!!on));
 ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
 ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
@@ -318,6 +328,7 @@ app.whenReady().then(async () => {
   core.files.start();
   core.clock.start();
   createWindow();
+  void core.applyCatShare();
   await web.apply().catch(() => { /* reported in appInfo */ });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
@@ -325,4 +336,13 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   core.disposeAll();
   web.stop().finally(() => app.quit());
+});
+
+// However DigiStation ends (a window closed, the system shutting down): first the radio back to receive if HRD left it
+// keyed through radio sharing
+let shareStopped = false;
+app.on('will-quit', e => {
+  if (shareStopped) return;
+  e.preventDefault();
+  void core.stopCatShare().finally(() => { shareStopped = true; app.quit(); });
 });

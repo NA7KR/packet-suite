@@ -72,7 +72,7 @@ export class WebServer {
   error?: string;
 
   constructor(private core: Core, private rendererDir: string) {
-    for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail', 'rtty', 'freedv'] as const) {
+    for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail', 'rtty', 'freedv', 'radio'] as const) {
       core.on(ev, (d: unknown) => this.broadcast(ev, d));
     }
   }
@@ -384,6 +384,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'freedvStart': return c.freedvStart();
       case 'freedvStop': return c.freedvStop();
       case 'freedvSet': return c.freedvSet((a[0] ?? {}) as Parameters<Core['freedvSet']>[0]);
+      case 'catShareStatus': return c.catShareStatus();
       case 'rigTune': return c.rigTune((a[0] ?? {}) as Parameters<Core['rigTune']>[0]);
       case 'freedvTalk': return c.freedvTalk(!!a[0]);
       case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);

@@ -498,6 +498,38 @@ checked, and nothing stops you transmitting out of range. EU countries do not sh
 1850 kHz, Germany's at 2000), so each has its own. `src/shared/bandplan.ts` names the source of each table; another
 country is one more entry there. NOAA has proposed closing the US weather-fax stations at the end of 2026, so those may be silent.
 
+## SWR meter
+
+Settings → Radio → **SWR meter** shows the SWR at the top right while the radio transmits. It is read from:
+
+- **Radio control (Hamlib):** the rigctld the radio control uses, if Hamlib can read SWR from your radio.
+- **Another rigctld:** a program that answers `l SWR` as rigctld does, at a host and port of its own (default
+  `127.0.0.1:4533`). Use this while HRD controls the radio.
+- **Radio sharing:** see below. This also shows SWR when HRD or the microphone keyed the radio; the other two only while
+  DigiStation transmits.
+
+Above **Warn above SWR** (2.5 at first, 0 for never) the reading turns red and a warning appears once per transmission.
+DigiStation goes on transmitting: stopping is up to you.
+
+## Sharing the radio with Ham Radio Deluxe
+
+HRD has no SWR reading to pass on, and a COM port opens only once. With **radio sharing** (Settings → Radio, off by
+default) DigiStation opens the CAT port of a Yaesu FTDX10 or FTDX101 and HRD connects to DigiStation:
+
+1. Disconnect HRD from the radio, tick **Share the radio with HRD** and give the CAT port: the **Enhanced** one. The
+   Standard one is refused, because RTS can key the radio there. Baud is the radio's CAT RATE (38400).
+2. In HRD connect to the radio at `tcp://127.0.0.1:2001` instead of the COM port.
+
+DigiStation's own radio control stays as it is, for example Ham Radio Deluxe on port 7809. Start DigiStation before HRD.
+
+If HRD keyed the radio and then disconnects or says nothing for 15 seconds, the serial link drops and returns, or
+DigiStation closes, DigiStation puts the radio back to receive. A transmission keyed at the microphone is left alone.
+Ending DigiStation in Task Manager skips this, so set the radio's TX time-out timer too. Only this computer can connect
+unless you tick the box for others; there is no password, and whoever connects can key the radio.
+
+The SWR comes from the radio's meter through Hamlib's FTDX10 table and is approximate. Not yet tried on a real radio.
+`npx electron scripts/radio-share-test.js` runs it all in the app against a simulated one.
+
 ## Choosing the modes in the sidebar
 
 The sidebar lists the modes A to Z. Settings → Modes has two boxes for each mode. Untick the first to hide that mode
