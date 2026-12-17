@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.33 — 2026-12-17
 
 ### Added
 - **SWR meter:** SWR is shown at the top right while transmitting (Settings → Radio), read from the radio control's
