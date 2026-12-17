@@ -364,6 +364,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .swr { align-self: center; margin: 0 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); font: 600 12.5px var(--mono); white-space: nowrap; }
 .swr[hidden] { display: none; }
 .swr.high { color: var(--err); border-color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+.swr.alarm { cursor: pointer; animation: swr-alarm 1s steps(2) infinite; }
+@keyframes swr-alarm { 50% { background: color-mix(in srgb, var(--err) 40%, transparent); } }
 #menu-btn { display: none; margin: 6px 0 6px 8px; font-size: 18px; }
 #scrim { display: none; }
 

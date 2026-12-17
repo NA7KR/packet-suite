@@ -128,6 +128,8 @@ export interface Settings {
   rig?: RigSettings;
   /** the SWR meter (Settings → Radio) */
   swr?: SwrSettings;
+  /** alarm while the SWR is over the limit: a sound and/or a Blynclight */
+  swrAlarm?: SwrAlarmSettings;
   /** DigiStation opens the radio's CAT port and lets HRD use it too (off by default) */
   catShare?: CatShareSettings;
   logging?: LogSettings;
@@ -746,6 +748,36 @@ export interface SwrSettings {
   limit?: number;
 }
 
+export type AlarmTone = 'beep' | 'siren' | 'warble';
+export type LightFlash = 'steady' | 'slow' | 'medium' | 'fast';
+
+/** what happens while the SWR is over the warning limit (from the warning until the SWR drops, receive, or Silence) */
+export interface SwrAlarmSettings {
+  /** a sound on a sound card */
+  sound?: boolean;
+  /** output device label; '' or none: the computer's default */
+  device?: string;
+  tone?: AlarmTone;
+  /** 1-100, default 60 */
+  volume?: number;
+  /** an Embrava Blynclight on USB */
+  light?: boolean;
+  /** #rrggbb, default red */
+  color?: string;
+  flash?: LightFlash;
+  /** the light's own tune: 0 none, 1-10 */
+  tune?: number;
+  /** the light's volume 1-15, default 8 */
+  lightVolume?: number;
+}
+
+/** sent to the audio window: alarm on with these settings, or off */
+export interface AlarmCmd { on: boolean; sound: boolean; device: string; tone: AlarmTone; volume: number;
+  light: boolean; color: string; flash: LightFlash; tune: number; lightVolume: number }
+
+/** what the alarm found: the light's name, or why not */
+export interface AlarmResult { sound?: string; light?: string; error?: string }
+
 export interface CatShareSettings {
   enabled: boolean;
   /** the radio's Enhanced CAT port */
@@ -769,7 +801,8 @@ export interface CatShareStatus {
 }
 
 /** swr null: transmitting, but no reading (yet) */
-export interface SwrState { tx: boolean; swr: number | null; high: boolean }
+/** alarm: the SWR alarm is sounding */
+export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean }
 
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }
@@ -1097,6 +1130,10 @@ export interface PacketApi {
   rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }>;
   /** radio sharing with HRD: is the radio's port open, is HRD connected */
   catShareStatus(): Promise<CatShareStatus>;
+  /** sound the SWR alarm for 4 s with these settings (Settings' Test button) */
+  alarmTest(a: SwrAlarmSettings): Promise<AlarmResult>;
+  /** stop the SWR alarm until the next transmission */
+  alarmSilence(): Promise<void>;
   /** SWR while transmitting, and radio sharing's state */
   onRadio(cb: (e: RadioEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */

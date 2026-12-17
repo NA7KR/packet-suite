@@ -385,6 +385,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'freedvStop': return c.freedvStop();
       case 'freedvSet': return c.freedvSet((a[0] ?? {}) as Parameters<Core['freedvSet']>[0]);
       case 'catShareStatus': return c.catShareStatus();
+      case 'alarmTest': return c.alarmTest((a[0] ?? {}) as Parameters<Core['alarmTest']>[0]);
+      case 'alarmSilence': return c.alarmSilence();
       case 'rigTune': return c.rigTune((a[0] ?? {}) as Parameters<Core['rigTune']>[0]);
       case 'freedvTalk': return c.freedvTalk(!!a[0]);
       case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);

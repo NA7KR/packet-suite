@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState, AlarmCmd, AlarmResult, SwrAlarmSettings,
 } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
@@ -40,6 +40,7 @@ import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels } from './rig';
 import { CatShare, makeCatShare } from './catshare';
 import { SwrMeter } from './swr';
+import { SwrAlarm } from './alarm';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret } from './settings';
 import { askText, listClips, readClip, saveClip, writeClip } from './scanclip';
@@ -109,6 +110,8 @@ export interface AudioAdapter {
   /** a second output stream (FreeDV's speaker), apart from the radio's */
   speak?(samples: Float32Array, rate: number, label?: string): void;
   speakStop?(): void;
+  /** the SWR alarm on (sound and/or light) or off; resolves with what was found */
+  alarm?(c: AlarmCmd): Promise<AlarmResult>;
 }
 
 /**
@@ -313,12 +316,27 @@ export class Core extends EventEmitter {
     this.applyReporting();
 
     const radio = (e: RadioEvent) => this.emit('radio', e);
-    this.swr.on('swr', (swr: SwrState) => radio({ type: 'swr', swr }));
+    this.swr.on('swr', (swr: SwrState) => { this.alarm.update(swr); radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } }); });
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
   }
 
   /** SWR while transmitting */
   readonly swr = new SwrMeter({ settings: () => this.swrSettings(), rig: () => getSettings().rig });
+  /** the SWR alarm: sound and/or light while the SWR is over the limit */
+  readonly alarm = new SwrAlarm({
+    settings: () => getSettings().swrAlarm,
+    send: c => this.audio?.alarm ? this.audio.alarm(c).then(r => {
+      if (c.on && r.error) this.emit('radio', { type: 'notice', text: `SWR alarm: ${r.error}`, level: 'error' } satisfies RadioEvent);
+      return r;
+    }) : Promise.resolve({ error: 'no sound or light here' }),
+    changed: () => this.emit('radio', { type: 'swr', swr: { ...this.swr.state, alarm: this.alarm.on } } satisfies RadioEvent),
+  });
+  async alarmTest(a: SwrAlarmSettings): Promise<AlarmResult> {
+    if (!a.sound && !a.light) return { error: 'Tick the sound or the light first' };
+    return await (this.alarm.test(a) as Promise<AlarmResult>);
+  }
+  alarmSilence() { this.alarm.silence(); }
+
   private swrSettings(): SwrSettings {
     const s = getSettings();
     return s.swr ?? { source: s.catShare?.enabled ? 'share' : 'off' };
@@ -970,6 +988,7 @@ export class Core extends EventEmitter {
     if (JSON.stringify(saved.clock ?? {}) !== JSON.stringify(prev.clock ?? {})) { this.clock.schedule(); void this.clock.check(); }
     this.applyReporting();
     if (JSON.stringify([saved.swr, saved.catShare]) !== JSON.stringify([prev.swr, prev.catShare])) this.swr.reset();
+    if (JSON.stringify(saved.swrAlarm) !== JSON.stringify(prev.swrAlarm)) this.alarm.refresh();
     void this.applyCatShare();
     this.emit('settings', saved);
     return saved;
@@ -1158,6 +1177,7 @@ export class Core extends EventEmitter {
     if (this.rtty.running) this.rttyStop();
     if (this.freedv.isRunning) void this.freedv.stop();
     this.ft8Stop();
+    this.alarm.stop();
   }
 }
 

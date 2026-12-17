@@ -21,6 +21,10 @@
  * it to the main process. Runs with no user gesture (autoplay policy relaxed
  * for this window only).
  */
+import type { AlarmCmd, AlarmResult } from '../shared/types';
+import { blynclightReport, BLYNC_VENDORS } from '../shared/blynclight.js';
+
+interface AlarmMsg { cmd: 'alarm'; id: number; alarm: AlarmCmd }
 interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
 interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
 interface SpeakCmd { cmd: 'speak'; samples: Float32Array; rate: number; label?: string }
@@ -32,7 +36,8 @@ interface AudioBridge {
   status(s: { running: boolean; device?: string; error?: string }): void;
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
   played(id: number, error?: string): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop' | 'micStop' | 'speakStop'; label?: string; rate?: number } | PlayCmd | StreamCmd | SpeakCmd | MicCmd) => void): void;
+  alarm(id: number, r: AlarmResult): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop' | 'micStop' | 'speakStop'; label?: string; rate?: number } | PlayCmd | StreamCmd | SpeakCmd | MicCmd | AlarmMsg) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -244,7 +249,99 @@ function speakStop() {
   spk.end = 0;
 }
 
+// ---------------------------------------------------------------- SWR alarm: a sound, and an Embrava Blynclight
+
+let alarmSnd: { ctx: AudioContext; timer: number; key: string } | null = null;
+
+async function alarmSound(c: AlarmCmd): Promise<string | undefined> {
+  const key = `${c.device}|${c.tone}|${c.volume}`;
+  if (c.on && c.sound && alarmSnd?.key === key) return alarmSnd.ctx.state === 'running' ? 'on' : undefined;
+  if (alarmSnd) { clearInterval(alarmSnd.timer); await alarmSnd.ctx.close().catch(() => undefined); alarmSnd = null; }
+  if (!c.on || !c.sound) return undefined;
+  const ctx = new AudioContext({ latencyHint: 'interactive' });
+  let name = 'the default output';
+  if (c.device) {
+    const dev = (await listDevices()).outputs.find(d => d.label === c.device);
+    if (!dev) { await ctx.close(); throw new Error(`sound card "${c.device}" not found`); }
+    await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(dev.id);
+    name = dev.label;
+  }
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  gain.connect(ctx.destination);
+  const osc = ctx.createOscillator();
+  osc.type = c.tone === 'siren' ? 'sawtooth' : 'square';
+  osc.connect(gain);
+  osc.start();
+  const vol = (c.volume / 100) ** 2 * 0.5;
+  // one cycle a second, scheduled ahead on the audio clock
+  let t = ctx.currentTime + 0.05;
+  const cycle = () => {
+    while (t < ctx.currentTime + 1.5) {
+      const f = osc.frequency, g = gain.gain;
+      if (c.tone === 'beep') {
+        f.setValueAtTime(1000, t);
+        for (const s of [0, 0.25, 0.5]) { g.setValueAtTime(vol, t + s); g.setValueAtTime(0, t + s + 0.15); }
+      } else if (c.tone === 'warble') {
+        g.setValueAtTime(vol, t);
+        for (let s = 0; s < 1; s += 0.25) f.setValueAtTime(s * 4 % 2 ? 1200 : 800, t + s);
+      } else {
+        g.setValueAtTime(vol * 0.7, t);
+        f.setValueAtTime(600, t);
+        f.linearRampToValueAtTime(1300, t + 0.5);
+        f.linearRampToValueAtTime(600, t + 1);
+      }
+      t += 1;
+    }
+  };
+  cycle();
+  alarmSnd = { ctx, timer: window.setInterval(cycle, 300), key };
+  await ctx.resume();
+  return name;
+}
+
+type Hid = { getDevices(): Promise<HidDev[]>; requestDevice(o: { filters: { vendorId: number }[] }): Promise<HidDev[]> };
+type HidDev = { productName: string; vendorId: number; opened: boolean; open(): Promise<void>;
+  collections: { outputReports?: { reportId: number; items?: { reportSize: number; reportCount: number }[] }[] }[];
+  sendReport(id: number, data: Uint8Array): Promise<void> };
+
+/** the light: any Blynclight there is, opened once */
+async function blynclight(): Promise<HidDev | null> {
+  const hid = (navigator as Navigator & { hid?: Hid }).hid;
+  if (!hid) return null;
+  let devs = (await hid.getDevices()).filter(d => BLYNC_VENDORS.includes(d.vendorId) && d.collections.some(x => x.outputReports?.length));
+  if (!devs.length) devs = (await hid.requestDevice({ filters: BLYNC_VENDORS.map(vendorId => ({ vendorId })) }).catch(() => [] as HidDev[]))
+    .filter(d => d.collections.some(x => x.outputReports?.length));
+  const d = devs[0];
+  if (!d) return null;
+  if (!d.opened) await d.open();
+  return d;
+}
+
+async function alarmLight(c: AlarmCmd): Promise<string | undefined> {
+  if (!c.light && !lightWasOn) return undefined;
+  const d = await blynclight();
+  if (!d) { if (c.on && c.light) throw new Error('no Blynclight found on USB'); return undefined; }
+  const rep = blynclightReport(c);
+  // the report as the light declares it: 9 bytes with the leading 0, or 8 without
+  const items = d.collections.flatMap(x => x.outputReports ?? []).find(r => r.reportId === 0)?.items ?? [];
+  const bytes = items.reduce((n, i) => n + i.reportSize * i.reportCount, 0) / 8;
+  await d.sendReport(0, Uint8Array.from(bytes === 8 ? rep.slice(1) : rep));
+  lightWasOn = c.on && c.light;
+  return d.productName || 'Blynclight';
+}
+let lightWasOn = false;
+
+async function alarm(m: AlarmMsg) {
+  const c = m.alarm, r: AlarmResult = {}, err: string[] = [];
+  try { r.sound = await alarmSound(c); } catch (e) { err.push((e as Error).message); }
+  try { r.light = await alarmLight(c); } catch (e) { err.push(`light: ${(e as Error).message}`); }
+  if (err.length) r.error = err.join('; ');
+  bridge.alarm(m.id, r);
+}
+
 bridge.onCommand(async c => {
+  if (c.cmd === 'alarm') { await alarm(c); return; }
   if (c.cmd === 'micStart') { await micStart(c); return; }
   if (c.cmd === 'micStop') { await micStop(); return; }
   if (c.cmd === 'speak') { await speak(c); return; }

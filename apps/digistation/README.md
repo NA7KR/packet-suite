@@ -511,6 +511,20 @@ Settings → Radio → **SWR meter** shows the SWR at the top right while the ra
 Above **Warn above SWR** (2.5 at first, 0 for never) the reading turns red and a warning appears once per transmission.
 DigiStation goes on transmitting: stopping is up to you.
 
+### SWR alarm
+
+Under the SWR meter, **SWR alarm** can also sound an alarm and light a lamp from the warning until the SWR drops below
+the limit, the radio is back in receive, or you click the SWR at the top (that silences it until the next
+transmission). It does not stop the transmission. Off at first; either or both:
+
+- **Sound on a sound card:** beeps, two-tone or siren, at a volume you set, on the sound card you pick (a speaker you
+  hear, not the radio's).
+- **Embrava Blynclight on USB:** the colour you pick, steady or flashing; a Blynclight Plus can also play one of its own
+  tunes at its own volume. On Linux the light needs a udev rule that lets your user open it (hidraw, vendor `2c0d`).
+
+**Test** in Settings sounds both for 4 seconds with what is on screen, before you save. The light's report layout comes
+from the open-source busylight project; tried with a Blynclight Plus on Windows 11.
+
 ## Sharing the radio with Ham Radio Deluxe
 
 HRD has no SWR reading to pass on, and a COM port opens only once. With **radio sharing** (Settings → Radio, off by
