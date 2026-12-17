@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState,
 } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
@@ -38,6 +38,8 @@ import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels } from './rig';
+import { CatShare, makeCatShare } from './catshare';
+import { SwrMeter } from './swr';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret } from './settings';
 import { askText, listClips, readClip, saveClip, writeClip } from './scanclip';
@@ -309,6 +311,48 @@ export class Core extends EventEmitter {
     this.ft8.on('status', () => this.udpStatus());
     this.tx.on('state', () => this.udpStatus());
     this.applyReporting();
+
+    const radio = (e: RadioEvent) => this.emit('radio', e);
+    this.swr.on('swr', (swr: SwrState) => radio({ type: 'swr', swr }));
+    this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
+  }
+
+  /** SWR while transmitting */
+  readonly swr = new SwrMeter({ settings: () => this.swrSettings(), rig: () => getSettings().rig });
+  private swrSettings(): SwrSettings {
+    const s = getSettings();
+    return s.swr ?? { source: s.catShare?.enabled ? 'share' : 'off' };
+  }
+
+  // ------------------------------------------------------------ radio sharing (HRD and DigiStation on one CAT port)
+
+  private share: CatShare | null = null;
+  private shareSet: CatShareSettings | undefined;
+  private shareBusy: Promise<void> = Promise.resolve();
+  /** start, stop or change it, one at a time */
+  private setShare(want: CatShareSettings | undefined): Promise<void> {
+    this.shareSet = want;
+    this.shareBusy = this.shareBusy.then(async () => {
+      const old = this.share;
+      this.share = null;
+      await old?.stop();
+      if (!want?.enabled || !want.device) { if (old) this.emit('radio', { type: 'share', status: this.catShareStatus() } satisfies RadioEvent); return; }
+      const s = this.share = makeCatShare(want);
+      s.on('meter', m => this.swr.shared(m));
+      s.on('notice', (text: string, level: 'info' | 'error') => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent));
+      s.on('status', (status: CatShareStatus) => { if (this.share === s) this.emit('radio', { type: 'share', status } satisfies RadioEvent); });
+      await s.start().catch(e => this.emit('radio', { type: 'notice', text: (e as Error).message, level: 'error' } satisfies RadioEvent));
+    });
+    return this.shareBusy;
+  }
+  applyCatShare(): Promise<void> {
+    const want = getSettings().catShare;
+    return JSON.stringify(want) === JSON.stringify(this.shareSet) ? this.shareBusy : this.setShare(want);
+  }
+  /** DigiStation is closing: the radio back to receive if HRD left it keyed, and the port closed */
+  stopCatShare(): Promise<void> { return this.setShare(undefined); }
+  catShareStatus(): CatShareStatus {
+    return this.share?.status() ?? { on: false, radio: false, hrd: false, port: getSettings().catShare?.port || 2001 };
   }
 
   readonly udp: WsjtxUdp;
@@ -387,6 +431,15 @@ export class Core extends EventEmitter {
     this.closeRig();
     const rs = getSettings().rig ?? { kind: 'vox' as const };
     const rig = makeRig(rs);
+    // the SWR meter follows every keying, whichever screen does it; keying doesn't wait for it
+    const key = rig.ptt.bind(rig);
+    let keying = 0;
+    rig.ptt = async on => {
+      const n = ++keying;
+      if (!on) this.swr.keyed(false);
+      await key(on);
+      if (on && n === keying && this.rig === rig) this.swr.keyed(true);
+    };
     try {
       await rig.open();
       this.rig = rig;
@@ -394,6 +447,7 @@ export class Core extends EventEmitter {
       rig.on('close', (why?: string) => {
         if (this.rig !== rig) return;
         this.rig = null;
+        this.swr.keyed(false);
         this.rigError = `Radio connection lost${why ? ': ' + why : ''}`;
         this.tx.halt();
       });
@@ -915,6 +969,8 @@ export class Core extends EventEmitter {
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
     if (JSON.stringify(saved.clock ?? {}) !== JSON.stringify(prev.clock ?? {})) { this.clock.schedule(); void this.clock.check(); }
     this.applyReporting();
+    if (JSON.stringify([saved.swr, saved.catShare]) !== JSON.stringify([prev.swr, prev.catShare])) this.swr.reset();
+    void this.applyCatShare();
     this.emit('settings', saved);
     return saved;
   }
@@ -1099,6 +1155,8 @@ export class Core extends EventEmitter {
   disposeAll() {
     for (const e of this.entries.values()) e.session.dispose();
     this.entries.clear();
+    if (this.rtty.running) this.rttyStop();
+    if (this.freedv.isRunning) void this.freedv.stop();
     this.ft8Stop();
   }
 }

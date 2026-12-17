@@ -1073,7 +1073,52 @@ async function editSettings() {
     rigBox.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
   };
   drawRig();
-  const rigSection = [h('div', { class: 'full section-title' }, 'Radio'), rigBox];
+
+  // SWR while transmitting
+  const swrSet = { ...(s.swr ?? { source: s.catShare?.enabled ? 'share' as const : 'off' as const }) };
+  const swrBox = h('div', { class: 'full rig-box' });
+  const swrHost = h('input', { placeholder: '127.0.0.1', value: swrSet.host ?? '' }) as HTMLInputElement;
+  const swrPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '4533', value: swrSet.port ?? '' }) as HTMLInputElement;
+  const swrLimit = h('input', { type: 'number', min: 0, max: 25, step: 0.1, value: swrSet.limit ?? 2.5 }) as HTMLInputElement;
+  const drawSwr = () => {
+    const kinds = h('div', { class: 'kinds' }, ...(['off', 'rig', 'net', 'share'] as const).map(k => h('button', {
+      type: 'button', class: swrSet.source === k ? 'sel' : '', onclick: () => { swrSet.source = k; drawSwr(); },
+    }, { off: 'Off', rig: 'Radio control (Hamlib)', net: 'Another rigctld', share: 'Radio sharing' }[k])));
+    const kids: HTMLElement[] = [field('Read SWR from', kinds, 'full')];
+    if (swrSet.source === 'net') kids.push(field('rigctld host', swrHost), field('Port', swrPort, '', 'Works while HRD controls the radio'));
+    if (swrSet.source === 'rig') kids.push(h('div', { class: 'full note' }, 'For Radio control set to Hamlib, with a radio Hamlib can read SWR from.'));
+    if (swrSet.source === 'share') kids.push(h('div', { class: 'full note' }, 'Needs Share the radio with HRD, below.'));
+    if (swrSet.source !== 'off') kids.push(field('Warn above SWR', swrLimit, '', '0: never. It only warns: DigiStation goes on transmitting'));
+    swrBox.replaceChildren(...kids);
+  };
+  drawSwr();
+
+  // radio sharing: DigiStation has the CAT port, HRD connects to DigiStation
+  const cs = { ...(s.catShare ?? { enabled: false }) };
+  const csOn = h('input', { type: 'checkbox', checked: cs.enabled }) as HTMLInputElement;
+  const csDevice = h('input', { list: 'share-ports', placeholder: 'COM3: the Enhanced port', value: cs.device ?? '' }) as HTMLInputElement;
+  const csBaud = h('input', { type: 'number', placeholder: '38400', value: cs.baud ?? '' }) as HTMLInputElement;
+  const csPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '2001', value: cs.port ?? '' }) as HTMLInputElement;
+  const csLan = h('input', { type: 'checkbox', checked: !!cs.lan }) as HTMLInputElement;
+  const csList = h('datalist', { id: 'share-ports' });
+  serialPorts.then(ports => csList.replaceChildren(...ports.map(p => h('option', { value: p.path }, p.friendlyName || p.manufacturer || ''))));
+  const csState = h('div', { class: 'full note' });
+  api.catShareStatus().then(st => {
+    csState.textContent = st.error ? `⚠ ${st.error}` : st.on ? `Radio ${st.radio ? 'connected' : 'not connected'} · HRD ${st.hrd ? 'connected' : 'not connected'}` : '';
+    csState.classList.toggle('err-note', !!st.error);
+  }).catch(() => undefined);
+  const csBox = h('div', { class: 'full rig-box' },
+    field('CAT port', csDevice, '', 'The Enhanced port; the Standard one is refused, RTS there can key the radio'), field('Baud', csBaud, '', 'As the radio\'s CAT RATE'),
+    field('Port for HRD', csPort, '', 'In HRD: connect to tcp://127.0.0.1:2001 instead of the COM port'),
+    h('label', { class: 'check' }, csLan, 'Let other computers connect (no password: whoever connects can key the radio)'), csList, csState);
+  const drawShare = () => { csBox.hidden = !csOn.checked; csBox.style.display = csOn.checked ? '' : 'none'; };
+  csOn.onchange = () => { if (csOn.checked && swrSet.source === 'off') { swrSet.source = 'share'; drawSwr(); } drawShare(); };
+  drawShare();
+
+  const rigSection = [h('div', { class: 'full section-title' }, 'Radio'), rigBox,
+    h('div', { class: 'full section-title' }, 'SWR meter'), swrBox,
+    h('div', { class: 'full section-title' }, 'Radio sharing (Yaesu FTDX10, FTDX101)'),
+    h('label', { class: 'check full' }, csOn, 'Share the radio with HRD: DigiStation opens the CAT port, HRD connects to DigiStation'), csBox];
 
   // Logging: ADIF file always; HRD Logbook via its QSO Forwarding (UDP Receive)
   const lg = s.logging ?? { hrd: false, hrdHost: '127.0.0.1', hrdPort: 2333 };
@@ -1376,6 +1421,21 @@ async function editSettings() {
     saveClock();
     readRig();
     s.rig = { ...rs };
+    if (swrSet.source !== 'off' || s.swr || cs.enabled) {
+      s.swr = { source: swrSet.source, host: swrHost.value.trim() || undefined, port: Number(swrPort.value) || undefined,
+        limit: swrLimit.value === '' ? undefined : Math.max(0, Number(swrLimit.value) || 0) };
+    }
+    if (csOn.checked || s.catShare) {
+      s.catShare = { enabled: csOn.checked, device: csDevice.value.trim() || undefined, baud: Number(csBaud.value) || undefined,
+        port: Number(csPort.value) || undefined, lan: csLan.checked };
+    }
+    if (csOn.checked) {
+      const taken = rs.kind === 'hamlib' && rs.hamlibStart && rs.device?.toUpperCase() === csDevice.value.trim().toUpperCase();
+      if (!csDevice.value.trim() || taken) {
+        toast(taken ? 'Radio control already uses that CAT port through rigctld: a port opens only once.' : 'Radio sharing needs the radio\'s CAT port.', 'err');
+        showTabFor(csDevice); csDevice.focus(); return;
+      }
+    }
     s.logging = {
       hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
       wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
@@ -1554,6 +1614,14 @@ async function boot() {
     if (e.type !== 'status') return;
     const s = e.status;
     $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'WSJT-X modes';
+  });
+  api.onRadio(e => {
+    if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
+    if (e.type !== 'swr') return;
+    const el = $('#swr'), { tx, swr, high } = e.swr;
+    el.hidden = !tx;
+    el.textContent = `SWR ${swr === null ? '–' : swr.toFixed(2)}`;
+    el.classList.toggle('high', high);
   });
   $('#add-conn').onclick = () => editProfile();
   $('#welcome-add').onclick = () => editProfile();

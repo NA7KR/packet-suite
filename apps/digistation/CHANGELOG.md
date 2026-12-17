@@ -1,5 +1,23 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **SWR meter:** SWR is shown at the top right while transmitting (Settings → Radio), read from the radio control's
+  Hamlib rigctld, from another rigctld-style program (so it works with HRD too), or from radio sharing. Above a limit
+  you set (2.5 at first) it turns red and warns; it does not stop the transmission.
+- **Radio sharing with Ham Radio Deluxe** for the Yaesu FTDX10 and FTDX101 (off by default): DigiStation opens the
+  radio's CAT port and HRD connects to DigiStation at `tcp://127.0.0.1:2001`, so HRD keeps control while DigiStation
+  reads SWR. If HRD keyed the radio and then disconnects or goes silent for 15 seconds, the serial link drops, or
+  DigiStation closes, the radio is put back to receive.
+
+### Fixed
+- Closing the window after using a digital mode left DigiStation running unseen. It now stops and quits.
+
+### Known issues
+- Both were tested with a simulated radio only, not yet with a real radio or COM port. Compare the SWR with the radio's
+  own meter, and set the radio's TX time-out timer: ending DigiStation in Task Manager skips putting it back to receive.
+
 ## 0.1.32 — 2026-12-16
 
 ### Fixed

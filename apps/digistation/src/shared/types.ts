@@ -126,6 +126,10 @@ export interface Settings {
   web?: WebSettings;
   ft8?: Ft8Settings;
   rig?: RigSettings;
+  /** the SWR meter (Settings → Radio) */
+  swr?: SwrSettings;
+  /** DigiStation opens the radio's CAT port and lets HRD use it too (off by default) */
+  catShare?: CatShareSettings;
   logging?: LogSettings;
   /** asking an AI what an unknown signal is (the mode scanner's clips); off by default */
   scanAi?: AiSettings;
@@ -729,6 +733,49 @@ export interface RigSettings {
   qsy?: boolean;
 }
 
+export interface SwrSettings {
+  /**
+   * off; rig: the Hamlib rigctld of the radio control above; net: a rigctld-style program of its own, so it works with
+   * HRD too; share: DigiStation's radio sharing
+   */
+  source: 'off' | 'rig' | 'net' | 'share';
+  /** net: default 127.0.0.1:4533 */
+  host?: string;
+  port?: number;
+  /** warn above this SWR (default 2.5; 0: never) */
+  limit?: number;
+}
+
+export interface CatShareSettings {
+  enabled: boolean;
+  /** the radio's Enhanced CAT port */
+  device?: string;
+  /** default 38400 */
+  baud?: number;
+  /** HRD connects to tcp://127.0.0.1:<port> (default 2001) */
+  port?: number;
+  /** let other computers connect; default this one only */
+  lan?: boolean;
+}
+
+export interface CatShareStatus {
+  on: boolean;
+  /** the radio's port is open */
+  radio: boolean;
+  /** HRD is connected */
+  hrd: boolean;
+  port: number;
+  error?: string;
+}
+
+/** swr null: transmitting, but no reading (yet) */
+export interface SwrState { tx: boolean; swr: number | null; high: boolean }
+
+export type RadioEvent =
+  | { type: 'swr'; swr: SwrState }
+  | { type: 'share'; status: CatShareStatus }
+  | { type: 'notice'; text: string; level: 'info' | 'error' };
+
 export interface Ft8Qso {
   call: string;
   grid?: string;
@@ -1048,6 +1095,10 @@ export interface PacketApi {
   onFreedv(cb: (e: FreeDvEvent) => void): void;
   /** put the radio on a frequency (the mode screens' usual ones); not while transmitting */
   rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }>;
+  /** radio sharing with HRD: is the radio's port open, is HRD connected */
+  catShareStatus(): Promise<CatShareStatus>;
+  /** SWR while transmitting, and radio sharing's state */
+  onRadio(cb: (e: RadioEvent) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
   /** mode scanner: save a clip (WAV, picture, what it measured) of one signal from its last 6 s */

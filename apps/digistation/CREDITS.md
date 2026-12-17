@@ -26,6 +26,8 @@ any later version (see `LICENSE`). It builds on the work below.
   7x7 font) and the QPSK code in `psk.ts` (`psk.cxx`). Much of this fldigi code was adapted from **gmfsk** by Tomi
   Manninen OH2BNS (GNU GPL). Olivia and Contestia (`olivia.ts`) are our own code; a test checks Contestia against
   fldigi's encoder.
+- **Hamlib** (the Hamlib project, GNU LGPL version 2.1 or later): the table that turns an FTDX10's SWR meter reading into an SWR
+  (`src/main/catshare.ts`) is from `rigs/yaesu/ftdx10.h`.
 - **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's and decode list's country lookup; DigiStation downloads the latest monthly.
 - **LoTW user list** (`lotw-user-activity.csv`) from ARRL's Logbook of The World, downloaded monthly to mark LoTW users, as WSJT-X does.
 - **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).
