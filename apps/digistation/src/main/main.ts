@@ -20,9 +20,10 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, utilityProcess
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
-import type { AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
+import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
 import type { Found } from './scanner';
+import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
 import { Core } from './core';
 import { WebServer } from './web';
@@ -92,9 +93,30 @@ function audioWindow(): Promise<BrowserWindow> {
   return w.loadFile(path.join(rendererDir, 'audio.html')).then(() => w);
 }
 
-/** Only the audio window may use the microphone (the radio's audio input). */
+/** Only the audio window may use the microphone (the radio's audio input), and USB HID (the SWR alarm's light). */
 function allowAudio(wc: Electron.WebContents | null, permission: string) {
-  return permission === 'media' && !!audioWin && !audioWin.isDestroyed() && wc === audioWin.webContents;
+  return (permission === 'media' || permission === 'hid') && !!audioWin && !audioWin.isDestroyed() && wc === audioWin.webContents;
+}
+
+// the SWR alarm (sound and/or light), played in the audio window
+const alarmWaiting = new Map<number, (r: AlarmResult) => void>();
+let alarmId = 0, alarmLit = false, alarmOff: Promise<AlarmResult> | null = null;
+ipcMain.on('audio:alarm', (e, id: number, r: AlarmResult) => {
+  if (!audioWin || e.sender !== audioWin.webContents) return;
+  alarmWaiting.get(id)?.(r);
+  alarmWaiting.delete(id);
+});
+function alarm(c: AlarmCmd): Promise<AlarmResult> {
+  if (!c.on && !alarmLit) return Promise.resolve({});
+  alarmLit = c.on;
+  const id = ++alarmId;
+  const p = new Promise<AlarmResult>(resolve => {
+    alarmWaiting.set(id, resolve);
+    setTimeout(() => { if (alarmWaiting.delete(id)) resolve({ error: 'no answer from the audio window' }); }, 5000);
+  });
+  audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'alarm', id, alarm: c }));
+  if (!c.on) alarmOff = p;
+  return p;
 }
 
 ipcMain.on('audio:samples', (e, buf: ArrayBuffer, endMs: number, rate?: number) => {
@@ -142,6 +164,7 @@ core.audio = {
   micStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'micStop' }); },
   speak: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'speak', samples, rate, label })); },
   speakStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'speakStop' }); },
+  alarm,
   devices: () => new Promise(resolve => {
     devicesWaiting.push(resolve);
     audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'devices' }));
@@ -185,8 +208,11 @@ function createWindow() {
     clusters.closeAll();
     closeInAppWindows();
     // stop transmitting and receiving, then close the hidden audio window: left open, it kept DigiStation running unseen
+    const lit = alarmLit;
     core.disposeAll();
-    if (audioWin && !audioWin.isDestroyed()) audioWin.destroy();
+    // the alarm light is turned off first, or it stays lit
+    const off = lit && alarmOff ? Promise.race([alarmOff, new Promise(r => setTimeout(r, 800))]) : Promise.resolve();
+    void off.then(() => { if (audioWin && !audioWin.isDestroyed()) audioWin.destroy(); });
   });
 }
 
@@ -289,6 +315,8 @@ ipcMain.handle('freedv:stop', () => core.freedvStop());
 ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
 ipcMain.handle('rig:tune', (_e, p) => core.rigTune(p ?? {}));
 ipcMain.handle('rig:share', () => core.catShareStatus());
+ipcMain.handle('alarm:test', (_e, a: SwrAlarmSettings) => core.alarmTest(a ?? {}));
+ipcMain.handle('alarm:silence', () => core.alarmSilence());
 ipcMain.handle('freedv:talk', (_e, on: boolean) => core.freedvTalk(!!on));
 ipcMain.handle('rtty:set', (_e, p) => core.rttySet(p));
 ipcMain.handle('rtty:send', (_e, t: string) => core.rttySend(t));
@@ -323,6 +351,11 @@ ipcMain.handle('app:info',(): AppInfo => ({
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(allowAudio(wc, permission)));
   session.defaultSession.setPermissionCheckHandler((wc, permission) => allowAudio(wc, permission));
+  session.defaultSession.setDevicePermissionHandler(d => d.deviceType === 'hid' && BLYNC_VENDORS.includes(Number((d.device as { vendorId?: number }).vendorId)));
+  session.defaultSession.on('select-hid-device', (e, d, cb) => {
+    e.preventDefault();
+    cb(d.deviceList.find(x => BLYNC_VENDORS.includes(x.vendorId))?.deviceId);
+  });
   core.rescan();
   core.update.start();
   core.files.start();

@@ -1089,8 +1089,61 @@ async function editSettings() {
     if (swrSet.source === 'rig') kids.push(h('div', { class: 'full note' }, 'For Radio control set to Hamlib, with a radio Hamlib can read SWR from.'));
     if (swrSet.source === 'share') kids.push(h('div', { class: 'full note' }, 'Needs Share the radio with HRD, below.'));
     if (swrSet.source !== 'off') kids.push(field('Warn above SWR', swrLimit, '', '0: never. It only warns: DigiStation goes on transmitting'));
+    if (swrSet.source !== 'off') kids.push(alBox);
     swrBox.replaceChildren(...kids);
   };
+
+  // SWR alarm: a sound on a sound card and/or a Blynclight, while the SWR stays over the limit
+  const al = { ...(s.swrAlarm ?? {}) };
+  const alSound = h('input', { type: 'checkbox', checked: !!al.sound }) as HTMLInputElement;
+  const alDevice = h('select', {}, h('option', { value: al.device ?? '' }, al.device || 'Default output')) as HTMLSelectElement;
+  api.audioDevices().then(d => {
+    const labels = d.outputs.map(i => i.label).filter(l => l && l !== 'Default');
+    const cur = al.device ?? '';
+    alDevice.replaceChildren(h('option', { value: '' }, 'Default output'),
+      ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
+      ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
+  }).catch(() => undefined);
+  const alTone = h('select', {}, ...(['beep', 'warble', 'siren'] as const).map(t => h('option', { value: t, selected: (al.tone ?? 'beep') === t },
+    { beep: 'Beeps', warble: 'Two-tone', siren: 'Siren' }[t]))) as HTMLSelectElement;
+  const alVol = h('input', { type: 'range', min: 1, max: 100, value: al.volume ?? 60 }) as HTMLInputElement;
+  const alLight = h('input', { type: 'checkbox', checked: !!al.light }) as HTMLInputElement;
+  const alColor = h('input', { type: 'color', value: al.color ?? '#ff0000' }) as HTMLInputElement;
+  const alFlash = h('select', {}, ...(['fast', 'medium', 'slow', 'steady'] as const).map(f => h('option', { value: f, selected: (al.flash ?? 'fast') === f },
+    { fast: 'Flash fast', medium: 'Flash medium', slow: 'Flash slow', steady: 'Steady' }[f]))) as HTMLSelectElement;
+  const alTune = h('select', {}, h('option', { value: 0 }, 'None'),
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => h('option', { value: n, selected: (al.tune ?? 0) === n }, `Tune ${n}`))) as HTMLSelectElement;
+  const alLvol = h('input', { type: 'range', min: 1, max: 15, value: al.lightVolume ?? 8 }) as HTMLInputElement;
+  const readAlarm = () => ({ sound: alSound.checked, device: alDevice.value || undefined, tone: alTone.value as 'beep',
+    volume: Number(alVol.value), light: alLight.checked, color: alColor.value, flash: alFlash.value as 'fast',
+    tune: Number(alTune.value), lightVolume: Number(alLvol.value) });
+  const alState = h('div', { class: 'full note' });
+  const alTest = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    alState.classList.remove('err-note');
+    alState.textContent = 'Testing for 4 seconds…';
+    try {
+      const r = await api.alarmTest(readAlarm());
+      const ok = [r.sound && `sound on ${r.sound}`, r.light && `light: ${r.light}`].filter(Boolean).join(' · ');
+      alState.textContent = r.error ? `⚠ ${r.error}${ok ? ` (${ok})` : ''}` : ok || 'Nothing to test';
+      alState.classList.toggle('err-note', !!r.error);
+    } catch (e) { alState.textContent = `⚠ ${(e as Error).message}`; alState.classList.add('err-note'); }
+  } }, 'Test');
+  const alSoundBox = h('div', { class: 'full rig-box' }, field('Sound card', alDevice, '', 'Not the radio\'s: a speaker you hear'),
+    field('Sound', alTone), field('Volume', alVol));
+  const alLightBox = h('div', { class: 'full rig-box' }, field('Colour', alColor), field('Light', alFlash),
+    field('Light\'s own sound', alTune, '', 'Played by the Blynclight Plus'), field('Its volume', alLvol));
+  const drawAlarm = () => {
+    alSoundBox.style.display = alSound.checked ? '' : 'none';
+    alLightBox.style.display = alLight.checked ? '' : 'none';
+  };
+  alSound.onchange = alLight.onchange = drawAlarm;
+  const alBox = h('div', { class: 'full rig-box' },
+    h('div', { class: 'full section-title' }, 'SWR alarm'),
+    h('label', { class: 'check full' }, alSound, 'Sound an alarm on a sound card'), alSoundBox,
+    h('label', { class: 'check full' }, alLight, 'Light up an Embrava Blynclight on USB'), alLightBox,
+    h('div', { class: 'full' }, alTest), alState,
+    h('div', { class: 'full note' }, 'From the high-SWR warning until the SWR drops, the radio is back to receive, or you click the SWR at the top. It does not stop the transmission.'));
+  drawAlarm();
   drawSwr();
 
   // radio sharing: DigiStation has the CAT port, HRD connects to DigiStation
@@ -1425,6 +1478,7 @@ async function editSettings() {
       s.swr = { source: swrSet.source, host: swrHost.value.trim() || undefined, port: Number(swrPort.value) || undefined,
         limit: swrLimit.value === '' ? undefined : Math.max(0, Number(swrLimit.value) || 0) };
     }
+    if (alSound.checked || alLight.checked || s.swrAlarm) s.swrAlarm = readAlarm();
     if (csOn.checked || s.catShare) {
       s.catShare = { enabled: csOn.checked, device: csDevice.value.trim() || undefined, baud: Number(csBaud.value) || undefined,
         port: Number(csPort.value) || undefined, lan: csLan.checked };
@@ -1618,11 +1672,14 @@ async function boot() {
   api.onRadio(e => {
     if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
     if (e.type !== 'swr') return;
-    const el = $('#swr'), { tx, swr, high } = e.swr;
+    const el = $('#swr'), { tx, swr, high, alarm } = e.swr;
     el.hidden = !tx;
-    el.textContent = `SWR ${swr === null ? '–' : swr.toFixed(2)}`;
+    el.textContent = `SWR ${swr === null ? '–' : swr.toFixed(2)}${alarm ? ' · 🔔' : ''}`;
     el.classList.toggle('high', high);
+    el.classList.toggle('alarm', !!alarm);
+    el.title = alarm ? 'Click to silence the alarm for this transmission' : 'SWR';
   });
+  $('#swr').onclick = () => void api.alarmSilence();
   $('#add-conn').onclick = () => editProfile();
   $('#welcome-add').onclick = () => editProfile();
   $('#welcome-settings').onclick = () => editSettings();

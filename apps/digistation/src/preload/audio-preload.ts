@@ -25,5 +25,6 @@ contextBridge.exposeInMainWorld('audioBridge', {
   status: (s: unknown) => ipcRenderer.send('audio:status', s),
   devices: (d: unknown) => ipcRenderer.send('audio:devices', d),
   played: (id: number, error?: string) => ipcRenderer.send('audio:played', id, error),
+  alarm: (id: number, r: unknown) => ipcRenderer.send('audio:alarm', id, r),
   onCommand: (cb: (c: unknown) => void) => { ipcRenderer.on('audio:cmd', (_e, c) => cb(c)); },
 });

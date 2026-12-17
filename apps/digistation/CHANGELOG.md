@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **SWR alarm** (Settings → Radio, under the SWR meter; off at first): while the SWR stays over the warning limit,
+  an alarm sound on a sound card you pick (beeps, two-tone or siren, volume) and/or an Embrava Blynclight on USB in the
+  colour you pick, steady or flashing, with the Blynclight Plus's own tune if you like. A Test button tries it; clicking
+  the SWR at the top silences it until the next transmission. It never stops a transmission. Tried with a Blynclight
+  Plus on Windows 11, and a stand-in for rigctld (no radio).
+
 ## 0.1.33 — 2026-12-17
 
 ### Added
