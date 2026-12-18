@@ -1196,7 +1196,7 @@ async function editSettings() {
   const logSection = [
     h('div', { class: 'full section-title' }, 'Logging'),
     h('div', { class: 'full note' }, 'Every logged QSO goes to DigiStation/Logs/digistation.adi.'),
-    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking (off: DigiStation asks you to log each QSO)'),
+    h('label', { class: 'check full' }, autoLog, 'Log completed QSOs without asking (off: DigiStation asks you to log each QSO; with Auto CQ or Auto Call on, they are always logged)'),
     field('Op call', opCall, '', 'The operator, when it isn\'t the station call (club or contest station); goes in the log as OPERATOR'),
     h('div'),
     h('label', { class: 'check full' }, asRtty, 'Log FT8, FT4 and the other WSJT-X modes as RTTY (some contests want this)'),
