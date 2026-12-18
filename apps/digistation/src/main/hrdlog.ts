@@ -93,6 +93,19 @@ const FULL_MS = 10 * 60_000;
 
 export interface HrdPoll { full: boolean; qsos: LogQso[]; table: string }
 
+/**
+ * SQLite's own change counter (file header, bytes 24-27), one up with every write: a file's time is too coarse on some
+ * systems to show a QSO saved just after a read, and its size only changes when a page is added.
+ */
+function changeCounter(file: string): number {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, 'r');
+    const b = Buffer.alloc(4);
+    return fs.readSync(fd, b, 0, 4, 24) === 4 ? b.readUInt32BE(0) : 0;
+  } catch { return 0; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
 export class HrdLog {
   private pool: Pool | null = null;
   private key = '';
@@ -113,7 +126,7 @@ export class HrdLog {
   private async pollSqlite(c: HrdLogConfig): Promise<HrdPoll | null> {
     const file = c.file ?? '';
     const st = (p: string) => { try { const x = fs.statSync(p); return `${x.mtimeMs}:${x.size}`; } catch { return ''; } };
-    const stamp = `${st(file)}|${st(file + '-wal')}`;
+    const stamp = `${st(file)}|${changeCounter(file)}|${st(file + '-wal')}`;
     if (!st(file)) throw new Error(`no logbook file ${file}`);
     if (stamp === this.seen.stamp) return null;
     const db = new DatabaseSync(file, { readOnly: true });
