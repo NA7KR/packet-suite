@@ -570,7 +570,9 @@ export class Ft8Tx extends EventEmitter {
   private complete() {
     if (!this.st.dxCall || this.qso.logged) return;
     this.qso.logged = true;
-    if ((this.st.autoCq || this.st.autoCall) && this.st.autoLeft !== undefined) {
+    // Auto CQ and Auto Call run unattended: their QSOs are logged without asking
+    const byAuto = this.st.autoCq || this.st.autoCall;
+    if (byAuto && this.st.autoLeft !== undefined) {
       this.st.autoLeft--;
       if (this.st.autoLeft <= 0) {
         this.st.autoCq = false;
@@ -587,7 +589,7 @@ export class Ft8Tx extends EventEmitter {
       myCall: this.d.me(), myGrid: this.d.myGrid(),
     };
     if (this.st.pendingLog?.call === q.call) return; // already waiting
-    if (this.d.autoLog()) this.logQso(q).catch(e => this.emit('error', `Log: ${(e as Error).message}`));
+    if (this.d.autoLog() || byAuto) this.logQso(q).catch(e => this.emit('error', `Log: ${(e as Error).message}`));
     else { this.st.pendingLog = q; this.changed(); }
   }
 

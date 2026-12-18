@@ -460,3 +460,28 @@ test('Enable TX off and Halt TX stop Auto CQ and Auto Call too, or they would sw
   tx.halt();
   assert.deepEqual([tx.state().enabled, tx.state().autoCq, tx.state().autoCall], [false, false, false]);
 });
+
+test('with Auto CQ or Auto Call on, a finished QSO is logged without asking', async () => {
+  const logged: string[] = [];
+  const make = () => new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', rig: () => null, rigLabel: () => 'fake',
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6,
+    autoLog: () => false, // the setting is off
+    dialHz: () => 14_074_000, log: async q => { logged.push(q.call); return 'test log'; },
+  });
+  const finish = (tx: Ft8Tx) => (tx as unknown as { complete(): void }).complete();
+
+  const byHand = make();
+  byHand.set({ dxCall: 'W1AW' });
+  finish(byHand);
+  assert.equal(byHand.state().pendingLog?.call, 'W1AW', 'by hand: asks (the pop-up)');
+  assert.deepEqual(logged, []);
+
+  const auto = make();
+  auto.setAuto({ cq: true });
+  auto.set({ dxCall: 'K1ABC' });
+  finish(auto);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(logged, ['K1ABC'], 'Auto CQ: logged');
+  assert.equal(auto.state().pendingLog, undefined, 'no pop-up');
+});

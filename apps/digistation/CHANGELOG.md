@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+### Changed
+- **Auto CQ and Auto Call log their QSOs without asking**, even with "Log completed QSOs without asking" off. QSOs
+  you make by hand still bring up the Log QSO pop-up (unless that setting is on).
+
 ## 0.1.35 — 2026-12-18
 
 ### Changed
