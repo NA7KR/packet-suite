@@ -165,7 +165,7 @@ export class Core extends EventEmitter {
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
       addCountries(decodes, {
         b4: (kind, key, mode) => this.b4(kind, key, mode),
-        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState },
+        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, prefix: !!f().wantPfx },
         myGrid: f().myGrid, miles: f().distKm !== true,
         lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
         grids: this.grids,
@@ -614,7 +614,7 @@ export class Core extends EventEmitter {
   private hrdReading = false;
 
   /** 0 not worked, 1 worked, 2 confirmed: this call, DXCC country or US state, on the current band in this mode */
-  b4(kind: 'call' | 'ctry' | 'state', key: string, mode: string): 0 | 1 | 2 {
+  b4(kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, mode: string): 0 | 1 | 2 {
     return this.index.level(kind, key, bandOf(this.ft8.dialHz), mode);
   }
 

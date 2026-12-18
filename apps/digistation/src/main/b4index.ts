@@ -23,6 +23,7 @@
  * log changed.
  */
 import type { LogQso } from './lotwlog';
+import { wpxPrefix } from './country';
 
 export type B4Source = 'own' | 'lotw' | 'hrd';
 type Index = Map<string, 1 | 2>;
@@ -42,7 +43,7 @@ export class B4Index {
   forgetCountries() { this.ctry.clear(); }
 
   /** 0 not worked, 1 worked, 2 confirmed */
-  level(kind: 'call' | 'ctry' | 'state', key: string, band: string, mode: string): 0 | 1 | 2 {
+  level(kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, band: string, mode: string): 0 | 1 | 2 {
     const k = `${kind}|${key.toUpperCase()}|${band}|${mode.toUpperCase()}`;
     let best: 0 | 1 | 2 = 0;
     for (const m of Object.values(this.maps)) { const v = m.get(k); if (v && v > best) best = v; }
@@ -59,6 +60,8 @@ export class B4Index {
     if (ct) add(`ctry|${ct}${tail}`, lvl);
     const st = q.state ?? (ct && /^(UNITED STATES|ALASKA|HAWAII)$/.test(ct) ? this.stateOf(q.grid) : undefined);
     if (st) add(`state|${st}${tail}`, lvl);
+    const p = wpxPrefix(q.call);
+    if (p) add(`pfx|${p}${tail}`, lvl);
   }
 
   /** QSOs just made or just read: into the index at once (a few) */

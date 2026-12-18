@@ -29,8 +29,14 @@ import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
 /** what the decode list's colours mean (from the log), shown on hover */
-const DX_TIP: Record<string, string> = {
-  confirmed: 'Worked and confirmed on this band and mode', worked: 'Worked on this band and mode, not confirmed', new: 'Not worked on this band and mode',
+const DX_TIP: Record<string, string> = { new: 'Something new on this band and mode', done: 'Nothing new on this band and mode' };
+/** the worked-before columns: B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
+const B4_COLS = [['b', 'B', 'This call'], ['s', 'S', 'US state'], ['c', 'C', 'County'], ['cty', 'Cty', 'DXCC country'], ['p', 'P', 'WPX prefix']] as const;
+const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
+  const v = d.b4?.[k];
+  const what = k === 's' ? d.state : k === 'cty' ? d.country : k === 'p' ? d.b4?.pfx : undefined;
+  const tip = `${name}${what ? ' ' + what : ''}: ${v === undefined ? 'not known' : v === 0 ? 'new on this band and mode' : v === 2 ? 'worked and confirmed' : 'worked, not confirmed'}`;
+  return h('span', { class: `b4 ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
 };
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
@@ -316,7 +322,9 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
         h('div', { class: 'ft8-head' },
-          h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message'), h('span', { class: 'ctry' }, 'Country')),
+          h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message'),
+          ...B4_COLS.map(([, l, name]) => h('span', { class: 'b4', title: `${name}: ✓ worked on this band and mode (green: confirmed), ✗ new` }, l)),
+          h('span', { class: 'ctry' }, 'Country')),
         list,
         h('div', { class: 'ft8-foot' },
           selected,
@@ -402,6 +410,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
       h('span', {}, `${d.utc.slice(0, 2)}${d.utc.slice(2, 4)}${d.utc.slice(4, 6)}`),
       h('span', {}, String(d.snr)), h('span', {}, d.dt.toFixed(1)), h('span', {}, String(d.freq)),
       h('span', { class: 'msg' }, d.msg),
+      ...B4_COLS.map(([k, , name]) => b4Cell(d, k, name)),
       h('span', { class: 'ctry', title: [d.country, d.state, d.dist, d.lotw ? 'LoTW user' : '', d.dxWhy ?? DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
         d.flag && /^[a-z]{2}(-[a-z]{2,3})?$/.test(d.flag) ? h('img', { class: 'flag', src: `flags/${d.flag}.svg`, alt: '', loading: 'lazy' }) : null,
         d.lotw ? h('span', { class: 'lotw' }, 'LoTW') : null,

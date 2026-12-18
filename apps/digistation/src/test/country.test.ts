@@ -43,21 +43,31 @@ test('FT8 decodes: colours from the log on this band and mode, and distance from
   const b4 = (kind: string, key: string, mode: string) => log.get(`${kind}|${key.toUpperCase()}|${mode}`) ?? 0;
   const d = [dec('CQ W1AW FN31'), dec('CQ K9DXA EN51'), dec('W1AW G4ABC IO91'), dec('W1AW JA1XYZ PM95'), dec('CQ K7ABC CN87'), dec('CQ N5XYZ EM12')];
   addCountries(d, { b4, wanted: { dxcc: true, state: true }, myGrid: 'CN84', miles: true });
-  assert.equal(d[0].dx, 'confirmed');
-  assert.equal(d[1].dx, 'worked');
+  // W1AW: call confirmed, USA, NJ and W1 worked → nothing new; K9DXA: call, USA, IL worked, K9 not → something new
+  assert.equal(d[0].dx, 'new'); assert.deepEqual(d[0].b4, { b: 2, s: 2, cty: 1, p: 0, pfx: 'W1' });
+  assert.equal(d[1].dx, 'new'); assert.equal(d[1].b4?.b, 1);
   assert.equal(d[2].dx, 'wanted');            // England worked only in FT4: new in FT8
   assert.match(d[2].dxWhy ?? '', /New country \(England\)/);
   assert.equal(d[3].dx, 'wanted');            // Japan never worked
-  assert.equal(d[4].dx, 'new');               // WA worked: just a new call
+  assert.equal(d[4].dx, 'new');               // WA worked: a new call
+  assert.equal(d[4].b4?.b, 0); assert.equal(d[4].b4?.s, 1);
   assert.equal(d[5].dx, 'wanted');            // EM12 is Texas: a new state
   assert.match(d[5].dxWhy ?? '', /New state \(TX\)/);
   const plain = [dec('W1AW G4ABC IO91')];
   addCountries(plain, { b4 });               // nothing hunted: a new call is only orange
   assert.equal(plain[0].dx, 'new');
+  const done = [dec('CQ W1AW FN31')];
+  addCountries(done, { b4: (kind, key, mode) => (kind === 'pfx' && key === 'W1' && mode === 'FT8' ? 1 : b4(kind, key, mode)) });
+  assert.equal(done[0].dx, 'done');          // everything worked: the row goes grey
   assert.match(d[1].dist ?? '', /^1[5-9]\d\d mi$/, `CN84 to EN51: ${d[1].dist}`);
   const km = [dec('CQ K9DXA EN51')];
   addCountries(km, { myGrid: 'CN84', miles: false });
   assert.match(km[0].dist ?? '', /^\d{4} km$/);
+});
+
+test('WPX prefix, as CQ WPX counts it', async () => {
+  const { wpxPrefix } = await import('../main/country');
+  for (const [c, p] of [['K6RAX', 'K6'], ['2E0ABC', '2E0'], ['3DA0RU', '3DA0'], ['VE3/W1AW', 'VE3'], ['W1AW/7', 'W7'], ['W1AW/P', 'W1'], ['PJ/K1ABC', 'PJ0']]) assert.equal(wpxPrefix(c), p, c);
 });
 
 test('FT8 decodes: US state from the grid square, as WSJT-X (grid.dat)', () => {

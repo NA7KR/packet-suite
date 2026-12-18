@@ -129,8 +129,8 @@ function renderProfiles() {
   document.body.classList.add(`hl-${hl}`);
   // stations worked before on this band: their own colour, or dimmed
   const b4 = settings.ft8?.b4Color;
-  document.body.classList.toggle('b4-dim', b4 === '');
-  document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) ? b4 : '#eab308');
+  // the old default amber (before the B S C Cty P columns) is yellow now
+  document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) && b4.toLowerCase() !== '#f59e0b' ? b4 : '#eab308');
 }
 
 function renderTransfers() {
@@ -955,11 +955,10 @@ async function editSettings() {
     h('option', { value: d, selected: (f8.wsprDbm ?? 37) === d }, `${d} dBm (${(10 ** (d / 10) / 1000).toFixed(d < 30 ? 3 : 0)} W)`))) as HTMLSelectElement;
   const wsprPct = h('input', { type: 'number', min: 0, max: 100, value: f8.wsprPct ?? 20 }) as HTMLInputElement;
   // Decode list: worked-before colour, LoTW users, and the files kept up to date from the internet
-  const b4Dim = h('input', { type: 'checkbox', checked: f8.b4Color === '' }) as HTMLInputElement;
-  const b4Color = h('input', { type: 'color', value: f8.b4Color || '#eab308', disabled: f8.b4Color === '' }) as HTMLInputElement;
+  const b4Color = h('input', { type: 'color', value: f8.b4Color && f8.b4Color.toLowerCase() !== '#f59e0b' ? f8.b4Color : '#eab308' }) as HTMLInputElement;
+  const wantPfx = h('input', { type: 'checkbox', checked: !!f8.wantPfx }) as HTMLInputElement;
   const wantDxcc = h('input', { type: 'checkbox', checked: f8.wantDxcc !== false }) as HTMLInputElement;
   const wantState = h('input', { type: 'checkbox', checked: !!f8.wantState }) as HTMLInputElement;
-  b4Dim.addEventListener('change', () => { b4Color.disabled = b4Dim.checked; });
   const lotwOn = h('input', { type: 'checkbox', checked: f8.lotw !== false }) as HTMLInputElement;
   const lotwDays = h('input', { type: 'number', min: 1, max: 3650, value: f8.lotwDays ?? 365 }) as HTMLInputElement;
   const dataAuto = h('input', { type: 'checkbox', checked: f8.dataAuto !== false }) as HTMLInputElement;
@@ -996,11 +995,11 @@ async function editSettings() {
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
     h('div', { class: 'full section-title' }, 'Decode list'),
-    h('div', { class: 'full note' }, 'On this band and mode: green = worked and confirmed, yellow = worked, orange = a new call, flashing orange = something you hunt (below). Red = calling you. Your log, plus your LoTW log if it is on (Settings → Logging).'),
-    field('Worked, not confirmed', b4Color, '', 'Colour for stations in your log on this band and mode'),
-    h('label', { class: 'check' }, b4Dim, 'Dim worked and confirmed instead of colouring them'),
+    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: grey = nothing new, orange = something new, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging).'),
+    field('✓ worked, not confirmed', b4Color, '', 'Colour of the tick when worked but not yet confirmed'),
     h('label', { class: 'check' }, wantDxcc, 'Flash orange: a new DXCC country'),
     h('label', { class: 'check' }, wantState, 'Flash orange: a new US state (from the station\'s grid)'),
+    h('label', { class: 'check' }, wantPfx, 'Flash orange: a new WPX prefix'),
     h('label', { class: 'check' }, lotwOn, 'Mark LoTW users (LoTW tag)'),
     field('LoTW: uploaded in the last (days)', lotwDays, '', 'As WSJT-X: only users who uploaded to LoTW this recently'),
     h('div', { class: 'full section-title' }, 'Country file and LoTW user list'),
@@ -1538,7 +1537,7 @@ async function editSettings() {
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
-      b4Color: b4Dim.checked ? '' : b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked,
+      b4Color: b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked, wantPfx: wantPfx.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,
     };
     saveClock();

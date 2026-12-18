@@ -687,6 +687,8 @@ export interface Ft8Settings {
   wantDxcc?: boolean;
   /** … for a US state not worked on this band and mode */
   wantState?: boolean;
+  /** … for a WPX prefix not worked on this band and mode */
+  wantPfx?: boolean;
   /** colour for stations already worked on this band (default amber); '' = dim them instead */
   b4Color?: string;
   /** audio output to the radio, by label */
@@ -908,8 +910,10 @@ export interface Ft8Decode {
   country?: string;
   /** its flag (flags/<code>.svg), when there is one */
   flag?: string;
-  /** from the log, on this band and mode: confirmed, worked, a new call, or something wanted (a new country or state) */
+  /** from the log, on this band and mode: something wanted is new (flashes), something is new, or nothing is */
   dx?: DxStatus;
+  /** each column, on this band and mode: 0 new, 1 worked, 2 confirmed; missing = not known (no state outside the US) */
+  b4?: Ft8B4;
   /** what makes it wanted ("New country (DXCC)") */
   dxWhy?: string;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
@@ -924,7 +928,10 @@ export interface HrdLogTest { kind?: 'sqlite' | 'mysql'; file?: string; host?: s
 
 export interface LotwLogStatus { qsos: number; confirmed: number; downloaded?: number; result?: string; busy?: boolean }
 
-export type DxStatus = 'wanted' | 'new' | 'worked' | 'confirmed';
+export type DxStatus = 'wanted' | 'new' | 'done';
+
+/** B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
+export interface Ft8B4 { b: 0 | 1 | 2; s?: 0 | 1 | 2; c?: 0 | 1 | 2; cty?: 0 | 1 | 2; p?: 0 | 1 | 2; pfx?: string }
 
 export type DataFileKind = 'cty' | 'lotw';
 
