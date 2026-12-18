@@ -29,7 +29,7 @@ export type B4Source = 'own' | 'lotw' | 'hrd';
 type Index = Map<string, 1 | 2>;
 
 /** rows per slice before letting other work run */
-const SLICE = 2000;
+const SLICE = 1000;
 const breathe = () => new Promise<void>(r => setImmediate(r));
 
 export class B4Index {
