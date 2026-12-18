@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.37 — 2026-12-18
 
 ### Added
 - **Decode list colours from your logs, on the same band and mode**, for the whole row: green = worked and confirmed,
