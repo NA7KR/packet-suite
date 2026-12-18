@@ -137,7 +137,8 @@ export class WebServer {
     this.wss = null;
     const s = this.server;
     this.server = null;
-    if (s) await new Promise(r => s.close(() => r(null)));
+    // a browser still connected (a page left open, an audio stream) must not keep DigiStation from closing
+    if (s) { s.closeAllConnections(); await Promise.race([new Promise(r => s.close(() => r(null))), new Promise(r => setTimeout(r, 2000))]); }
   }
 
   // ------------------------------------------------------------ auth

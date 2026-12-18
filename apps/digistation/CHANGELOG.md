@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Radio control through radio sharing** (Settings → Radio → Radio sharing): DigiStation talks to the radio itself on
+  the CAT port radio sharing holds (Yaesu radios), so it needs no other program running. HRD connects to
+  DigiStation's port alongside it. Start DigiStation first, then HRD.
+
+### Fixed
+- With HRD control, DigiStation links to HRD again whenever HRD connects to radio sharing. Before, a link made earlier
+  went stale: HRD answered OK, but the band, the mode and Tune did nothing.
+- Tune radio always changes the frequency, even when the radio won't take the mode; it says so.
+- HRD that answers a mode change with nothing: DigiStation checks what mode HRD shows instead of failing.
+- Closing DigiStation could leave it running unseen: a browser still connected to the web interface, or a radio port
+  that would not close, held it up. Now connections are closed at once, radio sharing gets 3 seconds (after putting
+  the radio back to receive), and DigiStation ends after 8 seconds whatever still hangs.
+
+### Known issues
+- Tested with a simulated radio, not yet on the air.
+
 ## 0.1.36 — 2026-12-18
 
 ### Changed

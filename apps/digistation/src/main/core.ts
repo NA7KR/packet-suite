@@ -37,7 +37,7 @@ import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
-import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels } from './rig';
+import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
 import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
@@ -359,7 +359,13 @@ export class Core extends EventEmitter {
       const s = this.share = makeCatShare(want);
       s.on('meter', m => this.swr.shared(m));
       s.on('notice', (text: string, level: 'info' | 'error') => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent));
-      s.on('status', (status: CatShareStatus) => { if (this.share === s) this.emit('radio', { type: 'share', status } satisfies RadioEvent); });
+      let hrdWas = false;
+      s.on('status', (status: CatShareStatus) => {
+        if (this.share !== s) return;
+        this.emit('radio', { type: 'share', status } satisfies RadioEvent);
+        if (status.hrd && !hrdWas) this.hrdReconnected();
+        hrdWas = status.hrd;
+      });
       await s.start().catch(e => this.emit('radio', { type: 'notice', text: (e as Error).message, level: 'error' } satisfies RadioEvent));
     });
     return this.shareBusy;
@@ -446,10 +452,27 @@ export class Core extends EventEmitter {
   private rigDial?: number;
   private rigPoll: NodeJS.Timeout | null = null;
 
+  private hrdRelink: NodeJS.Timeout | null = null;
+  /**
+   * HRD has just connected to radio sharing: whichever of the two started first, HRD's radio is new now,
+   * and a link to HRD made before it answers from the old one (OK to everything, the radio never moves).
+   * Link again once HRD has settled, unless something is on the air.
+   */
+  private hrdReconnected() {
+    if (getSettings().rig?.kind !== 'hrd') return;
+    if (this.hrdRelink) clearTimeout(this.hrdRelink);
+    this.hrdRelink = setTimeout(() => {
+      this.hrdRelink = null;
+      if (!this.rig && !this.rigError) return; // never linked: the first use links it
+      if (this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking) { this.hrdReconnected(); return; }
+      void this.openRig(this.ft8.running);
+    }, 4000);
+  }
+
   private async openRig(dataMode = true) {
     this.closeRig();
     const rs = getSettings().rig ?? { kind: 'vox' as const };
-    const rig = makeRig(rs);
+    const rig = rs.kind === 'share' ? new ShareRig(() => this.share) : makeRig(rs);
     // the SWR meter follows every keying, whichever screen does it; keying doesn't wait for it
     const key = rig.ptt.bind(rig);
     let keying = 0;
