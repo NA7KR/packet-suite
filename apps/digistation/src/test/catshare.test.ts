@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { CatShare, openCatPort, refusePort, rm6ToSwr, type RadioLink } from '../main/catshare';
+import { ShareRig } from '../main/rig';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 async function until(what: string, f: () => boolean, ms = 4000) {
@@ -34,6 +35,7 @@ class SimRadio {
   cat = false; mox = false; mic = false;
   rm6 = 52;
   hz = '014074000';
+  mode = '2';
   link: (RadioLink & { drop(): void }) | null = null;
   opens = 0;
   /** ms per command */
@@ -90,6 +92,8 @@ class SimRadio {
     if (/^FA\d{9};$/.test(c)) { this.hz = c.slice(2, 11); return null; }
     if (/^MR\d{3};$/.test(c)) return `${c.slice(0, 5)}014074000+000000;`;
     if (c === 'AI1;' || c === 'AI0;') return null;
+    if (c === 'MD0;') return `MD0${this.mode};`;
+    if (/^MD0[0-9A-D];$/.test(c)) { this.mode = c[3]; return null; }
     return '?;';
   }
 }
@@ -394,4 +398,41 @@ test('the serial port: 38400 8N2, RTS on, DTR off; the Standard port is never op
   assert.ok(closed);
   await assert.rejects(openCatPort('COM4', 38400, SP), /Standard/);
   assert.equal(made.length, 1);
+});
+
+test('DigiStation controls the radio itself through sharing while HRD polls: each gets only its own answers', async t => {
+  const { radio, share, hrd } = await setup(t);
+  const rig = new ShareRig(() => share);
+  let polling = true;
+  void (async () => { while (polling) { hrd.send('FA;'); await sleep(15); } })();
+  t.after(() => { polling = false; });
+  await rig.open();
+  assert.equal(await rig.getFreq(), 14_074_000);
+  await rig.setMode('DATA');
+  await rig.setFreq(28_074_000);
+  await until('on 10 m', () => radio.hz === '028074000');
+  assert.equal(radio.mode, 'C');
+  assert.equal(await rig.getFreq(), 28_074_000);
+  await rig.ptt(true);
+  await until('keyed', () => radio.cat);
+  await rig.ptt(false);
+  await until('receive', () => !radio.cat);
+  polling = false;
+  await sleep(100);
+  assert.ok(hrd.got.length > 0);
+  assert.ok(hrd.got.every(a => /^FA\d{9};$/.test(a)), hrd.got.join(' '));
+});
+
+test('DigiStation keyed the radio through sharing and closes: back to receive', async t => {
+  const { radio, share } = await setup(t);
+  const rig = new ShareRig(() => share);
+  await rig.ptt(true);
+  await until('keyed', () => radio.cat);
+  await share.stop();
+  assert.equal(radio.cat, false);
+  await assert.rejects(rig.getFreq(), /not connected/);
+});
+
+test('radio control through sharing with sharing off says so', async () => {
+  await assert.rejects(new ShareRig(() => null).getFreq(), /radio sharing is off/);
 });

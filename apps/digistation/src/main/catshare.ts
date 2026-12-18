@@ -94,6 +94,8 @@ export async function openCatPort(port: string, baud: number, SP = serialModule(
 
 // ---------------------------------------------------------------- sharing
 
+interface OwnCmd { cmd: string; answer: boolean; resolve: (r: string) => void; reject: (e: Error) => void }
+
 interface Sent { cmd: string; at: number; /** who asked: DigiStation itself, or that connection */ by: 'own' | net.Socket }
 
 /** commands on their way to the radio at once */
@@ -139,6 +141,11 @@ export class CatShare extends EventEmitter {
   private ownWaits = false;
   private ownSent = 0;
   private sent: Sent[] = [];
+  /** DigiStation's own commands (radio control through sharing), and the question waiting for its answer */
+  private own: OwnCmd[] = [];
+  private ownAsk: OwnCmd | null = null;
+  /** DigiStation keyed the radio itself: put back to receive if sharing closes */
+  private ownKeyed = false;
 
   /** keyed by HRD over CAT (not at the microphone) */
   private keyedTx = false;
@@ -183,11 +190,29 @@ export class CatShare extends EventEmitter {
     void this.openRadio();
   }
 
+  /**
+   * A command of DigiStation's own, between HRD's: a question (answer true, e.g. "FA;") gets the radio's answer, a
+   * setting ("FA014074000;", "TX1;") is done once written.
+   */
+  command(cmd: string, answer: boolean): Promise<string> {
+    if (!this.link || this.stopping) return Promise.reject(new Error('Radio sharing: the radio is not connected'));
+    if (cmd === 'TX1;') this.ownKeyed = true; else if (cmd === 'TX0;') this.ownKeyed = false;
+    return new Promise((resolve, reject) => { this.own.push({ cmd, answer, resolve, reject }); this.pump(); });
+  }
+
+  private ownFail(why: string) {
+    const all = [...this.own, ...(this.ownAsk ? [this.ownAsk] : [])];
+    this.own = []; this.ownAsk = null;
+    for (const c of all) c.reject(new Error(`Radio sharing: ${why}`));
+  }
+
   /** Back to receive if HRD keyed the radio, then let go of everything. */
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true; // nothing more from HRD goes out
     this.queue = [];
+    this.ownFail('closing');
+    if (this.ownKeyed && this.link) { this.ownKeyed = false; this.write('TX0;'); await new Promise(r => setTimeout(r, 100)); }
     if (this.retry) clearTimeout(this.retry);
     if (this.timer) clearInterval(this.timer);
     if (this.keyed && this.link) {
@@ -253,6 +278,7 @@ export class CatShare extends EventEmitter {
     this.queue = [];
     this.hrdWaits = null;
     this.ownWaits = false;
+    this.ownFail('the radio is not connected');
     this.unkeying = 0;
     this.recheck.tries = 0;
     this.txState = '0';
@@ -318,7 +344,12 @@ export class CatShare extends EventEmitter {
     } else if (/^RM6\d{3}/.test(m) && this.transmitting) { this.swrRaw = Number(m.slice(3, 6)); this.swrSeen = now; }
 
     const q = this.whose(m, now);
-    if (q?.by === 'own') { this.ownWaits = false; return; }
+    if (q?.by === 'own') {
+      this.ownWaits = false;
+      const a = this.ownAsk;
+      if (a && q.cmd === a.cmd) { this.ownAsk = null; if (m === '?;') a.reject(new Error(`the radio refused ${a.cmd}`)); else a.resolve(m); }
+      return;
+    }
     if (this.hrdWaits && (m === '?;' || m.startsWith(this.hrdWaits))) this.hrdWaits = null;
     const c = this.client;
     if (c && (q ? q.by === c : this.autoInfo)) c.write(m, 'latin1');
@@ -374,6 +405,20 @@ export class CatShare extends EventEmitter {
     if (this.writing && now - this.writingSince > 2000) this.lost('it takes no more data');
 
     while (this.link && !this.stopping && !this.ownWaits) {
+      if (this.own.length && !this.hrdWaits && !this.ownAsk) {
+        const c = this.own.shift()!;
+        if (c.answer) {
+          this.ownAsk = c;
+          this.ownWaits = true;
+          this.ownSent = now;
+          setTimeout(() => { if (this.ownAsk === c) { this.ownAsk = null; c.reject(new Error(`the radio did not answer ${c.cmd}`)); } }, 1000);
+          this.send(c.cmd, 'own');
+          break;
+        }
+        this.sent.push({ cmd: c.cmd, by: 'own', at: now });
+        this.write(c.cmd, () => c.resolve(''));
+        continue;
+      }
       const own = this.due(now);
       const late = !!own && now - (own === 'TX;' ? this.txAsked : this.swrAsked) > 800;
       if (own && (late || !this.queue.length)) {
