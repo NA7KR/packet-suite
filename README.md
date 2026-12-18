@@ -42,6 +42,7 @@ npm run digistation:test
 
 The Debian package is built with `installer/linux/build-deb.sh` and the Windows installer with
 `installer/windows/build-win.js` (NSIS). DigiStation's Windows installer: `npm run digistation:dist:win`.
+Both can be code signed: see `installer/windows/SIGNING.md`.
 
 ## License and credits
 
