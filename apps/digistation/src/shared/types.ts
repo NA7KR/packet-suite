@@ -748,7 +748,8 @@ export interface AutoSettings {
   stopAfter?: number;
 }
 export interface RigSettings {
-  kind: 'vox' | 'hrd' | 'hamlib';
+  /** share: DigiStation talks to the radio itself through radio sharing's CAT port (Yaesu), and HRD connects to DigiStation */
+  kind: 'vox' | 'hrd' | 'hamlib' | 'share';
   host?: string;
   port?: number;
   /** Hamlib: start rigctld for this radio (else connect to a running one) */

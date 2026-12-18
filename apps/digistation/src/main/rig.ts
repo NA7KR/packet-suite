@@ -52,8 +52,10 @@ export interface Rig extends EventEmitter {
  * 700 Hz between USB and DATA, 1400 Hz between USB and LSB), so the frequency is set after it.
  */
 export async function tuneRig(rig: Rig, hz: number, mode?: RadioMode): Promise<void> {
-  if (mode) await rig.setMode(mode);
+  // a mode the radio refuses must not keep it off the band: the frequency is set either way
+  const modeErr = mode ? await rig.setMode(mode).then(() => null, (e: Error) => e) : null;
   await rig.setFreq(hz);
+  if (modeErr) throw new Error(`The radio is on the frequency, but its mode was not changed to ${mode}: ${modeErr.message}`);
 }
 
 /** Change only the mode: the dial is put back where it was, for the radios that move it. */
@@ -187,7 +189,13 @@ export class HrdRig extends EventEmitter implements Rig {
     let i = -1;
     for (const re of HRD_MODES[mode]) { i = list.findIndex(m => re.test(m)); if (i >= 0) break; }
     if (i < 0) return;
-    await this.simple(`set dropdown ${this.modeDropdown.replace(/ /g, '~')} ${list[i].replace(/ /g, '~')} ${i}`);
+    const set = `set dropdown ${this.modeDropdown.replace(/ /g, '~')} ${list[i].replace(/ /g, '~')} ${i}`;
+    const r = await this.cmd(set);
+    if (r.toUpperCase() === 'OK') return;
+    // some HRD versions answer a drop-down change with nothing: ask what the drop-down shows now ("Mode: DATA-U")
+    const now = await this.cmd(`get dropdown-text {${this.modeDropdown}}`).catch(() => '');
+    if (now.split(':').pop()?.trim().toUpperCase() === list[i].toUpperCase()) return;
+    throw new Error(`HRD: "${set}" → ${r || 'no reply'}${now ? ` (the radio shows ${now})` : ''}`);
   }
 
   ptt(on: boolean) { return this.simple(`set button-select ${this.txButton.replace(/ /g, '~')} ${on ? 1 : 0}`); }
@@ -310,6 +318,38 @@ export function hamlibModels(rigctld: string): Promise<{ id: number; name: strin
 
 // ---------------------------------------------------------------- VOX
 
+// ---------------------------------------------------------------- the radio itself, through radio sharing
+
+/** radio sharing's CAT port, as DigiStation uses it */
+export interface CatCommander { command(cmd: string, answer: boolean): Promise<string> }
+
+/** Yaesu (FTDX10, FT-991A, FT-710 …): MD0 main-band modes */
+const YAESU_MODES: Record<RadioMode, string> = { LSB: '1', USB: '2', CW: '3', FM: '4', AM: '5', RTTY: '6', DATA: 'C' };
+
+/**
+ * DigiStation controls the radio on the CAT port radio sharing holds, so it needs no other program running; HRD
+ * connects to DigiStation's port and keeps working alongside.
+ */
+export class ShareRig extends EventEmitter implements Rig {
+  readonly kind = 'share';
+  constructor(private cat: () => CatCommander | null) { super(); }
+  private c(): CatCommander {
+    const c = this.cat();
+    if (!c) throw new Error('radio sharing is off: turn it on in Settings → Radio');
+    return c;
+  }
+  async open() { if ((await this.getFreq()) === null) throw new Error('the radio did not give its frequency'); }
+  close() { /* the port belongs to radio sharing */ }
+  async getFreq() {
+    const m = /^FA(\d{8,11});$/.exec(await this.c().command('FA;', true));
+    return m ? Number(m[1]) : null;
+  }
+  async setFreq(hz: number) { await this.c().command(`FA${String(Math.round(hz)).padStart(9, '0')};`, false); }
+  setDataMode() { return this.setMode('DATA'); }
+  async setMode(m: RadioMode) { await this.c().command(`MD0${YAESU_MODES[m]};`, false); }
+  async ptt(on: boolean) { await this.c().command(on ? 'TX1;' : 'TX0;', false); }
+}
+
 export class VoxRig extends EventEmitter implements Rig {
   readonly kind = 'VOX';
   async open() { /* nothing to open */ }
@@ -335,6 +375,7 @@ export function makeRig(s: RigSettings): Rig {
 }
 
 export const rigLabel = (s: RigSettings) =>
-  s.kind === 'hrd' ? `HRD ${s.host || '127.0.0.1'}:${s.port || 7809}`
+  s.kind === 'share' ? 'Radio (radio sharing)'
+    : s.kind === 'hrd' ? `HRD ${s.host || '127.0.0.1'}:${s.port || 7809}`
     : s.kind === 'hamlib' ? (s.hamlibStart ? `Hamlib model ${s.model} on ${s.device}` : `rigctld ${s.host || '127.0.0.1'}:${s.port || 4532}`)
       : 'VOX (no CAT)';

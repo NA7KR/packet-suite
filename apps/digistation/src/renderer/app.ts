@@ -1033,11 +1033,14 @@ async function editSettings() {
   const serialPorts = api.listSerialPorts();
   const drawRig = async () => {
     for (const k of Object.keys(rigIn)) delete rigIn[k];
-    const kinds = h('div', { class: 'kinds three' }, ...(['vox', 'hrd', 'hamlib'] as const).map(k => h('button', {
+    const kinds = h('div', { class: 'kinds four' }, ...(['vox', 'share', 'hrd', 'hamlib'] as const).map(k => h('button', {
       type: 'button', class: rs.kind === k ? 'sel' : '',
       onclick: () => { readRig(); rs.kind = k; rs.port = undefined; drawRig(); },
-    }, { vox: 'VOX (no CAT)', hrd: 'Ham Radio Deluxe', hamlib: 'Hamlib' }[k])));
+    }, { vox: 'VOX (no CAT)', share: 'Radio sharing', hrd: 'Ham Radio Deluxe', hamlib: 'Hamlib' }[k])));
     const kids: (HTMLElement | null)[] = [field('Radio control', kinds, 'full')];
+    if (rs.kind === 'share') {
+      kids.push(h('div', { class: 'full note' }, 'DigiStation talks to the radio itself on the CAT port set under Radio sharing below (Yaesu radios), so it needs no other program. HRD connects to DigiStation\'s port: start DigiStation first.'));
+    }
     if (rs.kind === 'hrd') {
       kids.push(field('HRD host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
         field('Port', rigInput('port', { type: 'number', placeholder: '7809' }, rs.port), '', 'HRD Rig Control → Tools → Remote'));

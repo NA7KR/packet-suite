@@ -20,7 +20,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { tunePlan } from '../main/tune';
-import { HamlibRig, HrdRig, hrdFrame, hrdUnframe } from '../main/rig';
+import { HamlibRig, HrdRig, hrdFrame, hrdUnframe, tuneRig } from '../main/rig';
 
 test('a spot becomes a dial frequency and a radio mode', () => {
   assert.deepEqual(tunePlan(14025.3, 'CW'), { hz: 14_025_300, mode: 'CW', note: '14025.3 kHz CW' });
@@ -103,4 +103,38 @@ test('setMode: Hamlib falls back to the next name, HRD picks from the radio\'s l
   assert.ok(seen.includes('[7] set dropdown Mode CW-U 2'), seen.join(' | '));
   assert.ok(seen.includes('[7] set dropdown Mode LSB 0'));
   assert.ok(seen.includes('[7] set dropdown Mode DATA-U 7'));
+});
+
+test('HRD that answers a mode change with nothing: checked against what the drop-down shows', async () => {
+  let shown = 'USB';
+  const seen: string[] = [];
+  const hrd = net.createServer(sock => {
+    let rx: Buffer = Buffer.alloc(0);
+    sock.on('data', d => {
+      rx = Buffer.concat([rx, d]);
+      for (let m = hrdUnframe(rx); m; m = hrdUnframe(rx)) {
+        rx = m.rest;
+        const cmd = m.text.replace(/^\[\d+\] /, '');
+        seen.push(cmd);
+        let reply = cmd === 'get context' ? '7' : cmd === 'get radios' ? '1:FTDX10' : cmd === 'get radio' ? 'FTDX10'
+          : cmd === 'get buttons' ? 'TX' : cmd === 'get dropdowns' ? 'Mode,Band'
+            : cmd === 'get dropdown-list {Mode}' ? 'LSB,USB,CW-U,DATA-U' : cmd === 'get dropdown-text {Mode}' ? `Mode: ${shown}` : 'ERROR';
+        if (cmd === 'set dropdown Mode DATA-U 3') { shown = 'DATA-U'; reply = ''; }
+        if (cmd === 'set dropdown Mode LSB 0') reply = '';
+        sock.write(hrdFrame(reply));
+      }
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise(r => hrd.once('listening', r));
+  const r = new HrdRig('127.0.0.1', (hrd.address() as net.AddressInfo).port);
+  await r.open();
+  await r.setMode('DATA'); // no answer, but the radio shows DATA-U: done
+  await assert.rejects(r.setMode('LSB'), /no reply.*DATA-U/); // no answer and still DATA-U: an error that says so
+  r.close(); hrd.close();
+});
+
+test('a mode the radio refuses still leaves it on the new frequency', async () => {
+  const rig = { hz: 5_357_000, async setMode() { throw new Error('HRD: no reply'); }, async setFreq(hz: number) { this.hz = hz; } };
+  await assert.rejects(tuneRig(rig as never, 28_074_000, 'DATA'), /on the frequency, but its mode was not changed to DATA/);
+  assert.equal(rig.hz, 28_074_000);
 });

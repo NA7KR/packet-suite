@@ -3,24 +3,42 @@
 ## Unreleased
 
 ### Added
-
-- FT8 transmit panel: a TX level slider that takes effect at once, and the radio's ALC while transmitting (with radio sharing), red with "too high: lower the TX level" when it stays over 30 %.
-- SWR: a second limit, "Stop transmitting above SWR" (default 3). Held for a second, it halts TX and puts the radio back to receive, whoever keyed it.
-- With radio sharing on, the FT8 transmit panel says when HRD is not connected to it. When DigiStation reaches the radio through HRD, it says in red that the radio will not work until HRD connects.
-- **Decode list colours from your logs, on the same band and mode:** green = worked and confirmed in LoTW,
-  yellow = worked, orange = a new call, flashing orange = something you hunt (a new DXCC country and/or a new US state,
-  Settings → Digital modes). A call to you still flashes red. Hover a decode to see why it is coloured.
+- **Decode list colours from your logs, on the same band and mode**, for the whole row: green = worked and confirmed,
+  yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt
+  (a new DXCC country, US state or WPX prefix: Settings → Digital modes). A call to you still flashes red.
+- **Columns B, S, C, Cty and P** in the decode list: the call, US state, county, country and prefix, each with ✓ worked
+  (green when confirmed) or ✗ new on this band and mode. They fit on a phone too.
 - **HRD Logbook, read live** (Settings → Logging): its SQLite logbook file (HRD's default) or its MySQL / MariaDB
-  server, every 15 seconds, so a QSO made minutes ago in HRD already counts. Read only.
+  server, every 10 seconds, so a QSO made minutes ago in HRD already counts. Read only.
 - **My LoTW log** (Settings → Logging): your LoTW login, stored encrypted; the first download is the whole log, after
   that only new QSOs and confirmations, every 30 minutes (Settings: 15 at least).
-- Worked before counts at once: a QSO logged in DigiStation immediately, one logged in HRD within 10 seconds. Logs are
-  indexed in the background in slices, so a busy band (50 decodes a slot) is coloured without delay.
+- **Radio control through radio sharing** (Settings → Radio → Radio sharing): DigiStation talks to the radio itself on
+  the CAT port radio sharing holds (Yaesu radios), so it needs no other program running. HRD connects to
+  DigiStation's port alongside it. Start DigiStation first, then HRD.
+- **TX level slider** on the FT8 transmit panel, which takes effect at once. With radio sharing the panel also shows the
+  radio's ALC while transmitting, in red with "too high: lower the TX level" when it stays over 30 %.
+- With radio sharing on, the FT8 transmit panel says when HRD is not connected to it. When DigiStation reaches the radio
+  through HRD, it says in red that the radio will not work until HRD connects.
+
+### Changed
+- **High SWR now stops transmitting.** With an SWR meter set up, an SWR over 3 for a second halts TX and puts the radio
+  back to receive. Settings → Radio → Stop transmitting above SWR changes the limit; 0 turns it off.
+- The decode list's old colours (magenta, violet, amber) and *Dim them instead* are gone: the ones above replace them.
+
+### Fixed
+- With HRD control, DigiStation links to HRD again whenever HRD connects to radio sharing. Before, a link made earlier
+  went stale: HRD answered OK, but the band, the mode and Tune did nothing.
+- Tune radio always changes the frequency, even when the radio won't take the mode; it says so.
+- HRD that answers a mode change with nothing: DigiStation checks what mode HRD shows instead of failing.
+- Closing DigiStation could leave it running unseen: a browser still connected to the web interface, or a radio port
+  that would not close, held it up. Now connections are closed at once, radio sharing gets 3 seconds (after putting
+  the radio back to receive), and DigiStation ends after 8 seconds whatever still hangs.
 
 ### Known issues
-- New county is not offered yet: it needs a callbook lookup for the station decoded.
+- The county column always shows –: it needs a callbook lookup for the station decoded.
 - WRL as a confirmation source is not offered yet: its API documentation needs a login.
-- Tested with test logs, not yet with a real HRD logbook or LoTW account.
+- Radio control through radio sharing, the ALC reading and the SWR stop were tested with a simulated radio, not yet on
+  the air.
 
 ## 0.1.36 — 2026-12-18
 
