@@ -80,7 +80,7 @@ async function run() {
     is(`${n}: the last of the modes can be picked`, last, true);
     await shot(`${n}-menu`);
     const log = await js(`document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open'); await w(400);
-      const c = document.querySelector('.ft8-view.active .tx-log'); c.innerHTML = '<div>QSO with W1AW (FN31) complete · sent -10 · rcvd -12</div><div class="row"><button class="primary">Log QSO</button><button class="ghost">Discard</button></div>'; c.classList.add('show'); await w(200);
+      const c = document.querySelector('.ft8-view.active .tx-log'); c.innerHTML = '<div>QSO with W1AW (FN31) complete · sent -10 · rcvd -12</div><div class="row"><button class="primary">Log QSO</button><button class="ghost">Discard</button></div>'; if (!c.open) c.show(); await w(200);
       const q = c.querySelector('button'), b = q.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === q;`);
     is(`${n}: Log QSO is in sight`, log, true);
     const heads = await js(`const h = document.querySelectorAll('.ft8-view.active .ft8-head span'); return h[4].getBoundingClientRect().left + 55 <= h[5].getBoundingClientRect().left;`);

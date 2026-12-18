@@ -124,7 +124,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const haltBtn = h('button', { class: 'danger' }, 'Halt TX') as HTMLButtonElement;
   const tuneBtn = h('button', { title: 'Send a steady tone to adjust drive level' }, 'Tune') as HTMLButtonElement;
   const cqBtn = h('button', {}, 'Call CQ') as HTMLButtonElement;
-  const logCard = h('div', { class: 'tx-log' });
+  // a finished QSO pops up over the screen; not modal, so Halt TX and the rest stay usable
+  const logCard = h('dialog', { class: 'tx-log', 'aria-label': 'Log QSO' }) as HTMLDialogElement;
+  logCard.addEventListener('cancel', e => e.preventDefault()); // Esc: it stays until Log QSO or Discard
+  let logShown = '';
   const autoCq = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const autoCall = h('input', { type: 'checkbox' }) as HTMLInputElement;
   autoCq.onchange = () => set({ a: 'auto', cq: autoCq.checked });
@@ -272,13 +275,19 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
     txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
     const q = t.pendingLog;
-    logCard.replaceChildren(...(q ? [
-      h('div', {}, `QSO with ${q.call}${q.grid ? ' (' + q.grid + ')' : ''} complete · sent ${q.rstSent ?? '?'} · rcvd ${q.rstRcvd ?? '?'}`),
-      h('div', { class: 'row' },
-        h('button', { class: 'primary', onclick: () => set({ a: 'log' }) }, 'Log QSO'),
-        h('button', { class: 'ghost', onclick: () => set({ a: 'dismissLog' }) }, 'Discard')),
-    ] : []));
-    logCard.classList.toggle('show', !!q);
+    const shown = q ? JSON.stringify(q) : '';
+    if (shown !== logShown) {
+      logShown = shown;
+      logCard.replaceChildren(...(q ? [
+        h('b', {}, 'Log QSO'),
+        h('div', {}, `QSO with ${q.call}${q.grid ? ' (' + q.grid + ')' : ''} complete · sent ${q.rstSent ?? '?'} · rcvd ${q.rstRcvd ?? '?'}`),
+        h('div', { class: 'row' },
+          h('button', { class: 'primary', onclick: () => set({ a: 'log' }) }, 'Log QSO'),
+          h('button', { class: 'ghost', onclick: () => set({ a: 'dismissLog' }) }, 'Discard')),
+      ] : []));
+    }
+    if (q && !logCard.open) logCard.show();
+    if (!q && logCard.open) logCard.close();
   };
 
   // ---------------- band activity
@@ -301,7 +310,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     freq.el,
     statusLine,
     wf,
-    logCard,   // on its own, not in the transmit panel: there it was below what a small window shows
+    logCard,   // a pop-up: placed over the screen, whatever the window's size
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
         h('div', { class: 'ft8-head' },
@@ -366,9 +375,14 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         list.append(h('div', { class: 'slot-sep' }, `${d.utc.slice(0, 2)}:${d.utc.slice(2, 4)}:${d.utc.slice(4, 6)} · ${d.mode}`));
       }
       const words = d.msg.split(/\s+/);
+      const toMe = !!me && words.includes(me);
+      // the station we are working, whoever it is sending to
+      const inQso = !toMe && !!tx?.dxCall && words.includes(tx.dxCall.toUpperCase());
       const cls = ['ft8-row',
         words[0] === 'CQ' ? 'cq' : '',
-        me && words.includes(me) ? 'me' : '',
+        toMe ? 'me' : '',
+        inQso ? 'me qso' : '',
+        live && (toMe || inQso) ? 'flash' : '',
         d.doubtful ? 'doubtful' : '',
         d.dx ? `dx-${d.dx}` : ''].join(' ');
       const row = h('div', {

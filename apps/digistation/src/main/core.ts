@@ -150,6 +150,7 @@ export class Core extends EventEmitter {
       workDir: dirs.ft8Work,
       depth: () => f().depth,
       saveDir: () => (f().saveWav ? dirs.ft8() : null),
+      sentDuring: (from, to) => this.tx?.sentDuring(from, to) ?? false,
     });
     this.ft8.configure(f().mode, f().periods?.[f().mode], f().submodes?.[f().mode]);
     this.ft8.dialHz = f().dialHz;
