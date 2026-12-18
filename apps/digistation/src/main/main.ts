@@ -369,6 +369,8 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   core.disposeAll();
   web.stop().finally(() => app.quit());
+  // whatever still hangs (a radio port that won't close, a connection): DigiStation ends anyway
+  setTimeout(() => app.exit(0), 8000).unref();
 });
 
 // However DigiStation ends (a window closed, the system shutting down): first the radio back to receive if HRD left it
@@ -377,5 +379,6 @@ let shareStopped = false;
 app.on('will-quit', e => {
   if (shareStopped) return;
   e.preventDefault();
-  void core.stopCatShare().finally(() => { shareStopped = true; app.quit(); });
+  // the radio back to receive first, but never more than 3 seconds
+  void Promise.race([core.stopCatShare(), new Promise(r => setTimeout(r, 3000))]).finally(() => { shareStopped = true; app.quit(); });
 });

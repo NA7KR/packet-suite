@@ -12,6 +12,9 @@
   went stale: HRD answered OK, but the band, the mode and Tune did nothing.
 - Tune radio always changes the frequency, even when the radio won't take the mode; it says so.
 - HRD that answers a mode change with nothing: DigiStation checks what mode HRD shows instead of failing.
+- Closing DigiStation could leave it running unseen: a browser still connected to the web interface, or a radio port
+  that would not close, held it up. Now connections are closed at once, radio sharing gets 3 seconds (after putting
+  the radio back to receive), and DigiStation ends after 8 seconds whatever still hangs.
 
 ### Known issues
 - Tested with a simulated radio, not yet on the air.
