@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.35 — 2026-12-18
 
 ### Changed
 - **Log QSO** is a pop-up now: when a QSO is complete it comes up over the FT8 screen, in any window size, and stays
@@ -12,6 +12,9 @@
   Enable TX off, or **Halt TX**, now unticks Auto CQ and Auto Call as well.
 - **FT8 and the other WSJT-X modes:** your own transmission no longer comes back as a decode (for example
   `CQ <your call>` at -25 dB in your own transmit period). As in WSJT-X, a period you transmitted in is not decoded.
+
+### Known issues
+- Not yet tried on the air: the problems were seen live with 0.1.33 on an FTDX10, and the fixes tested on the bench.
 
 ## 0.1.34 — 2026-12-17
 
