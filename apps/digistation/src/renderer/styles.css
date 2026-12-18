@@ -822,3 +822,11 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+
+/* FT8 transmit panel: HRD not on radio sharing, the live TX level, the radio's ALC */
+.ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }
+.ft8-tx .tx-level { display: grid; grid-template-columns: auto 1fr 3.5em; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ft8-tx .tx-level input { width: 100%; }
+.ft8-tx .tx-level-num { text-align: right; font-family: var(--mono); color: var(--text); }
+.ft8-tx .tx-alc { font: 12px var(--mono); color: #4ade80; }
+.ft8-tx .tx-alc.high { color: #fff; background: var(--err); padding: 2px 6px; border-radius: 4px; font-weight: 700; }

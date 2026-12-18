@@ -33,6 +33,7 @@ class SimRadio {
   log: string[] = [];
   cat = false; mox = false; mic = false;
   rm6 = 52;
+  rm4 = 0;
   hz = '014074000';
   link: (RadioLink & { drop(): void }) | null = null;
   opens = 0;
@@ -85,6 +86,7 @@ class SimRadio {
     if (c === 'TX0;') { if (this.deaf) this.deaf--; else this.cat = false; return null; }
     if (c === 'MX1;') { this.mox = true; return null; }
     if (c === 'MX0;') { this.mox = false; return null; }
+    if (c === 'RM4;') return `RM4${String(this.tx ? this.rm4 : 0).padStart(3, '0')}000;`;
     if (c === 'RM6;') return `RM6${String(this.tx ? this.rm6 : 0).padStart(3, '0')}000;`;
     if (c === 'FA;') return `FA${this.hz};`;
     if (/^FA\d{9};$/.test(c)) { this.hz = c.slice(2, 11); return null; }
@@ -110,7 +112,7 @@ const connectHrd = (port: number) => new Promise<Hrd>((res, rej) => { const s = 
 async function setup(t: TestContext, o: { silentMs?: number; radio?: SimRadio } = {}) {
   const radio = o.radio ?? new SimRadio();
   const share = new CatShare({ open: radio.open, port: 0, retryMs: 60, silentMs: o.silentMs });
-  const notices: string[] = [], meter: { tx: boolean; swr: number | null }[] = [];
+  const notices: string[] = [], meter: { tx: boolean; swr: number | null; alc?: number | null }[] = [];
   share.on('notice', (n: string) => notices.push(n));
   share.on('meter', m => meter.push(m));
   t.after(() => share.stop());
@@ -212,7 +214,8 @@ test('HRD\'s own fresh polls are used: no second question', async t => {
   await sleep(300);
   const from = radio.log.length, seen = hrd.got.length;
   await sleep(1000);
-  const sent = radio.log.length - from, answered = hrd.got.length - seen;
+  // HRD does not read the ALC: DigiStation asks for that one itself
+  const sent = radio.log.slice(from).filter(c => c !== 'RM4;').length, answered = hrd.got.length - seen;
   assert.ok(Math.abs(sent - answered) <= 2, `${sent} sent, ${answered} for HRD`);
 });
 
@@ -394,4 +397,14 @@ test('the serial port: 38400 8N2, RTS on, DTR off; the Standard port is never op
   assert.ok(closed);
   await assert.rejects(openCatPort('COM4', 38400, SP), /Standard/);
   assert.equal(made.length, 1);
+});
+
+test('ALC from the RM4 meter while transmitting, as a share of the meter; unkey puts the radio back', async t => {
+  const { radio, share, hrd, meter } = await setup(t);
+  radio.rm4 = 153; // 60 %
+  hrd.send('TX1;');
+  await until('ALC read', () => meter.some(m => m.tx && m.alc === 60));
+  assert.ok(meter.some(m => m.tx && m.swr !== null), 'SWR still read too');
+  share.unkey();
+  await until('back to receive', () => meter.at(-1)?.tx === false);
 });

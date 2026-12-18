@@ -1084,6 +1084,7 @@ async function editSettings() {
   const swrHost = h('input', { placeholder: '127.0.0.1', value: swrSet.host ?? '' }) as HTMLInputElement;
   const swrPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '4533', value: swrSet.port ?? '' }) as HTMLInputElement;
   const swrLimit = h('input', { type: 'number', min: 0, max: 25, step: 0.1, value: swrSet.limit ?? 2.5 }) as HTMLInputElement;
+  const swrStop = h('input', { type: 'number', min: 0, max: 25, step: 0.1, value: swrSet.stopAbove ?? 3 }) as HTMLInputElement;
   const drawSwr = () => {
     const kinds = h('div', { class: 'kinds' }, ...(['off', 'rig', 'net', 'share'] as const).map(k => h('button', {
       type: 'button', class: swrSet.source === k ? 'sel' : '', onclick: () => { swrSet.source = k; drawSwr(); },
@@ -1092,7 +1093,8 @@ async function editSettings() {
     if (swrSet.source === 'net') kids.push(field('rigctld host', swrHost), field('Port', swrPort, '', 'Works while HRD controls the radio'));
     if (swrSet.source === 'rig') kids.push(h('div', { class: 'full note' }, 'For Radio control set to Hamlib, with a radio Hamlib can read SWR from.'));
     if (swrSet.source === 'share') kids.push(h('div', { class: 'full note' }, 'Needs Share the radio with HRD, below.'));
-    if (swrSet.source !== 'off') kids.push(field('Warn above SWR', swrLimit, '', '0: never. It only warns: DigiStation goes on transmitting'));
+    if (swrSet.source !== 'off') kids.push(field('Warn above SWR', swrLimit, '', '0: never. A warning (and the alarm below); transmitting goes on'),
+      field('Stop transmitting above SWR', swrStop, '', 'Held for a second: TX is halted and the radio put back to receive. 0: never'));
     if (swrSet.source !== 'off') kids.push(alBox);
     swrBox.replaceChildren(...kids);
   };
@@ -1545,7 +1547,8 @@ async function editSettings() {
     s.rig = { ...rs };
     if (swrSet.source !== 'off' || s.swr || cs.enabled) {
       s.swr = { source: swrSet.source, host: swrHost.value.trim() || undefined, port: Number(swrPort.value) || undefined,
-        limit: swrLimit.value === '' ? undefined : Math.max(0, Number(swrLimit.value) || 0) };
+        limit: swrLimit.value === '' ? undefined : Math.max(0, Number(swrLimit.value) || 0),
+        stopAbove: swrStop.value === '' ? undefined : Math.max(0, Number(swrStop.value) || 0) };
     }
     if (alSound.checked || alLight.checked || s.swrAlarm) s.swrAlarm = readAlarm();
     if (csOn.checked || s.catShare) {

@@ -327,6 +327,12 @@ export class Core extends EventEmitter {
     const radio = (e: RadioEvent) => this.emit('radio', e);
     this.swr.on('swr', (swr: SwrState) => { this.alarm.update(swr); radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } }); });
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
+    // SWR over the stop limit: halt FT8 and the rest, and unkey the radio, whoever keyed it
+    this.swr.on('stop', () => {
+      this.tx.halt();
+      void this.rig?.ptt(false).catch(() => undefined);
+      this.share?.unkey();
+    });
   }
 
   /** SWR while transmitting */
@@ -365,7 +371,10 @@ export class Core extends EventEmitter {
       await old?.stop();
       if (!want?.enabled || !want.device) { if (old) this.emit('radio', { type: 'share', status: this.catShareStatus() } satisfies RadioEvent); return; }
       const s = this.share = makeCatShare(want);
-      s.on('meter', m => this.swr.shared(m));
+      s.on('meter', (m: { tx: boolean; swr: number | null; alc: number | null }) => {
+        this.swr.shared(m);
+        this.emit('radio', { type: 'alc', tx: m.tx, alc: m.alc } satisfies RadioEvent);
+      });
       s.on('notice', (text: string, level: 'info' | 'error') => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent));
       s.on('status', (status: CatShareStatus) => { if (this.share === s) this.emit('radio', { type: 'share', status } satisfies RadioEvent); });
       await s.start().catch(e => this.emit('radio', { type: 'notice', text: (e as Error).message, level: 'error' } satisfies RadioEvent));

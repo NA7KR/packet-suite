@@ -774,6 +774,8 @@ export interface SwrSettings {
   port?: number;
   /** warn above this SWR (default 2.5; 0: never) */
   limit?: number;
+  /** stop transmitting when the SWR stays above this for a second (default 3; 0: never) */
+  stopAbove?: number;
 }
 
 export type AlarmTone = 'beep' | 'siren' | 'warble';
@@ -835,6 +837,8 @@ export interface SwrState { tx: boolean; swr: number | null; high: boolean; alar
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }
   | { type: 'share'; status: CatShareStatus }
+  /** the radio's ALC while transmitting, 0-100 % of its meter (radio sharing only); null when not known */
+  | { type: 'alc'; tx: boolean; alc: number | null }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
 
 export interface Ft8Qso {
