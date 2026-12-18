@@ -41,7 +41,7 @@ async function rigctld(t: TestContext, answer: (q: string) => string | null) {
 }
 
 function meter(t: TestContext, s: SwrSettings, rig?: Parameters<typeof rigctldOf>[0]) {
-  const m = new SwrMeter({ settings: () => s, rig: () => rig, ms: { first: 10, every: 20, answer: 150, over: 60 } });
+  const m = new SwrMeter({ settings: () => s, rig: () => rig, ms: { first: 10, every: 20, answer: 150, over: 60, stop: 80 } });
   const states: SwrState[] = [], notices: string[] = [];
   m.on('swr', (x: SwrState) => states.push(x));
   m.on('notice', (x: string) => notices.push(x));
@@ -131,7 +131,7 @@ test('high SWR: warned once per transmission, when it stays high', async t => {
   m.shared({ tx: false, swr: null });
   m.shared({ tx: true, swr: 3 });
   await until('the next transmission', () => notices.length === 2);
-  const off = meter(t, { source: 'share', limit: 0 });
+  const off = meter(t, { source: 'share', limit: 0, stopAbove: 0 });
   off.m.shared({ tx: true, swr: 20 });
   await sleep(100);
   assert.deepEqual(off.notices, []);
@@ -153,4 +153,30 @@ test('the radio control\'s rigctld', () => {
   assert.deepEqual(rigctldOf({ kind: 'hamlib' }), { host: '127.0.0.1', port: 4532 });
   assert.deepEqual(rigctldOf({ kind: 'hamlib', host: '10.0.0.5', port: 4600 }), { host: '10.0.0.5', port: 4600 });
   assert.deepEqual(rigctldOf({ kind: 'hamlib', host: '10.0.0.5', hamlibStart: true, model: 1042, device: 'COM3' }), { host: '127.0.0.1', port: 4532 });
+});
+
+test('SWR over the stop limit for a moment stops transmitting, once a transmission', async t => {
+  const { m, notices } = meter(t, { source: 'share', limit: 2, stopAbove: 3 });
+  const stops: number[] = [];
+  m.on('stop', (v: number) => stops.push(v));
+  m.shared({ tx: true, swr: 5 }); // a moment only
+  m.shared({ tx: true, swr: 1.3 });
+  await sleep(150);
+  assert.deepEqual(stops, []);
+  m.shared({ tx: true, swr: 4 });
+  await until('stopped', () => stops.length === 1);
+  assert.equal(stops[0], 4);
+  assert.ok(notices.some(n => /Transmitting stopped: SWR 4\.00 stayed over 3/.test(n)));
+  m.shared({ tx: true, swr: 4.5 });
+  await sleep(150);
+  assert.equal(stops.length, 1, 'once a transmission');
+  m.shared({ tx: false, swr: null });
+  m.shared({ tx: true, swr: 4 });
+  await until('stopped again', () => stops.length === 2);
+  const off = meter(t, { source: 'share', stopAbove: 0 });
+  const none: number[] = [];
+  off.m.on('stop', (v: number) => none.push(v));
+  off.m.shared({ tx: true, swr: 9 });
+  await sleep(150);
+  assert.deepEqual(none, [], '0: never');
 });

@@ -99,12 +99,17 @@ class RigctldAsk {
   }
 }
 
-/** Events: 'swr' (SwrState), 'notice' (text, 'info' | 'error'). */
+/** SWR that stops transmitting, held this long (ms), unless the settings say otherwise */
+export const SWR_STOP = 3;
+
+/** Events: 'swr' (SwrState), 'notice' (text, 'info' | 'error'), 'stop' (swr) when it stays over the stop limit. */
 export class SwrMeter extends EventEmitter {
   state: SwrState = { tx: false, swr: null, high: false };
   private n = 0;
   private asker: RigctldAsk | null = null;
   private overTimer: NodeJS.Timeout | null = null;
+  private stopTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
   private warned = false;
   private said = '';
 
@@ -112,7 +117,7 @@ export class SwrMeter extends EventEmitter {
     settings(): SwrSettings;
     rig(): RigSettings | undefined;
     /** for tests: the first question after keying, then the pause between them, the time to answer, over the limit this long */
-    ms?: { first?: number; every?: number; answer?: number; over?: number };
+    ms?: { first?: number; every?: number; answer?: number; over?: number; stop?: number };
   }) { super(); }
 
   /** DigiStation keyed the radio, or went back to receive. Returns at once. */
@@ -176,7 +181,20 @@ export class SwrMeter extends EventEmitter {
 
   private show(tx: boolean, swr: number | null) {
     const was = this.state;
-    if (!tx || !was.tx) this.warned = false;
+    if (!tx || !was.tx) this.warned = this.stopped = false;
+    // over the stop limit for a second: stop transmitting (once a transmission)
+    const stopAt = this.d.settings().stopAbove ?? SWR_STOP;
+    const stop = tx && swr !== null && stopAt > 0 && swr > stopAt;
+    if (!stop && this.stopTimer) { clearTimeout(this.stopTimer); this.stopTimer = null; }
+    if (stop && !this.stopTimer && !this.stopped) {
+      this.stopTimer = setTimeout(() => {
+        this.stopTimer = null;
+        this.stopped = true;
+        const v = this.state.swr ?? swr;
+        this.emit('stop', v);
+        this.emit('notice', `Transmitting stopped: SWR ${v.toFixed(2)} stayed over ${stopAt}. Check the antenna before transmitting again.`, 'error');
+      }, this.d.ms?.stop ?? 1000);
+    }
     const limit = this.d.settings().limit ?? SWR_LIMIT;
     const over = tx && swr !== null && limit > 0 && swr > limit;
     if (!over && this.overTimer) { clearTimeout(this.overTimer); this.overTimer = null; }

@@ -217,6 +217,28 @@ export interface LogSettings {
   hasWrlKey?: boolean;
   /** a WRL logbook id; empty = the account's default logbook */
   wrlLogbookId?: string;
+  /** read HRD Logbook's MySQL database, live, for worked before and confirmed in the decode list */
+  hrdLog?: boolean;
+  /** sqlite (HRD's default now): its logbook file; mysql: a MySQL / MariaDB server */
+  hrdLogKind?: 'sqlite' | 'mysql';
+  hrdLogFile?: string;
+  hrdLogHost?: string;
+  hrdLogPort?: number;
+  hrdLogDb?: string;
+  hrdLogUser?: string;
+  /** write-only from the renderer; stored encrypted */
+  hrdLogPassword?: string;
+  hasHrdLogPassword?: boolean;
+  /** the contacts table; empty = found by itself (TABLE_HRD_CONTACTS_V01) */
+  hrdLogTable?: string;
+  /** download my log from LoTW, for worked before and confirmed in the decode list */
+  lotwLog?: boolean;
+  /** check LoTW for new QSOs and confirmations this often, in minutes (default 30, at least 15) */
+  lotwEveryMin?: number;
+  lotwUser?: string;
+  /** write-only from the renderer: the LoTW website password; stored encrypted */
+  lotwPassword?: string;
+  hasLotwPassword?: boolean;
   /** operator's call when it isn't the station call (ADIF OPERATOR); empty = none */
   operator?: string;
   /** log FT8, FT4 and the other WSJT-X modes as RTTY (some contests want that) */
@@ -661,6 +683,12 @@ export interface Ft8Settings {
   lotw?: boolean;
   /** … who uploaded to LoTW within this many days (default 365) */
   lotwDays?: number;
+  /** flash orange for a DXCC country not worked on this band and mode (default on) */
+  wantDxcc?: boolean;
+  /** … for a US state not worked on this band and mode */
+  wantState?: boolean;
+  /** … for a WPX prefix not worked on this band and mode */
+  wantPfx?: boolean;
   /** colour for stations already worked on this band (default amber); '' = dim them instead */
   b4Color?: string;
   /** audio output to the radio, by label */
@@ -747,6 +775,8 @@ export interface SwrSettings {
   port?: number;
   /** warn above this SWR (default 2.5; 0: never) */
   limit?: number;
+  /** stop transmitting when the SWR stays above this for a second (default 3; 0: never) */
+  stopAbove?: number;
 }
 
 export type AlarmTone = 'beep' | 'siren' | 'warble';
@@ -808,6 +838,8 @@ export interface SwrState { tx: boolean; swr: number | null; high: boolean; alar
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }
   | { type: 'share'; status: CatShareStatus }
+  /** the radio's ALC while transmitting, 0-100 % of its meter (radio sharing only); null when not known */
+  | { type: 'alc'; tx: boolean; alc: number | null }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
 
 export interface Ft8Qso {
@@ -883,8 +915,12 @@ export interface Ft8Decode {
   country?: string;
   /** its flag (flags/<code>.svg), when there is one */
   flag?: string;
-  /** from the log: a country never worked, one not yet worked on this band, or this call worked on this band */
+  /** from the log, on this band and mode: something wanted is new (flashes), something is new, or nothing is */
   dx?: DxStatus;
+  /** each column, on this band and mode: 0 new, 1 worked, 2 confirmed; missing = not known (no state outside the US) */
+  b4?: Ft8B4;
+  /** what makes it wanted ("New country (DXCC)") */
+  dxWhy?: string;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
   dist?: string;
   /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
@@ -893,7 +929,14 @@ export interface Ft8Decode {
   state?: string;
 }
 
-export type DxStatus = 'new-country' | 'new-country-band' | 'worked';
+export interface HrdLogTest { kind?: 'sqlite' | 'mysql'; file?: string; host?: string; port?: number; database?: string; user?: string; password?: string; table?: string }
+
+export interface LotwLogStatus { qsos: number; confirmed: number; downloaded?: number; result?: string; busy?: boolean }
+
+export type DxStatus = 'wanted' | 'new' | 'done';
+
+/** B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
+export interface Ft8B4 { b: 0 | 1 | 2; s?: 0 | 1 | 2; c?: 0 | 1 | 2; cty?: 0 | 1 | 2; p?: 0 | 1 | 2; pfx?: string }
 
 export type DataFileKind = 'cty' | 'lotw';
 
@@ -1081,6 +1124,13 @@ export interface PacketApi {
   dataFiles(): Promise<DataFilesStatus>;
   /** download one of them now; resolves with the new status when done */
   updateDataFile(which: DataFileKind): Promise<DataFilesStatus>;
+  /** my log from LoTW: how many QSOs, how many confirmed, when downloaded */
+  lotwLogStatus(): Promise<LotwLogStatus>;
+  updateLotwLog(): Promise<LotwLogStatus>;
+  /** read HRD Logbook's database now, with the settings given (a password left empty: the saved one) */
+  hrdLogTest(p: HrdLogTest): Promise<string>;
+  /** HRD logbook files found on this computer */
+  hrdLogFind(): Promise<string[]>;
   /** open a DX cluster connection's window (desktop app only) */
   openCluster(profileId: string): Promise<void>;
   openFolder(which: 'downloads' | 'incoming' | 'logs' | 'outgoing' | 'data' | 'clips' | 'sstv'): Promise<void>;

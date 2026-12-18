@@ -29,7 +29,17 @@ import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
 /** what the decode list's colours mean (from the log), shown on hover */
-const DX_TIP: Record<string, string> = { 'new-country': 'New country', 'new-country-band': 'New country on this band', worked: 'Worked before on this band (B4)' };
+/** ALC above this share of the meter, for a few readings in a row, is too much drive for a digital mode */
+const ALC_HIGH = 30;
+const DX_TIP: Record<string, string> = { new: 'Something new on this band and mode', done: 'Nothing new on this band and mode' };
+/** the worked-before columns: B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
+const B4_COLS = [['b', 'B', 'This call'], ['s', 'S', 'US state'], ['c', 'C', 'County'], ['cty', 'Cty', 'DXCC country'], ['p', 'P', 'WPX prefix']] as const;
+const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
+  const v = d.b4?.[k];
+  const what = k === 's' ? d.state : k === 'cty' ? d.country : k === 'p' ? d.b4?.pfx : undefined;
+  const tip = `${name}${what ? ' ' + what : ''}: ${v === undefined ? 'not known' : v === 0 ? 'new on this band and mode' : v === 2 ? 'worked and confirmed' : 'worked, not confirmed'}`;
+  return h('span', { class: `b4 ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
+};
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
 /** dark blue → cyan → yellow → red */
@@ -111,6 +121,41 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   // ---------------- transmit panel
   let tx: Ft8TxState | null = null;
   const rigLine = h('div', { class: 'tx-rig note' });
+  const hrdLine = h('div', { class: 'tx-hrd note', hidden: true });
+  // what the note says depends on who works the radio: through HRD nothing reaches it until HRD connects
+  const hrdText = (kind?: string) => {
+    const self = kind === 'share';
+    hrdLine.classList.toggle('down', !self);
+    hrdLine.textContent = self
+      ? '⚠ HRD is not connected to radio sharing (port 2001). DigiStation still works the radio; HRD follows once it connects.'
+      : '⚠ Radio not working: HRD is not connected to radio sharing (port 2001). Start HRD and connect it to port 2001 before transmitting.';
+  };
+  hrdText();
+  void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
+  // transmit level, live, and the radio's ALC while transmitting (with radio sharing)
+  const txLevel = h('input', { type: 'range', min: 1, max: 100, title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
+  const txLevelNum = h('span', { class: 'tx-level-num' });
+  const alcLine = h('div', { class: 'tx-alc', hidden: true });
+  let alcHigh = 0;
+  void api.getSettings().then(s => { txLevel.value = String(Math.round((s.ft8?.txLevel ?? 0.3) * 100)); txLevelNum.textContent = txLevel.value + '%'; });
+  txLevel.addEventListener('input', () => { txLevelNum.textContent = txLevel.value + '%'; });
+  txLevel.addEventListener('change', async () => {
+    const cur = await api.getSettings();
+    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
+    await api.saveSettings(cur).catch(e => toast((e as Error).message, 'err'));
+  });
+  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
+  void api.catShareStatus?.().then(shareState).catch(() => undefined);
+  api.onRadio(e => {
+    if (e.type === 'share') shareState(e.status);
+    if (e.type !== 'alc') return;
+    alcLine.hidden = !e.tx || e.alc === null;
+    if (alcLine.hidden) { alcHigh = 0; return; }
+    alcHigh = e.alc! > ALC_HIGH ? alcHigh + 1 : 0;
+    const high = alcHigh >= 3; // a moment of ALC at the start is normal
+    alcLine.textContent = high ? `ALC ${e.alc}% — too high: lower the TX level` : `ALC ${e.alc}%`;
+    alcLine.classList.toggle('high', high);
+  });
   const txBanner = h('div', { class: 'tx-banner' });
   const dxCall = h('input', { placeholder: 'DX call', style: 'text-transform:uppercase' }) as HTMLInputElement;
   const dxGrid = h('input', { placeholder: 'Grid', style: 'text-transform:uppercase' }) as HTMLInputElement;
@@ -231,6 +276,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   cqBtn.onclick = () => set({ a: 'cq' });
   const txPanel = h('aside', { class: 'ft8-tx' },
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
+    hrdLine,
     txBanner,
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
     autoRow,
@@ -238,6 +284,8 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     msgList,
     freeText,
     h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
+    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    alcLine,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
 
@@ -314,7 +362,9 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
         h('div', { class: 'ft8-head' },
-          h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message'), h('span', { class: 'ctry' }, 'Country')),
+          h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message'),
+          ...B4_COLS.map(([, l, name]) => h('span', { class: 'b4', title: `${name}: ✓ worked on this band and mode (green: confirmed), ✗ new` }, l)),
+          h('span', { class: 'ctry' }, 'Country')),
         list,
         h('div', { class: 'ft8-foot' },
           selected,
@@ -383,8 +433,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         toMe ? 'me' : '',
         inQso ? 'me qso' : '',
         live && (toMe || inQso) ? 'flash' : '',
+        live && d.dx === 'wanted' ? 'want-flash' : '',
         d.doubtful ? 'doubtful' : '',
-        d.dx ? `dx-${d.dx}` : ''].join(' ');
+        d.dx ? `dx-${d.dx}` : '',
+        d.b4 ? `b4b${d.b4.b}` : ''].join(' ');
       const row = h('div', {
         class: cls, title: d.doubtful ? 'Low confidence decode' : 'Double-click to call',
         ondblclick: () => { set({ a: 'call', decode: d }); },
@@ -399,7 +451,8 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
       h('span', {}, `${d.utc.slice(0, 2)}${d.utc.slice(2, 4)}${d.utc.slice(4, 6)}`),
       h('span', {}, String(d.snr)), h('span', {}, d.dt.toFixed(1)), h('span', {}, String(d.freq)),
       h('span', { class: 'msg' }, d.msg),
-      h('span', { class: 'ctry', title: [d.country, d.state, d.dist, d.lotw ? 'LoTW user' : '', DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
+      ...B4_COLS.map(([k, , name]) => b4Cell(d, k, name)),
+      h('span', { class: 'ctry', title: [d.country, d.state, d.dist, d.lotw ? 'LoTW user' : '', d.dxWhy ?? DX_TIP[d.dx ?? '']].filter(Boolean).join(' · ') },
         d.flag && /^[a-z]{2}(-[a-z]{2,3})?$/.test(d.flag) ? h('img', { class: 'flag', src: `flags/${d.flag}.svg`, alt: '', loading: 'lazy' }) : null,
         d.lotw ? h('span', { class: 'lotw' }, 'LoTW') : null,
         h('span', { class: 'name' }, d.country ?? ''),

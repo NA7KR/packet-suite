@@ -440,7 +440,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .wf-axis span { position: absolute; top: 3px; transform: translateX(-50%); }
 .wf-axis span:first-child { transform: none; padding-left: 4px; }
 .ft8-head, .ft8-row {
-  display: grid; grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) minmax(0, 240px); gap: 6px; padding: 2px 14px;
+  display: grid; grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) repeat(3, 18px) 26px 18px minmax(0, 220px); gap: 6px; padding: 2px 14px;
   font: var(--term-size)/1.45 var(--mono);
 }
 .ft8-head .ctry { overflow: hidden; }
@@ -463,23 +463,34 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 .ft8-row .ctry { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-family: var(--sans, inherit); font-size: .9em; }
 .ft8-row .ctry img.flag { width: 18px; height: 13px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(127,127,127,.35); object-fit: cover; }
 .ft8-row .ctry .dist { color: var(--faint); }
-/* colours from the log (as WSJT-X's New DXCC / New DXCC on band): a call to me keeps its own colour */
-.ft8-row.dx-new-country:not(.me) { background: color-mix(in srgb, #e879f9 24%, transparent); }
-.ft8-row.dx-new-country .ctry { color: #f0abfc; font-weight: 700; }
-.ft8-row.dx-new-country-band:not(.me) { background: color-mix(in srgb, #a78bfa 15%, transparent); }
-.ft8-row.dx-new-country-band .ctry { color: #c4b5fd; }
-/* worked before on this band (B4): its own colour (Settings → Digital modes), or dimmed */
-.ft8-row.dx-worked:not(.me) { background: color-mix(in srgb, var(--b4, #f59e0b) 14%, transparent); }
-.ft8-row.dx-worked:not(.me) .msg, .ft8-row.dx-worked:not(.me) .ctry { color: var(--b4, #f59e0b); }
-body.b4-dim .ft8-row.dx-worked:not(.me) { background: none; }
-body.b4-dim .ft8-row.dx-worked:not(.me) .msg, body.b4-dim .ft8-row.dx-worked:not(.me) .ctry { color: inherit; opacity: .55; }
+/* colours from the logs, on this band and mode, for the whole row (a call to me keeps its red):
+   green = worked and confirmed, yellow = worked, not confirmed, orange = not worked on this band and mode,
+   flashing orange = something hunted (Settings → Digital modes) */
+.ft8-row.dx-done:not(.me), .ft8-row.dx-new.b4b2:not(.me) { color: #4ade80; opacity: .75; }
+.ft8-row.dx-done.b4b1:not(.me), .ft8-row.dx-new.b4b1:not(.me) { color: var(--b4, #eab308); opacity: 1; }
+.ft8-row.dx-new:not(.me) { color: #fb923c; font-weight: 600; }
+.ft8-row.dx-wanted:not(.me) { color: #fdba74; font-weight: 700; background: color-mix(in srgb, #f97316 28%, transparent); }
+.ft8-row.dx-wanted.want-flash:not(.me) { animation: ft8-want .5s steps(1) 12 alternate; }
+@keyframes ft8-want { from { background: #f97316; color: #fff; } }
+@media (prefers-reduced-motion: reduce) { .ft8-row.want-flash { animation: none; } }
+.ft8-row:is(.dx-done, .dx-new, .dx-wanted):not(.me) .ctry, .ft8-row:is(.dx-done, .dx-new, .dx-wanted):not(.me) .ctry .dist { color: inherit; }
+/* the worked-before columns: ✓ worked (green when confirmed), ✗ new, – not known */
+.ft8-head .b4, .ft8-row .b4 { text-align: center; }
+.ft8-row .b4.yes { color: var(--b4, #eab308); }
+.ft8-row .b4.conf { color: #4ade80; }
+.ft8-row .b4.no { color: #fb923c; font-weight: 700; }
+.ft8-row .b4.na { color: var(--faint, #6b7280); opacity: .6; }
 /* LoTW user tag in the Country column */
 .ft8-row .ctry .lotw { margin-right: 6px; padding: 0 4px; border-radius: 3px; font-size: .8em; font-weight: 700; color: #fff; background: #2563eb; vertical-align: 1px; }
 .data-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .data-file .hint { flex-basis: 100%; }
 @media (prefers-color-scheme: light) {
-  .ft8-row.dx-new-country .ctry { color: #a21caf; }
-  .ft8-row.dx-new-country-band .ctry { color: #6d28d9; }
+  .ft8-row.dx-done:not(.me), .ft8-row.dx-new.b4b2:not(.me) { color: #15803d; }
+  .ft8-row.dx-done.b4b1:not(.me), .ft8-row.dx-new.b4b1:not(.me) { color: #a16207; }
+  .ft8-row.dx-new:not(.me) { color: #c2410c; }
+  .ft8-row.dx-wanted:not(.me) { color: #9a3412; }
+  .ft8-row .b4.conf { color: #15803d; }
+  .ft8-row .b4.no { color: #c2410c; }
 }
 body.hl-underline .ft8-row.cq .msg,
 body.hl-underline .ft8-row.me .msg { text-decoration: underline 2px; text-underline-offset: 3px; }
@@ -597,7 +608,9 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
   .ft8-row.me { color: #b91c1c; }
 }
 @media (max-width: 720px) {
-  .ft8-head, .ft8-row { grid-template-columns: 50px 30px 32px 40px minmax(0, 1fr) 24px; gap: 4px; padding: 2px 8px; font-size: 12px; }
+  /* a phone: DT and Freq make room for the worked-before columns */
+  .ft8-head, .ft8-row { grid-template-columns: 46px 26px minmax(0, 1fr) repeat(3, 13px) 20px 13px 20px; gap: 3px; padding: 2px 6px; font-size: 12px; }
+  .ft8-head span:nth-child(3), .ft8-head span:nth-child(4), .ft8-row > span:nth-child(3), .ft8-row > span:nth-child(4) { display: none; }
   .ft8-row .ctry .name, .ft8-head .ctry { font-size: 0; } /* narrow: the flag only (name on hover) */
   .ft8-row .ctry .lotw, .ft8-row .ctry .dist, .ft8-row .ctry .state { display: none; }
   .level { display: none; }
@@ -813,3 +826,12 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+
+/* FT8 transmit panel: HRD not on radio sharing, the live TX level, the radio's ALC */
+.ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }
+.ft8-tx .tx-hrd.down { color: #ef4444; font-weight: 600; }
+.ft8-tx .tx-level { display: grid; grid-template-columns: auto 1fr 3.5em; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ft8-tx .tx-level input { width: 100%; }
+.ft8-tx .tx-level-num { text-align: right; font-family: var(--mono); color: var(--text); }
+.ft8-tx .tx-alc { font: 12px var(--mono); color: #4ade80; }
+.ft8-tx .tx-alc.high { color: #fff; background: var(--err); padding: 2px 6px; border-radius: 4px; font-weight: 700; }

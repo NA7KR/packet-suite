@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.20.0",
+    "mysql2": "^3.27.0",
     "serialport": "^13.0.0",
     "ws": "^8.23.0"
   },

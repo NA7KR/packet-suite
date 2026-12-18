@@ -25,7 +25,7 @@ import { loadCty } from './dxc/spots';
 import { flagOf } from './dxc/flags';
 import { senderOf } from './pskreporter';
 import { gridKm } from '../shared/modes';
-import type { DxStatus, Ft8Decode } from '../shared/types';
+import type { DxStatus, Ft8B4, Ft8Decode } from '../shared/types';
 import fs from 'fs';
 import path from 'path';
 
@@ -68,20 +68,53 @@ export function countryOf(call: string, ctyFile?: string): string | undefined {
   return cty.lookup(call)?.name;
 }
 
-/** Whether we have worked this call / country: on the current band, or (anyBand) on any band. */
-export type WorkedFn = (kind: 'call' | 'ctry', key: string, anyBand: boolean) => boolean;
+/** What the log knows of a call, country or US state on the current band in this mode: 0 not worked, 1 worked, 2 confirmed. */
+export type B4Fn = (kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, mode: string) => 0 | 1 | 2;
 
-/** How the decode list colours a station, from the log: as WSJT-X's New DXCC / New DXCC on band / worked before. */
-export function dxStatus(call: string, country: string | undefined, worked: WorkedFn): DxStatus | undefined {
-  if (country && !worked('ctry', country, true)) return 'new-country';
-  if (country && !worked('ctry', country, false)) return 'new-country-band';
-  if (worked('call', call, false)) return 'worked';
-  return undefined;
+/** What the user is hunting: these flash orange when not worked on this band and mode. */
+export interface Wanted { dxcc?: boolean; state?: boolean; prefix?: boolean }
+
+/** portable suffixes that are not a place */
+const NOT_PLACE = /^(P|M|MM|AM|QRP|QRPP|A|B|LH|R|J)$/;
+
+/**
+ * The WPX prefix (CQ WPX rules): letters and digits up to the last digit before the suffix (K6RAX → K6, 2E0ABC → 2E0,
+ * 3DA0RU → 3DA0); VE3/W1AW → VE3; W1AW/7 → W7; a prefix without a digit gets a 0 (PJ/… → PJ0).
+ */
+export function wpxPrefix(call: string): string | undefined {
+  const parts = call.toUpperCase().replace(/[<>]/g, '').split('/').filter(p => p && !NOT_PLACE.test(p));
+  if (!parts.length) return undefined;
+  const base = parts.reduce((a, b) => (/\d[A-Z]+$/.test(b) && b.length > a.length) || !/\d[A-Z]+$/.test(a) ? b : a);
+  const own = (c: string) => /^([A-Z0-9]*?\d)[A-Z]+$/.exec(c)?.[1] ?? /^([A-Z0-9]*\d)[A-Z]*$/.exec(c)?.[1];
+  const other = parts.find(p => p !== base);
+  if (other && /^\d$/.test(other)) { const p = own(base); return p ? p.replace(/\d+$/, '') + other : undefined; }
+  if (other) return /\d$/.test(other) ? other : /\d/.test(other) ? own(other) : other + '0';
+  return own(base);
+}
+
+/**
+ * What is new about a station, on this band and mode: each column (this call, its US state, its DXCC country, its
+ * WPX prefix), and so the row: wanted (something the user hunts is new: flashes), new (something is), done (nothing).
+ */
+export function dxStatus(call: string, country: string | undefined, state: string | undefined, mode: string, b4: B4Fn, wanted: Wanted = {}):
+  { dx: DxStatus; b4: Ft8B4; why?: string } {
+  const f: Ft8B4 = { b: b4('call', call, mode) };
+  if (state) f.s = b4('state', state, mode);
+  if (country) f.cty = b4('ctry', country, mode);
+  const pfx = wpxPrefix(call);
+  if (pfx) { f.p = b4('pfx', pfx, mode); f.pfx = pfx; }
+  const why: string[] = [];
+  if (wanted.dxcc && f.cty === 0) why.push(`New country (${country})`);
+  if (wanted.state && f.s === 0) why.push(`New state (${state})`);
+  if (wanted.prefix && f.p === 0) why.push(`New prefix (${pfx})`);
+  if (why.length) return { dx: 'wanted', b4: f, why: why.join(' · ') };
+  return { dx: [f.b, f.s, f.cty, f.p].includes(0) ? 'new' : 'done', b4: f };
 }
 
 export interface CountryOptions {
-  /** the log, to colour new countries and stations worked before */
-  worked?: WorkedFn;
+  /** the log, to colour stations by worked before and confirmed */
+  b4?: B4Fn;
+  wanted?: Wanted;
   /** my grid, for the distance to a station whose message gives its grid */
   myGrid?: string;
   /** distance in miles (default) or km */
@@ -140,6 +173,11 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
     }
     if (flag) d.flag = flag;
     if (o.lotw?.(s.call)) d.lotw = true;
-    if (o.worked) { const st = dxStatus(s.call, e.name, o.worked); if (st) d.dx = st; }
+    if (o.b4) {
+      const st = dxStatus(s.call, e.name, US_FAMILY.has(e.prefix) ? state : undefined, d.mode ?? 'FT8', o.b4, o.wanted);
+      d.dx = st.dx;
+      d.b4 = st.b4;
+      if (st.why) d.dxWhy = st.why;
+    }
   }
 }

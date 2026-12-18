@@ -163,6 +163,10 @@ export class CatShare extends EventEmitter {
   private swrRaw = -1;
   private swrSeen = -1e9;
   private swrAsked = -1e9;
+  /** the radio's ALC meter (RM4), 0-255, read while transmitting in turn with the SWR */
+  private alcRaw = -1;
+  private alcSeen = -1e9;
+  private alcAsked = -1e9;
   private last = '';
 
   constructor(private o: CatShareOptions) { super(); }
@@ -304,6 +308,11 @@ export class CatShare extends EventEmitter {
   }
 
   /** Undo HRD's keying; kept in mind until the radio has been told. */
+  /** put the radio back to receive now, whoever keyed it (the SWR stop) */
+  unkey() {
+    if (this.link) this.write('MX0;TX0;');
+  }
+
   private toReceive(why: string) {
     if (!this.keyed || this.unkeying === this.keyings) return;
     if (!this.link) {
@@ -339,9 +348,10 @@ export class CatShare extends EventEmitter {
     if (/^TX\d;$/.test(m)) {
       this.txState = m[2];
       this.txSeen = now;
-      if (this.txState === '0') this.swrRaw = -1;
+      if (this.txState === '0') this.swrRaw = this.alcRaw = -1;
       this.checkReceive(now);
     } else if (/^RM6\d{3}/.test(m) && this.transmitting) { this.swrRaw = Number(m.slice(3, 6)); this.swrSeen = now; }
+    else if (/^RM4\d{3}/.test(m) && this.transmitting) { this.alcRaw = Number(m.slice(3, 6)); this.alcSeen = now; }
 
     const q = this.whose(m, now);
     if (q?.by === 'own') {
@@ -367,7 +377,7 @@ export class CatShare extends EventEmitter {
     }
     // a setting looks like its own answer (TX1; and TX; -> TX1;): it is never the question
     let i = s.findIndex(x => x.cmd !== m && m.startsWith(x.cmd.slice(0, -1)));
-    if (i < 0 && !/^(TX|RM6)/.test(m)) i = s.findIndex(x => x.cmd !== m && x.by !== 'own' && m.startsWith(x.cmd.slice(0, 2)));
+    if (i < 0 && !/^(TX|RM6|RM4)/.test(m)) i = s.findIndex(x => x.cmd !== m && x.by !== 'own' && m.startsWith(x.cmd.slice(0, 2)));
     return i < 0 ? undefined : s.splice(0, i + 1)[i];
   }
 
@@ -386,10 +396,12 @@ export class CatShare extends EventEmitter {
   private get transmitting() { return this.txState !== '0' && Date.now() - this.txSeen < 2000; }
 
   /** what we need to ask now */
-  private due(now: number): 'TX;' | 'RM6;' | null {
+  private due(now: number): 'TX;' | 'RM6;' | 'RM4;' | null {
     if (now - this.txSeen > 300 && now - this.txAsked > 300) return 'TX;';
-    if (this.transmitting && now - this.swrSeen > 200 && now - this.swrAsked > 200) return 'RM6;';
-    return null;
+    if (!this.transmitting) return null;
+    const swr = now - this.swrSeen > 200 && now - this.swrAsked > 200, alc = now - this.alcSeen > 200 && now - this.alcAsked > 200;
+    if (swr && alc) return this.alcAsked < this.swrAsked ? 'RM4;' : 'RM6;';
+    return swr ? 'RM6;' : alc ? 'RM4;' : null;
   }
 
   private inFlight(now: number) {
@@ -420,10 +432,10 @@ export class CatShare extends EventEmitter {
         continue;
       }
       const own = this.due(now);
-      const late = !!own && now - (own === 'TX;' ? this.txAsked : this.swrAsked) > 800;
+      const late = !!own && now - (own === 'TX;' ? this.txAsked : own === 'RM4;' ? this.alcAsked : this.swrAsked) > 800;
       if (own && (late || !this.queue.length)) {
         if (this.hrdWaits) break; // only when no answer for HRD is on its way
-        if (own === 'TX;') this.txAsked = now; else this.swrAsked = now;
+        if (own === 'TX;') this.txAsked = now; else if (own === 'RM4;') this.alcAsked = now; else this.swrAsked = now;
         this.ownWaits = true;
         this.ownSent = now;
         this.send(own, 'own');
@@ -450,10 +462,11 @@ export class CatShare extends EventEmitter {
   private meter() {
     const tx = !!this.link && this.transmitting;
     const swr = tx && this.swrRaw >= 0 && Date.now() - this.swrSeen < 1000 ? rm6ToSwr(this.swrRaw) : null;
-    const s = `${tx} ${swr}`;
+    const alc = tx && this.alcRaw >= 0 && Date.now() - this.alcSeen < 1000 ? Math.round(this.alcRaw / 2.55) : null;
+    const s = `${tx} ${swr} ${alc}`;
     if (s === this.last) return;
     this.last = s;
-    this.emit('meter', { tx, swr });
+    this.emit('meter', { tx, swr, alc });
   }
 
   // ---- HRD
