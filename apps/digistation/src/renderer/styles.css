@@ -462,10 +462,12 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 .ft8-row .ctry { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-family: var(--sans, inherit); font-size: .9em; }
 .ft8-row .ctry img.flag { width: 18px; height: 13px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(127,127,127,.35); object-fit: cover; }
 .ft8-row .ctry .dist { color: var(--faint); }
-/* colours from the logs, on this band and mode, for the whole row (a call to me keeps its red): grey = nothing new,
-   orange = something new, flashing orange = something hunted (Settings → Digital modes) */
-.ft8-row.dx-done:not(.me) { color: var(--faint, #6b7280); }
-.ft8-row.dx-new:not(.me) { color: #fb923c; }
+/* colours from the logs, on this band and mode, for the whole row (a call to me keeps its red):
+   green = worked and confirmed, yellow = worked, not confirmed, orange = not worked on this band and mode,
+   flashing orange = something hunted (Settings → Digital modes) */
+.ft8-row.dx-done:not(.me), .ft8-row.dx-new.b4b2:not(.me) { color: #4ade80; opacity: .75; }
+.ft8-row.dx-done.b4b1:not(.me), .ft8-row.dx-new.b4b1:not(.me) { color: var(--b4, #eab308); opacity: 1; }
+.ft8-row.dx-new:not(.me) { color: #fb923c; font-weight: 600; }
 .ft8-row.dx-wanted:not(.me) { color: #fdba74; font-weight: 700; background: color-mix(in srgb, #f97316 28%, transparent); }
 .ft8-row.dx-wanted.want-flash:not(.me) { animation: ft8-want .5s steps(1) 12 alternate; }
 @keyframes ft8-want { from { background: #f97316; color: #fff; } }
@@ -477,12 +479,13 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 .ft8-row .b4.conf { color: #4ade80; }
 .ft8-row .b4.no { color: #fb923c; font-weight: 700; }
 .ft8-row .b4.na { color: var(--faint, #6b7280); opacity: .6; }
-.ft8-row.dx-done:not(.me) .b4 { opacity: .55; }
 /* LoTW user tag in the Country column */
 .ft8-row .ctry .lotw { margin-right: 6px; padding: 0 4px; border-radius: 3px; font-size: .8em; font-weight: 700; color: #fff; background: #2563eb; vertical-align: 1px; }
 .data-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .data-file .hint { flex-basis: 100%; }
 @media (prefers-color-scheme: light) {
+  .ft8-row.dx-done:not(.me), .ft8-row.dx-new.b4b2:not(.me) { color: #15803d; }
+  .ft8-row.dx-done.b4b1:not(.me), .ft8-row.dx-new.b4b1:not(.me) { color: #a16207; }
   .ft8-row.dx-new:not(.me) { color: #c2410c; }
   .ft8-row.dx-wanted:not(.me) { color: #9a3412; }
   .ft8-row .b4.conf { color: #15803d; }
@@ -825,6 +828,7 @@ body.login-page, body.files-page { overflow: auto; }
 
 /* FT8 transmit panel: HRD not on radio sharing, the live TX level, the radio's ALC */
 .ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }
+.ft8-tx .tx-hrd.down { color: #ef4444; font-weight: 600; }
 .ft8-tx .tx-level { display: grid; grid-template-columns: auto 1fr 3.5em; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .ft8-tx .tx-level input { width: 100%; }
 .ft8-tx .tx-level-num { text-align: right; font-family: var(--mono); color: var(--text); }

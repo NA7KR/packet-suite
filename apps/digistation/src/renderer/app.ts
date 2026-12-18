@@ -995,7 +995,7 @@ async function editSettings() {
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
     h('div', { class: 'full section-title' }, 'Decode list'),
-    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: grey = nothing new, orange = something new, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging).'),
+    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging).'),
     field('✓ worked, not confirmed', b4Color, '', 'Colour of the tick when worked but not yet confirmed'),
     h('label', { class: 'check' }, wantDxcc, 'Flash orange: a new DXCC country'),
     h('label', { class: 'check' }, wantState, 'Flash orange: a new US state (from the station\'s grid)'),

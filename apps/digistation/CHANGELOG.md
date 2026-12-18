@@ -6,7 +6,7 @@
 
 - FT8 transmit panel: a TX level slider that takes effect at once, and the radio's ALC while transmitting (with radio sharing), red with "too high: lower the TX level" when it stays over 30 %.
 - SWR: a second limit, "Stop transmitting above SWR" (default 3). Held for a second, it halts TX and puts the radio back to receive, whoever keyed it.
-- With radio sharing on, the FT8 transmit panel says when HRD is not connected to it.
+- With radio sharing on, the FT8 transmit panel says when HRD is not connected to it. When DigiStation reaches the radio through HRD, it says in red that the radio will not work until HRD connects.
 - **Decode list colours from your logs, on the same band and mode:** green = worked and confirmed in LoTW,
   yellow = worked, orange = a new call, flashing orange = something you hunt (a new DXCC country and/or a new US state,
   Settings → Digital modes). A call to you still flashes red. Hover a decode to see why it is coloured.

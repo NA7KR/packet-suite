@@ -121,7 +121,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   // ---------------- transmit panel
   let tx: Ft8TxState | null = null;
   const rigLine = h('div', { class: 'tx-rig note' });
-  const hrdLine = h('div', { class: 'tx-hrd note', hidden: true }, '⚠ HRD is not connected to radio sharing (port 2001): DigiStation still works the radio itself');
+  const hrdLine = h('div', { class: 'tx-hrd note', hidden: true });
+  // what the note says depends on who works the radio: through HRD nothing reaches it until HRD connects
+  const hrdText = (kind?: string) => {
+    const self = kind === 'share';
+    hrdLine.classList.toggle('down', !self);
+    hrdLine.textContent = self
+      ? '⚠ HRD is not connected to radio sharing (port 2001). DigiStation still works the radio; HRD follows once it connects.'
+      : '⚠ Radio not working: HRD is not connected to radio sharing (port 2001). Start HRD and connect it to port 2001 before transmitting.';
+  };
+  hrdText();
+  void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
   // transmit level, live, and the radio's ALC while transmitting (with radio sharing)
   const txLevel = h('input', { type: 'range', min: 1, max: 100, title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
   const txLevelNum = h('span', { class: 'tx-level-num' });
@@ -425,7 +435,8 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         live && (toMe || inQso) ? 'flash' : '',
         live && d.dx === 'wanted' ? 'want-flash' : '',
         d.doubtful ? 'doubtful' : '',
-        d.dx ? `dx-${d.dx}` : ''].join(' ');
+        d.dx ? `dx-${d.dx}` : '',
+        d.b4 ? `b4b${d.b4.b}` : ''].join(' ');
       const row = h('div', {
         class: cls, title: d.doubtful ? 'Low confidence decode' : 'Double-click to call',
         ondblclick: () => { set({ a: 'call', decode: d }); },
