@@ -24,7 +24,7 @@ import path from 'node:path';
 import net from 'node:net';
 import type { Ft8Decode, Ft8Qso } from '../shared/types';
 import { callFor, encodeFt8, findFt8code, fmtReport, ft8Wave, Ft8Tx, pickStation, sequence, standardMessages } from '../main/ft8tx';
-import { findJt9, runJt9, parseJt9Line, wavBytes } from '../main/ft8';
+import { Ft8Engine, findJt9, runJt9, parseJt9Line, wavBytes } from '../main/ft8';
 import { gridKm } from '../shared/modes';
 // (findJt9 is also used by the multi-mode controller test)
 import { HamlibRig, HrdRig, hrdFrame, hrdUnframe, Rig } from '../main/rig';
@@ -410,4 +410,53 @@ test('Hamlib rigctld protocol', async () => {
   assert.equal(ptt, 0);
   rig.close();
   srv.close();
+});
+
+test('our own transmission is not decoded: the periods we were on the air in are skipped', async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 15_200;
+  const rig = new FakeRig();
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, rig: () => rig, rigLabel: () => 'fake',
+    play: async () => { now += 12_800; }, // on the air until 12:00:28
+    stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => false, dialHz: () => 14_074_000,
+    log: async () => 'test log', now: () => now,
+  });
+  await tx.tune(true);
+  assert.deepEqual(rig.keyed, [true, false]);
+  assert.equal(tx.sentDuring(t0 + 15_000, t0 + 30_000), true, 'the period we sent in');
+  assert.equal(tx.sentDuring(t0, t0 + 15_000), false, 'the period before');
+  assert.equal(tx.sentDuring(t0 + 30_000, t0 + 45_000), false, 'the period after');
+  assert.equal(tx.sentDuring(t0 + 27_500, t0 + 40_000), false, 'under a second of overlap is not enough');
+
+  // the decoder asks, and leaves out only the period we sent in
+  const eng = new Ft8Engine({ jt9: () => 'jt9', workDir: () => os.tmpdir(), now: () => now, sentDuring: (a, b) => tx.sentDuring(a, b) });
+  const decoded: number[] = [];
+  (eng as unknown as { decodeSlot(s: number): Promise<unknown> }).decodeSlot = async s => { decoded.push(s); return []; };
+  eng.start();
+  try {
+    const chunk = new Int16Array(1200);
+    for (now = t0 + 100; now <= t0 + 59_000; now += 100) {
+      eng.push(chunk, now);
+      (eng as unknown as { tick(): void }).tick();
+    }
+  } finally {
+    eng.stop();
+  }
+  assert.deepEqual(decoded.filter(s => s >= t0).map(s => (s - t0) / 1000), [0, 30], 'decoded 12:00:00 and 12:00:30, not 12:00:15');
+});
+
+test('Enable TX off and Halt TX stop Auto CQ and Auto Call too, or they would switch TX straight back on', () => {
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', rig: () => null, rigLabel: () => 'fake',
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => false,
+    dialHz: () => 14_074_000, log: async () => 'test log',
+  });
+  tx.setAuto({ cq: true });
+  assert.deepEqual([tx.state().enabled, tx.state().autoCq], [true, true]);
+  tx.enable(false);
+  assert.deepEqual([tx.state().enabled, tx.state().autoCq, tx.state().autoCall], [false, false, false]);
+  tx.setAuto({ cq: true, call: true });
+  tx.halt();
+  assert.deepEqual([tx.state().enabled, tx.state().autoCq, tx.state().autoCall], [false, false, false]);
 });

@@ -323,6 +323,23 @@ export class Ft8Tx extends EventEmitter {
   private gaveUp = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private lastTxSlot = 0;
+  /** when we were on the air (sending or tuning), newest last; `to` is unset while still on */
+  private onAirTimes: { from: number; to?: number }[] = [];
+
+  private onAir(on: boolean) {
+    const last = this.onAirTimes[this.onAirTimes.length - 1];
+    if (on) {
+      if (last && last.to === undefined) return;
+      this.onAirTimes.push({ from: this.now() });
+      if (this.onAirTimes.length > 20) this.onAirTimes.shift();
+    } else if (last && last.to === undefined) last.to = this.now();
+  }
+
+  /** Were we on the air for more than a second between these times? What is heard then is our own signal. */
+  sentDuring(from: number, to: number): boolean {
+    const now = this.now();
+    return this.onAirTimes.some(t => Math.min(to, t.to ?? now) - Math.max(from, t.from) > 1000);
+  }
   private callingSince = 0;
   private qso: { rstSent?: string; rstRcvd?: string; timeOn?: number; logged?: boolean } = {};
   private stopTune: (() => void) | null = null;
@@ -396,6 +413,8 @@ export class Ft8Tx extends EventEmitter {
       this.callingSince = this.now();
     }
     this.st.enabled = on;
+    // turned off by hand: Auto CQ and Auto Call would only switch it straight back on
+    if (!on) { this.st.autoCq = false; this.st.autoCall = false; }
     this.changed();
   }
 
@@ -410,11 +429,14 @@ export class Ft8Tx extends EventEmitter {
   /** Stop transmitting now and disarm. */
   halt() {
     this.st.enabled = false;
+    this.st.autoCq = false; // or it would call CQ again at once
+    this.st.autoCall = false;
     this.d.stopPlay();
     this.stopTune?.();
     if (this.st.transmitting || this.st.tuning) this.d.rig()?.ptt(false).catch(() => undefined);
     this.st.transmitting = false;
     this.st.tuning = false;
+    this.onAir(false);
     this.changed();
   }
 
@@ -423,6 +445,7 @@ export class Ft8Tx extends EventEmitter {
     if (!on) { this.halt(); return; }
     if (this.st.transmitting || this.st.tuning) return;
     this.st.tuning = true;
+    this.onAir(true);
     this.changed();
     let stopped = false;
     this.stopTune = () => { stopped = true; };
@@ -435,6 +458,7 @@ export class Ft8Tx extends EventEmitter {
       await this.d.rig()?.ptt(false).catch(() => undefined);
       this.stopTune = null;
       this.st.tuning = false;
+      this.onAir(false);
       if (!stopped) this.changed();
       else this.changed();
     }
@@ -659,6 +683,7 @@ export class Ft8Tx extends EventEmitter {
       this.emit('error', `Transmit: ${(e as Error).message}`);
       this.d.rig()?.ptt(false).catch(() => undefined);
       this.st.transmitting = false;
+      this.onAir(false);
       this.changed();
     });
   }
@@ -671,6 +696,7 @@ export class Ft8Tx extends EventEmitter {
     this.prepared = null;
     if (audio.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${audio.decoded}" (${audio.kind})`);
     this.st.transmitting = true;
+    this.onAir(true);
     this.st.lastSent = msg;
     if (sentIdx === 1 || sentIdx === 2) this.qso.rstSent = fmtReport(this.st.report);
     this.changed();
@@ -680,6 +706,7 @@ export class Ft8Tx extends EventEmitter {
     await this.d.play(audio.wave, audio.rate, Math.max(slot + audio.startMs, this.now() + 200));
     await rig?.ptt(false);
     this.st.transmitting = false;
+    this.onAir(false);
     // RR73 or 73 sent: the QSO is complete. Stop; if they repeat their
     // R-report (missed our RR73), the sequencer re-arms and sends it again.
     if (sentIdx === 3 || sentIdx === 4) {

@@ -231,6 +231,8 @@ export interface EngineOptions {
   now?: () => number;
   /** keep slot WAV files here (optional) */
   saveDir?: () => string | null;
+  /** were we transmitting between these times? Such a period is not decoded: all it holds is our own signal */
+  sentDuring?: (from: number, to: number) => boolean;
 }
 
 export class Ft8Engine extends EventEmitter {
@@ -366,6 +368,8 @@ export class Ft8Engine extends EventEmitter {
       // Need audio from most of the slot (started late? decode anyway; the decoder copes).
       if (this.total < RATE * 2) continue;
       this.decoded.add(s);
+      // as WSJT-X: a period we transmitted in is not decoded, or our own signal would come back as a decode
+      if (this.o.sentDuring?.(s, s + slotMs)) continue;
       this.decodeSlot(s).catch(e => this.fail(`Decoder: ${(e as Error).message}`));
     }
     for (const s of this.decoded) if (s < slot - 4 * slotMs) this.decoded.delete(s);

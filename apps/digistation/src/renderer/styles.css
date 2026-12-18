@@ -451,6 +451,10 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .ft8-row:hover { background: var(--panel-2); }
 .ft8-row.cq { color: #4ade80; }
 .ft8-row.me { color: #fca5a5; background: color-mix(in srgb, var(--err) 14%, transparent); }
+/* a new call to you, or from the station you are working: flashes red for a few seconds, then stays red */
+.ft8-row.flash { animation: ft8-flash .5s steps(1) 12 alternate; }
+@keyframes ft8-flash { from { background: var(--err); color: #fff; } }
+@media (prefers-reduced-motion: reduce) { .ft8-row.flash { animation: none; } }
 /* Settings → Reporting → Decoded text highlight style (default: text colour, above) */
 body.hl-background .ft8-row.cq { color: inherit; background: color-mix(in srgb, #4ade80 22%, transparent); }
 body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, var(--err) 30%, transparent); }
@@ -572,8 +576,14 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 .ft8-tx.wspr .tx-dx, .ft8-tx.wspr .tx-msgs, .ft8-tx.wspr > input, .ft8-tx.wspr .tx-auto, .ft8-tx.wspr .tx-hint { display: none; }
 .ft8-tx.no-tx > *:not(.tx-head):not(.tx-hint) { opacity: .4; pointer-events: none; }
 .ft8-tx.no-tx .tx-head::after { content: 'Receive only in this mode for now'; font-size: 12px; color: var(--warn); }
-.tx-log { display: none; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 6px 12px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); font-size: 12.5px; }
-.tx-log.show { display: flex; }
+.tx-log {
+  position: fixed; top: 96px; left: 50%; transform: translateX(-50%); margin: 0; z-index: 60; width: min(440px, calc(100vw - 24px));
+  flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 12px; border: 2px solid var(--ok);
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow); font-size: 13px;
+}
+.tx-log[open] { display: flex; }
+.tx-log b { color: var(--ok); font-size: 15px; }
+.tx-log .row { justify-content: flex-end; }
 .tx-hint { font-size: 11.5px; }
 @media (max-width: 1000px) {
   .ft8-main { flex-direction: column; }
@@ -597,7 +607,6 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 @media (max-height: 480px) {
   .ft8-view:not(.rtty-view) { overflow-y: auto; }
   .ft8-view:not(.rtty-view) > * { flex: none; }
-  .ft8-view:not(.rtty-view) > .tx-log { order: -1; position: sticky; top: 0; z-index: 2; background: var(--panel); }
   .ft8-view:not(.rtty-view) .wf { height: 90px; }
   .ft8-view:not(.rtty-view) > .ft8-main { height: auto; }
   .ft8-view:not(.rtty-view) .ft8-rx { height: 260px; flex: none; }
