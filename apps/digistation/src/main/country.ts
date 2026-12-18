@@ -68,20 +68,30 @@ export function countryOf(call: string, ctyFile?: string): string | undefined {
   return cty.lookup(call)?.name;
 }
 
-/** Whether we have worked this call / country: on the current band, or (anyBand) on any band. */
-export type WorkedFn = (kind: 'call' | 'ctry', key: string, anyBand: boolean) => boolean;
+/** What the log knows of a call, country or US state on the current band in this mode: 0 not worked, 1 worked, 2 confirmed. */
+export type B4Fn = (kind: 'call' | 'ctry' | 'state', key: string, mode: string) => 0 | 1 | 2;
 
-/** How the decode list colours a station, from the log: as WSJT-X's New DXCC / New DXCC on band / worked before. */
-export function dxStatus(call: string, country: string | undefined, worked: WorkedFn): DxStatus | undefined {
-  if (country && !worked('ctry', country, true)) return 'new-country';
-  if (country && !worked('ctry', country, false)) return 'new-country-band';
-  if (worked('call', call, false)) return 'worked';
-  return undefined;
+/** What the user is hunting: these flash orange when not worked on this band and mode. */
+export interface Wanted { dxcc?: boolean; state?: boolean }
+
+/**
+ * How the decode list colours a station, on this band and mode: wanted (a new country or state the user hunts),
+ * confirmed, worked, or a new call.
+ */
+export function dxStatus(call: string, country: string | undefined, state: string | undefined, mode: string, b4: B4Fn, wanted: Wanted = {}):
+  { dx: DxStatus; why?: string } {
+  const why: string[] = [];
+  if (wanted.dxcc && country && !b4('ctry', country, mode)) why.push(`New country (${country})`);
+  if (wanted.state && state && !b4('state', state, mode)) why.push(`New state (${state})`);
+  if (why.length) return { dx: 'wanted', why: why.join(' · ') };
+  const c = b4('call', call, mode);
+  return { dx: c === 2 ? 'confirmed' : c === 1 ? 'worked' : 'new' };
 }
 
 export interface CountryOptions {
-  /** the log, to colour new countries and stations worked before */
-  worked?: WorkedFn;
+  /** the log, to colour stations by worked before and confirmed */
+  b4?: B4Fn;
+  wanted?: Wanted;
   /** my grid, for the distance to a station whose message gives its grid */
   myGrid?: string;
   /** distance in miles (default) or km */
@@ -140,6 +150,10 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
     }
     if (flag) d.flag = flag;
     if (o.lotw?.(s.call)) d.lotw = true;
-    if (o.worked) { const st = dxStatus(s.call, e.name, o.worked); if (st) d.dx = st; }
+    if (o.b4) {
+      const st = dxStatus(s.call, e.name, US_FAMILY.has(e.prefix) ? state : undefined, d.mode ?? 'FT8', o.b4, o.wanted);
+      d.dx = st.dx;
+      if (st.why) d.dxWhy = st.why;
+    }
   }
 }

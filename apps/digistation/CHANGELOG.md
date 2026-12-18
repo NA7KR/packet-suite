@@ -1,5 +1,23 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Decode list colours from your logs, on the same band and mode:** green = worked and confirmed in LoTW,
+  yellow = worked, orange = a new call, flashing orange = something you hunt (a new DXCC country and/or a new US state,
+  Settings → Digital modes). A call to you still flashes red. Hover a decode to see why it is coloured.
+- **HRD Logbook, read live** (Settings → Logging): its SQLite logbook file (HRD's default) or its MySQL / MariaDB
+  server, every 15 seconds, so a QSO made minutes ago in HRD already counts. Read only.
+- **My LoTW log** (Settings → Logging): your LoTW login, stored encrypted; the first download is the whole log, after
+  that only new QSOs and confirmations, every 30 minutes (Settings: 15 at least).
+- Worked before counts at once: a QSO logged in DigiStation immediately, one logged in HRD within 10 seconds. Logs are
+  indexed in the background in slices, so a busy band (50 decodes a slot) is coloured without delay.
+
+### Known issues
+- New county is not offered yet: it needs a callbook lookup for the station decoded.
+- WRL as a confirmation source is not offered yet: its API documentation needs a login.
+- Tested with test logs, not yet with a real HRD logbook or LoTW account.
+
 ## 0.1.36 — 2026-12-18
 
 ### Changed

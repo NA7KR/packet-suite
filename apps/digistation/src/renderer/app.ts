@@ -16,7 +16,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type { AiSettings, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus } from '../shared/types';
+import type { AiSettings, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus, LotwLogStatus } from '../shared/types';
 import { PSK_KEYBOARD_MODES, MODE_FAMILIES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
@@ -130,7 +130,7 @@ function renderProfiles() {
   // stations worked before on this band: their own colour, or dimmed
   const b4 = settings.ft8?.b4Color;
   document.body.classList.toggle('b4-dim', b4 === '');
-  document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) ? b4 : '#f59e0b');
+  document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) ? b4 : '#eab308');
 }
 
 function renderTransfers() {
@@ -956,7 +956,9 @@ async function editSettings() {
   const wsprPct = h('input', { type: 'number', min: 0, max: 100, value: f8.wsprPct ?? 20 }) as HTMLInputElement;
   // Decode list: worked-before colour, LoTW users, and the files kept up to date from the internet
   const b4Dim = h('input', { type: 'checkbox', checked: f8.b4Color === '' }) as HTMLInputElement;
-  const b4Color = h('input', { type: 'color', value: f8.b4Color || '#f59e0b', disabled: f8.b4Color === '' }) as HTMLInputElement;
+  const b4Color = h('input', { type: 'color', value: f8.b4Color || '#eab308', disabled: f8.b4Color === '' }) as HTMLInputElement;
+  const wantDxcc = h('input', { type: 'checkbox', checked: f8.wantDxcc !== false }) as HTMLInputElement;
+  const wantState = h('input', { type: 'checkbox', checked: !!f8.wantState }) as HTMLInputElement;
   b4Dim.addEventListener('change', () => { b4Color.disabled = b4Dim.checked; });
   const lotwOn = h('input', { type: 'checkbox', checked: f8.lotw !== false }) as HTMLInputElement;
   const lotwDays = h('input', { type: 'number', min: 1, max: 3650, value: f8.lotwDays ?? 365 }) as HTMLInputElement;
@@ -994,8 +996,11 @@ async function editSettings() {
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
     h('div', { class: 'full section-title' }, 'Decode list'),
-    field('Worked before on this band', b4Color, '', 'Colour for stations already in your log on this band'),
-    h('label', { class: 'check' }, b4Dim, 'Dim them instead of a colour'),
+    h('div', { class: 'full note' }, 'On this band and mode: green = worked and confirmed, yellow = worked, orange = a new call, flashing orange = something you hunt (below). Red = calling you. Your log, plus your LoTW log if it is on (Settings → Logging).'),
+    field('Worked, not confirmed', b4Color, '', 'Colour for stations in your log on this band and mode'),
+    h('label', { class: 'check' }, b4Dim, 'Dim worked and confirmed instead of colouring them'),
+    h('label', { class: 'check' }, wantDxcc, 'Flash orange: a new DXCC country'),
+    h('label', { class: 'check' }, wantState, 'Flash orange: a new US state (from the station\'s grid)'),
     h('label', { class: 'check' }, lotwOn, 'Mark LoTW users (LoTW tag)'),
     field('LoTW: uploaded in the last (days)', lotwDays, '', 'As WSJT-X: only users who uploaded to LoTW this recently'),
     h('div', { class: 'full section-title' }, 'Country file and LoTW user list'),
@@ -1188,6 +1193,59 @@ async function editSettings() {
     catch (e) { toast(`World Radio League: ${String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'err'); }
     wrlTestBtn.textContent = 'Test';
   } }, 'Test') as HTMLButtonElement;
+  // my LoTW log: worked before and confirmed for the decode list
+  const lotwLogOn = h('input', { type: 'checkbox', checked: !!lg.lotwLog }) as HTMLInputElement;
+  const lotwUser = h('input', { value: lg.lotwUser ?? '', placeholder: 'your LoTW user name', autocomplete: 'off', spellcheck: false }) as HTMLInputElement;
+  const lotwPass = h('input', { type: 'password', autocomplete: 'off', placeholder: lg.hasLotwPassword ? '•••••• (saved)' : 'your LoTW website password', value: '' }) as HTMLInputElement;
+  const lotwEvery = h('input', { type: 'number', min: 15, max: 1440, value: lg.lotwEveryMin ?? 30 }) as HTMLInputElement;
+  const lotwLogLine = h('div', { class: 'hint' });
+  const showLotwLog = (st: LotwLogStatus) => {
+    lotwLogLine.textContent = st.busy ? 'Downloading…' : [
+      st.downloaded ? `${st.qsos.toLocaleString()} QSOs, ${st.confirmed.toLocaleString()} confirmed, downloaded ${new Date(st.downloaded).toLocaleString()}` : 'Not downloaded yet',
+      st.result && !/QSOs$/.test(st.result) ? st.result : ''].filter(Boolean).join(' · ');
+  };
+  const lotwLogBtn = h('button', { type: 'button', class: 'ghost', onclick: async () => {
+    lotwLogBtn.disabled = true; lotwLogLine.textContent = 'Downloading… (save Settings first if you just typed the login)';
+    try { showLotwLog(await api.updateLotwLog()); } catch (e) { lotwLogLine.textContent = String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+    lotwLogBtn.disabled = false;
+  } }, 'Download now') as HTMLButtonElement;
+  api.lotwLogStatus().then(showLotwLog).catch(() => {});
+  // HRD Logbook's own database, read live for worked before and confirmed
+  const hrdLogOn = h('input', { type: 'checkbox', checked: !!lg.hrdLog }) as HTMLInputElement;
+  const hrdLogKind = h('select', {}, h('option', { value: 'sqlite' }, 'SQLite logbook file (HRD\'s default)'), h('option', { value: 'mysql' }, 'MySQL / MariaDB server')) as HTMLSelectElement;
+  hrdLogKind.value = lg.hrdLogKind ?? 'sqlite';
+  const hrdLogFile = h('input', { value: lg.hrdLogFile ?? '', placeholder: 'found by itself under %APPDATA%\\HRDLLC', spellcheck: false, list: 'hrd-log-files' }) as HTMLInputElement;
+  const hrdLogFiles = h('datalist', { id: 'hrd-log-files' });
+  const hrdLogFindBtn = h('button', { type: 'button', class: 'ghost', onclick: async () => {
+    const f = await api.hrdLogFind().catch(() => [] as string[]);
+    hrdLogFiles.replaceChildren(...f.map(x => h('option', { value: x })));
+    if (f.length && !hrdLogFile.value) hrdLogFile.value = f[0];
+    toast(f.length ? `Found ${f.length} logbook file${f.length > 1 ? 's' : ''}: pick from the list` : 'No HRD logbook file found under %APPDATA%\\HRDLLC', f.length ? 'ok' : 'err');
+  } }, 'Find') as HTMLButtonElement;
+  const hrdLogHost = h('input', { value: lg.hrdLogHost ?? '', placeholder: '127.0.0.1' }) as HTMLInputElement;
+  const hrdLogPort = h('input', { type: 'number', min: 1, max: 65535, value: lg.hrdLogPort ?? 3306 }) as HTMLInputElement;
+  const hrdLogDb = h('input', { value: lg.hrdLogDb ?? '', placeholder: 'the HRD database', spellcheck: false }) as HTMLInputElement;
+  const hrdLogUser = h('input', { value: lg.hrdLogUser ?? '', placeholder: 'MySQL user', autocomplete: 'off', spellcheck: false }) as HTMLInputElement;
+  const hrdLogPass = h('input', { type: 'password', autocomplete: 'off', placeholder: lg.hasHrdLogPassword ? '•••••• (saved)' : 'MySQL password', value: '' }) as HTMLInputElement;
+  const hrdLogTable = h('input', { value: lg.hrdLogTable ?? '', placeholder: 'found by itself (TABLE_HRD_CONTACTS_V01)', spellcheck: false }) as HTMLInputElement;
+  const hrdLogLine = h('div', { class: 'hint' });
+  const hrdLogTestBtn = h('button', { type: 'button', onclick: async () => {
+    hrdLogTestBtn.disabled = true; hrdLogLine.textContent = 'Reading…';
+    try {
+      hrdLogLine.textContent = await api.hrdLogTest({
+        kind: hrdLogKind.value as 'sqlite' | 'mysql', file: hrdLogFile.value.trim() || undefined, host: hrdLogHost.value.trim() || undefined,
+        port: Number(hrdLogPort.value) || undefined, database: hrdLogDb.value.trim() || undefined, user: hrdLogUser.value.trim() || undefined,
+        password: hrdLogPass.value || undefined, table: hrdLogTable.value.trim() || undefined,
+      });
+    } catch (e) { hrdLogLine.textContent = String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+    hrdLogTestBtn.disabled = false;
+  } }, 'Test') as HTMLButtonElement;
+  const sqliteOnly = [field('Logbook file', h('div', { class: 'row' }, hrdLogFile, hrdLogFindBtn), 'full', 'Empty: the newest one HRD has under %APPDATA%\\HRDLLC'), hrdLogFiles];
+  const mysqlOnly = [field('MySQL server', hrdLogHost), field('Port', hrdLogPort), field('Database', hrdLogDb), field('User', hrdLogUser),
+    field('Password', hrdLogPass, 'full', 'Stored encrypted on this computer. DigiStation only reads the log, never writes to it.')];
+  const showHrdKind = () => { for (const e of sqliteOnly) e.hidden = hrdLogKind.value !== 'sqlite'; for (const e of mysqlOnly) e.hidden = hrdLogKind.value !== 'mysql'; };
+  hrdLogKind.addEventListener('change', showHrdKind);
+  showHrdKind();
   // the WSJT-X Logging options
   const opCall = h('input', { value: lg.operator ?? '', placeholder: 'only if not the station call', style: 'text-transform:uppercase', spellcheck: false }) as HTMLInputElement;
   const asRtty = h('input', { type: 'checkbox', checked: !!lg.modeAsRtty }) as HTMLInputElement;
@@ -1212,6 +1270,18 @@ async function editSettings() {
     h('label', { class: 'check full' }, wrlOn, 'Also log to World Radio League'),
     field('WRL API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'full', 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer.'),
     field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
+    h('div', { class: 'full section-title-sub' }, 'HRD Logbook (worked before and confirmed, live)'),
+    h('label', { class: 'check full' }, hrdLogOn, 'Read my HRD Logbook every 15 seconds, so the decode list knows a QSO made minutes ago. Confirmed = confirmed in LoTW.'),
+    field('Where HRD keeps it', hrdLogKind, 'full'),
+    ...sqliteOnly, ...mysqlOnly,
+    field('Table (optional)', hrdLogTable),
+    h('div', { class: 'full data-file' }, hrdLogTestBtn, hrdLogLine),
+    h('div', { class: 'full section-title-sub' }, 'My log from LoTW (worked before and confirmed)'),
+    h('label', { class: 'check full' }, lotwLogOn, 'Use my LoTW log for worked and confirmed in the decode list. The first download is the whole log and can take a long time; after that only what is new'),
+    field('LoTW user name', lotwUser),
+    field('LoTW password', lotwPass, '', 'Your LoTW website login. Stored encrypted on this computer; sent only to lotw.arrl.org.'),
+    field('Check LoTW every (minutes)', lotwEvery, '', 'New QSOs and confirmations; 15 at least, to spare ARRL\'s server'),
+    h('div', { class: 'full data-file' }, lotwLogBtn, lotwLogLine),
   ];
 
   // the mode scanner's AI: asked what a clip's signal is, only when the user clicks Ask in Clips…
@@ -1468,7 +1538,7 @@ async function editSettings() {
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
-      b4Color: b4Dim.checked ? '' : b4Color.value, lotw: lotwOn.checked,
+      b4Color: b4Dim.checked ? '' : b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,
     };
     saveClock();
@@ -1493,6 +1563,11 @@ async function editSettings() {
     s.logging = {
       hrd: hrdOn.checked, hrdHost: hrdHost.value.trim() || '127.0.0.1', hrdPort: Number(hrdPort.value) || 2333,
       wrl: wrlOn.checked, wrlKey: wrlKey.value.trim() || undefined, hasWrlKey: lg.hasWrlKey, wrlLogbookId: wrlBook.value.trim() || undefined,
+      lotwLog: lotwLogOn.checked, lotwEveryMin: Math.max(15, Math.min(1440, Number(lotwEvery.value) || 30)), lotwUser: lotwUser.value.trim() || undefined, lotwPassword: lotwPass.value || undefined, hasLotwPassword: lg.hasLotwPassword,
+      hrdLog: hrdLogOn.checked, hrdLogKind: hrdLogKind.value as 'sqlite' | 'mysql', hrdLogFile: hrdLogFile.value.trim() || undefined,
+      hrdLogHost: hrdLogHost.value.trim() || undefined, hrdLogPort: Number(hrdLogPort.value) || undefined, hrdLogDb: hrdLogDb.value.trim() || undefined,
+      hrdLogUser: hrdLogUser.value.trim() || undefined, hrdLogPassword: hrdLogPass.value || undefined, hasHrdLogPassword: lg.hasHrdLogPassword,
+      hrdLogTable: hrdLogTable.value.trim() || undefined,
       operator: opCall.value.trim().toUpperCase() || undefined, modeAsRtty: asRtty.checked, dbToComments: dbCmt.checked, clearAfterLog: clearDx.checked,
     };
     s.scanAi = {

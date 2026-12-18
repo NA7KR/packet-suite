@@ -244,6 +244,10 @@ ipcMain.handle('clock:status', () => core.clockStatus());
 ipcMain.handle('clock:check', (_e, server?: string) => core.clockCheck(server));
 ipcMain.handle('clock:apply', () => core.clockApply());
 ipcMain.handle('data:update', (_e, which: 'cty' | 'lotw') => core.updateDataFile(which));
+ipcMain.handle('lotwlog:status', () => core.lotwLogStatus());
+ipcMain.handle('lotwlog:update', () => core.updateLotwLog());
+ipcMain.handle('hrdlog:test', (_e, p) => core.hrdLogTest(p ?? {}));
+ipcMain.handle('hrdlog:find', () => core.hrdLogFind());
 
 // DX cluster windows (each on a monitor of its own)
 const clusters = setupClusterWindows({

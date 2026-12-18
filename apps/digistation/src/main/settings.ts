@@ -24,7 +24,7 @@ import type { AiSettings, LogSettings, Profile, Settings, WebSettings, WindowBou
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
-type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string };
+type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string; lotwPassEnc?: string; lotwPassPlain?: string; hrdLogPassEnc?: string; hrdLogPassPlain?: string };
 type StoredAi = AiSettings & { keyEnc?: string; keyPlain?: string };
 type StoredSettings = Omit<Settings, 'profiles' | 'web' | 'logging'> & { profiles: StoredProfile[]; web: StoredWeb; logging?: StoredLog };
 
@@ -100,7 +100,8 @@ export function getSettings(): Settings {
     profiles: s.profiles.map(({ loginPassEnc, loginPassPlain, loginPassword, ...p }) => ({
       ...p, hasPassword: !!(loginPassEnc || loginPassPlain),
     })),
-    logging: s.logging ? (({ wrlKeyEnc, wrlKeyPlain, wrlKey, ...l }) => ({ ...l, hasWrlKey: !!(wrlKeyEnc || wrlKeyPlain) }))(s.logging) : undefined,
+    logging: s.logging ? (({ wrlKeyEnc, wrlKeyPlain, wrlKey, lotwPassEnc, lotwPassPlain, lotwPassword, hrdLogPassEnc, hrdLogPassPlain, hrdLogPassword, ...l }) =>
+      ({ ...l, hasWrlKey: !!(wrlKeyEnc || wrlKeyPlain), hasLotwPassword: !!(lotwPassEnc || lotwPassPlain), hasHrdLogPassword: !!(hrdLogPassEnc || hrdLogPassPlain) }))(s.logging) : undefined,
     scanAi: s.scanAi ? (({ keyEnc, keyPlain, key, ...a }) => ({ ...a, hasKey: !!(keyEnc || keyPlain) }))(s.scanAi as StoredAi) : undefined,
   };
 }
@@ -117,6 +118,20 @@ export function wrlSecret(): string | undefined {
   const l = load().logging;
   if (l?.wrlKeyEnc) { try { return safeStorage.decryptString(Buffer.from(l.wrlKeyEnc, 'base64')); } catch { return undefined; } }
   return l?.wrlKeyPlain;
+}
+
+/** The LoTW website password, for downloading the user's log (never given to the windows). */
+export function lotwSecret(): string | undefined {
+  const l = load().logging;
+  if (l?.lotwPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.lotwPassEnc, 'base64')); } catch { return undefined; } }
+  return l?.lotwPassPlain;
+}
+
+/** HRD Logbook's MySQL password (never given to the windows). */
+export function hrdLogSecret(): string | undefined {
+  const l = load().logging;
+  if (l?.hrdLogPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.hrdLogPassEnc, 'base64')); } catch { return undefined; } }
+  return l?.hrdLogPassPlain;
 }
 
 export function saveSettings(next: Settings): Settings {
@@ -147,8 +162,22 @@ export function saveSettings(next: Settings): Settings {
   // the WRL key: a new one is encrypted; none given keeps the old one, unless it was cleared
   let logging: StoredLog | undefined;
   if (next.logging) {
-    const { wrlKey, hasWrlKey, ...l } = next.logging;
+    const { wrlKey, hasWrlKey, lotwPassword, hasLotwPassword, hrdLogPassword, hasHrdLogPassword, ...l } = next.logging;
     logging = { ...l };
+    if (hrdLogPassword) {
+      if (safeStorage.isEncryptionAvailable()) logging.hrdLogPassEnc = safeStorage.encryptString(hrdLogPassword).toString('base64');
+      else logging.hrdLogPassPlain = hrdLogPassword;
+    } else if (hasHrdLogPassword !== false && old.logging) {
+      logging.hrdLogPassEnc = old.logging.hrdLogPassEnc;
+      logging.hrdLogPassPlain = old.logging.hrdLogPassPlain;
+    }
+    if (lotwPassword) {
+      if (safeStorage.isEncryptionAvailable()) logging.lotwPassEnc = safeStorage.encryptString(lotwPassword).toString('base64');
+      else logging.lotwPassPlain = lotwPassword;
+    } else if (hasLotwPassword !== false && old.logging) {
+      logging.lotwPassEnc = old.logging.lotwPassEnc;
+      logging.lotwPassPlain = old.logging.lotwPassPlain;
+    }
     if (wrlKey) {
       if (safeStorage.isEncryptionAvailable()) logging.wrlKeyEnc = safeStorage.encryptString(wrlKey.trim()).toString('base64');
       else logging.wrlKeyPlain = wrlKey.trim();

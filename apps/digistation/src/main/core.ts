@@ -42,7 +42,10 @@ import { CatShare, makeCatShare } from './catshare';
 import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
-import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret } from './settings';
+import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
+import { downloadLotwLog, qsoMode, readAdifQsos } from './lotwlog';
+import { B4Index } from './b4index';
+import { HrdLog, findHrdSqlite, type HrdLogConfig } from './hrdlog';
 import { askText, listClips, readClip, saveClip, writeClip } from './scanclip';
 import { askAi } from './scanai';
 import { askClaude } from './scanclaude';
@@ -75,12 +78,12 @@ import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
 import { isPskMode, pskHalfWidth, OFDM } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
-import type { MailEvent, MailRules, MailView } from '../shared/types';
+import type { HrdLogTest, LotwLogStatus, MailEvent, MailRules, MailView } from '../shared/types';
 import { HELL_LOG_MODE, PSK_KEYBOARD_MODES } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
-import { addCountries, countryOf } from './country';
+import { addCountries, countryOf, stateOf } from './country';
 import { DataFiles } from './datafiles';
 import { Clock } from './clock';
 import { cleanScanActions } from '../shared/scanactions';
@@ -124,7 +127,7 @@ export class Core extends EventEmitter {
   readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
   /** country file and LoTW user list, downloaded monthly (Settings → Digital modes) */
   readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
-    k => { if (k === 'cty') this.worked = { mtime: -1, set: new Set() }; }, `DigiStation/${appVersion()}`);
+    k => { if (k === 'cty') { this.worked = { mtime: -1, set: new Set() }; this.index.forgetCountries(); this.logStamps = { own: '', lotw: '' }; this.hrdLog.close(); this.hrdLog = new HrdLog(); } }, `DigiStation/${appVersion()}`);
   /** Settings → Clock: NTP check; warns on the FT8 screen when the clock is over a second off */
   readonly clock = new Clock(() => getSettings().clock ?? {}, ms => {
     if (Math.abs(ms) >= 1000) this.emit('ft8', { type: 'notice', text: `The clock is ${(Math.abs(ms) / 1000).toFixed(1)} s ${ms > 0 ? 'slow' : 'fast'}: FT8 needs it within a second. Settings → Clock`, level: 'error' });
@@ -143,6 +146,10 @@ export class Core extends EventEmitter {
     setSoundModemProvider(spec => this.openPacket(spec));
     this.setMaxListeners(100);
     this.store.on('update', (t: TransferStatus) => this.emit('transfer', t));
+    setTimeout(() => this.lotwAuto(), 20_000);
+    setInterval(() => { void this.readHrdLog(); void this.refreshLogs(); }, 10_000).unref?.();
+    setTimeout(() => { void this.refreshLogs(); void this.readHrdLog(); }, 2000);
+    setInterval(() => this.lotwAuto(), 60_000).unref?.();
     this.mini.on('mail', (e: MailEvent) => this.emit('mail', e));
     const f = () => getSettings().ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false };
     this.ft8 = new Ft8Engine({
@@ -157,7 +164,8 @@ export class Core extends EventEmitter {
     const ev = (e: Ft8Event) => this.emit('ft8', e);
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
       addCountries(decodes, {
-        worked: (kind, key, any) => this.workedBefore(kind, key, any),
+        b4: (kind, key, mode) => this.b4(kind, key, mode),
+        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState },
         myGrid: f().myGrid, miles: f().distKm !== true,
         lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
         grids: this.grids,
@@ -593,6 +601,128 @@ export class Core extends EventEmitter {
     return this.ft8TxState();
   }
 
+  // ---- worked before and confirmed, on a band in a mode: DigiStation's log, my LoTW log and HRD Logbook
+
+  /** looked up for every decode: one Map.get per log; built aside, in slices, only when a log changed */
+  private index = new B4Index(c => countryOf(c), g => stateOf(g));
+  private logStamps = { own: '', lotw: '' };
+  private lotwCount = { qsos: 0, confirmed: 0 };
+  private logsBusy = false;
+  private hrdLog = new HrdLog();
+  private hrdOn = false;
+  private hrdError = '';
+  private hrdReading = false;
+
+  /** 0 not worked, 1 worked, 2 confirmed: this call, DXCC country or US state, on the current band in this mode */
+  b4(kind: 'call' | 'ctry' | 'state', key: string, mode: string): 0 | 1 | 2 {
+    return this.index.level(kind, key, bandOf(this.ft8.dialHz), mode);
+  }
+
+  /** DigiStation's log and my LoTW copy: indexed again when either file changed (checked every few seconds) */
+  private async refreshLogs() {
+    if (this.logsBusy) return;
+    this.logsBusy = true;
+    try {
+      const st = async (f: string) => { try { const x = await fs.promises.stat(f); return `${x.mtimeMs}:${x.size}`; } catch { return ''; } };
+      const own = path.join(dirs.logs(), ADIF_NAME);
+      const useLotw = !!getSettings().logging?.lotwLog;
+      const stamps = { own: await st(own), lotw: useLotw ? await st(this.lotwFile()) : 'off' };
+      const read = async (file: string, lotwReport: boolean) => {
+        try { return await readAdifQsos(await fs.promises.readFile(file, 'utf8'), lotwReport); } catch { return []; }
+      };
+      if (stamps.own !== this.logStamps.own) {
+        this.logStamps.own = stamps.own;
+        await this.index.replace('own', await read(own, false));
+      }
+      if (stamps.lotw !== this.logStamps.lotw) {
+        this.logStamps.lotw = stamps.lotw;
+        const q = useLotw ? await read(this.lotwFile(), true) : [];
+        this.lotwCount = { qsos: q.length, confirmed: q.filter(x => x.confirmed).length };
+        await this.index.replace('lotw', q);
+      }
+    } finally { this.logsBusy = false; }
+  }
+
+  private hrdLogConfig(p: HrdLogTest = {}): HrdLogConfig {
+    const lg = getSettings().logging;
+    const kind = p.kind ?? lg?.hrdLogKind ?? 'sqlite';
+    if (kind === 'sqlite') {
+      const file = p.file ?? lg?.hrdLogFile ?? findHrdSqlite()[0];
+      if (!file) throw new Error('no HRD logbook file found: pick it in Settings → Logging');
+      return { kind, file, table: p.table ?? lg?.hrdLogTable };
+    }
+    return { kind, host: p.host || lg?.hrdLogHost || '127.0.0.1', port: p.port || lg?.hrdLogPort || 3306, database: p.database || lg?.hrdLogDb || '',
+      user: p.user || lg?.hrdLogUser || '', password: p.password || hrdLogSecret() || '', table: p.table ?? lg?.hrdLogTable };
+  }
+
+  async hrdLogFind() { return findHrdSqlite(); }
+
+  /** HRD Logbook, every 10 seconds: nothing read when nothing changed, only the new QSOs when some were added */
+  private async readHrdLog() {
+    if (this.hrdReading) return;
+    if (!getSettings().logging?.hrdLog) {
+      if (this.hrdOn) { this.hrdOn = false; this.index.clear('hrd'); this.hrdLog.close(); this.hrdLog = new HrdLog(); }
+      return;
+    }
+    this.hrdOn = true;
+    this.hrdReading = true;
+    try {
+      const r = await this.hrdLog.poll(this.hrdLogConfig());
+      if (r?.full) await this.index.replace('hrd', r.qsos);
+      else if (r) this.index.add('hrd', r.qsos);
+      if (this.hrdError) { this.hrdError = ''; this.emit('ft8', { type: 'notice', text: 'HRD Logbook: reading it again', level: 'info' }); }
+    } catch (e) {
+      const msg = `HRD Logbook: ${(e as Error).message}`;
+      if (msg !== this.hrdError) { this.hrdError = msg; this.emit('ft8', { type: 'notice', text: msg, level: 'error' }); }
+    } finally { this.hrdReading = false; }
+  }
+
+  async hrdLogTest(p: HrdLogTest): Promise<string> {
+    const probe = new HrdLog();
+    try {
+      const r = (await probe.poll(this.hrdLogConfig(p)))!;
+      return `${r.qsos.length.toLocaleString()} QSOs (by call, band and mode), ${r.qsos.filter(q => q.confirmed).length.toLocaleString()} confirmed in LoTW, from table ${r.table}`;
+    } finally { probe.close(); }
+  }
+
+  private lotwBusy: Promise<unknown> | null = null;
+  private lotwResult = '';
+  private lotwFile() { return path.join(dirs.data(), 'Data', 'lotw-my-log.adi'); }
+
+  lotwLogStatus(): LotwLogStatus {
+    let downloaded: number | undefined;
+    try { downloaded = fs.statSync(this.lotwFile()).mtimeMs; } catch { /* not yet */ }
+    return { ...this.lotwCount, downloaded, result: this.lotwResult, busy: !!this.lotwBusy };
+  }
+
+  /** Download my log from LoTW now. */
+  async updateLotwLog(): Promise<LotwLogStatus> {
+    if (!this.lotwBusy) {
+      this.lotwBusy = (async () => {
+        const lg = getSettings().logging;
+        const pass = lotwSecret();
+        if (!lg?.lotwUser || !pass) throw new Error('Put your LoTW user name and password in Settings → Logging first');
+        fs.mkdirSync(path.dirname(this.lotwFile()), { recursive: true });
+        const n = await downloadLotwLog(lg.lotwUser, pass, this.lotwFile(), `DigiStation/${appVersion()}`);
+        await this.refreshLogs();
+        this.lotwResult = `${n.toLocaleString()} QSOs`;
+      })().catch(e => { this.lotwResult = (e as Error).message; throw e; }).finally(() => { this.lotwBusy = null; });
+    }
+    await this.lotwBusy.catch(() => undefined);
+    const st = this.lotwLogStatus();
+    if (st.result && !/QSOs$/.test(st.result)) throw new Error(st.result);
+    return st;
+  }
+
+  /** my LoTW log, when it is turned on: new QSOs and confirmations every lotwEveryMin minutes (the first time, all of it) */
+  private lotwAuto() {
+    const lg = getSettings().logging;
+    if (!lg?.lotwLog || !lg.lotwUser) return;
+    let age = Infinity;
+    try { age = Date.now() - fs.statSync(this.lotwFile()).mtimeMs; } catch { /* never downloaded */ }
+    if (age > Math.max(15, lg.lotwEveryMin ?? 30) * 60_000) void this.updateLotwLog().catch(() => undefined);
+  }
+
   /** call|band, grid|band and country|band from the ADIF log ('*' = any band), re-read when the file changes */
   private worked = { mtime: -1, set: new Set<string>() };
 
@@ -629,6 +759,9 @@ export class Core extends EventEmitter {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (!fs.existsSync(file)) fs.writeFileSync(file, 'DigiStation log\n<adif_ver:5>3.1.4 <programid:11>DigiStation <eoh>\n');
     fs.appendFileSync(file, adifRecord(q) + '\n');
+    // counts in the decode list at once, before the log file is read again
+    const band = bandOf(q0.freqHz);
+    if (band) this.index.add('own', [{ call: q0.call.toUpperCase(), band, mode: qsoMode(q0.mode), confirmed: false, grid: q0.grid?.toUpperCase().slice(0, 4) }]);
     const where = ['ADIF file'];
     this.udp?.logged(q);
     if (lg?.hrd) {

@@ -1,0 +1,83 @@
+/**
+ * File Name b4index.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Worked before and confirmed, by call, DXCC country and US state, on a band in a mode: one index per log
+ * (DigiStation's own, LoTW, HRD Logbook). Looking a decode up is one Map.get per source, so 50 decodes a slot cost
+ * nothing; building an index is done in slices, letting the rest of DigiStation run in between, and only when a
+ * log changed.
+ */
+import type { LogQso } from './lotwlog';
+
+export type B4Source = 'own' | 'lotw' | 'hrd';
+type Index = Map<string, 1 | 2>;
+
+/** rows per slice before letting other work run */
+const SLICE = 2000;
+const breathe = () => new Promise<void>(r => setImmediate(r));
+
+export class B4Index {
+  private maps: Record<B4Source, Index> = { own: new Map(), lotw: new Map(), hrd: new Map() };
+  private builds: Record<B4Source, number> = { own: 0, lotw: 0, hrd: 0 };
+  private ctry = new Map<string, string | undefined>();
+
+  constructor(private countryOf: (call: string) => string | undefined, private stateOf: (grid?: string) => string | undefined) {}
+
+  /** the country file changed: countries are looked up afresh */
+  forgetCountries() { this.ctry.clear(); }
+
+  /** 0 not worked, 1 worked, 2 confirmed */
+  level(kind: 'call' | 'ctry' | 'state', key: string, band: string, mode: string): 0 | 1 | 2 {
+    const k = `${kind}|${key.toUpperCase()}|${band}|${mode.toUpperCase()}`;
+    let best: 0 | 1 | 2 = 0;
+    for (const m of Object.values(this.maps)) { const v = m.get(k); if (v && v > best) best = v; }
+    return best;
+  }
+
+  private put(map: Index, q: LogQso) {
+    const add = (k: string, lvl: 1 | 2) => { if ((map.get(k) ?? 0) < lvl) map.set(k, lvl); };
+    const lvl: 1 | 2 = q.confirmed ? 2 : 1;
+    const tail = `|${q.band}|${q.mode}`;
+    add(`call|${q.call}${tail}`, lvl);
+    let ct = this.ctry.get(q.call);
+    if (ct === undefined && !this.ctry.has(q.call)) { ct = this.countryOf(q.call)?.toUpperCase(); this.ctry.set(q.call, ct); }
+    if (ct) add(`ctry|${ct}${tail}`, lvl);
+    const st = q.state ?? (ct && /^(UNITED STATES|ALASKA|HAWAII)$/.test(ct) ? this.stateOf(q.grid) : undefined);
+    if (st) add(`state|${st}${tail}`, lvl);
+  }
+
+  /** QSOs just made or just read: into the index at once (a few) */
+  add(source: B4Source, qsos: LogQso[]) { for (const q of qsos) this.put(this.maps[source], q); }
+
+  /** A whole log again: built aside in slices, then swapped in; a newer build of the same source wins. */
+  async replace(source: B4Source, qsos: LogQso[] | (() => Promise<LogQso[]>)): Promise<void> {
+    const n = ++this.builds[source];
+    const list = typeof qsos === 'function' ? await qsos() : qsos;
+    const map: Index = new Map();
+    for (let i = 0; i < list.length; i += SLICE) {
+      for (const q of list.slice(i, i + SLICE)) this.put(map, q);
+      await breathe();
+      if (n !== this.builds[source]) return;
+    }
+    this.maps[source] = map;
+  }
+
+  clear(source: B4Source) { this.builds[source]++; this.maps[source] = new Map(); }
+
+  size(source: B4Source) { return this.maps[source].size; }
+}
