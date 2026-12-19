@@ -168,6 +168,7 @@ test('WSJT-X UDP: heartbeat, status, decode and logged QSO, and requests coming 
   await wait(1);
   assert.equal(msgs[0].type, T.Heartbeat);
   assert.equal(msgs[0].r.u32(), 3);
+  assert.equal(msgs[0].r.utf8(), '2.7.0');   // as WSJT-X: some programs only know that one
   assert.equal(msgs[0].r.utf8(), 'DigiStation test');
 
   udp.status({ dialHz: 14_074_000, mode: 'FT8', dxCall: 'W9XYZ', report: '-12', txMode: 'FT8', txEnabled: true, transmitting: false, decoding: true,
@@ -205,6 +206,18 @@ test('WSJT-X UDP: heartbeat, status, decode and logged QSO, and requests coming 
   await wait(before + 2);
   const again = msgs.slice(before).find(m => m.type === T.Status);
   assert.equal(again?.r.u64(), 14_074_000);
+  // a mode with one period only: no period, as WSJT-X
+  udp.status({ dialHz: 1_840_000, mode: 'FT8', dxCall: '', report: '-15', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false,
+    rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: 'CN84', dxGrid: '', watchdog: false, submode: '', txMessage: '' });
+  await wait(before + 3);
+  const q = msgs[before + 2].r;
+  assert.equal(q.u64(), 1_840_000);
+  for (let i = 0; i < 4; i++) q.utf8();
+  for (let i = 0; i < 3; i++) q.bool();
+  q.u32(); q.u32(); q.utf8(); q.utf8(); q.utf8(); q.bool(); q.utf8(); q.bool(); q.u8();
+  assert.equal(q.u32(), 0xffffffff);
+  assert.equal(q.u32(), 0xffffffff);
+  assert.equal(q.utf8(), 'Default');
 
   // a client answers to where the messages came from: Reply, Halt TX, Free text
   const back = msgs[0].from;

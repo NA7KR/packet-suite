@@ -105,7 +105,8 @@ export interface UdpStatus {
   dialHz: number; mode: string; dxCall: string; report: string; txMode: string;
   txEnabled: boolean; transmitting: boolean; decoding: boolean; rxDf: number; txDf: number;
   deCall: string; deGrid: string; dxGrid: string; watchdog: boolean; submode: string;
-  periodS: number; txMessage: string;
+  /** only where the mode has a choice of periods; else none, as WSJT-X */
+  periodS?: number; txMessage: string;
 }
 
 /** requests from a client, after "accept UDP requests" */
@@ -129,11 +130,15 @@ export class WsjtxUdp extends EventEmitter {
   private beat: NodeJS.Timeout | null = null;
   private lastStatus = '';
   private lastStatusMsg: Buffer | null = null;
-  readonly id = 'DigiStation';
+  /**
+   * The name and version WSJT-X gives: some programs only know that one (HRD Alert showed our decodes, but on the
+   * wrong band). Who it really is goes in the revision.
+   */
+  readonly id = 'WSJT-X';
   private cfgKey = '';
   error = '';
 
-  constructor(private version: string) { super(); }
+  constructor(private revision: string) { super(); }
 
   /** start, stop or re-set the server from the settings (no change, nothing done) */
   apply(r: ReportSettings | undefined) {
@@ -193,7 +198,7 @@ export class WsjtxUdp extends EventEmitter {
 
   /** with the status again: a program started after DigiStation learns the band from it */
   heartbeat() {
-    this.send(header(T.Heartbeat, this.id).u32(3).utf8(this.version).utf8('').buf());
+    this.send(header(T.Heartbeat, this.id).u32(3).utf8('2.7.0').utf8(this.revision).buf());
     if (this.lastStatusMsg) this.send(this.lastStatusMsg);
   }
 
@@ -202,7 +207,7 @@ export class WsjtxUdp extends EventEmitter {
     const b = header(T.Status, this.id).u64(st.dialHz).utf8(st.mode).utf8(st.dxCall).utf8(st.report).utf8(st.txMode)
       .bool(st.txEnabled).bool(st.transmitting).bool(st.decoding).u32(st.rxDf).u32(st.txDf)
       .utf8(st.deCall).utf8(st.deGrid).utf8(st.dxGrid).bool(st.watchdog).utf8(st.submode).bool(false)
-      .u8(0).u32(0xffffffff).u32(st.periodS).utf8('Default').utf8(st.txMessage).buf();
+      .u8(0).u32(0xffffffff).u32(st.periodS ?? 0xffffffff).utf8('Default').utf8(st.txMessage).buf();
     const k = b.toString('base64');
     if (!force && k === this.lastStatus) return;
     this.lastStatus = k;

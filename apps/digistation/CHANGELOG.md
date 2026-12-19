@@ -35,6 +35,8 @@
   - Signals heard while the band was being changed are not reported: they could be from either band.
   - The status sent to other programs says when each decode starts and ends, as WSJT-X does. Before, it said *decoding*
     all the time.
+  - DigiStation now gives the name *WSJT-X* to these programs, and fills in every field as WSJT-X does. Some programs
+    only know that name.
   - A program started after DigiStation is told the band within 15 seconds. Before, it could wait until something changed.
 - Settings → Logging said the HRD Logbook is read every 15 seconds; it is every 10.
 

@@ -426,10 +426,10 @@ export class Core extends EventEmitter {
     if (!this.udp.running) return;
     const tx = this.tx.state(), st = this.ft8.status();
     const s: UdpStatus = {
-      dialHz: this.ft8.dialHz, mode: st.mode, dxCall: tx.dxCall, report: tx.dxCall ? fmtDb(tx.report) : '', txMode: st.mode,
+      dialHz: this.ft8.dialHz, mode: st.mode, dxCall: tx.dxCall, report: String(Math.round(tx.report || 0)), txMode: st.mode,
       txEnabled: tx.enabled, transmitting: tx.transmitting || tx.tuning, decoding: this.ft8.decoding, rxDf: tx.txFreq, txDf: tx.txFreq,
       deCall: getSettings().mycall || '', deGrid: getSettings().ft8?.myGrid || '', dxGrid: tx.dxGrid, watchdog: false,
-      submode: st.submode ?? '', periodS: st.period, txMessage: tx.lastSent ?? '',
+      submode: st.submode ?? '', periodS: modeDef(st.mode).periods.length > 1 ? st.period : undefined, txMessage: tx.lastSent ?? '',
     };
     this.udp.status(s, force);
   }
@@ -1395,4 +1395,3 @@ export class Core extends EventEmitter {
   }
 }
 
-const fmtDb = (n: number) => (n >= 0 ? '+' : '-') + String(Math.abs(Math.round(n))).padStart(2, '0');
