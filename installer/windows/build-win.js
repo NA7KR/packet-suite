@@ -24,11 +24,13 @@
  * Stages the built suite (runtime modules only), its own node.exe (Node 24 from nodejs.org, checksum checked,
  * cached in installer/windows/.cache), the setup launcher and services.ps1, then runs NSIS's makensis
  * (MAKENSIS=<path>, else the copy electron-builder keeps in %LOCALAPPDATA%\electron-builder\Cache).
+ * With WIN_SIGN_SHA1 set the uninstaller and the installer are code signed (SIGNING.md).
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { sign, thumbprint } = require('./sign');
 
 const top = path.resolve(__dirname, '..', '..');
 const win = __dirname;
@@ -79,6 +81,7 @@ function makensis() {
 }
 
 (async () => {
+  const signing = !!thumbprint();
   console.log('== build');
   run('npm', ['run', 'build'], { cwd: top });
 
@@ -111,6 +114,22 @@ function makensis() {
   console.log('== makensis');
   const out = path.join(top, 'release', `PacketSuite-Setup-${version}.exe`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  run(`"${makensis()}"`, ['/V2', `/DVERSION=${version}`, `"/DSTAGE=${stage}"`, `"/DOUT=${out}"`, `"${path.join(win, 'packet-suite.nsi')}"`]);
+  const nsis = (...defines) => run(`"${makensis()}"`, ['/V2', `/DVERSION=${version}`, `"/DSTAGE=${stage}"`, ...defines.map(d => `"/D${d}"`), `"${path.join(win, 'packet-suite.nsi')}"`]);
+  if (signing) {
+    const writer = path.join(cache, 'write-uninstaller.exe');
+    const uninstaller = path.join(cache, 'Uninstall.exe');
+    fs.mkdirSync(cache, { recursive: true });
+    fs.rmSync(uninstaller, { force: true });
+    nsis(`OUT=${writer}`, `WRITE_UNINSTALLER=${uninstaller}`);
+    // it asks for administrator rights like the real installer; writing one file here needs none
+    execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', writer], { stdio: 'inherit', env: { ...process.env, __COMPAT_LAYER: 'RunAsInvoker' } });
+    if (!fs.existsSync(uninstaller)) throw new Error('the uninstaller was not written');
+    sign(uninstaller);
+    nsis(`OUT=${out}`, `UNINSTALLER=${uninstaller}`);
+    sign(out);
+  } else {
+    nsis(`OUT=${out}`);
+    console.log('== not signed (WIN_SIGN_SHA1 is not set)');
+  }
   console.log(`== built ${path.relative(top, out)} (${(fs.statSync(out).size / 1048576).toFixed(1)} MB)`);
 })().catch(e => { console.error(`build-win: ${e.message}`); process.exit(1); });

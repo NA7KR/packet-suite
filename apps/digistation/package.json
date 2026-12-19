@@ -46,6 +46,14 @@
     "asarUnpack": [
       "node_modules/@serialport/**"
     ],
+    "win": {
+      "signtoolOptions": {
+        "sign": "./scripts/sign-win.js",
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      }
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

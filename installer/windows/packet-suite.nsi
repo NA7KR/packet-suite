@@ -16,6 +16,8 @@
 ; along with this program.  If not, see <https://www.gnu.org/licenses/>.
 ; Packet suite for Windows: FBB-NG, URONode-NG, DXCluster-NG, Chat-NG and the landing page, with their own Node.js.
 ; Built by installer/windows/build-win.js (makensis /DVERSION=x.y.z /DSTAGE=<folder> /DOUT=<exe>).
+; A signed build runs it twice: /DWRITE_UNINSTALLER=<exe> makes a small program that only writes the uninstaller there,
+; build-win.js signs that, and /DUNINSTALLER=<exe> packs it into the real installer.
 Unicode true
 !include "MUI2.nsh"
 
@@ -43,14 +45,30 @@ Function OpenPortal
   ExecShell "open" "http://localhost:8070/"
 FunctionEnd
 
+!ifdef WRITE_UNINSTALLER
+Function .onInit
+  SetSilent silent
+  WriteUninstaller "${WRITE_UNINSTALLER}"
+  ; without this, Quit here counts as a failure
+  SetErrorLevel 0
+  Quit
+FunctionEnd
+!endif
+
 Section "Install"
   SetShellVarContext all
   ; an update: stop what runs from here before replacing the files
   IfFileExists "$INSTDIR\services.ps1" 0 +2
     nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\services.ps1" stop'
   SetOutPath "$INSTDIR"
+!ifndef WRITE_UNINSTALLER
   File /r "${STAGE}\*"
+!endif
+!ifdef UNINSTALLER
+  File "/oname=Uninstall.exe" "${UNINSTALLER}"
+!else
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+!endif
 
   CreateDirectory "$SMPROGRAMS\Packet Suite"
   WriteINIStr "$SMPROGRAMS\Packet Suite\Packet Suite landing page.url" "InternetShortcut" "URL" "http://localhost:8070/"
