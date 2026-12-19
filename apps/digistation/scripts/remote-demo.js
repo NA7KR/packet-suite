@@ -18,7 +18,8 @@
  */
 /*
  * DigiStation with made-up FT8 decodes, a throwaway profile and a pretend radio, for trying remote control from a phone.
- * DEMO_CONTROL=1: phones may change the frequency and the mode from the start (else turn it on in Settings → Remote access).
+ * Transmitting is made up too: nothing is played, only the pretend radio is keyed, and the made-up stations answer.
+ * DEMO_TRANSMIT=1: phones may transmit as well. DEMO_CONTROL=1: phones may change the frequency and the mode from the start (else turn it on in Settings → Remote access).
  * DEMO_SERVER: the introduction server; DEMO_PASSWORD: the password to sign in with; DEMO_DIR: a folder that keeps the profile (and
  * the devices let in) for the next time. Run: npm run build && npx electron scripts/remote-demo.js
  */
@@ -45,7 +46,7 @@ const rigctld = net.createServer(s => {
       else {
         if (w[0] === 'F' || w[0] === 'set_freq') { radio.hz = Math.round(Number(w[1])); console.log('RADIO ' + radio.hz); }
         if (w[0] === 'M' || w[0] === 'set_mode') { radio.mode = w[1]; console.log('RADIO ' + radio.mode); }
-        if ((w[0] === 'T' || w[0] === 'set_ptt') && w[1] !== '0') console.log('RADIO KEYED');
+        if (w[0] === 'T' || w[0] === 'set_ptt') console.log(w[1] !== '0' ? 'RADIO KEYED' : 'RADIO RECEIVES');
         s.write('RPRT 0\n');
       }
     }
@@ -57,6 +58,7 @@ rigctld.listen(0, '127.0.0.1', () => {
 const kept = path.join(tmp, 'userData', 'settings.json'), was = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')).remote : undefined;
 const remote = was ?? { enabled: !!process.env.DEMO_SERVER, server: process.env.DEMO_SERVER, control: process.env.DEMO_CONTROL === '1', keyPlain: crypto.randomBytes(32).toString('hex'),
   ...(process.env.DEMO_PASSWORD ? { password: require('../dist/main/remoteauth.js').makePassword(process.env.DEMO_PASSWORD) } : {}) };
+if (process.env.DEMO_TRANSMIT === '1') remote.control = remote.transmit = true;
 fs.writeFileSync(path.join(tmp, 'userData', 'settings.json'), JSON.stringify({
   mycall: 'N0CALL', dataDir: path.join(tmp, 'data'), theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [], ft8: { depth: 3, dialHz: 14074000, mode: 'FT8', saveWav: false, myGrid: 'CN84', dataAuto: false },
@@ -77,6 +79,23 @@ app.whenReady().then(() => {
   core.ft8.status = () => ({ ...was(), running: on, device: 'Demo (no radio)', error: undefined });
   core.ft8Start = () => { on = true; core.ft8.emit('status', core.ft8.status()); return core.ft8.status(); };
   core.ft8Stop = () => { on = false; core.ft8.emit('status', core.ft8.status()); return core.ft8.status(); };
+  // transmitting: the real sequencer and the real keying, with silence that is not played
+  let sent = { slot: 0, msg: '' }, endPlay = null;
+  const P = () => core.ft8.period * 1000;
+  Object.assign(core.tx.d, { ft8code: () => 'made up', jt9: () => 'made up' });
+  core.tx.makeAudio = async msg => ({ wave: new Float32Array(Math.round(P() * 0.84 * 12)), rate: 12000, startMs: 500, decoded: msg, kind: 'Demo' });
+  core.audio.play = (samples, rate, startMs) => new Promise(done => {
+    const msg = core.tx.st.lastSent, t = setTimeout(() => { endPlay = null; sent = { slot: Math.floor(startMs / P()) * P(), msg }; done(); }, startMs - Date.now() + samples.length / rate * 1000);
+    endPlay = () => { clearTimeout(t); endPlay = null; done(); };
+  });
+  core.audio.stopPlay = () => endPlay?.();
+  core.tx.start();
+  /** what the station we sent to says next */
+  const reply = () => {
+    const w = sent.msg.split(' '), x = w.at(-1);
+    if (w[0] === 'CQ') return 'N0CALL K1ABC FN42';
+    return !w[0] || x === '73' ? '' : `N0CALL ${w[0]} ${x === 'RR73' ? '73' : /^R[+-]/.test(x) ? 'RR73' : /^[+-]/.test(x) ? 'R-09' : '-07'}`;
+  };
   void core.openRig();
   core.ft8.emit('status', core.ft8.status());
   setInterval(() => {
@@ -87,10 +106,12 @@ app.whenReady().then(() => {
   }, 200);
   const slot = () => {
     if (!on) return;
-    const at = Math.floor(Date.now() / 15000) * 15000 - 15000;
-    core.ft8.emit('decodes', ASK.filter(() => Math.random() < .7).map((m, i) => ({ slot: at, utc: new Date(at).toISOString().slice(11, 19).replace(/:/g, ''), snr: -Math.round(Math.random() * 20), dt: 0.1, freq: 300 + i * 290, msg: m.join(' '), mode: core.ft8.mode, doubtful: false })), core.ft8.dialHz);
+    const at = Math.floor(Date.now() / P()) * P() - P();
+    if (sent.slot === at || core.tx.st.lastSent && core.tx.sentDuring(at, at + P())) return;   // we were sending: nothing heard
+    const answer = sent.slot === at - P() ? reply() : '';
+    core.ft8.emit('decodes', [...(answer ? [answer.split(' ')] : []), ...ASK.filter(() => Math.random() < .7)].map((m, i) => ({ slot: at, utc: new Date(at).toISOString().slice(11, 19).replace(/:/g, ''), snr: -Math.round(Math.random() * 20), dt: 0.1, freq: 300 + i * 290, msg: m.join(' '), mode: core.ft8.mode, doubtful: false })), core.ft8.dialHz);
   };
-  setTimeout(function again() { slot(); setTimeout(again, 15000 - Date.now() % 15000 + 300); }, 3000);
+  setTimeout(function again() { slot(); setTimeout(again, P() - Date.now() % P() + 300); }, 3000);
   console.log('demo station running');
 });
 });

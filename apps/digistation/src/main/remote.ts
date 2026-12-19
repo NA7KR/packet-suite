@@ -26,8 +26,13 @@
  * Off by default (Settings → Remote access). Who may come in is checked here, not at the server (remoteauth.ts): a device let in
  * before, a new one with the code shown in Settings, or one that gives the password and is then allowed on a device let in
  * before, at this computer, or with a backup code. Devices may look; changing the frequency, the mode and the receiver is for one
- * at a time, after Control was tapped on it, and only when Settings allows it. Nothing that transmits is on either list, and
- * nothing can be changed while the station is transmitting or ready to.
+ * at a time, after Control was tapped on it, and only when Settings allows it. Nothing can be changed while the station is
+ * transmitting or ready to.
+ *
+ * Transmitting is a second setting, off too, and only for the FT8 screen: Enable TX, Call CQ and answering. Tune, Auto, Fox and
+ * Hound, the keyboard modes and voice stay at the station. It lasts only while the phone is there: its page says so a few times
+ * a second, and after TX_LOST_MS without that the radio is unkeyed and the phone loses control (lost() below). The same when it
+ * gives control back, leaves, is removed, or the setting is turned off. After such a stop nothing starts by itself (Ft8Tx.hold).
  */
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { randomBytes } from 'node:crypto';
@@ -39,7 +44,7 @@ import type { Core } from './core';
 import type { WebServer } from './web';
 import { dirs, getSettings, remoteSecret } from './settings';
 import { deviceName, Gate, proofOk } from './remoteauth';
-import type { RemoteCommand, RemoteStatus } from '../shared/types';
+import type { Ft8TxCommand, RemoteCommand, RemoteStatus } from '../shared/types';
 import { themedCss } from '../shared/theme';
 import { MODES } from '../shared/modes';
 
@@ -78,15 +83,51 @@ export const CONTROL: Readonly<Record<string, (a: unknown[]) => boolean>> = {
 const STOP: Readonly<Record<string, (a: unknown[]) => boolean>> = {
   ft8Tx: a => first(a)?.a === 'halt', rttyAbort: a => !a.length, freedvTalk: a => a[0] === false,
 };
-export interface Standing { allowed: boolean; mine: boolean; onAir: () => boolean }
+const isCall = (v: unknown, max = 15) => typeof v === 'string' && v.length <= max && /^[A-Za-z0-9/]*$/.test(v);
+const whole = (v: unknown, from: number, to: number) => Number.isInteger(v) && (v as number) >= from && (v as number) <= to;
+/** What the phone in control may do to transmit (FT8 screen), when Settings allows that too. */
+const TRANSMIT: Readonly<Record<string, (c: Record<string, unknown>) => boolean>> = {
+  enable: c => typeof c.on === 'boolean', cq: () => true, log: () => true, dismissLog: () => true,
+  call: c => { const d = c.decode as Record<string, unknown> | undefined; return !!d && typeof d === 'object' && typeof d.msg === 'string' && d.msg.length <= 60 && [d.slot, d.snr, d.freq].every(Number.isFinite); },
+  caller: c => isCall(c.call) && c.call !== '' && (c.drop === undefined || typeof c.drop === 'boolean'),
+  set: c => only(c.p, (k, v) => (k === 'parity' ? v === 0 || v === 1 : k === 'txFreq' ? whole(v, 0, 5000) : k === 'report' ? whole(v, -50, 50) : k === 'next' ? whole(v, 0, 5)
+    : k === 'dxCall' ? isCall(v) : k === 'dxGrid' ? isCall(v, 6) : k === 'freeText' && typeof v === 'string' && v.length <= 37 && /^([A-Z0-9+./?][A-Z0-9+./? -]*)?$/.test(v))),
+};
+const transmits = (m: string, a: unknown[]) => { const c = first(a); return m === 'ft8Tx' && !!c && typeof c === 'object' && Object.hasOwn(TRANSMIT, String(c.a)) && TRANSMIT[String(c.a)](c); };
+export const TX_OFF = 'Transmitting from the phone is turned off at the station (Settings → Remote access).';
+export const TOO_LATE = 'That took too long to arrive, so nothing was sent. Try again.';
+/** Transmitting stops after this long without a sign of life from the phone. */
+export const TX_LOST_MS = 2000;
+
+/**
+ * Is the phone still there, and how late does what it sends arrive? Each message has the phone's own time on it. The two clocks
+ * differ, but the smallest difference of the last half minute or so is a message that came straight through.
+ */
+export class Pulse {
+  private seen = -Infinity; private now = Infinity; private before = Infinity; private turn = 0;
+  /** how late this one is, ms; one that is too late is no sign of life */
+  heard(sent: unknown, at: number): number {
+    if (typeof sent !== 'number' || !Number.isFinite(sent)) return Infinity;
+    if (at - this.turn > 30_000) { this.before = this.now; this.now = Infinity; this.turn = at; }
+    this.now = Math.min(this.now, at - sent);
+    const late = at - sent - Math.min(this.now, this.before);
+    if (late <= TX_LOST_MS) this.seen = at;
+    return late;
+  }
+  lost(at: number) { return at - this.seen > TX_LOST_MS; }
+}
+
+/** transmit: Settings allows it; late: this request was too long on the way; busy: the station itself is transmitting, or ready to */
+export interface Standing { allowed: boolean; mine: boolean; onAir: () => boolean; transmit?: boolean; late?: boolean; busy?: () => boolean }
 /** Why this call is refused; '' when it may go on. */
 export function refusal(m: string, a: unknown[], s: Standing): string {
   if (LOOK_ONLY.has(m)) return '';
-  const stop = Object.hasOwn(STOP, m) && STOP[m](a), change = Object.hasOwn(CONTROL, m);
+  const stop = Object.hasOwn(STOP, m) && STOP[m](a), change = Object.hasOwn(CONTROL, m), tx = !stop && transmits(m, a);
   if (!s.allowed) return LOOKING_ONLY;
-  if (!stop && !change) return NOT_YET;
+  if (!stop && !change && !tx) return NOT_YET;
   if (!s.mine) return TAKE_CONTROL;
   if (stop) return '';
+  if (tx) return !s.transmit ? TX_OFF : s.late ? TOO_LATE : s.busy?.() ?? s.onAir() ? ON_AIR : '';
   return !CONTROL[m](a) ? NOT_YET : s.onAir() ? ON_AIR : '';
 }
 
@@ -148,7 +189,12 @@ export class Remote {
   private linked = new Set<number>();
   private logins = new Map<number, { nonce: string; name: string; asked: boolean; timer?: NodeJS.Timeout }>();
   private controller = 0;
-  private was = false;
+  private was = '';
+  private pulses = new Map<number, Pulse>();
+  /** the phone in control started transmitting, or chose what to send: what goes on the air is its doing */
+  private sending = false;
+  private watch: NodeJS.Timeout | null = null;
+  private air = '';
 
   constructor(private core: Core, private web: WebServer, private rendererDir: string, private changed: (s: RemoteStatus) => void) {
     // A device can only use this computer's IPv6 address if it is told it; only one that was let in is.
@@ -162,6 +208,7 @@ export class Remote {
         for (const id of this.linked) this.push(id, s, type === 'spectrum' || type === 'level');
       });
     }
+    core.on('ft8', (d: { type?: string }) => { if (d?.type === 'tx' && this.linked.size && this.airNow() !== this.air) this.tellControl(); });
     core.on('settings', () => this.apply());
     const ours = (e: Electron.IpcMainEvent) => !!this.win && !this.win.isDestroyed() && e.sender === this.win.webContents;
     ipcMain.on('remote:intro', (e, m: object) => { if (ours(e)) this.tell(m); });
@@ -171,7 +218,7 @@ export class Remote {
 
   // ------------------------------------------------------------ settings and status
 
-  private cfg() { const r = getSettings().remote; return { enabled: !!r?.enabled, name: (r?.name || getSettings().mycall).trim().toUpperCase(), server: serverOf(r?.server), control: r?.control === true }; }
+  private cfg() { const r = getSettings().remote; return { enabled: !!r?.enabled, name: (r?.name || getSettings().mycall).trim().toUpperCase(), server: serverOf(r?.server), control: r?.control === true, transmit: r?.control === true && r?.transmit === true }; }
   private log(t: string) {
     try {
       const f = path.join(dirs.logs(), 'remote.log');
@@ -210,7 +257,12 @@ export class Remote {
   /** Start, stop or start again, to match the settings. */
   apply() {
     const c = this.cfg(), { key } = remoteSecret(), want = c.enabled ? JSON.stringify([c.name, c.server.href, key]) : '';
-    if (c.control !== this.was) { this.was = c.control; if (!c.control && this.controller) this.control(this.controller, false); else this.tellControl(); }
+    const may = `${c.control} ${c.transmit}`;
+    if (may !== this.was) {
+      this.was = may;
+      if (!c.transmit) this.quiet('Transmitting from the phone was turned off: stopped.');
+      if (!c.control && this.controller) this.control(this.controller, false); else this.tellControl();
+    }
     if (want === this.running) return;
     this.stop();
     if (!want) return;
@@ -223,6 +275,7 @@ export class Remote {
   }
 
   stop() {
+    this.quiet('Remote access stopped: the phone\'s transmission too.');
     this.running = '';
     this.ws?.terminate();
     this.ws = null;
@@ -230,7 +283,7 @@ export class Remote {
     this.win = null;
     if (w && !w.isDestroyed()) w.destroy();
     for (const l of this.logins.values()) clearTimeout(l.timer);
-    this.logins.clear(); this.let.clear(); this.linked.clear();
+    this.logins.clear(); this.let.clear(); this.linked.clear(); this.pulses.clear();
     this.controller = 0;
     this.showCode = false;
     this.gate.endCode();
@@ -354,6 +407,7 @@ export class Remote {
     this.log(`${id}: ${s}`);
     if (s !== 'closed') return;
     this.linked.delete(id);
+    this.pulses.delete(id);
     if (this.controller === id) this.control(id, false);
     this.let.delete(id);
     this.changed(this.status());
@@ -361,10 +415,11 @@ export class Remote {
 
   private heard(id: number, text: string) {
     if (!this.let.has(id)) return;
-    let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown } = {};
+    let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown; w?: unknown } = {};
     try { m = JSON.parse(text); } catch { return; }
     if (m?.c === 'hello') {
       this.linked.add(id);
+      this.pulses.set(id, new Pulse());
       this.log(`${id}: connected directly ${JSON.stringify(m.info)?.slice(0, 300)}`);
       this.push(id, JSON.stringify({ c: 'screens', ...screens(this.rendererDir, getSettings().theme) }));
       this.tellControl();
@@ -372,10 +427,13 @@ export class Remote {
       return;
     }
     if (!this.linked.has(id)) return;
+    const late = this.pulses.get(id)?.heard(m?.w, performance.now()) ?? Infinity;
+    if (m?.c === 'beat') return;
+    if (m?.c === 'stop') { if (this.controller === id) { this.log(`${id}: Stop TX`); this.halt(); } return; }
     if (m?.c === 'control') { this.control(id, m.on === true); return; }
     if (m?.c === 'answer') { if (this.let.get(id) && (m.ok === 'no' || m.ok === 'once' || m.ok === 'always')) this.decide(Number(m.id), m.ok, this.nameOf(id)); return; }
-    const standing = { allowed: this.cfg().control, mine: this.controller === id, onAir: () => this.onAir() };
-    void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return this.web.call(n, a); }, this.rendererDir, standing,
+    const c = this.cfg(), standing = { allowed: c.control, mine: this.controller === id, onAir: () => this.onAir(), transmit: c.transmit, late: late > TX_LOST_MS, busy: () => this.onAir() && !this.sending };
+    void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return n === 'ft8Tx' ? Promise.resolve(this.transmit(a)) : this.web.call(n, a); }, this.rendererDir, standing,
       () => this.log(`${id}: refused ${text.slice(0, 80)}`)).then(r => { if (r) this.push(id, r); });
   }
   private nameOf(id: number) { const d = this.let.get(id); return this.gate.list().find(x => x.id === d)?.name ?? 'a device'; }
@@ -386,14 +444,50 @@ export class Remote {
     const t = this.core.ft8TxState(), k = this.core.rttyStatus();
     return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall || k.transmitting || k.queued > 0 || this.core.freedvStatus().talking;
   }
+  private airNow() { const t = this.core.ft8TxState(); return t.transmitting || t.tuning ? 'on' : t.enabled || t.autoCq || t.autoCall ? 'ready' : ''; }
+
+  // ------------------------------------------------------------ transmitting, for as long as the phone is there
+
+  private transmit(a: unknown[]) {
+    const c = a[0] as Ft8TxCommand;
+    if (c.a === 'halt') return this.halt();
+    if (c.a !== 'log' && c.a !== 'dismissLog' && !(c.a === 'enable' && !c.on)) {
+      this.sending = true;
+      this.watch ??= setInterval(() => { if (this.pulses.get(this.controller)?.lost(performance.now()) ?? true) this.lost(); }, 200);
+    }
+    return this.core.ft8Tx(c);
+  }
+  private halt() {
+    this.sending = false;
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    return this.core.holdTx();
+  }
+  /** Stop what the phone started, and see to it that nothing goes on without it. */
+  private quiet(why: string) {
+    if (!this.sending) return;
+    const on = this.airNow();
+    this.halt();
+    if (!on) return;
+    this.log(`transmitting stopped: ${why}`);
+    this.core.emit('ft8', { type: 'notice', text: why, level: 'error' });
+  }
+  /** Nothing heard from the phone: stop, and it has to tap Control again, so that nothing still on its way starts it again. */
+  private lost() {
+    const id = this.controller;
+    this.quiet('Nothing heard from the phone for 2 seconds: transmitting stopped.');
+    if (id) this.control(id, false);
+  }
   private tellControl() {
-    for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id }));
+    this.air = this.airNow();
+    for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id, transmit: this.cfg().transmit, air: this.air }));
   }
   private control(id: number, on: boolean) {
     if (on ? this.controller || !this.cfg().control : this.controller !== id) { this.tellControl(); return; }
+    if (!on) this.quiet('The phone in control left or gave control back: transmitting stopped.');
     this.controller = on ? id : 0;
     this.log(`${id}: ${on ? 'in control' : 'gave control back'}`);
-    this.core.emit('ft8', { type: 'notice', text: on ? `${this.nameOf(id)} took control: it can change the frequency and the mode.` : 'The phone gave control back.', level: 'info' });
+    this.core.emit('ft8', { type: 'notice', text: on ? `${this.nameOf(id)} took control: it can change the frequency and the mode${this.cfg().transmit ? ', and transmit' : ''}.` : 'The phone gave control back.', level: 'info' });
     this.tellControl();
     this.changed(this.status());
   }

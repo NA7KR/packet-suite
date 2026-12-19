@@ -142,7 +142,7 @@ ipcMain.on('audio:devices', (_e, d: AudioDevices) => {
 });
 
 const playWaiting = new Map<number, (err?: string) => void>();
-let playId = 0;
+let playId = 0, playStops = 0;
 ipcMain.on('audio:played', (_e, id: number, error?: string) => {
   const f = playWaiting.get(id);
   playWaiting.delete(id);
@@ -153,14 +153,14 @@ core.audio = {
   start: (label, rate) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label, rate })); },
   stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
   play: (samples, rate, startMs, label, gain) => new Promise<void>((resolve, reject) => {
-    const id = ++playId;
+    const id = ++playId, stops = playStops;
     const ms = (samples.length / rate) * 1000 + Math.max(0, startMs - Date.now());
     const guard = setTimeout(() => { playWaiting.delete(id); resolve(); }, ms + 5000);
     playWaiting.set(id, err => { clearTimeout(guard); if (err) reject(new Error(err)); else resolve(); });
-    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label, gain }));
+    audioWindow().then(w => { if (stops === playStops) w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label, gain }); else { playWaiting.delete(id); clearTimeout(guard); resolve(); } });
   }),
   setGain: gain => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'gain', gain }); },
-  stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
+  stopPlay: () => { playStops++; if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
   stream: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'stream', samples, rate, label })); },
   streamStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'streamStop' }); },
   micStart: (label, rate) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'micStart', label, rate })); },

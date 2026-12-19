@@ -70,7 +70,7 @@ class Phone {
     if (typeof d !== 'string' || d.length > 65536) return;
     this.heardAt = Date.now();
     if (d.startsWith('{"c":"ack"')) { this.acked = Number(JSON.parse(d).n) || 0; this.pump(); return; }
-    if (d.startsWith('{"c":"beat"')) { this.ch!.send(d); return; }
+    if (d.startsWith('{"c":"beat"')) { this.ch!.send(d); station.heard(this.id, d); return; }
     station.heard(this.id, d);
   }
 

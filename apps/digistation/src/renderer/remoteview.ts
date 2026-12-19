@@ -45,6 +45,8 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
   const on = h('input', { type: 'checkbox', checked: !!r.enabled }) as HTMLInputElement;
   const name = h('input', { value: r.name ?? '', placeholder: s.mycall || 'my callsign', spellcheck: false, autocapitalize: 'characters', maxlength: 9 }) as HTMLInputElement;
   const control = h('input', { type: 'checkbox', checked: r.control === true }) as HTMLInputElement;
+  const transmit = h('input', { type: 'checkbox', checked: r.control === true && r.transmit === true, disabled: r.control !== true }) as HTMLInputElement;
+  control.addEventListener('change', () => { transmit.disabled = !control.checked; if (!control.checked) transmit.checked = false; });
   const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: r.hasPassword ? '•••••• (saved)' : 'at least 10 characters' }) as HTMLInputElement;
   const state = h('div', { class: 'full remote-state', role: 'status' }), codeBox = h('div', { class: 'full remote-code' }), devices = h('div', { class: 'full remote-devices' }), backup = h('div', { class: 'full' });
   const ask = async (c: Parameters<PacketApi['remote']>[0]) => { try { const a = await api.remote(c); draw(a); return a; } catch (e) { toast(clean(e), 'err'); return undefined; } };
@@ -94,7 +96,8 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
       h('label', { class: 'check full' }, on, 'Use this DigiStation from away, on a phone or any browser (no VPN, nothing to change in the router)'),
       state, codeBox,
       h('label', { class: 'check full' }, control, 'They may change the frequency and the mode (otherwise only look)'),
-      h('div', { class: 'full note' }, 'One at a time, after Control was tapped. Transmitting and Settings stay at this computer.'),
+      h('label', { class: 'check full' }, transmit, 'They may also transmit on the FT8 screen: Enable TX, Call CQ and answering'),
+      h('div', { class: 'full note' }, 'One at a time, after Control was tapped. Transmitting stops by itself 2 seconds after the phone is lost, also when it is locked. Tune, Auto, TX level, the other modes and Settings stay at this computer.'),
       h('div', { class: 'full section-title' }, 'Phones and computers let in'), devices,
       h('div', { class: 'full section-title' }, 'Signing in on another computer'),
       label('Callsign to sign in with', name), label('Password', pass, 'It never leaves this computer: the server can\'t see it'),
@@ -104,7 +107,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
     read: () => {
       const p = pass.value;
       if (p && p.length < 10) { pass.focus(); return 'The password for remote access needs at least 10 characters.'; }
-      return { ...r, enabled: on.checked, name: name.value.trim().toUpperCase() || undefined, control: control.checked, newPassword: p || undefined };
+      return { ...r, enabled: on.checked, name: name.value.trim().toUpperCase() || undefined, control: control.checked, transmit: control.checked && transmit.checked, newPassword: p || undefined };
     },
     closed: () => { if (listeners.delete(draw) && codeOn) void api.remote({ a: 'code', on: false }).catch(() => undefined); },
   };

@@ -321,6 +321,8 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   const set = (p: Parameters<PacketApi['ft8Tx']>[0]) => api.ft8Tx(p).catch(e => toast((e as Error).message, 'err'));
   const onChange = (el: HTMLInputElement | HTMLSelectElement, f: () => void) => el.addEventListener('change', f);
+  let called = 0, tapped: { d?: Ft8Decode; at: number } = { at: 0 };
+  const callNow = (d: Ft8Decode) => { if (Date.now() - called < 800) return; called = Date.now(); void set({ a: 'call', decode: d }); };
   onChange(dxCall, () => set({ a: 'set', p: { dxCall: dxCall.value.trim() } }));
   onChange(dxGrid, () => set({ a: 'set', p: { dxGrid: dxGrid.value.trim() } }));
   onChange(report, () => set({ a: 'set', p: { report: Number(report.value) } }));
@@ -526,8 +528,11 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         d.b4 ? `b4b${d.b4.b}` : ''].join(' ');
       const row = h('div', {
         class: cls, title: d.doubtful ? 'Low confidence decode' : 'Double-click to call',
-        ondblclick: () => { set({ a: 'call', decode: d }); },
+        ondblclick: () => callNow(d),
         onclick: () => {
+          // two taps: not every phone makes a double-click of them
+          if (tapped.d === d && Date.now() - tapped.at < 500) callNow(d);
+          tapped = { d, at: Date.now() };
           list.querySelectorAll('.ft8-row.sel').forEach(r => r.classList.remove('sel'));
           row.classList.add('sel');
           const call = callOf(d.msg, d.mode);

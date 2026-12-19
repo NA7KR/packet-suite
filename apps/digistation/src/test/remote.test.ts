@@ -20,7 +20,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { answer, CONTROL, LOOK_ONLY, LOOKING_ONLY, NOT_YET, ON_AIR, TAKE_CONTROL, refusal, screens, type Standing } from '../main/remote';
+import { answer, CONTROL, LOOK_ONLY, LOOKING_ONLY, NOT_YET, ON_AIR, Pulse, TAKE_CONTROL, TOO_LATE, TX_OFF, refusal, screens, type Standing } from '../main/remote';
 
 const renderer = path.join(__dirname, '..', 'web', 'renderer');
 const LOOKING: Standing = { allowed: false, mine: false, onAir: () => false };
@@ -75,12 +75,50 @@ test('remote: the phone in control gets the frequency, the mode and the receiver
   for (const [m, p] of no) assert.equal(refusal(m, [p], IN_CONTROL), NOT_YET, `${m} ${JSON.stringify(p)}`);
 });
 
-test('remote: of transmitting, only stopping it', () => {
+test('remote: transmitting is off unless Settings allows it; stopping always works', () => {
   const onAir = { ...IN_CONTROL, onAir: () => true };
   for (const s of [IN_CONTROL, onAir]) { assert.equal(refusal('ft8Tx', [{ a: 'halt' }], s), ''); assert.equal(refusal('rttyAbort', [], s), ''); assert.equal(refusal('freedvTalk', [false], s), ''); }
-  for (const a of [{ a: 'enable', on: true }, { a: 'enable', on: false }, { a: 'cq' }, { a: 'tune', on: true }, { a: 'auto', cq: true }, { a: 'call' }, { a: 'level', level: 1 }, { a: 'set', p: {} }, {}, null]) assert.equal(refusal('ft8Tx', [a], IN_CONTROL), NOT_YET, JSON.stringify(a));
+  for (const a of [{ a: 'tune', on: true }, { a: 'auto', cq: true }, { a: 'call' }, { a: 'level', level: 1 }, { a: 'set', p: {} }, {}, null]) assert.equal(refusal('ft8Tx', [a], IN_CONTROL), NOT_YET, JSON.stringify(a));
   for (const a of [true, 1, 'false', undefined, null]) assert.equal(refusal('freedvTalk', [a], IN_CONTROL), NOT_YET, String(a));
   assert.equal(refusal('ft8Tx', [{ a: 'halt' }], { ...IN_CONTROL, mine: false }), TAKE_CONTROL);
+});
+
+const SEND: Standing = { ...IN_CONTROL, transmit: true, late: false, busy: () => false };
+const DECODE = { msg: 'CQ W1AW FN31', slot: 1_700_000_000_000, snr: -5, freq: 1200, mode: 'FT8' };
+test('remote: transmitting, when allowed: these and nothing else, and only from the phone in control', () => {
+  const good = [{ a: 'enable', on: true }, { a: 'enable', on: false }, { a: 'cq' }, { a: 'log' }, { a: 'dismissLog' }, { a: 'call', decode: DECODE }, { a: 'caller', call: 'K1ABC' }, { a: 'caller', call: 'K1ABC', drop: true },
+    { a: 'set', p: { txFreq: 1500 } }, { a: 'set', p: { next: 3, freeText: '' } }, { a: 'set', p: { dxCall: 'VK2/K1ABC', dxGrid: 'FN42', report: -12, parity: 1 } }, { a: 'set', p: { freeText: 'TNX BOB 73 GL' } }];
+  for (const c of good) {
+    const t = JSON.stringify(c);
+    assert.equal(refusal('ft8Tx', [c], SEND), '', t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, onAir: () => true }), '', 'its own transmission is no reason to refuse: ' + t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, busy: () => true }), ON_AIR, 'the station\'s own is: ' + t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, transmit: false }), TX_OFF, t);
+    assert.equal(refusal('ft8Tx', [c], IN_CONTROL), TX_OFF, t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, late: true }), TOO_LATE, t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, mine: false }), TAKE_CONTROL, t);
+    assert.equal(refusal('ft8Tx', [c], { ...SEND, allowed: false }), LOOKING_ONLY, t);
+  }
+  const bad: unknown[] = [{ a: 'tune', on: true }, { a: 'auto', cq: true }, { a: 'auto', call: true }, { a: 'role', role: 'fox' }, { a: 'level', level: 1 }, { a: 'reconnectRig' }, { a: 'unignore' }, { a: 'enable' }, { a: 'enable', on: 1 }, { a: 'call' },
+    { a: 'call', decode: { ...DECODE, slot: NaN } }, { a: 'call', decode: { ...DECODE, msg: 'x'.repeat(99) } }, { a: 'caller', call: '' }, { a: 'caller', call: '-x' }, { a: 'set', p: {} }, { a: 'set', p: { enabled: true } }, { a: 'set', p: { txFreq: 1500, autoCq: true } },
+    { a: 'set', p: { next: 9 } }, { a: 'set', p: { next: 'x' } }, { a: 'set', p: { txFreq: 1e9 } }, { a: 'set', p: { dxCall: 'K1 ABC' } }, { a: 'set', p: { freeText: '-h' } }, { a: 'set', p: { freeText: 'a|b' } }, { a: 'constructor' }, { a: '__proto__' }, {}, null, 'cq', []];
+  for (const c of bad) assert.equal(refusal('ft8Tx', [c], SEND), NOT_YET, JSON.stringify(c));
+  for (const [m, a] of [['rttySend', ['x']], ['freedvTalk', [true]], ['saveSettings', [{}]], ['rttySendPicture', []]] as [string, unknown[]][]) assert.equal(refusal(m, a, SEND), NOT_YET, m);
+  assert.equal(refusal('ft8Tx', [{ a: 'halt' }], { ...SEND, late: true, busy: () => true }), '', 'stopping is never too late');
+});
+
+test('remote: the sign of life', () => {
+  const p = new Pulse(), PHONE = 5_000_000;          // the phone's clock is somewhere else
+  assert.ok(p.lost(0), 'nothing heard yet');
+  for (let t = 0; t <= 60_000; t += 350) assert.ok(p.heard(PHONE + t, t + 80) < 1);
+  assert.ok(!p.lost(60_000 + 1900)); assert.ok(p.lost(60_000 + 2200));
+  // what was held up on the way arrives in a bunch: too late, and no sign of life
+  assert.ok(p.heard(PHONE + 61_000, 66_000) > 4000); assert.ok(p.lost(66_000));
+  assert.ok(p.heard(PHONE + 66_000, 66_090) < 100); assert.ok(!p.lost(66_090));
+  for (const x of [undefined, null, 'x', NaN, Infinity]) assert.equal(p.heard(x, 66_100), Infinity);
+  // a clock that was put back: it is the new normal after a minute
+  for (let t = 0; t <= 70_000; t += 350) p.heard(PHONE - 20_000 + t, 67_000 + t);
+  assert.ok(!p.lost(137_100));
 });
 
 test('remote: junk is ignored, and only flags can be read as files', async () => {

@@ -1119,6 +1119,8 @@ export interface RemoteSettings {
   name?: string;
   /** may a device that was let in change the frequency and the mode (default: looking only) */
   control?: boolean;
+  /** may the one in control also transmit, on the FT8 screen (default: no) */
+  transmit?: boolean;
   /** the introduction server (default https://remote.na7kr.radio:8443) */
   server?: string;
   /** a new password for signing in on another computer (never given back) */

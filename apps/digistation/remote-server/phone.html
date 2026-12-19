@@ -22,14 +22,15 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 #live { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 #screen { flex: 1; width: 100%; border: 0; }
 #bar { display: flex; align-items: center; gap: 8px; padding: max(4px, env(safe-area-inset-top)) 10px 4px; background: var(--card); border-bottom: 1px solid var(--line); font-size: 14px; }
-#line { flex: 1; } #bar button { width: auto; min-height: 36px; margin: 0; padding: 0 12px; font-size: 14px; }
+#line { flex: 1; } #bar button { white-space: nowrap; width: auto; min-height: 36px; margin: 0; padding: 0 12px; font-size: 14px; }
 #dot { width: 10px; height: 10px; border-radius: 50%; background: var(--go); } #dot.late { background: var(--bad); }
 #bar.mine { background: var(--go); color: #fff; } #bar.mine button { border-color: #fff; } #bar.mine #dot { background: #fff; }
+#bar #halt { background: var(--bad); color: #fff; border: 2px solid #fff; } #bar.air { background: var(--bad); color: #fff; } #bar.air button { border-color: #fff; } #bar.air #dot { background: #fff; }
 </style></head>
 <body><main>
 <a href="https://packet.na7kr.radio/"><img class="banner" src="/banner.jpg" width="1600" height="726" alt="NA7KR Packet Radio, the home page"></a>
 <h1>DigiStation Remote</h1>
-<p class="dim">Your station, from anywhere. Test version: look, and change the frequency and mode if the station allows it.</p>
+<p class="dim">Your station, from anywhere. Test version: look, and if the station allows it, change the frequency and mode and transmit in FT8.</p>
 <div class="cards">
 <section><p id="status" role="status">Not connected</p><p id="more" class="dim"></p></section>
 <section id="wait" hidden><p>On your phone, open this page, connect to your station and tap <b>Allow</b>. You can also allow it at the station's own computer.</p>
@@ -44,7 +45,7 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 </div>
 <footer>NA7KR · Salem, Oregon · <a href="https://packet.na7kr.radio/">packet.na7kr.radio</a> · <a href="https://packet.na7kr.radio/client.html">About DigiStation</a> · <a href="https://packet.na7kr.radio/digistation/">Download DigiStation</a></footer>
 </main>
-<div id="live" hidden><div id="bar"><span id="dot"></span><span id="line">Looking only</span><button id="control" class="second" hidden>Control</button><button id="leave" class="second">Disconnect</button></div><div id="asks" role="alert"></div><iframe id="screen" title="DigiStation" sandbox="allow-scripts allow-modals allow-forms"></iframe></div>
+<div id="live" hidden><div id="bar"><span id="dot"></span><span id="line">Looking only</span><button id="halt" hidden>Stop TX</button><button id="control" class="second" hidden>Control</button><button id="leave" class="second">Disconnect</button></div><div id="asks" role="alert"></div><iframe id="screen" title="DigiStation" sandbox="allow-scripts allow-modals allow-forms"></iframe></div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), KEY = 'ds-remote', GIVE_UP_MS = 25000, LOST_MS = 12000;
@@ -122,9 +123,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && dr
 function showControl() {
   $('control').hidden = !may.allowed || may.taken;
   $('control').textContent = may.mine ? 'Give back' : 'Control';
-  $('bar').className = may.mine ? 'mine' : '';
+  $('halt').hidden = !may.mine || !may.air;
+  $('leave').hidden = !$('halt').hidden;      // room for Stop TX on a phone; Give back is there too
+  $('bar').className = may.air === 'on' ? 'air' : may.mine ? 'mine' : '';
 }
-const role = () => (may.mine ? 'In control' : may.taken ? 'Looking only, another phone is in control' : 'Looking only');
+const role = () => (may.air === 'on' ? 'Transmitting' : may.mine && may.air ? 'TX ready' : may.mine ? 'In control' : may.taken ? 'Looking only, another phone is in control' : 'Looking only');
 
 /** Someone signed in with the password: the station asks the devices it knows. */
 function showAsks(list) {
@@ -147,7 +150,7 @@ function toScreen(text) {
   if (!text.startsWith('{"c":"screens"')) { port?.postMessage(text); return; }
   const f = $('screen'), c = new MessageChannel();
   port = c.port1;
-  port.onmessage = e => { if (typeof e.data !== 'string' || e.data.length > 60000) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (typeof m?.id === 'number' && typeof m.m === 'string') say(JSON.stringify({ id: m.id, m: m.m, a: m.a })); };   // requests only, not Control or Allow
+  port.onmessage = e => { if (typeof e.data !== 'string' || e.data.length > 60000) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (typeof m?.id === 'number' && typeof m.m === 'string') say(JSON.stringify({ id: m.id, m: m.m, a: m.a, w: Date.now() })); };   // requests only, not Control or Allow
   f.onload = () => { f.onload = null; f.contentWindow.postMessage(text, '*', [c.port2]); };
   f.src = '/screen';
   live(true);
@@ -226,14 +229,15 @@ async function connect(how) {
     ip = at ? (at.includes(':') ? 'IPv6' : 'IPv4') : '';
     show('Connected, getting the screens…');
     say(JSON.stringify({ c: 'hello', info: { ms, ip, mic: withMic, phone: a?.candidateType, station: b?.candidateType, kinds: [...kinds] } }));
-    const beat = () => {
-      say(`{"c":"beat","t":${performance.now()}}`);
+    let n = 0;
+    const beat = () => {      // in control: more often, the station stops transmitting 2 s after the last one
+      if (may.mine || n++ % 3 === 0) say(`{"c":"beat","t":${performance.now()},"w":${Date.now()}}`);
       const quiet = performance.now() - heard;
       $('dot').className = quiet > 3000 ? 'late' : '';
-      $('line').textContent = quiet > 3000 ? `No answer for ${Math.round(quiet / 1000)} s…` : `${role()} · ${Math.round(delay)} ms${ip && ' · ' + ip}`;
+      $('line').textContent = quiet > 3000 ? `No answer for ${Math.round(quiet / 1000)} s…` : role() + (may.mine && may.air ? '' : ` · ${Math.round(delay)} ms${ip && ' · ' + ip}`);
       if (quiet > LOST_MS) lost();
     };
-    beat(); timer = setInterval(beat, 1000);
+    beat(); timer = setInterval(beat, 350);
     setTimeout(() => { if (mine()) ws?.close(); }, 1000);        // the introduction is over
   }
 }
@@ -246,6 +250,7 @@ $('login').onsubmit = e => {
 };
 $('usebackup').onclick = () => { const c = $('backup').value.trim(); if (c) { tell({ backup: c }); $('backup').value = ''; $('nophone').hidden = true; show('Checking the backup code…'); } };
 $('stop').onclick = () => end('Not connected');
+$('halt').onclick = () => say('{"c":"stop"}');
 $('control').onclick = () => say(`{"c":"control","on":${!may.mine}}`);
 $('leave').onclick = () => end('Disconnected');
 

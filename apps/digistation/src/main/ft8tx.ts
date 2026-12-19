@@ -418,6 +418,7 @@ export class Ft8Tx extends EventEmitter {
   /** Turn Auto CQ / Auto Call on or off. */
   setAuto(p: { cq?: boolean; call?: boolean }) {
     if (this.st.role !== 'normal' && (p.cq || p.call)) { this.emit('error', `Auto CQ and Auto Call are not for ${this.st.role === 'fox' ? 'the Fox: Enable TX works the callers' : 'a Hound'}`); this.changed(); return; }
+    if (p.cq || p.call) this.held = false;
     const wasOn = this.st.autoCq || this.st.autoCall;
     if (p.cq !== undefined) this.st.autoCq = p.cq;
     if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
@@ -465,6 +466,7 @@ export class Ft8Tx extends EventEmitter {
     if (on) {
       const err = this.cannotTransmit();
       if (err) { this.emit('error', err); return; }
+      this.held = false;
       this.callingSince = this.now();
       if (this.st.role === 'hound' && this.st.next === 0) this.houndMove();
     }
@@ -524,12 +526,20 @@ export class Ft8Tx extends EventEmitter {
     if (this.st.role === 'fox') { if (drop) this.fox.drop(call); else this.fox.first(call); }
     else if (c && drop) this.queue.delete(c.call);
     else if (c && (this.inQso() || this.listen)) c.first = true;
-    else if (c) { const err = this.cannotTransmit(); if (err) this.emit('error', err); else this.work(c); }
+    else if (c) { const err = this.cannotTransmit(); if (err) this.emit('error', err); else { this.held = false; this.work(c); } }
     this.changed();
   }
 
+  /** counts the halts: one that comes while a message is being made or the radio is being keyed counts too */
+  private halts = 0;
+  /** nothing arms the transmitter by itself until someone does it by hand */
+  private held = false;
+  /** Halt, and stay off: also when the station being worked calls again, or "always answer" is on. For when nobody may be watching. */
+  hold() { this.held = true; this.halt(); }
+
   /** Stop transmitting now and disarm. */
   halt() {
+    this.halts++;
     this.st.enabled = false;
     this.houndOn = false;
     this.listen = null;
@@ -612,6 +622,7 @@ export class Ft8Tx extends EventEmitter {
     const o = this.auto();
     const armed = this.st.enabled;
     this.gather(me, decodes);
+    if (this.held) { this.changed(); return; }
     // heard the period after our RR73 or last try: no need to wait any longer
     if (this.listen && (this.now() >= this.listen.slot + 1.5 * this.periodMs() || decodes.some(d => d.slot > this.listen!.slot))) this.listen = null;
     let acted = this.follow(me, decodes, armed);
@@ -969,11 +980,13 @@ export class Ft8Tx extends EventEmitter {
     const fox = this.st.role === 'fox' ? this.foxPlan() : null;
     const no = fox && this.foxCannot();
     if (no) { this.halt(); this.emit('error', no); return; }
+    const halts = this.halts;
     const msg = fox ? fox.messages.join(FOX_JOIN) : this.nextMsg();
     const sentIdx = fox || this.st.freeText || this.isWspr() ? -1 : this.st.next;
     const p = this.prepared;
     const audio = p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, this.st.txFreq);
     this.prepared = null;
+    if (halts !== this.halts) return; // halted while the message was being made
     if (audio.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${audio.decoded}" (${audio.kind})`);
     this.st.transmitting = true;
     this.onAir(true);
@@ -982,6 +995,7 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
     const rig = this.d.rig();
     await rig?.ptt(true);
+    if (halts !== this.halts) { await rig?.ptt(false); return; } // halted while the radio was being keyed
     // each mode's signal starts a set time into the period (FT8 0.5 s, FT4 0.3 s, most others 1 s)
     await this.d.play(audio.wave, audio.rate, Math.max(slot + audio.startMs, this.now() + 200));
     await rig?.ptt(false);

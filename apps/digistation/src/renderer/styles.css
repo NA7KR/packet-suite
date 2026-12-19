@@ -453,7 +453,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .ft8-head span:nth-child(2), .ft8-head span:nth-child(3), .ft8-head span:nth-child(4),
 .ft8-row span:nth-child(2), .ft8-row span:nth-child(3), .ft8-row span:nth-child(4) { text-align: right; }
 .ft8-list { flex: 1; min-height: 0; overflow-y: auto; background: var(--term-bg); padding-bottom: 6px; }
-.ft8-row { cursor: pointer; }
+.ft8-row { cursor: pointer; touch-action: manipulation; }
 .ft8-row:hover { background: var(--panel-2); }
 .ft8-row.cq { color: #4ade80; }
 .ft8-row.me { color: #fca5a5; background: color-mix(in srgb, var(--err) 14%, transparent); }

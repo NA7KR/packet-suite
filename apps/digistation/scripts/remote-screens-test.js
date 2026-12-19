@@ -19,7 +19,7 @@
 /*
  * Remote control, the whole way on this computer: the introduction server, DigiStation with made-up decodes (remote-demo.js) and
  * Edge or Chrome at phone size as the phone. The real screens must show, live; nothing may be changed until the station allows it and the phone
- * took control, and then only the frequency, the mode and the receiver. A second browser signs in with the password and has to be allowed.
+ * took control, and then only the frequency, the mode and the receiver; transmitting is a setting of its own, and stops when the phone is lost. A second browser signs in with the password and has to be allowed.
  * Run: npm run build && node scripts/remote-screens-test.js [folder for screenshots]
  */
 const { spawn, spawnSync } = require('child_process');
@@ -149,7 +149,7 @@ async function attach(url) {
   await sleep(500); await shot('control');
   await f('await packet.ft8Stop()'); const off = await s('return (await packet.ft8Status()).running'); await f('await packet.ft8Start()'); check(off === false && await s('return (await packet.ft8Status()).running'), 'Stop and Start work');
   const still = {}; for (const [m, a] of [['ft8Tx', { a: 'enable', on: true }], ['ft8Tx', { a: 'cq' }], ['ft8Tx', { a: 'tune', on: true }], ['ft8Tx', { a: 'auto', cq: true }], ['freedvTalk', true], ['rttySend', 'x'], ['saveSettings', {}], ['rttySet', { rsidTx: true }]]) still[m + JSON.stringify(a)] = await f(`return packet.${m}(${JSON.stringify(a)}).then(() => 'DONE', e => e.message)`);
-  check(Object.values(still).every(v => v === 'Not from the phone yet.'), 'transmitting and Settings stay refused, also in control', still);
+  check(Object.values(still).every(v => v === 'Not from the phone yet.' || /turned off at the station/.test(v)), 'transmitting and Settings stay refused, also in control', still);
   // transmit armed at the station: the phone must not move it, but may stop it
   await s("await packet.ft8Tx({ a: 'auto', call: true })");
   mark = ds.out.length; const armed = await f("return packet.ft8Set({ dialHz: 14074000 }).then(() => 'DONE', e => e.message)"); await sleep(400);
@@ -162,6 +162,41 @@ async function attach(url) {
   const bar = await top.js("return document.querySelector('#line').textContent"); check(/(In control|Looking only) · \d+ ms/.test(bar), 'the bar says so: ' + bar);
   await top.js("ch.close()"); await until('coming back by itself', async () => (await top.js("return !document.querySelector('#live').hidden && !!port")) && (read(logFile).match(/connected directly/g) ?? []).length === 2, 20000); check(true, 'lost: it comes back by itself, without a new code');
   await until('the button after that', async () => await button() === 'Control', 5000); check(true, 'and control was given back');
+  // ---------------- transmitting, with a pretend radio
+  const mayTx = on => s(`document.querySelector('#open-settings').click(); let l; const find = t => [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith(t)); for (let i = 0; i < 100 && !l; i++) { await w(50); l = find('They may also transmit'); }
+    const b = l.querySelector('input'), was = b.checked; b.checked = ${on}; document.querySelector('#settings-dialog button[type=submit]').click(); for (let i = 0; i < 100 && document.querySelector('#settings-dialog').open; i++) await w(50); return was;`);
+  const take = async () => { await until('the button', async () => await button() === 'Control', 20000); await top.js("document.querySelector('#control').click()"); await until('control', async () => await button() === 'Give back', 5000); };
+  const line = () => top.js("return document.querySelector('#line').textContent"), stopShown = () => top.js("return !document.querySelector('#halt').hidden");
+  const txState = () => s('return await packet.ft8TxState()');
+  const onAir = async () => { mark = ds.out.length; await f("await packet.ft8Tx({ a: 'cq' })"); await until('the radio keyed', () => /KEYED/.test(moved()), 40000); mark = ds.out.length; };
+  const offAir = async ms => { const t0 = Date.now(); await until('the radio receiving', () => /RECEIVES/.test(moved()), ms); return Date.now() - t0; };
+  await f("if ((await packet.ft8Status()).mode !== 'FT8') await packet.ft8Set({ mode: 'FT8' }).catch(() => 0)");
+  check(await mayTx(true) === false, 'transmitting is off until it is turned on in Settings');
+  check(/tap Control/.test(await f("return packet.ft8Tx({ a: 'cq' }).then(() => 'DONE', e => e.message)")), 'turned on, but Control was not tapped: refused');
+  await take();
+  await s("await packet.ft8Set({ mode: 'FT8' })");
+  await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  await onAir(); check(true, 'Call CQ on the phone keys the radio');
+  await until('the bar', async () => /^Transmitting/.test(await line()) && await stopShown(), 3000); check(true, 'the bar says so, with Stop TX'); await shot('transmit');
+  check(/transmitting, or ready/.test(await f("return packet.ft8Set({ dialHz: 7074000 }).then(() => 'DONE', e => e.message)")), 'the frequency can\'t be changed meanwhile');
+  await top.js("document.querySelector('#halt').click()"); let ms = await offAir(3000); check(ms < 1000 && !(await txState()).enabled, `Stop TX: receiving after ${ms} ms`);
+  await onAir(); await sleep(1000);
+  await top.js("setTimeout(() => { for (const e = Date.now() + 6000; Date.now() < e;); }, 0)"); ms = await offAir(8000);
+  check(ms > 1000 && ms < 3000, `the phone froze (as when it is locked): receiving after ${ms} ms`);
+  await sleep(6000); let now = await txState(); check(!now.enabled && !now.transmitting && /Nothing heard from the phone/.test(read(logFile)), 'and it stays off');
+  await until('the bar', async () => await button() === 'Control', 10000); check(/tap Control/.test(await f("return packet.ft8Tx({ a: 'enable', on: true }).then(() => 'DONE', e => e.message)")), 'the phone has to take control again first');
+  await take(); await onAir(); await top.js("pc.close()"); ms = await offAir(8000); check(ms < 3000, `the connection broke: receiving after ${ms} ms`);
+  await until('back by itself', async () => (await top.js("return !document.querySelector('#live').hidden && !!port")) && await button() === 'Control', 40000);
+  await take(); await onAir(); await top.js("document.querySelector('#control').click()"); ms = await offAir(3000); check(ms < 1000, `Give back: receiving after ${ms} ms`);
+  await take(); await onAir(); await mayTx(false); ms = await offAir(3000); check(!(await txState()).enabled, 'turned off in Settings: receiving at once');
+  await mayTx(true); await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  // a whole QSO from the phone: two taps on a CQ
+  await until('a CQ from W1AW', () => f("const r = [...document.querySelectorAll('.ft8-view.active .ft8-row')].filter(r => r.textContent.includes('CQ W1AW')).at(-1); if (!r) return false; r.click(); r.click(); return true"), 60000);
+  await until('answering it', async () => { const t = await txState(); return t.enabled && t.dxCall === 'W1AW'; }, 5000); check(true, 'two taps on a CQ: answering it');
+  await until('the QSO done', () => f("return [...document.querySelectorAll('.ft8-view.active button')].some(b => b.textContent === 'Log QSO' && b.offsetParent)"), 150000); await shot('log');
+  await f("[...document.querySelectorAll('.ft8-view.active button')].find(b => b.textContent === 'Log QSO' && b.offsetParent).click()"); await until('logged', async () => !(await txState()).pendingLog, 5000); check(true, 'the QSO is made and logged from the phone');
+  await until('receiving', async () => { const t = await txState(); return !t.enabled && !t.transmitting; }, 40000);
+  await top.js("document.querySelector('#control').click()"); await mayTx(false); await until('control back', async () => await button() === 'Control', 5000);
   // ---------------- a new computer: the password, and then somebody has to allow it
   const pc = await person(ORIGIN + '/'), sent = [];
   await pc.send('Network.enable'); pc.on('Network.webSocketFrameSent', p => sent.push(p.response.payloadData));
