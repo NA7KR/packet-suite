@@ -18,12 +18,14 @@
  */
 /*
  * Files DigiStation keeps up to date from the internet, as WSJT-X does: AD1C's country file (cty.dat,
- * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv). Downloaded copies live
+ * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv), and once asked for, each call's US county (county.ts). Downloaded copies live
  * in the data folder (Data/), are checked before they replace the old one, and are fetched again
  * once a month when automatic updates are on (default), or at once with "Download now".
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { CountyList, type County } from './county';
 import { CountryFile, cty } from './dxc/prefix';
 import { reloadCty, useCtyFile } from './dxc/spots';
 import type { DataFileKind, DataFilesStatus } from '../shared/types';
@@ -52,15 +54,18 @@ export function homeCall(call: string): string {
 
 export class DataFiles {
   private lotw: Map<string, number> | null = null;
-  private fail: Record<DataFileKind, number> = { cty: 0, lotw: 0 };
-  private result: Record<DataFileKind, string> = { cty: '', lotw: '' };
+  private fail: Record<DataFileKind, number> = { cty: 0, lotw: 0, county: 0 };
+  private result: Record<DataFileKind, string> = { cty: '', lotw: '', county: '' };
+  private counties: CountyList | null | undefined;
+  private worker: Worker | null = null;
+  private pct = 0;
   private busy = new Set<DataFileKind>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(private dir: () => string, private auto: () => boolean, private changed: (k: DataFileKind) => void = () => {},
               private version = 'DigiStation') {}
 
-  file(k: DataFileKind) { return path.join(this.dir(), k === 'cty' ? 'cty.dat' : 'lotw-user-activity.csv'); }
+  file(k: DataFileKind) { return path.join(this.dir(), { cty: 'cty.dat', lotw: 'lotw-user-activity.csv', county: 'us-county.dat' }[k]); }
 
   private mtime(k: DataFileKind) { try { return fs.statSync(this.file(k)).mtimeMs; } catch { return 0; } }
 
@@ -72,11 +77,12 @@ export class DataFiles {
     setTimeout(() => { void this.tick(); }, 30_000);
   }
 
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; void this.worker?.terminate(); }
 
   async tick() {
     if (!this.auto()) return;
-    for (const k of ['cty', 'lotw'] as DataFileKind[]) {
+    for (const k of ['cty', 'lotw', 'county'] as DataFileKind[]) {
+      if (k === 'county' && !this.mtime(k)) continue;   // a big download: only once the user has asked for it
       if (Date.now() - this.mtime(k) < MONTH || Date.now() - this.fail[k] < RETRY) continue;
       await this.update(k);
     }
@@ -91,6 +97,16 @@ export class DataFiles {
     return d !== undefined && Math.floor(Date.now() / 86400_000) - d <= days;
   }
 
+  /** The US county of a call's licence address; undefined without the list */
+  countyOf(call: string): County | undefined { return this.countyList()?.of(call); }
+
+  private countyList() {
+    if (this.counties === undefined) {
+      try { this.counties = CountyList.read(this.file('county')); } catch { this.counties = null; }
+    }
+    return this.counties;
+  }
+
   status(): DataFilesStatus {
     const lotwDate = this.mtime('lotw'), ctyDate = this.mtime('cty');
     if (lotwDate && !this.lotw) this.isLotw('');
@@ -98,6 +114,7 @@ export class DataFiles {
       auto: this.auto(),
       cty: { version: cty.version, entities: cty.entities.length, downloaded: ctyDate || undefined, result: this.result.cty, busy: this.busy.has('cty') },
       lotw: { users: this.lotw?.size ?? 0, downloaded: lotwDate || undefined, result: this.result.lotw, busy: this.busy.has('lotw') },
+      county: { calls: this.countyList()?.size ?? 0, date: this.countyList()?.date, downloaded: this.mtime('county') || undefined, result: this.result.county, busy: this.busy.has('county'), pct: this.pct },
     };
   }
 
@@ -105,14 +122,15 @@ export class DataFiles {
   async update(k: DataFileKind): Promise<string> {
     if (this.busy.has(k)) return 'A download is already running.';
     this.busy.add(k);
-    const what = k === 'cty' ? 'Country file' : 'LoTW user list';
+    const what = { cty: 'Country file', lotw: 'LoTW user list', county: 'US county list' }[k];
     let msg: string;
     try {
-      const url = k === 'cty' ? CTY_URL : LOTW_URL;
-      const r = await fetch(url, { headers: { 'User-Agent': this.version }, signal: AbortSignal.timeout(120_000) });
-      if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status} ${r.statusText}`);
-      const text = Buffer.from(await r.arrayBuffer()).toString('latin1');
-      if (k === 'cty') {
+      if (k === 'county') {
+        const n = await this.makeCounties();
+        this.counties = undefined;
+        msg = `${what} updated (${n.toLocaleString('en-US')} calls).`;
+      } else if (k === 'cty') {
+        const text = await this.get(CTY_URL);
         const test = new CountryFile();
         test.parse(text);
         if (test.entities.length < 300) throw new Error(`that does not look like cty.dat (${test.entities.length} countries)`);
@@ -122,6 +140,7 @@ export class DataFiles {
         reloadCty();
         msg = old && old === cty.version ? `${what} is up to date (${cty.version}).` : `${what} updated to ${cty.version || 'the latest'} (${cty.entities.length} countries).`;
       } else {
+        const text = await this.get(LOTW_URL);
         const m = parseLotw(text);
         if (m.size < 10_000) throw new Error(`that does not look like the LoTW user list (${m.size} calls)`);
         this.save(k, text);
@@ -138,6 +157,27 @@ export class DataFiles {
     }
     this.result[k] = msg;
     return msg;
+  }
+
+  private async get(url: string): Promise<string> {
+    const r = await fetch(url, { headers: { 'User-Agent': this.version }, signal: AbortSignal.timeout(120_000) });
+    if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status} ${r.statusText}`);
+    return Buffer.from(await r.arrayBuffer()).toString('latin1');
+  }
+
+  /** Download the FCC's list and make ours from it, in a thread of its own. Returns how many calls it has. */
+  private makeCounties(): Promise<number> {
+    this.pct = 0;
+    return new Promise<number>((resolve, reject) => {
+      const w = this.worker = new Worker(path.join(__dirname, 'countyworker.js'), { workerData: { file: this.file('county'), agent: this.version } });
+      w.on('message', (m: { pct?: number; calls?: number; error?: string }) => {
+        if (m.pct !== undefined) this.pct = m.pct;
+        else if (m.calls !== undefined) resolve(m.calls);
+        else reject(new Error(m.error));
+      });
+      w.on('error', reject);
+      w.on('exit', () => reject(new Error('stopped')));   // no effect once it has answered
+    }).finally(() => { void this.worker?.terminate(); this.worker = null; });
   }
 
   private save(k: DataFileKind, text: string) {

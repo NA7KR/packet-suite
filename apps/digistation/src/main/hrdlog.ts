@@ -46,7 +46,7 @@ function toQsos(rows: Record<string, unknown>[], use: string[]): LogQso[] {
     // HRD keeps the frequency in Hz
     if (rec.FREQ && Number(rec.FREQ) > 100_000) rec.FREQ = String(Number(rec.FREQ) / 1e6);
     const q = logQso(rec);
-    if (q) qsos.set([q.call, q.band, q.mode, q.confirmed, q.state, q.grid].join('|'), q);
+    if (q) qsos.set([q.call, q.band, q.mode, q.confirmed, q.state, q.grid, q.county].join('|'), q);
   }
   return [...qsos.values()];
 }
@@ -83,7 +83,7 @@ export function findHrdSqlite(appData = process.env.APPDATA ?? ''): string[] {
 }
 
 /** the fields read, when the table has them */
-const FIELDS = ['CALL', 'BAND', 'FREQ', 'MODE', 'SUBMODE', 'LOTW_QSL_RCVD', 'STATE', 'GRIDSQUARE'];
+const FIELDS = ['CALL', 'BAND', 'FREQ', 'MODE', 'SUBMODE', 'LOTW_QSL_RCVD', 'STATE', 'GRIDSQUARE', 'CNTY'];
 
 const breathe = () => new Promise<void>(r => setImmediate(r));
 /** rows per slice when reading the whole log */

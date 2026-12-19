@@ -33,6 +33,9 @@ any later version (see `LICENSE`). It builds on the work below.
 - **Country file** `cty.dat` by Jim Reisert AD1C (country-files.com), used for the DX cluster window's and decode list's country lookup; DigiStation downloads the latest monthly.
 - **LoTW user list** (`lotw-user-activity.csv`) from ARRL's Logbook of The World, downloaded monthly to mark LoTW users, as WSJT-X does.
 - **Grid square to US state** `grid.dat` from WSJT-X (by NJ0A, GNU GPL version 3), for the state on FT8 / FT4 / WSPR decodes; one typo fixed (`NY-VY` → `NY-VT`).
+- **US counties**: the ZIP code to county table (`src/main/data/counties.dat`) is made from the US Census Bureau's 2020 ZCTA to county file and
+  county list; each call's ZIP code comes from the FCC's public amateur licence list, which DigiStation downloads when asked. Both are US
+  government data in the public domain.
 - **Country flags** in the DX cluster window are from flag-icons by Panayiotis Lipiridis and contributors, MIT licence
   (`src/renderer/flags/LICENSE`).
 - **Anthropic TypeScript SDK** (`@anthropic-ai/sdk`, Apache License 2.0) for asking Claude about the mode scanner's clips, with the packages it needs: @opentelemetry/api (Apache 2.0), json-schema-to-ts, ts-algebra, @babel/runtime, standardwebhooks and @stablelib/base64 (MIT) and fast-sha256 (Unlicense).

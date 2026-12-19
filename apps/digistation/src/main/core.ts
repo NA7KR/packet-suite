@@ -78,12 +78,12 @@ import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
 import { isPskMode, pskHalfWidth, OFDM } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
-import type { HrdLogTest, LotwLogStatus, MailEvent, MailRules, MailView } from '../shared/types';
+import type { DataFileKind, HrdLogTest, LotwLogStatus, MailEvent, MailRules, MailView } from '../shared/types';
 import { HELL_LOG_MODE, PSK_KEYBOARD_MODES } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
 import { appVersion } from './update';
-import { addCountries, countryOf, stateOf } from './country';
+import { addCountries, countryOf, usPlace } from './country';
 import { DataFiles } from './datafiles';
 import { Clock } from './clock';
 import { cleanScanActions } from '../shared/scanactions';
@@ -127,7 +127,7 @@ export class Core extends EventEmitter {
   readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
   /** country file and LoTW user list, downloaded monthly (Settings → Digital modes) */
   readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
-    k => { if (k === 'cty') { this.worked = { mtime: -1, set: new Set() }; this.index.forgetCountries(); this.logStamps = { own: '', lotw: '' }; this.hrdLog.close(); this.hrdLog = new HrdLog(); } }, `DigiStation/${appVersion()}`);
+    k => { if (k !== 'lotw') { this.worked = { mtime: -1, set: new Set() }; this.index.forgetCountries(); this.logStamps = { own: '', lotw: '' }; this.hrdLog.close(); this.hrdLog = new HrdLog(); } }, `DigiStation/${appVersion()}`);
   /** Settings → Clock: NTP check; warns on the FT8 screen when the clock is over a second off */
   readonly clock = new Clock(() => getSettings().clock ?? {}, ms => {
     if (Math.abs(ms) >= 1000) this.emit('ft8', { type: 'notice', text: `The clock is ${(Math.abs(ms) / 1000).toFixed(1)} s ${ms > 0 ? 'slow' : 'fast'}: FT8 needs it within a second. Settings → Clock`, level: 'error' });
@@ -165,10 +165,11 @@ export class Core extends EventEmitter {
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
       addCountries(decodes, {
         b4: (kind, key, mode) => this.b4(kind, key, mode),
-        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, prefix: !!f().wantPfx },
+        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, county: !!f().wantCounty, prefix: !!f().wantPfx },
         myGrid: f().myGrid, miles: f().distKm !== true,
         lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
         grids: this.grids,
+        countyOf: call => this.files.countyOf(call),
       });
       ev({ type: 'decodes', decodes });
       this.logDecodes(decodes);
@@ -640,7 +641,7 @@ export class Core extends EventEmitter {
   // ---- worked before and confirmed, on a band in a mode: DigiStation's log, my LoTW log and HRD Logbook
 
   /** looked up for every decode: one Map.get per log; built aside, in slices, only when a log changed */
-  private index = new B4Index(c => countryOf(c), g => stateOf(g));
+  private index = new B4Index(c => countryOf(c), (c, g) => usPlace(c, g, x => this.files.countyOf(x)));
   private logStamps = { own: '', lotw: '' };
   private lotwCount = { qsos: 0, confirmed: 0 };
   private logsBusy = false;
@@ -649,8 +650,8 @@ export class Core extends EventEmitter {
   private hrdError = '';
   private hrdReading = false;
 
-  /** 0 not worked, 1 worked, 2 confirmed: this call, DXCC country or US state, on the current band in this mode */
-  b4(kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, mode: string): 0 | 1 | 2 {
+  /** 0 not worked, 1 worked, 2 confirmed: this call, DXCC country, US state or county, on the current band in this mode */
+  b4(kind: 'call' | 'ctry' | 'state' | 'cnty' | 'pfx', key: string, mode: string): 0 | 1 | 2 {
     return this.index.level(kind, key, bandOf(this.ft8.dialHz), mode);
   }
 
@@ -1298,8 +1299,8 @@ export class Core extends EventEmitter {
   clockStatus() { return this.clock.status(); }
   clockCheck(server?: string) { return this.clock.check(server || undefined); }
   clockApply() { return this.clock.apply(); }
-  async updateDataFile(which: 'cty' | 'lotw') {
-    if (which !== 'cty' && which !== 'lotw') throw new Error('Unknown file');
+  async updateDataFile(which: DataFileKind) {
+    if (which !== 'cty' && which !== 'lotw' && which !== 'county') throw new Error('Unknown file');
     await this.files.update(which);
     return this.files.status();
   }

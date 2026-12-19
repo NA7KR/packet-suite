@@ -359,7 +359,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'clockStatus': return c.clockStatus();
       case 'clockCheck': return c.clockCheck(a[0] === undefined ? undefined : str(0));
       case 'clockApply': throw new Error('Set up the system clock from the DigiStation app on the station computer (it asks for the administrator there).');
-      case 'updateDataFile': return c.updateDataFile(str(0) as 'cty' | 'lotw');
+      case 'updateDataFile': return c.updateDataFile(str(0) as import('../shared/types').DataFileKind);
       case 'lotwLogStatus': return c.lotwLogStatus();
       case 'updateLotwLog': return c.updateLotwLog();
       case 'hrdLogTest': return c.hrdLogTest((a[0] ?? {}) as Parameters<Core['hrdLogTest']>[0]);
