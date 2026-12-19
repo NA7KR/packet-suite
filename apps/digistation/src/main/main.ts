@@ -150,13 +150,14 @@ ipcMain.on('audio:played', (_e, id: number, error?: string) => {
 core.audio = {
   start: (label, rate) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'start', label, rate })); },
   stop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stop' }); },
-  play: (samples, rate, startMs, label) => new Promise<void>((resolve, reject) => {
+  play: (samples, rate, startMs, label, gain) => new Promise<void>((resolve, reject) => {
     const id = ++playId;
     const ms = (samples.length / rate) * 1000 + Math.max(0, startMs - Date.now());
     const guard = setTimeout(() => { playWaiting.delete(id); resolve(); }, ms + 5000);
     playWaiting.set(id, err => { clearTimeout(guard); if (err) reject(new Error(err)); else resolve(); });
-    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label }));
+    audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'play', id, samples, rate, startMs, label, gain }));
   }),
+  setGain: gain => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'gain', gain }); },
   stopPlay: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'stopPlay' }); },
   stream: (samples, rate, label) => { audioWindow().then(w => w.webContents.send('audio:cmd', { cmd: 'stream', samples, rate, label })); },
   streamStop: () => { if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('audio:cmd', { cmd: 'streamStop' }); },
