@@ -120,7 +120,10 @@ async function outputCtx(rate: number, label = '') {
   return ctx;
 }
 
+/** counts the stops: one that comes while the output is being opened counts too */
+let stops = 0;
 function stopPlay() {
+  stops++;
   if (!playing) return;
   const p = playing;
   playing = null;
@@ -130,9 +133,11 @@ function stopPlay() {
 
 async function play(c: PlayCmd) {
   stopPlay();
+  const mine = stops;
   try {
     const ctx = await outputCtx(c.rate, c.label);
     await ctx.resume();
+    if (mine !== stops) { bridge.played(c.id); return; }
     const buf = ctx.createBuffer(1, c.samples.length, c.rate);
     buf.copyToChannel(new Float32Array(c.samples), 0);
     const src = ctx.createBufferSource();

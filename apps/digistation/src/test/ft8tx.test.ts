@@ -485,3 +485,34 @@ test('with Auto CQ or Auto Call on, a finished QSO is logged without asking', as
   assert.deepEqual(logged, ['K1ABC'], 'Auto CQ: logged');
   assert.equal(auto.state().pendingLog, undefined, 'no pop-up');
 });
+
+test('Halt TX while the message is being made, or the radio keyed: nothing is sent, also with Tune', async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 14_000, played = 0, letGo = () => undefined as void, where = '';
+  const gate = (w: string) => (where === w ? new Promise<void>(r => { letGo = r; }) : Promise.resolve());
+  const rig = new FakeRig(), key = rig.ptt.bind(rig);
+  rig.ptt = async on => { await key(on); if (on) await gate('ptt'); };
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'x', encode: async m => { await gate('encode'); return { tones: new Array(79).fill(0), decoded: m, kind: 'test' } as never; },
+    rig: () => rig, rigLabel: () => 'fake', play: async () => { played++; }, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => true,
+    dialHz: () => 14_074_000, log: async () => 'log', now: () => now,
+  });
+  const wait = () => new Promise(r => setTimeout(r, 250));
+  const nextSlot = async () => { tx.callCq(); tx.set({ parity: 1 }); now += 30_000 - ((now - t0) % 30_000) + 15_050; await wait(); };
+  tx.start();
+  try {
+    for (const w of ['encode', 'ptt']) {
+      where = w; rig.keyed.length = 0;
+      await nextSlot();
+      tx.halt(); letGo(); await wait();
+      assert.equal(played, 0, 'halted during ' + w + ': nothing is sent');
+      assert.notEqual(rig.keyed.at(-1), true, 'and the radio is not left keyed');
+      assert.equal(tx.state().transmitting, false);
+    }
+    const tune = tx.tune(true); await wait();
+    tx.halt(); letGo(); await tune;
+    assert.equal(played, 0, 'Tune: no tone'); assert.equal(rig.keyed.at(-1), false); assert.equal(tx.state().tuning, false);
+    where = ''; await nextSlot();
+    assert.equal(played, 1, 'and without a halt it is sent as before'); assert.equal(rig.keyed.at(-1), false);
+  } finally { tx.stop(); }
+});
