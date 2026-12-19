@@ -565,6 +565,7 @@ export class Ft8Tx extends EventEmitter {
     this.stopTune = () => { stopped = true; };
     try {
       await this.d.rig()?.ptt(true);
+      if (stopped) return; // halted while the radio was being keyed
       await this.d.play(toneWave(this.st.txFreq, 30, RATE_OUT, this.d.level()), RATE_OUT, this.now() + 150);
     } catch (e) {
       this.emit('error', `Tune: ${(e as Error).message}`);
