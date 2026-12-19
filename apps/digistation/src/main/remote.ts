@@ -1,0 +1,400 @@
+/**
+ * File Name remote.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Remote control from a phone or browser away from home, without a VPN or a change in the router.
+ *
+ * An introduction server on the internet (remote-server/) brings the phone and this station together; after that they
+ * talk directly (WebRTC), and it sees nothing more. The phone shows DigiStation's own web screens: they are sent to it
+ * over that connection, and use the web interface's API from a shorter list.
+ *
+ * Off by default (Settings → Remote access). Who may come in is checked here, not at the server (remoteauth.ts): a device let in
+ * before, a new one with the code shown in Settings, or one that gives the password and is then allowed on a device let in
+ * before, at this computer, or with a backup code. Devices may look; changing the frequency, the mode and the receiver is for one
+ * at a time, after Control was tapped on it, and only when Settings allows it. Nothing that transmits is on either list, and
+ * nothing can be changed while the station is transmitting or ready to.
+ */
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { WebSocket } from 'ws';
+import type { Core } from './core';
+import type { WebServer } from './web';
+import { dirs, getSettings, remoteSecret } from './settings';
+import { deviceName, Gate, proofOk } from './remoteauth';
+import type { RemoteCommand, RemoteStatus } from '../shared/types';
+import { themedCss } from '../shared/theme';
+import { MODES } from '../shared/modes';
+
+/** What a phone may ask for now: reading only. A name that is not here is refused, so new API calls stay shut until added. */
+export const LOOK_ONLY: ReadonlySet<string> = new Set([
+  'getSettings', 'listSessions', 'transfers', 'updateInfo', 'dataFiles', 'clockStatus', 'lotwLogStatus', 'appInfo',
+  'ft8Status', 'ft8TxState', 'rttyStatus', 'freedvStatus', 'catShareStatus', 'audioDevices', 'hamlibModels',
+  'scanClips', 'sstvPictures', 'sstvPicture', 'mailView',
+]);
+export const LOOKING_ONLY = 'Looking only: the station doesn\'t let phones change anything.';
+export const TAKE_CONTROL = 'Looking only: tap Control at the top first.';
+export const NOT_YET = 'Not from the phone yet.';
+export const ON_AIR = 'The station is transmitting, or ready to: nothing is changed meanwhile. Halt TX stops it.';
+
+const isHz = (v: unknown) => typeof v === 'number' && v >= 100_000 && v <= 1_300_000_000;
+const plain = (v: unknown) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 40);
+/** The keyboard modes' receive settings (not the macros, RSID on transmit, the pilot tone or what the scanner does). */
+const KEYBOARD_KEYS = new Set(['mode', 'centerHz', 'shift', 'baud', 'reverse', 'squelch', 'usos', 'rttyBits', 'rttyParity', 'rttyStop', 'pskHz', 'cwHz', 'jttyHz',
+  'oliviaPreset', 'oliviaHz', 'contestiaPreset', 'contestiaHz', 'thorSpeed', 'thorHz', 'dominoSpeed', 'dominoHz', 'mt63Speed', 'mt63Hz', 'throbSpeed', 'throbHz',
+  'fsqSpeed', 'fsqHz', 'ifkpSpeed', 'ifkpHz', 'navtexMode', 'navtexHz', 'wefaxMode', 'wefaxLpm', 'wefaxHz', 'sstvMode', 'mfskSpeed', 'mfskHz', 'hellMode', 'hellHz', 'scanRx']);
+const only = (p: unknown, ok: (k: string, v: unknown) => boolean) => {
+  const e = p && typeof p === 'object' && !Array.isArray(p) ? Object.entries(p) : [];
+  return e.length > 0 && e.every(([k, v]) => ok(k, v));
+};
+const first = (a: unknown[]) => a[0] as Record<string, unknown> | undefined;
+
+/** What the phone in control may do: each call with a check of what it is given. All of it receiving, none of it transmitting. */
+export const CONTROL: Readonly<Record<string, (a: unknown[]) => boolean>> = {
+  ft8Start: a => !a.length, ft8Stop: a => !a.length, rttyStart: a => !a.length, rttyStop: a => !a.length, freedvStart: a => !a.length, freedvStop: a => !a.length,
+  ft8Set: a => only(a[0], (k, v) => (k === 'mode' ? MODES.some(m => m.id === v) : k === 'dialHz' ? isHz(v) : k === 'period' ? typeof v === 'number' && v > 0 && v <= 1800 : k === 'submode' && plain(v))),
+  rigTune: a => isHz(first(a)?.dialHz) && only(a[0], (k, v) => k === 'dialHz' || (k === 'mode' && (v === undefined || ['USB', 'LSB', 'DATA', 'FM'].includes(String(v))))),
+  rttySet: a => only(a[0], (k, v) => KEYBOARD_KEYS.has(k) && plain(v)),
+  freedvSet: a => only(a[0], (k, v) => k === 'mode' && plain(v)),
+};
+/** Stopping a transmission: allowed to the phone in control also while the station is transmitting. */
+const STOP: Readonly<Record<string, (a: unknown[]) => boolean>> = {
+  ft8Tx: a => first(a)?.a === 'halt', rttyAbort: a => !a.length, freedvTalk: a => a[0] === false,
+};
+export interface Standing { allowed: boolean; mine: boolean; onAir: () => boolean }
+/** Why this call is refused; '' when it may go on. */
+export function refusal(m: string, a: unknown[], s: Standing): string {
+  if (LOOK_ONLY.has(m)) return '';
+  const stop = Object.hasOwn(STOP, m) && STOP[m](a), change = Object.hasOwn(CONTROL, m);
+  if (!s.allowed) return LOOKING_ONLY;
+  if (!stop && !change) return NOT_YET;
+  if (!s.mine) return TAKE_CONTROL;
+  if (stop) return '';
+  return !CONTROL[m](a) ? NOT_YET : s.onAir() ? ON_AIR : '';
+}
+
+const EVENTS = ['session', 'transfer', 'sessions', 'ft8', 'mail', 'rtty', 'freedv', 'radio'] as const;
+export const SERVER = 'https://remote.na7kr.radio:8443';
+const ASK_MS = 300_000, LOG_MAX = 1_000_000;
+
+/** https only, except to this computer itself (tests) */
+const serverOf = (s: string | undefined) => { try { const u = new URL(s || SERVER); return u.protocol === 'https:' || (u.protocol === 'http:' && u.hostname === '127.0.0.1') ? u : new URL(SERVER); } catch { return new URL(SERVER); } };
+
+/** What the phone needs to show the screens: the page's body, the stylesheet and the script, all from this version. */
+export function screens(rendererDir: string, theme: Parameters<typeof themedCss>[1]) {
+  const html = fs.readFileSync(path.join(rendererDir, 'index.html'), 'utf8');
+  return {
+    html: html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, ''),
+    css: themedCss(fs.readFileSync(path.join(rendererDir, 'styles.css'), 'utf8'), theme),
+    js: fs.readFileSync(path.join(rendererDir, '..', 'remote', 'app.js'), 'utf8'),
+  };
+}
+
+/** Answer one request from a phone. `call` is the web interface's API; only what refusal() lets through reaches it. */
+export async function answer(text: string, call: (m: string, a: unknown[]) => Promise<unknown>, rendererDir: string, standing: Standing, refused?: (why: string) => void): Promise<string | null> {
+  let msg: { id?: unknown; m?: unknown; a?: unknown };
+  try { msg = JSON.parse(text); } catch { return null; }
+  if (!msg || typeof msg !== 'object' || typeof msg.id !== 'number' || typeof msg.m !== 'string') return null;
+  try {
+    let r: unknown;
+    if (msg.m === 'flag') {
+      const f = String((msg.a as unknown[])?.[0] ?? '');
+      if (!/^[a-z]{2}(-[a-z]{2,3})?$/.test(f)) throw new Error('No such flag');
+      r = fs.readFileSync(path.join(rendererDir, 'flags', f + '.svg'), 'utf8');
+    } else {
+      const a = Array.isArray(msg.a) ? msg.a : [], why = refusal(msg.m, a, standing);
+      if (why) { refused?.(why); throw new Error(why); }
+      r = await call(msg.m, a);
+    }
+    return JSON.stringify({ id: msg.id, r: r ?? null });
+  } catch (e) {
+    return JSON.stringify({ id: msg.id, e: (e as Error).message });
+  }
+}
+
+
+/** What a phone or computer says when it comes in, as the server passes it on. */
+interface Hello { phone: number; name?: string; code?: string; pass?: string; login?: 1; proof?: string; backup?: string; sdp?: unknown; cand?: unknown; report?: string; gone?: 1 }
+
+export class Remote {
+  private state: RemoteStatus['state'] = 'off';
+  private error?: string;
+  private running = '';
+  private ws: WebSocket | null = null;
+  private pause = 2000;
+  private win: BrowserWindow | null = null;
+  private ready: Promise<void> = Promise.resolve();
+  private gate: Gate;
+  private showCode = false;
+  /** let in, by the number the server gave: the device's id, '' when only for this once */
+  private let = new Map<number, string>();
+  private linked = new Set<number>();
+  private logins = new Map<number, { nonce: string; name: string; asked: boolean; timer?: NodeJS.Timeout }>();
+  private controller = 0;
+  private was = false;
+
+  constructor(private core: Core, private web: WebServer, private rendererDir: string, private changed: (s: RemoteStatus) => void) {
+    // A device can only use this computer's IPv6 address if it is told it; only one that was let in is.
+    app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
+    this.gate = new Gate(path.join(app.getPath('userData'), 'remote-devices.json'));
+    for (const ev of EVENTS) {
+      core.on(ev, (d: unknown) => {
+        if (!this.linked.size) return;
+        const type = (d as { type?: string })?.type, s = JSON.stringify({ ev, d });
+        // the waterfall and the level meter may be left out when the connection can't keep up
+        for (const id of this.linked) this.push(id, s, type === 'spectrum' || type === 'level');
+      });
+    }
+    core.on('settings', () => this.apply());
+    const ours = (e: Electron.IpcMainEvent) => !!this.win && !this.win.isDestroyed() && e.sender === this.win.webContents;
+    ipcMain.on('remote:intro', (e, m: object) => { if (ours(e)) this.tell(m); });
+    ipcMain.on('remote:state', (e, id: number, s: string) => { if (ours(e)) this.linkState(id, s); });
+    ipcMain.on('remote:heard', (e, id: number, text: string) => { if (ours(e)) this.heard(id, text); });
+  }
+
+  // ------------------------------------------------------------ settings and status
+
+  private cfg() { const r = getSettings().remote; return { enabled: !!r?.enabled, name: (r?.name || getSettings().mycall).trim().toUpperCase(), server: serverOf(r?.server), control: r?.control === true }; }
+  private log(t: string) {
+    try {
+      const f = path.join(dirs.logs(), 'remote.log');
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      if (fs.existsSync(f) && fs.statSync(f).size > LOG_MAX) fs.renameSync(f, f + '.old');
+      fs.appendFileSync(f, `${new Date().toISOString().slice(0, 19)} ${t}\n`);
+    } catch { /* the log is not worth stopping for */ }
+  }
+  private set(state: RemoteStatus['state'], error?: string) { this.state = state; this.error = error; this.changed(this.status()); }
+
+  status(): RemoteStatus {
+    const c = this.cfg(), on = new Set([...this.linked].map(id => this.let.get(id)));
+    return {
+      state: this.state, error: this.error, name: c.name, page: c.server.origin,
+      ...(this.showCode && this.state === 'online' ? { code: this.gate.freshCode(), codeEnds: this.gate.codeEnds } : {}),
+      devices: this.gate.list().map(d => ({ ...d, online: on.has(d.id), control: !!this.controller && this.let.get(this.controller) === d.id })),
+      asks: [...this.logins].filter(([, l]) => l.asked).map(([id, l]) => ({ id, name: l.name })),
+      backupLeft: this.gate.backupLeft(),
+    };
+  }
+
+  command(c: RemoteCommand): RemoteStatus & { backup?: string[] } {
+    let backup: string[] | undefined;
+    if (c.a === 'code') { this.showCode = c.on; if (!c.on) this.gate.endCode(); }
+    if (c.a === 'remove') {
+      const d = this.gate.list().find(x => x.id === c.id);
+      this.gate.remove(c.id);
+      for (const [id, dev] of this.let) if (dev === c.id) this.drop(id);
+      if (d) this.log(`removed: ${d.name}`);
+    }
+    if (c.a === 'backup') { backup = this.gate.newBackup(); this.log('new backup codes'); }
+    if (c.a === 'answer') this.decide(c.id, c.ok, 'this computer');
+    return { ...this.status(), backup };
+  }
+
+  /** Start, stop or start again, to match the settings. */
+  apply() {
+    const c = this.cfg(), { key } = remoteSecret(), want = c.enabled ? JSON.stringify([c.name, c.server.href, key]) : '';
+    if (c.control !== this.was) { this.was = c.control; if (!c.control && this.controller) this.control(this.controller, false); else this.tellControl(); }
+    if (want === this.running) return;
+    this.stop();
+    if (!want) return;
+    if (!c.name) { this.set('error', 'Set your callsign first.'); return; }
+    if (!key) { this.set('error', 'This station\'s key can\'t be read on this computer. Turn remote access off, save, and on again.'); return; }
+    this.running = want;
+    this.set('connecting');
+    this.ready = this.open();
+    this.join(want, c.name, c.server, key);
+  }
+
+  stop() {
+    this.running = '';
+    this.ws?.terminate();
+    this.ws = null;
+    const w = this.win;
+    this.win = null;
+    if (w && !w.isDestroyed()) w.destroy();
+    for (const l of this.logins.values()) clearTimeout(l.timer);
+    this.logins.clear(); this.let.clear(); this.linked.clear();
+    this.controller = 0;
+    this.showCode = false;
+    this.gate.endCode();
+    this.set('off');
+  }
+
+  // ------------------------------------------------------------ the introduction server
+
+  private tell(m: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
+
+  private join(run: string, call: string, server: URL, key: string) {
+    if (this.running !== run) return;
+    const w = this.ws = new WebSocket(`${server.origin.replace(/^http/, 'ws')}/ws`, { maxPayload: 65536, handshakeTimeout: 10_000 });
+    let heard = Date.now();
+    const watch = setInterval(() => { if (Date.now() - heard > 70_000) w.terminate(); }, 5000);
+    w.on('open', () => w.send(JSON.stringify({ station: key, call })));
+    w.on('ping', () => { heard = Date.now(); });
+    w.on('error', e => { if (this.running === run) this.set('connecting', e.message); });
+    w.on('close', () => {
+      clearInterval(watch);
+      if (this.running !== run) return;
+      if (this.state === 'online') this.log('the introduction server went away');
+      if (this.state === 'online' || this.state === 'waiting') this.set('connecting');
+      setTimeout(() => this.join(run, call, server, key), this.pause);
+      this.pause = Math.min(this.pause * 2, 60_000);
+    });
+    w.on('message', raw => {
+      heard = Date.now();
+      let m: Partial<Hello> & { welcome?: 1; waiting?: 1; no?: string };
+      try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (m.welcome) { this.pause = 2000; this.log(`on the introduction server as ${call}`); this.set('online'); }
+      else if (m.waiting) { this.pause = 60_000; this.set('waiting'); }
+      else if (m.no) { this.pause = 300_000; this.set(m.no === 'taken' ? 'taken' : 'error', m.no === 'taken' ? undefined : m.no === 'call' ? `${call} is not a callsign the server takes.` : 'The server has no room or had too many tries. It is tried again later.'); }
+      else if (typeof m.phone === 'number') this.comes(m as Hello);
+    });
+  }
+
+  // ------------------------------------------------------------ who may come in
+
+  private comes(m: Hello) {
+    const id = m.phone, l = this.logins.get(id);
+    if (m.gone) { if (l) { clearTimeout(l.timer); this.logins.delete(id); this.asksChanged(); } return; }
+    if (m.sdp || m.cand) { if (this.let.has(id)) this.win?.webContents.send('remote:intro', m); return; }
+    if (m.report) { if (this.let.has(id)) this.log(`${id}: ${m.report}`); return; }
+    const name = deviceName(m.name);
+    if (m.pass) { const dev = this.gate.byPass(m.pass); if (dev) this.admit(id, dev, name); else this.refuse(id, 'pass'); return; }
+    if (m.proof === undefined && m.backup === undefined && this.gate.locked()) { this.refuse(id, 'locked'); return; }
+    if (m.code) { if (this.gate.byCode(m.code)) { this.showCode = false; this.admitNew(id, name, 'with the code'); } else { this.gate.failed(); this.refuse(id, 'code'); } return; }
+    if (m.login) {
+      const p = remoteSecret().password;
+      if (!p) { this.refuse(id, 'nopassword'); return; }
+      const nonce = randomBytes(24).toString('hex');
+      this.logins.set(id, { nonce, name, asked: false, timer: setTimeout(() => this.decide(id, 'no', 'nobody answered'), ASK_MS) });
+      this.tell({ to: id, ask: { salt: p.salt, iterations: p.iterations, nonce } });
+      return;
+    }
+    if (!l) return;
+    if (m.proof !== undefined && !l.asked) {
+      const p = remoteSecret().password, ok = !!p && !this.gate.locked() && proofOk(p, l.nonce, m.proof);
+      l.nonce = randomBytes(24).toString('hex');       // each number is used once
+      if (!ok) { this.gate.failed(); clearTimeout(l.timer); this.logins.delete(id); this.log(`${l.name}: wrong password`); this.refuse(id, this.gate.locked() ? 'locked' : 'password'); return; }
+      l.asked = true;
+      this.log(`${l.name}: right password, waiting to be allowed`);
+      this.tell({ to: id, wait: 1, backup: this.gate.backupLeft() > 0 });
+      this.asksChanged();
+    } else if (m.backup !== undefined && l.asked) {
+      if (!this.gate.locked() && this.gate.useBackup(m.backup)) this.decide(id, 'always', 'a backup code');
+      else { this.gate.failed(); this.tell({ to: id, no: this.gate.locked() ? 'locked' : 'backup' }); this.decide(id, 'no', 'a wrong backup code'); }
+    }
+  }
+  private refuse(id: number, why: string) { this.tell({ to: id, no: why }); }
+
+  private decide(id: number, ok: 'no' | 'once' | 'always', by: string) {
+    const l = this.logins.get(id);
+    if (!l) return;
+    if (ok !== 'no' && !l.asked) return;
+    clearTimeout(l.timer);
+    this.logins.delete(id);
+    this.log(`${l.name}: ${ok === 'no' ? 'not let in' : ok === 'once' ? 'let in this once' : 'let in'} (${by})`);
+    if (ok === 'no') this.refuse(id, 'denied'); else if (ok === 'once') this.admit(id, '', l.name); else this.admitNew(id, l.name, by);
+    this.asksChanged();
+  }
+  private admitNew(id: number, name: string, how: string) { const d = this.gate.add(name); this.log(`new device: ${name} (${how})`); this.admit(id, d.id, name, d.pass); }
+  private admit(id: number, dev: string, name: string, pass = '') {
+    this.let.set(id, dev);
+    this.log(`${id}: ${name}`);
+    void this.ready.then(() => { if (!this.let.has(id) || !this.win) return; this.win.webContents.send('remote:new', id); this.tell({ to: id, ok: 1, pass }); });
+    this.changed(this.status());
+  }
+  /** The station's window and the devices let in for good are asked; any of them may answer. */
+  private asksChanged() {
+    const s = this.status();
+    this.changed(s);
+    for (const id of this.linked) if (this.let.get(id)) this.push(id, JSON.stringify({ c: 'asks', list: s.asks }));
+  }
+
+  // ------------------------------------------------------------ the direct connections (held by a window that is not shown)
+
+  private async open() {
+    const w = this.win = new BrowserWindow({ show: false, webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'remote-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+    } });
+    w.webContents.on('render-process-gone', () => {
+      if (this.win !== w) return;
+      this.log('the connection window ended, starting it again');
+      for (const id of [...this.let.keys()]) this.linkState(id, 'closed');
+      w.destroy();
+      if (this.running) this.ready = this.open();
+    });
+    const stun = process.env.DIGISTATION_REMOTE_STUN ?? `stun:${this.cfg().server.hostname}:3478`;
+    await w.loadFile(path.join(this.rendererDir, 'remote-link.html'), { query: { stun } }).catch(() => { /* closed meanwhile */ });
+  }
+  private push(id: number, text: string, live = false) {
+    if (!this.win || this.win.isDestroyed()) return;
+    const big = text.length > 1024;
+    this.win.webContents.send('remote:send', { id, live, zip: big, data: big ? zlib.gzipSync(text) : Buffer.from(text) });
+  }
+  private drop(id: number) { if (this.win && !this.win.isDestroyed()) this.win.webContents.send('remote:drop', id); this.linkState(id, 'closed'); }
+  private linkState(id: number, s: string) {
+    if (!this.let.has(id)) return;
+    this.log(`${id}: ${s}`);
+    if (s !== 'closed') return;
+    this.linked.delete(id);
+    if (this.controller === id) this.control(id, false);
+    this.let.delete(id);
+    this.changed(this.status());
+  }
+
+  private heard(id: number, text: string) {
+    if (!this.let.has(id)) return;
+    let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown } = {};
+    try { m = JSON.parse(text); } catch { return; }
+    if (m?.c === 'hello') {
+      this.linked.add(id);
+      this.log(`${id}: connected directly ${JSON.stringify(m.info)?.slice(0, 300)}`);
+      this.push(id, JSON.stringify({ c: 'screens', ...screens(this.rendererDir, getSettings().theme) }));
+      this.tellControl();
+      this.asksChanged();
+      return;
+    }
+    if (!this.linked.has(id)) return;
+    if (m?.c === 'control') { this.control(id, m.on === true); return; }
+    if (m?.c === 'answer') { if (this.let.get(id) && (m.ok === 'no' || m.ok === 'once' || m.ok === 'always')) this.decide(Number(m.id), m.ok, this.nameOf(id)); return; }
+    const standing = { allowed: this.cfg().control, mine: this.controller === id, onAir: () => this.onAir() };
+    void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return this.web.call(n, a); }, this.rendererDir, standing,
+      () => this.log(`${id}: refused ${text.slice(0, 80)}`)).then(r => { if (r) this.push(id, r); });
+  }
+  private nameOf(id: number) { const d = this.let.get(id); return this.gate.list().find(x => x.id === d)?.name ?? 'a device'; }
+
+  // ------------------------------------------------------------ one device in control
+
+  private onAir() {
+    const t = this.core.ft8TxState(), k = this.core.rttyStatus();
+    return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall || k.transmitting || k.queued > 0 || this.core.freedvStatus().talking;
+  }
+  private tellControl() {
+    for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id }));
+  }
+  private control(id: number, on: boolean) {
+    if (on ? this.controller || !this.cfg().control : this.controller !== id) { this.tellControl(); return; }
+    this.controller = on ? id : 0;
+    this.log(`${id}: ${on ? 'in control' : 'gave control back'}`);
+    this.core.emit('ft8', { type: 'notice', text: on ? `${this.nameOf(id)} took control: it can change the frequency and the mode.` : 'The phone gave control back.', level: 'info' });
+    this.tellControl();
+    this.changed(this.status());
+  }
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The list of stations, as the server's own user: admin list | waiting | approve CALL | remove CALL
+exec runuser -u digistation-remote -- env STATE_DIRECTORY=/var/lib/digistation-remote /opt/digistation-remote/node/bin/node /opt/digistation-remote/app/admin.js "$@"

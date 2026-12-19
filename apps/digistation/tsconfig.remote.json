@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.renderer.json",
+  "compilerOptions": {
+    "module": "amd",
+    "moduleResolution": "node10",
+    "outDir": null,
+    "outFile": "dist/web/remote/app.js",
+    "sourceMap": false
+  },
+  "include": ["src/renderer/app.ts", "src/renderer/web-api.ts"]
+}

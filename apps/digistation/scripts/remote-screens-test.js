@@ -1,0 +1,208 @@
+/**
+ * File Name remote-screens-test.js
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Remote control, the whole way on this computer: the introduction server, DigiStation with made-up decodes (remote-demo.js) and
+ * Edge or Chrome at phone size as the phone. The real screens must show, live; nothing may be changed until the station allows it and the phone
+ * took control, and then only the frequency, the mode and the receiver. A second browser signs in with the password and has to be allowed.
+ * Run: npm run build && node scripts/remote-screens-test.js [folder for screenshots]
+ */
+const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { WebSocket } = require('ws');
+const BROWSER = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(f => fs.existsSync(f));
+const shots = process.argv[2], PORT = 18445, STUN = 13480, ORIGIN = `http://127.0.0.1:${PORT}`, CALL = 'N0CALL', PASS = 'a long test password ' + crypto.randomInt(1e6);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-remote-')), state = path.join(tmp, 'state'), logFile = path.join(tmp, 'ds', 'data', 'logs', 'remote.log');
+fs.mkdirSync(state);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+async function until(what, f, ms = 30000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const v = await f(); if (v) return v; } throw new Error('waited too long for: ' + what); }
+let bad = 0;
+const check = (ok, t, more = '') => { if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + t + (ok ? '' : ' ' + JSON.stringify(more))); };
+const kids = [];
+const run = (cmd, args, env) => { const k = spawn(cmd, args, { cwd: path.join(__dirname, '..'), env: { ...process.env, ...env } }); k.out = ''; k.stdout.on('data', d => { k.out += d; }); k.stderr.on('data', d => { k.out += d; }); kids.push(k); return k; };
+const stop = k => { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(k.pid), '/T', '/F'], { stdio: 'ignore' }); else k.kill('SIGKILL'); };
+
+/** A page or frame of the browser, over its debugging port. */
+async function attach(url) {
+  const ws = new WebSocket(url);
+  await new Promise((r, e) => { ws.on('open', r); ws.on('error', e); });
+  let n = 0; const wait = new Map(), hears = new Map();
+  ws.on('message', d => { const m = JSON.parse(d); wait.get(m.id)?.(m); wait.delete(m.id); if (m.method) hears.get(m.method)?.(m.params); });
+  const send = (method, params = {}) => new Promise(r => { const id = ++n; wait.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const js = async e => { const r = await send('Runtime.evaluate', { expression: `(async () => { ${e} })()`, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description); return r.result?.result?.value; };
+  return { send, js, on: (method, f) => hears.set(method, f), close: () => ws.close() };
+}
+
+(async () => {
+  const srv = run(process.execPath, ['remote-server/server.js'], { LOCAL: '1', TRIES: '60', PORT, STUN_PORT: STUN, ORIGIN, STATE_DIRECTORY: state });
+  await until('the server', () => srv.out.includes('ready'));
+  const ds = run(require('electron'), ['--remote-debugging-port=19224', 'scripts/remote-demo.js'], { DEMO_SERVER: ORIGIN, DEMO_PASSWORD: PASS, DEMO_DIR: path.join(tmp, 'ds'), DIGISTATION_REMOTE_STUN: `stun:127.0.0.1:${STUN}` });
+  const station = await attach((await until('the station\'s window', async () => (await fetch('http://127.0.0.1:19224/json').then(r => r.json()).catch(() => [])).find(t => t.url.endsWith('/index.html')), 60000)).webSocketDebuggerUrl);
+  const s = e => station.js('const w = ms => new Promise(r => setTimeout(r, ms)); ' + e);
+  await until('the station\'s screens', () => s("return !!document.querySelector('#open-settings')?.onclick && !!window.packet"), 30000);
+  const st = () => s("return packet.remote({ a: 'status' })");
+  const admin = (...a) => spawnSync(process.execPath, [path.join(__dirname, '../remote-server/admin.js'), ...a], { env: { ...process.env, STATE_DIRECTORY: state }, encoding: 'utf8' }).stdout;
+  await until('the station on the list', async () => (await st()).state === 'waiting', 40000).catch(async e => { console.log(JSON.stringify(await st()), srv.out, ds.out); throw e; });
+  check(/N0CALL +waiting/.test(admin('waiting')), 'a new station is on the server\'s list, waiting to be approved');
+  admin('approve', 'n0call');
+  await until('approved', async () => (await st()).state === 'online', 10000); check(true, 'approved: it goes on by itself');
+  // Settings → Remote access, as a person would
+  const settings = e => s(`document.querySelector('#open-settings').click(); for (let i = 0; i < 200 && !(document.querySelector('#settings-dialog').open && document.querySelector('#settings-dialog .remote-devices')?.childElementCount); i++) await w(50);
+    const d = document.querySelector('#settings-dialog'); [...d.querySelectorAll('.tab-btn')].find(b => b.textContent === 'Remote access').click(); const btn = t => [...d.querySelectorAll('button')].find(b => b.textContent.startsWith(t)); ${e}`);
+  const addCode = await settings("btn('Add a phone').click(); for (let i = 0; i < 100 && !d.querySelector('.remote-digits'); i++) await w(50); return [d.querySelector('.remote-digits').textContent.replace(' ', ''), !!d.querySelector('canvas.remote-qr'), d.querySelector('.remote-state').textContent]");
+  check(/^\d{8}$/.test(addCode[0]) && addCode[1] && /can be reached/.test(addCode[2]), 'Settings shows the QR code and the digits', addCode);
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, 'settings.png'), Buffer.from((await station.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')); }
+  const DBG = 19223;
+  run(BROWSER, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', `--remote-debugging-port=${DBG}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-site-isolation-trials', '--force-device-scale-factor=1',
+    `--user-data-dir=${path.join(tmp, 'browser')}`, 'about:blank']);
+  const list = () => fetch(`http://127.0.0.1:${DBG}/json`).then(r => r.json()).catch(() => []);
+  const browser = await attach((await until('the browser', () => fetch(`http://127.0.0.1:${DBG}/json/version`).then(r => r.json()).catch(() => null))).webSocketDebuggerUrl);
+  /** A browser of its own: nothing shared with the others. */
+  const person = async (url, agent) => {
+    const c = await browser.send('Target.createBrowserContext'), t = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId: c.result.browserContextId });
+    const page = await attach(`ws://127.0.0.1:${DBG}/devtools/page/${t.result.targetId}`);
+    await page.send('Browser.grantPermissions', { permissions: ['audioCapture'], browserContextId: c.result.browserContextId });
+    if (agent) await page.send('Emulation.setUserAgentOverride', { userAgent: agent });
+    await page.send('Page.enable'); await page.send('Page.navigate', { url });
+    await until('the page', () => page.js("return document.readyState === 'complete' && !!document.querySelector('#status')").catch(() => false), 15000);
+    return page;
+  };
+  const top = await person(`${ORIGIN}/#${CALL}/${addCode[0]}`, 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36');
+  await top.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  const shot = async n => { if (!shots) return; fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, n + '.png'), Buffer.from((await top.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')); };
+  const status = () => top.js("return document.querySelector('#status').textContent");
+  check(await status() === 'Ready to connect to N0CALL' && await top.js('return location.hash') === '', 'the code comes from the link, and is taken out of the address');
+  await top.js("document.querySelector('#scanned').click()");
+  await until('the screens', () => top.js("return !document.querySelector('#live').hidden"), 30000).catch(async e => { console.log(await status(), read(logFile)); throw e; });
+  check(true, 'connected, and the screens came');
+
+  /** Runs in the station's screens, which are a frame of another origin inside the page. */
+  const inFrame = async (page, e) => {
+    const tree = await page.send('Page.getFrameTree'), id = tree.result.frameTree.childFrames[0].frame.id;
+    const w = await page.send('Page.createIsolatedWorld', { frameId: id, worldName: 'test' });
+    const r = await page.send('Runtime.evaluate', { contextId: w.result.executionContextId, awaitPromise: true, returnByValue: true, expression: `new Promise(done => { const k = 'x' + Math.random(); addEventListener(k, ev => done(ev.detail), { once: true }); const s = document.createElement('script'); s.textContent = '(async () => { ' + ${JSON.stringify(e)} + ' })().then(v => v, e => "ERR " + e.message).then(v => dispatchEvent(new CustomEvent("' + k + '", { detail: JSON.stringify(v === undefined ? null : v) })))'; document.body.append(s); })` });
+    return JSON.parse(r.result.result.value);
+  };
+  const f = async e => { const v = await inFrame(top, e); if (typeof v === 'string' && v.startsWith('ERR ')) throw new Error(`${v} in ${e.slice(0, 120)}`); return v; };
+  check(await f("return !!window.packet && packet.isWeb && (await packet.getSettings()).mycall") === 'N0CALL', 'DigiStation\'s own screens run, with the station\'s settings');
+  await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open');");
+  const rows = () => f("return [...document.querySelectorAll('.ft8-view.active .ft8-row')].map(r => r.textContent)");
+  await until('decodes', async () => (await rows()).length > 2, 40000);
+  const n = (await rows()).length;
+  check(true, 'live decodes show on the phone');
+  await until('a flag', () => f("return [...document.querySelectorAll('.ft8-view.active img.flag')].some(i => i.src.startsWith('data:') && i.naturalWidth > 0)"), 8000).then(() => check(true, 'with the flags'), () => check(false, 'with the flags'));
+  await shot('ft8');
+  await until('the next decodes', async () => (await rows()).length > n, 25000); check(true, 'and more keep coming');
+
+  // the station sets its own radio when it starts: only what comes after this counts
+  await until('the radio set by the station', () => /RADIO 14074000/.test(ds.out), 10000);
+  let mark = ds.out.length; const moved = () => ds.out.slice(mark);
+  const refused = {};
+  for (const [m, a] of [['ft8Tx', [{ a: 'enable', on: true }]], ['ft8Tx', [{ a: 'cq' }]], ['ft8Tx', [{ a: 'tune', on: true }]], ['rigTune', [{ hz: 7074000 }]], ['ft8Set', [{ dialHz: 7074000 }]], ['ft8Stop', []], ['freedvTalk', [true]], ['rttySend', ['x']], ['saveSettings', [{}]], ['openSession', ['x']]])
+    refused[m] = await f(`return packet.${m}(...${JSON.stringify(a)}).then(() => 'DONE', e => e.message)`);
+  check(Object.values(refused).every(v => /^Looking only/.test(v)), 'transmit, tune, settings and the rest are refused', refused);
+  check((read(logFile).match(/refused/g) ?? []).length >= 10, 'and the station has it in its log');
+  const tx = await f("const s = await packet.ft8TxState(); return [s.enabled ?? false, (await packet.ft8Status()).dialHz]");
+  check(tx[1] === 14074000 && !tx[0], 'nothing changed at the station', tx);
+  check(!moved(), 'and the radio was left alone', moved());
+  const out = await f(`const r = {}; try { localStorage.x = 1; r.storage = 'open'; } catch { r.storage = 'shut'; } try { r.up = parent.document.title; } catch { r.up = 'shut'; }
+    r.net = await fetch('${ORIGIN}/').then(() => 'open', () => 'shut'); r.img = await new Promise(d => { const i = new Image(); i.onload = () => d('open'); i.onerror = () => d('shut'); i.src = 'https://example.com/x.png'; }); r.ws = await new Promise(d => { try { const w = new WebSocket('${ORIGIN.replace('http', 'ws')}/ws'); w.onopen = () => d('open'); w.onerror = () => d('shut'); } catch { d('shut'); } }); return r;`);
+  check(Object.values(out).every(v => v === 'shut'), 'the frame can\'t reach storage, the page around it or the internet', out);
+  for (const [name, id] of [['menu', null], ['rtty', '#open-rtty'], ['voice', '#open-freedv']]) { await f(id ? `document.querySelector('${id}')?.click(); document.body.classList.remove('nav-open')` : "document.body.classList.add('nav-open')"); await sleep(400); await shot(name); }
+
+  // ---------------- control
+  const button = () => top.js("const b = document.querySelector('#control'); return b.hidden ? '' : b.textContent");
+  const allow = on => s(`document.querySelector('#open-settings').click(); let l; for (let i = 0; i < 100 && !l; i++) { await w(50); l = [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith('They may change')); }
+    const b = l.querySelector('input'), was = b.checked; b.checked = ${on}; document.querySelector('#settings-dialog button[type=submit]').click(); for (let i = 0; i < 100 && document.querySelector('#settings-dialog').open; i++) await w(50); return was;`);
+  check(await button() === '', 'no Control button while the station only lets phones look');
+  check(await allow(true) === false, 'off until it is turned on in the station\'s Settings');
+  await until('the button', async () => await button() === 'Control', 5000);
+  check(/tap Control/.test(await f("return packet.rigTune({ dialHz: 7074000 }).then(() => 'DONE', e => e.message)")) && !moved(), 'allowed, but Control was not tapped: still refused');
+  await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  await top.js("document.querySelector('#control').click()");
+  await until('control', async () => await button() === 'Give back', 5000); check(true, 'Control tapped: in control');
+  const sel = "const v = document.querySelector('.ft8-view.active'), q = v.querySelector('.freq-bar select'); ";
+  await f(sel + "q.value = [...q.options].find(o => o.text.startsWith('40m')).value; q.onchange()");
+  await until('the radio on 40 m', () => /RADIO 7074000/.test(moved()), 8000); check(true, 'choosing 40 m on the phone moves the radio');
+  await f("const m = [...document.querySelectorAll('.ft8-view.active select')].find(x => [...x.options].some(o => o.value === 'FT4')); m.value = 'FT4'; await m.onchange()");
+  await until('FT4', async () => (await s('return (await packet.ft8Status()).mode')) === 'FT4', 5000); check(await s('return (await packet.getSettings()).ft8.mode') === 'FT4', 'and the mode changes at the station');
+  await until('40 m FT4', () => /RADIO 7047500/.test(moved()), 8000); check(true, 'with its own frequency on that band');
+  await sleep(500); await shot('control');
+  await f('await packet.ft8Stop()'); const off = await s('return (await packet.ft8Status()).running'); await f('await packet.ft8Start()'); check(off === false && await s('return (await packet.ft8Status()).running'), 'Stop and Start work');
+  const still = {}; for (const [m, a] of [['ft8Tx', { a: 'enable', on: true }], ['ft8Tx', { a: 'cq' }], ['ft8Tx', { a: 'tune', on: true }], ['ft8Tx', { a: 'auto', cq: true }], ['freedvTalk', true], ['rttySend', 'x'], ['saveSettings', {}], ['rttySet', { rsidTx: true }]]) still[m + JSON.stringify(a)] = await f(`return packet.${m}(${JSON.stringify(a)}).then(() => 'DONE', e => e.message)`);
+  check(Object.values(still).every(v => v === 'Not from the phone yet.'), 'transmitting and Settings stay refused, also in control', still);
+  // transmit armed at the station: the phone must not move it, but may stop it
+  await s("await packet.ft8Tx({ a: 'auto', call: true })");
+  mark = ds.out.length; const armed = await f("return packet.ft8Set({ dialHz: 14074000 }).then(() => 'DONE', e => e.message)"); await sleep(400);
+  check(/transmitting, or ready to/.test(armed) && !moved(), 'armed at the station: the phone can\'t move the radio', armed);
+  await f("await packet.ft8Tx({ a: 'halt' })"); const t = await s('return await packet.ft8TxState()'); check(!t.enabled && !t.autoCall && !t.autoCq, 'but Halt TX on the phone works');
+  await allow(false); await until('back to looking', async () => await button() === '', 5000);
+  check(/let phones/.test(await f("return packet.rigTune({ dialHz: 7074000 }).then(() => 'DONE', e => e.message)")), 'turned off in Settings: control is gone at once');
+  await allow(true); await until('the button again', async () => await button() === 'Control', 5000); await top.js("document.querySelector('#control').click()"); await until('control again', async () => await button() === 'Give back', 5000);
+  check(!/KEYED/.test(ds.out), 'the radio was never keyed');
+  const bar = await top.js("return document.querySelector('#line').textContent"); check(/(In control|Looking only) · \d+ ms/.test(bar), 'the bar says so: ' + bar);
+  await top.js("ch.close()"); await until('coming back by itself', async () => (await top.js("return !document.querySelector('#live').hidden && !!port")) && (read(logFile).match(/connected directly/g) ?? []).length === 2, 20000); check(true, 'lost: it comes back by itself, without a new code');
+  await until('the button after that', async () => await button() === 'Control', 5000); check(true, 'and control was given back');
+  // ---------------- a new computer: the password, and then somebody has to allow it
+  const pc = await person(ORIGIN + '/'), sent = [];
+  await pc.send('Network.enable'); pc.on('Network.webSocketFrameSent', p => sent.push(p.response.payloadData));
+  const says = p => p.js("return document.querySelector('#status').textContent + ' | ' + document.querySelector('#more').textContent");
+  const signIn = (call, secret) => pc.js(`document.querySelector('#call').value = ${JSON.stringify(call)}; document.querySelector('#secret').value = ${JSON.stringify(secret)}; document.querySelector('#login').requestSubmit()`);
+  const inside = p => p.js("return !document.querySelector('#live').hidden");
+  const stationAsks = () => s("const d = document.querySelector('#remote-ask'); return d.open ? d.textContent : ''");
+  const phoneAsks = () => top.js("return document.querySelector('#asks').textContent");
+  const tap = (p, where, label) => p.js(`[...document.querySelectorAll('${where} button')].find(b => b.textContent === '${label}').click()`);
+  await signIn('W1AW', PASS); await until('an answer', async () => /not connected right now/.test(await says(pc)), 10000); check(true, 'another callsign: that station is not there');
+  await signIn('n0call', 'not the password'); await until('an answer', async () => /Wrong callsign or password/.test(await says(pc)), 15000); check(await stationAsks() === '', 'a wrong password is refused, and nobody is bothered');
+  await signIn('n0call', PASS); await until('the question', async () => /gave your password/.test(await phoneAsks()), 15000);
+  check(/gave your password/.test(await stationAsks()) && /has to be allowed/.test(await says(pc)) && !(await inside(pc)), 'the right password is not enough: the phone and the station are asked');
+  await shot('asks'); if (shots) fs.writeFileSync(path.join(shots, 'waiting.png'), Buffer.from((await pc.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+  await tap(top, '#asks', 'No'); await until('no', async () => /not allowed/.test(await says(pc)), 8000); check(await stationAsks() === '' && await phoneAsks() === '', 'No on the phone: not let in, and the question is gone everywhere');
+  await signIn('n0call', PASS); await until('the question', async () => /gave your/.test(await phoneAsks()), 15000); await tap(top, '#asks', 'Just once');
+  await until('let in', () => inside(pc), 15000); check(await pc.js("return localStorage.getItem('ds-remote')") === null && (await st()).devices.length === 1, 'Just once on the phone: let in, and not remembered');
+  check(await top.js("return !document.querySelector('#live').hidden"), 'the phone stays connected too');
+  await pc.js("document.querySelector('#leave').click()");
+  await signIn('n0call', PASS); await until('the question', async () => /gave your/.test(await stationAsks()), 15000); await tap(station, '#remote-ask', 'Always');
+  await until('let in', () => inside(pc), 15000); check(/N0CALL/.test(await pc.js("return localStorage.getItem('ds-remote')")) && (await st()).devices.length === 2, 'Always at the station: let in, and remembered');
+  await pc.js("document.querySelector('#leave').click()"); await until('my stations', () => pc.js("return !!document.querySelector('[data-call=N0CALL]') && !document.querySelector('#mine').hidden")); await pc.js("document.querySelector('[data-call=N0CALL]').click()");
+  await until('back', () => inside(pc), 15000); check(true, 'next time: one tap under My stations');
+  // removed at the station
+  const names = (await st()).devices.map(d => d.name); check(names.join(' / ') === 'Android phone, Chrome / Windows PC, Edge', 'both are in the list by name', names);
+  const gone = await settings("window.confirm = () => true; const n = d.querySelectorAll('.remote-devices .my-freq').length; [...d.querySelectorAll('.remote-devices .my-freq')].find(x => x.textContent.startsWith('Windows PC')).querySelector('button').click(); await w(500); const r = [n, d.querySelectorAll('.remote-devices .my-freq').length]; btn('Make backup codes').click(); for (let i = 0; i < 60 && !d.querySelector('.remote-backup'); i++) await w(50); r.push(d.querySelector('.remote-backup').textContent.split('\\n')); btn('Cancel').click(); return r;");
+  await until('thrown out', async () => !(await inside(pc)), 8000).catch(async e => { console.log(gone, (await st()).devices, await says(pc)); throw e; }); await until('refused', async () => /not let in any more/.test(await says(pc)), 15000); check(gone[0] === 2 && gone[1] === 1, 'Remove in Settings: disconnected at once, and its pass no longer works', gone);
+  // without the phone
+  await top.js("document.querySelector('#leave').click()"); await sleep(300);
+  check(await status() === 'Disconnected' && !(await top.js("return document.querySelector('#screen').hasAttribute('src')")), 'Disconnect ends it');
+  const backup = async c => { await signIn('n0call', PASS); await until('waiting', () => pc.js("return !document.querySelector('#nophone').hidden && !document.querySelector('#wait').hidden"), 15000); await pc.js(`document.querySelector('#backup').value = '${c}'; document.querySelector('#usebackup').click()`); };
+  await backup(gone[2][0]); await until('let in', () => inside(pc), 15000); check(true, 'no phone: a backup code lets it in');
+  await pc.js("document.querySelector('#leave').click()"); await backup(gone[2][0]); await until('refused', async () => /backup code is not right/.test(await says(pc)), 8000); check(true, 'the same backup code a second time: refused');
+  check(sent.length > 8 && !sent.some(x => x.includes(PASS) || x.includes('not the password')), 'the password itself was never sent');
+  check(!srv.out.includes(PASS) && !/\d{8}|127\.0\.0\.1/.test(srv.out.replace(/ready.*/, '')) && !read(path.join(state, 'stations.json')).includes('keyPlain'), 'nothing secret in the server\'s log', srv.out);
+  check(!read(logFile).includes(PASS), 'nor in the station\'s');
+  admin('remove', 'n0call'); await until('off the list', async () => (await st()).state !== 'online', 10000); check(true, 'removed from the server\'s list: it can\'t be reached any more');
+  check(!/Uncaught|TypeError|ReferenceError/.test(ds.out), 'no errors in DigiStation', ds.out.slice(-600));
+})().catch(e => { bad++; console.log('FAIL ' + e.stack); console.log(read(logFile)); }).finally(async () => {
+  for (const k of kids.reverse()) stop(k);
+  if (process.platform === 'win32') spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | ? { $_.Name -match 'msedge|chrome' -and $_.CommandLine -like '*${path.basename(tmp)}*' } | % { Stop-Process -Id $_.ProcessId -Force -EA 0 }`]);
+  await sleep(500); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* still open */ }
+  console.log(bad ? bad + ' FAILED' : 'All passed'); process.exit(bad ? 1 : 0);
+});

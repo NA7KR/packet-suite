@@ -20,13 +20,14 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, utilityProcess
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
-import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, SendRequest, Settings } from '../shared/types';
+import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
 import { dirs } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
 import { Core } from './core';
 import { WebServer } from './web';
+import { Remote } from './remote';
 import { migrateFromPacketTerminal } from './migrate';
 import { setupClusterWindows } from './clusterwin';
 import { openLink, closeInAppWindows } from './links';
@@ -42,6 +43,7 @@ const web = new WebServer(core, rendererDir);
 const toWindow = (channel: string, payload: unknown) => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 };
+const remote = new Remote(core, web, rendererDir, s => toWindow('remote', s));
 core.on('session', e => toWindow('session', e));
 core.on('transfer', t => toWindow('transfer', t));
 core.on('sessions', e => toWindow('sessions', e));
@@ -207,6 +209,7 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
     clusters.closeAll();
+    remote.stop(); // its window is not shown: left open, it would keep DigiStation running unseen
     closeInAppWindows();
     // stop transmitting and receiving, then close the hidden audio window: left open, it kept DigiStation running unseen
     const lit = alarmLit;
@@ -319,6 +322,7 @@ ipcMain.handle('freedv:start', () => core.freedvStart());
 ipcMain.handle('freedv:stop', () => core.freedvStop());
 ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
 ipcMain.handle('rig:tune', (_e, p) => core.rigTune(p ?? {}));
+ipcMain.handle('remote:cmd', (_e, c: RemoteCommand) => remote.command(c ?? { a: 'status' }));
 ipcMain.handle('rig:share', () => core.catShareStatus());
 ipcMain.handle('alarm:test', (_e, a: SwrAlarmSettings) => core.alarmTest(a ?? {}));
 ipcMain.handle('alarm:silence', () => core.alarmSilence());
@@ -366,6 +370,7 @@ app.whenReady().then(async () => {
   core.files.start();
   core.clock.start();
   createWindow();
+  remote.apply();
   void core.applyCatShare();
   await web.apply().catch(() => { /* reported in appInfo */ });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });

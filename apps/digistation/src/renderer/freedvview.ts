@@ -47,7 +47,8 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const problem = h('div', { class: 'freedv-problem' });
 
   const set = async (p: Partial<FreeDvSettings>) => {
-    try { st = await api.freedvSet(p); render(); } catch (e) { toast(clean(e), 'err'); }
+    try { st = await api.freedvSet(p); } catch (e) { toast(clean(e), 'err'); }
+    render();
   };
   modeSel.onchange = () => void set({ mode: modeSel.value as FreeDvSettings['mode'] });
   startBtn.onclick = async () => {

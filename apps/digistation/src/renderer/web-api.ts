@@ -19,7 +19,8 @@
 /*
  * window.packet for the web interface: the same API the desktop preload gives
  * the app, carried over a WebSocket. Loaded before app.js only when the page
- * is served by DigiStation's web server.
+ * is served by DigiStation's web server, or shown on a phone over the direct
+ * connection (remote.ts), which gives a way to send and receive in window.dsRemote.
  */
 import type { PacketApi, PickedFile } from '../shared/types';
 
@@ -31,6 +32,19 @@ let ws: WebSocket | null = null;
 let nextId = 1;
 let everOpen = false;
 
+/** Set on a phone that is connected directly: there is no web server to load from, upload to or go back to. */
+const remote = (window as unknown as { dsRemote?: { send(m: string): void; onmessage: (m: string) => void } }).dsRemote;
+const notHere = () => Promise.reject(new Error('Not available from the phone yet.'));
+
+function received(text: string) {
+  const msg = JSON.parse(text);
+  if (msg.ev) { for (const l of listeners[msg.ev] ?? []) l(msg.d as never); return; }
+  const p = pending.get(msg.id);
+  if (!p) return;
+  pending.delete(msg.id);
+  if (msg.e) p.rej(new Error(msg.e)); else p.res(msg.r);
+}
+
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
@@ -38,14 +52,7 @@ function connect() {
     everOpen = true;
     for (const m of queue.splice(0)) ws!.send(m);
   };
-  ws.onmessage = ev => {
-    const msg = JSON.parse(ev.data as string);
-    if (msg.ev) { for (const l of listeners[msg.ev] ?? []) l(msg.d as never); return; }
-    const p = pending.get(msg.id);
-    if (!p) return;
-    pending.delete(msg.id);
-    if (msg.e) p.rej(new Error(msg.e)); else p.res(msg.r);
-  };
+  ws.onmessage = ev => received(ev.data as string);
   ws.onclose = async () => {
     for (const p of pending.values()) p.rej(new Error('Connection to DigiStation lost'));
     pending.clear();
@@ -63,7 +70,7 @@ function call<T>(m: string, ...a: unknown[]): Promise<T> {
     const id = nextId++;
     pending.set(id, { res: res as (v: unknown) => void, rej });
     const msg = JSON.stringify({ id, m, a });
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg); else queue.push(msg);
+    if (remote) remote.send(msg); else if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg); else queue.push(msg);
   });
 }
 
@@ -169,6 +176,8 @@ const api: PacketApi = {
   alarmTest: a => call('alarmTest', a),
   alarmSilence: () => call('alarmSilence'),
   onRadio: cb => { listeners.radio.push(cb as Listener); },
+  remote: () => Promise.reject(new Error('Remote access is set up in the DigiStation app on the station computer.')),
+  onRemote: () => { /* the station's own window asks */ },
   freedvTalk: on => call('freedvTalk', on),
   onFreedv: cb => { listeners.freedv.push(cb as Listener); },
   rttySet: p => call('rttySet', p),
@@ -201,11 +210,15 @@ const api: PacketApi = {
   onMail: cb => { listeners.mail.push(cb as Listener); },
 };
 
+if (remote) {
+  Object.assign(api, { pickFile: notHere, encode7plusToFiles: notHere, decode7plusFiles: notHere, openFolder: notHere, showFile: notHere });
+  remote.onmessage = received;
+}
 (window as unknown as { packet: PacketApi }).packet = api;
-connect();
+if (!remote) connect();
 
 // Installed as a phone app (PWA): the service worker only shows a "can't be reached" page when
 // DigiStation is off or out of reach. Browsers allow it on HTTPS and on localhost.
-if ('serviceWorker' in navigator && window.isSecureContext) {
+if (!remote && 'serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('/sw.js').catch(() => { /* not available here: the page works without it */ });
 }

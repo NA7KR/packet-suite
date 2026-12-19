@@ -328,8 +328,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN) c.send(s);
   }
 
-  /** The API a browser may call. Paths it passes must be inside the data folder. */
-  private async call(m: string, a: unknown[]): Promise<unknown> {
+  /** The API a browser may call (and, from a shorter list, a phone over remote.ts). Paths it passes must be inside the data folder. */
+  async call(m: string, a: unknown[]): Promise<unknown> {
     const c = this.core;
     const str = (i: number) => String(a[i] ?? '');
     switch (m) {

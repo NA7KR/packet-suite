@@ -74,6 +74,8 @@ const api: PacketApi = {
   catShareStatus: () => ipcRenderer.invoke('rig:share'),
   alarmTest: (a: unknown) => ipcRenderer.invoke('alarm:test', a),
   alarmSilence: () => ipcRenderer.invoke('alarm:silence'),
+  remote: c => ipcRenderer.invoke('remote:cmd', c),
+  onRemote: cb => { ipcRenderer.on('remote', (_e, s) => cb(s)); },
   onRadio: cb => { ipcRenderer.on('radio', (_e, ev) => cb(ev)); },
   freedvTalk: on => ipcRenderer.invoke('freedv:talk', on),
   onFreedv: cb => { ipcRenderer.on('freedv', (_e, ev) => cb(ev)); },

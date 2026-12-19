@@ -20,12 +20,14 @@ import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { AiSettings, LogSettings, Profile, Settings, WebSettings, WindowBounds } from '../shared/types';
+import type { AiSettings, LogSettings, Profile, RemoteSettings, Settings, WebSettings, WindowBounds } from '../shared/types';
+import { makePassword, type StoredPassword } from './remoteauth';
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
 type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string; lotwPassEnc?: string; lotwPassPlain?: string; hrdLogPassEnc?: string; hrdLogPassPlain?: string };
 type StoredAi = AiSettings & { keyEnc?: string; keyPlain?: string };
+type StoredRemote = RemoteSettings & { password?: StoredPassword; keyEnc?: string; keyPlain?: string };
 type StoredSettings = Omit<Settings, 'profiles' | 'web' | 'logging'> & { profiles: StoredProfile[]; web: StoredWeb; logging?: StoredLog };
 
 const defaultWeb = (): StoredWeb => ({ enabled: false, port: 8073, bindAll: false, username: '' });
@@ -102,8 +104,17 @@ export function getSettings(): Settings {
     })),
     logging: s.logging ? (({ wrlKeyEnc, wrlKeyPlain, wrlKey, lotwPassEnc, lotwPassPlain, lotwPassword, hrdLogPassEnc, hrdLogPassPlain, hrdLogPassword, ...l }) =>
       ({ ...l, hasWrlKey: !!(wrlKeyEnc || wrlKeyPlain), hasLotwPassword: !!(lotwPassEnc || lotwPassPlain), hasHrdLogPassword: !!(hrdLogPassEnc || hrdLogPassPlain) }))(s.logging) : undefined,
+    remote: s.remote ? (({ password, keyEnc, keyPlain, newPassword, ...r }) => ({ ...r, hasPassword: !!password }))(s.remote as StoredRemote) : undefined,
     scanAi: s.scanAi ? (({ keyEnc, keyPlain, key, ...a }) => ({ ...a, hasKey: !!(keyEnc || keyPlain) }))(s.scanAi as StoredAi) : undefined,
   };
+}
+
+/** The station's key for the introduction server and what its password is checked against (never given to the windows). */
+export function remoteSecret(): { key?: string; password?: StoredPassword } {
+  const r = load().remote as StoredRemote | undefined;
+  let key = r?.keyPlain;
+  if (r?.keyEnc) { try { key = safeStorage.decryptString(Buffer.from(r.keyEnc, 'base64')); } catch { key = undefined; } }
+  return { key, password: r?.password };
 }
 
 /** The AI's API key, for asking about the mode scanner's clips (never given to the windows). */
@@ -200,8 +211,18 @@ export function saveSettings(next: Settings): Settings {
       scanAi.keyPlain = was.keyPlain;
     }
   }
+  // remote access: the key is made the first time it is turned on; a new password replaces the old one, none given keeps it
+  let remote: StoredRemote | undefined;
+  if (next.remote) {
+    const { newPassword: pw, hasPassword: _h, ...r } = next.remote, was = old.remote as StoredRemote | undefined;
+    remote = { ...r, password: pw ? makePassword(pw) : was?.password, keyEnc: was?.keyEnc, keyPlain: was?.keyPlain };
+    if (remote.enabled && !remote.keyEnc && !remote.keyPlain) {
+      const key = randomBytes(32).toString('hex');
+      if (safeStorage.isEncryptionAvailable()) remote.keyEnc = safeStorage.encryptString(key).toString('base64'); else remote.keyPlain = key;
+    }
+  }
   // window places are kept by the main process; the renderer's copy may be older
-  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, scanAi, windowBounds: old.windowBounds });
+  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, scanAi, remote, windowBounds: old.windowBounds });
   return getSettings();
 }
 

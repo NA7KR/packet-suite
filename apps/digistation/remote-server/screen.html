@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DigiStation</title></head><body><script>
+'use strict';
+// Waits for the station's screens, shows them, and gives them the one way to talk to the station (window.dsRemote).
+addEventListener('message', function first(e) {
+  if (e.source !== parent || !e.ports[0]) return;
+  removeEventListener('message', first);
+  const port = e.ports[0], m = JSON.parse(e.data), asked = new Map(), kept = new Map(), early = [];
+  let n = -1;
+  const remote = window.dsRemote = { send: t => port.postMessage(t), onmessage: null };
+  port.onmessage = ev => {
+    const id = /^\{"id":(-\d+),/.exec(ev.data);       // an answer to this page itself: a flag
+    if (id) { asked.get(+id[1])?.(JSON.parse(ev.data).r); asked.delete(+id[1]); return; }
+    if (remote.onmessage) remote.onmessage(ev.data); else early.push(ev.data);
+  };
+  // The flags in the decode list are files on the station: fetched when the picture can't be loaded here, then kept.
+  addEventListener('error', ev => {
+    const i = ev.target, f = i instanceof HTMLImageElement && /^flags\/([a-z-]+)\.svg$/.exec(i.getAttribute('src'));
+    if (!f) return;
+    if (!kept.has(f[1])) kept.set(f[1], new Promise(done => { asked.set(n, done); port.postMessage(JSON.stringify({ id: n--, m: 'flag', a: [f[1]] })); }));
+    kept.get(f[1]).then(svg => { if (svg) i.src = 'data:image/svg+xml,' + encodeURIComponent(svg); });
+  }, true);
+  const css = document.createElement('style');
+  css.textContent = m.css;
+  document.head.append(css);
+  document.body.innerHTML = m.html;
+  const defs = {}, made = {};                          // the script is one file of named modules (AMD, from tsc)
+  window.define = (name, needs, make) => { defs[name] = { needs, make }; };
+  const need = name => {
+    if (made[name]) return made[name];
+    const out = made[name] = {};
+    defs[name].make(...defs[name].needs.map(x => (x === 'require' ? need : x === 'exports' ? out : need(x))));
+    return out;
+  };
+  const js = document.createElement('script');
+  js.textContent = m.js;
+  document.body.append(js);
+  need('renderer/web-api');
+  for (const t of early.splice(0)) remote.onmessage(t);
+  need('renderer/app');
+});
+</script></body></html>

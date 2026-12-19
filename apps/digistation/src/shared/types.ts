@@ -124,6 +124,8 @@ export interface Settings {
   /** last destinations used in the send form, newest first */
   recentSends?: SendDestination[];
   web?: WebSettings;
+  /** use from away without a VPN (main/remote.ts) */
+  remote?: RemoteSettings;
   ft8?: Ft8Settings;
   rig?: RigSettings;
   /** the SWR meter (Settings → Radio) */
@@ -1110,6 +1112,44 @@ export interface TransferStatus {
   removed?: boolean;
 }
 
+/** Settings → Remote access */
+export interface RemoteSettings {
+  enabled?: boolean;
+  /** the name this station is found under (default: my call) */
+  name?: string;
+  /** may a device that was let in change the frequency and the mode (default: looking only) */
+  control?: boolean;
+  /** the introduction server (default https://remote.na7kr.radio:8443) */
+  server?: string;
+  /** a new password for signing in on another computer (never given back) */
+  newPassword?: string;
+  hasPassword?: boolean;
+}
+/** a phone or computer that was let in */
+export interface RemoteDevice { id: string; name: string; added: number; last: number; online?: boolean; control?: boolean }
+export interface RemoteStatus {
+  /** off · connecting · waiting (for the server's owner to approve this station) · online · taken (the name is another station's) · error */
+  state: 'off' | 'connecting' | 'waiting' | 'online' | 'taken' | 'error';
+  error?: string;
+  name: string;
+  /** the page to open, without a code */
+  page: string;
+  /** the code for a new device and when it ends, while one is asked for */
+  code?: string; codeEnds?: number;
+  devices: RemoteDevice[];
+  /** signed in with the password and waiting to be let in */
+  asks: { id: number; name: string }[];
+  backupLeft: number;
+}
+export type RemoteCommand =
+  | { a: 'status' }
+  /** show a code for a new device, or stop showing it */
+  | { a: 'code'; on: boolean }
+  | { a: 'remove'; id: string }
+  /** make new backup codes: they are in the answer, this once */
+  | { a: 'backup' }
+  | { a: 'answer'; id: number; ok: 'no' | 'once' | 'always' };
+
 export interface AppInfo {
   version: string;
   platform: string;
@@ -1220,6 +1260,9 @@ export interface PacketApi {
   alarmSilence(): Promise<void>;
   /** SWR while transmitting, and radio sharing's state */
   onRadio(cb: (e: RadioEvent) => void): void;
+  /** Settings → Remote access (desktop app only) */
+  remote(c: RemoteCommand): Promise<RemoteStatus & { backup?: string[] }>;
+  onRemote(cb: (s: RemoteStatus) => void): void;
   /** check a World Radio League API key: the account's callsign, or why not */
   wrlTest(key?: string): Promise<string>;
   /** mode scanner: save a clip (WAV, picture, what it measured) of one signal from its last 6 s */

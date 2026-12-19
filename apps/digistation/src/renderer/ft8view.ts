@@ -87,16 +87,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const periodSel = h('select', { class: 'band', title: 'T/R period' }) as HTMLSelectElement;
   const subSel = h('select', { class: 'band', title: 'Submode (tone spacing)' }) as HTMLSelectElement;
   const modeBox = h('div', { class: 'row' }, modeSel, periodSel, subSel);
+  // refused (a phone that may only look): say why, and show again what is set
+  const setMode = async (p: Parameters<PacketApi['ft8Set']>[0]) => { try { status = await api.ft8Set(p); } catch (e) { toast((e as Error).message, 'err'); } renderStatus(); };
   modeSel.onchange = async () => {
     // keep the band when switching mode; the radio stays where it is when the mode is not used on HF
     const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0] ?? bandOf(status.dialHz);
     const def = modeDef(modeSel.value as DigiMode);
     const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? status.dialHz;
-    status = await api.ft8Set({ mode: def.id, dialHz: hz });
-    renderStatus();
+    await setMode({ mode: def.id, dialHz: hz });
   };
-  periodSel.onchange = async () => { status = await api.ft8Set({ period: Number(periodSel.value) }); renderStatus(); };
-  subSel.onchange = async () => { status = await api.ft8Set({ submode: subSel.value }); renderStatus(); };
+  periodSel.onchange = () => setMode({ period: Number(periodSel.value) });
+  subSel.onchange = () => setMode({ submode: subSel.value });
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
   const levelBar = h('i');
   const levelText = h('span', { class: 'lvl-text' }, '—');
