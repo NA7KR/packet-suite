@@ -44,9 +44,10 @@ const log = t => console.log(t);
 const sha = t => `'sha256-${crypto.createHash('sha256').update(t).digest('base64')}'`;
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n');
 const page = read('phone.html').replace('STUN_PORT', () => String(+STUN_PORT)), screen = read('screen.html');
+const banner = fs.readFileSync(path.join(__dirname, 'banner.jpg'));     // the picture of packet.na7kr.radio, from here so that the page loads nothing from elsewhere
 const inner = tag => page.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1];
 const HEAD = {
-  'Content-Security-Policy': `default-src 'none'; script-src ${sha(inner('script'))}; style-src ${sha(inner('style'))}; frame-src ${ORIGIN}/screen; connect-src 'self' ${ORIGIN.replace(/^http/, 'ws')}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy': `default-src 'none'; script-src ${sha(inner('script'))}; style-src ${sha(inner('style'))}; frame-src ${ORIGIN}/screen; img-src 'self' data:; connect-src 'self' ${ORIGIN.replace(/^http/, 'ws')}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
   ...(LOCAL ? {} : { 'Strict-Transport-Security': 'max-age=86400' }),
 };
@@ -56,6 +57,7 @@ const FRAME = { ...HEAD, 'Content-Security-Policy': `sandbox allow-scripts allow
 function web(q, r) {
   if (q.method !== 'GET' && q.method !== 'HEAD') { r.writeHead(405, HEAD); r.end(); return; }
   if (q.url === '/screen') { r.writeHead(200, { ...FRAME, 'Content-Type': 'text/html; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : screen); return; }
+  if (q.url === '/banner.jpg') { r.writeHead(200, { ...HEAD, 'Content-Type': 'image/jpeg', 'Content-Length': banner.length, 'Cache-Control': 'public, max-age=86400' }); r.end(q.method === 'HEAD' ? undefined : banner); return; }
   if (q.url !== '/') { r.writeHead(404, { ...HEAD, 'Content-Type': 'text/plain' }); r.end('Not found'); return; }
   r.writeHead(200, { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : page);
 }

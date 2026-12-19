@@ -40,6 +40,8 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   const r = await fetch(ORIGIN + '/'); const body = await r.text();
   check(r.status === 200 && body.includes(`:' + '${SP}'`) === false && body.includes(String(SP)), 'the page is served, with the address port filled in');
   check(/script-src 'sha256-/.test(r.headers.get('content-security-policy')), 'and may only run its own script');
+  const pic = await fetch(ORIGIN + '/banner.jpg');
+  check(pic.status === 200 && pic.headers.get('content-type') === 'image/jpeg' && Buffer.from(await pic.arrayBuffer()).equals(fs.readFileSync(path.join(__dirname, '../remote-server/banner.jpg'))) && /img-src 'self' data:;/.test(r.headers.get('content-security-policy')), 'with its picture, from this server only');
   const f = await fetch(ORIGIN + '/screen'), csp = f.headers.get('content-security-policy');
   check(f.status === 200 && /^sandbox allow-scripts allow-modals allow-forms;/.test(csp) && !/allow-same-origin|connect-src|https?:(?!\/\/127)/.test(csp) && /default-src 'none'/.test(csp), 'the frame for the screens is shut in');
   for (const p of ['/server.js', '/../server.js', '/phone.html', '/.env']) check((await fetch(ORIGIN + p)).status === 404, 'no other file: ' + p);
