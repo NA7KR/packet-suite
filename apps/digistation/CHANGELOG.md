@@ -32,6 +32,20 @@
 ### Fixed
 - With the US county list, the state of a station on a state line is that of its licence, not always the first state of
   the grid square, and it shows without a grid too.
+- **The TX level slider works while transmitting**, also during Tune. Before, a change counted only from the next
+  transmission. The slider, the ALC and the Enable TX, Halt TX and Tune buttons are now at the top of the Transmit
+  panel, in sight without scrolling.
+- **The wrong band is no longer reported** to HRD Alert, JTAlert, PSK Reporter and the log:
+  - When the radio doesn't go to the band picked in DigiStation, DigiStation goes back to the band the radio is on.
+  - When the radio stops giving its frequency, the FT8 screen says so and nothing is sent to PSK Reporter.
+  - Signals heard while the band was being changed are not reported: they could be from either band.
+  - The status sent to other programs says when each decode starts and ends, as WSJT-X does. Before, it said *decoding*
+    all the time.
+  - Empty fields are sent the way WSJT-X sends them. HRD Alert dropped the message with the band because of them, and
+    stayed on 20 m.
+  - DigiStation now gives the name *WSJT-X* to these programs, and fills in every field as WSJT-X does. Some programs
+    only know that name.
+  - A program started after DigiStation is told the band within 15 seconds. Before, it could wait until something changed.
 - Settings → Logging said the HRD Logbook is read every 15 seconds; it is every 10.
 
 ## 0.1.37 — 2026-12-18
