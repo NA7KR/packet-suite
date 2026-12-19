@@ -1275,7 +1275,7 @@ async function editSettings() {
     field('WRL API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'full', 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer.'),
     field('WRL logbook id (optional)', wrlBook, 'full', 'Empty: your default logbook. Needed only if you have several logbooks and none is the default.'),
     h('div', { class: 'full section-title-sub' }, 'HRD Logbook (worked before and confirmed, live)'),
-    h('label', { class: 'check full' }, hrdLogOn, 'Read my HRD Logbook every 15 seconds, so the decode list knows a QSO made minutes ago. Confirmed = confirmed in LoTW.'),
+    h('label', { class: 'check full' }, hrdLogOn, 'Read my HRD Logbook every 10 seconds, so the decode list knows a QSO made minutes ago. Confirmed = confirmed in LoTW.'),
     field('Where HRD keeps it', hrdLogKind, 'full'),
     ...sqliteOnly, ...mysqlOnly,
     field('Table (optional)', hrdLogTable),

@@ -577,6 +577,23 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 .tx-auto label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .tx-auto label input { width: auto; accent-color: var(--err); }
 .tx-auto button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.tx-role { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.tx-role select { width: auto; padding: 4px 8px; font-size: 13px; }
+.tx-role[hidden], .tx-fox[hidden], .tx-working[hidden], .tx-callers[hidden] { display: none; }
+.tx-fox { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.tx-fox label { display: flex; flex-direction: column; gap: 3px; }
+.tx-fox select { width: auto; padding: 4px 8px; font-size: 13px; }
+.tx-fox label.cq { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 13px; color: var(--text); }
+.tx-fox label.cq input { width: auto; }
+.tx-working { font: 12px var(--mono); }
+.tx-working div { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.tx-working .ok { color: var(--ok); }
+.tx-callers { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+.tx-callers .caller { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.tx-callers button { padding: 2px 7px; border: 0; border-radius: 0; font: 12px var(--mono); }
+.tx-callers .drop { padding: 2px 5px; color: var(--muted); }
+.ft8-tx.fox .tx-auto, .ft8-tx.hound .tx-auto, .ft8-tx.fox .tx-dx, .ft8-tx.fox .tx-msgs, .ft8-tx.fox > input { display: none; }
+.ft8-tx.wspr .tx-role, .ft8-tx.wspr .tx-callers { display: none; }
 .tx-auto-info { flex-basis: 100%; display: flex; gap: 10px; align-items: center; font: 11.5px var(--mono); }
 .tx-auto-info:empty { display: none; }
 .tx-auto-info button { margin-left: 0; padding: 1px 8px; }

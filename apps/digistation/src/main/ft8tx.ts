@@ -28,8 +28,9 @@ import { EventEmitter } from 'node:events';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AutoSettings, DigiMode, Ft8Decode, Ft8Qso, Ft8TxState } from '../shared/types';
-import { DEFAULT_AUTO, gridKm } from '../shared/modes';
+import type { AutoSettings, DigiMode, FoxSettings, Ft8Decode, Ft8Qso, Ft8Role, Ft8TxState } from '../shared/types';
+import { DEFAULT_AUTO, DEFAULT_FOX, gridKm } from '../shared/modes';
+import { baseCall, Fox, FOX_MAX, FOX_STEP, foxMessage, foxTooClose, HOUND_MIN, sortCallers, toMe, type Caller, type FoxPlan } from './foxhound';
 import { makeTxAudio } from './txmodes';
 import type { Rig } from './rig';
 
@@ -294,6 +295,10 @@ export interface TxDeps {
   worked?(call: string, anyBand?: boolean): boolean;
   /** is this grid already in the log — on the current band, or on any band */
   workedGrid?(grid: string, anyBand?: boolean): boolean;
+  /** a station's grid, if it was heard before */
+  gridOf?(call: string): string | undefined;
+  /** my settings as the Fox */
+  fox?(): FoxSettings;
   /** current mode, T/R period (s) and submode; FT8 / 15 s if not given */
   mode?(): DigiMode;
   period?(): number;
@@ -303,9 +308,29 @@ export interface TxDeps {
   /** WSPR beacon: power to report, and share of periods to transmit in */
   wspr?(): { dbm: number; pct: number };
   now?: () => number;
+  /** FT8 tones for a message; WSJT-X's ft8code if not given */
+  encode?(msg: string): Promise<Encoded>;
 }
 
 const RATE_OUT = 48000;
+/** between the messages of one Fox transmission */
+const FOX_JOIN = ' | ';
+/** a caller not heard for this many periods is gone */
+const CALLER_PERIODS = 12;
+/** RR73 goes out again this often at most for one QSO */
+const MAX_AGAIN = 4;
+/** a Hound stops calling after this time, as WSJT-X */
+const HOUND_MIN_CALLING = 5;
+
+/** Several signals as one, its peak at `amplitude`. */
+export function mixWaves(waves: Float32Array[], amplitude: number): Float32Array {
+  const out = new Float32Array(Math.max(...waves.map(w => w.length)));
+  for (const w of waves) for (let i = 0; i < w.length; i++) out[i] += w[i];
+  let peak = 0;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  if (peak) for (let i = 0; i < out.length; i++) out[i] *= amplitude / peak;
+  return out;
+}
 
 interface Audio { wave: Float32Array; rate: number; startMs: number; decoded: string; kind: string }
 
@@ -316,8 +341,21 @@ const JT_STYLE = new Set<DigiMode>(['JT65', 'JT9', 'JT4']);
 export class Ft8Tx extends EventEmitter {
   st: Ft8TxState = {
     enabled: false, transmitting: false, tuning: false, parity: 0, txFreq: 1500,
-    dxCall: '', dxGrid: '', report: -10, msgs: [], next: 5, freeText: '', rig: '', autoCq: false, autoCall: false,
+    dxCall: '', dxGrid: '', report: -10, msgs: [], next: 5, freeText: '', rig: '', autoCq: false, autoCall: false, role: 'normal',
   };
+  /** stations calling me that wait their turn, and what to send each first (Tx index) */
+  private queue = new Map<string, Caller & { next: number; rst?: string }>();
+  /** QSOs finished lately: one that repeats its R-report missed our RR73 and gets it again */
+  private finished = new Map<string, { at: number; grid: string; qso: Ft8Tx['qso']; again: number }>();
+  /** after our RR73 / 73 (or the last try): the period we sent in, and how long to listen before going on */
+  private listen: { slot: number; until: number } | null = null;
+  /** the same message sent this often in a row without hearing from them */
+  private tries = 0;
+  /** the queue belongs to this mode and frequency */
+  private queueFor = '';
+  private readonly fox = new Fox();
+  /** Hound: where I called, to go back to after the QSO */
+  private houndFreq = 0;
   /** Auto Call: unanswered Tx1 calls per station, and stations given up on */
   private calls = new Map<string, number>();
   private gaveUp = new Set<string>();
@@ -352,7 +390,9 @@ export class Ft8Tx extends EventEmitter {
   }
 
   state(): Ft8TxState {
-    return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs], autoIgnored: [...this.ignored.keys()] };
+    return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs], autoIgnored: [...this.ignored.keys()],
+      callers: (this.st.role === 'fox' ? this.fox.callers(this.foxSet().order) : this.callers()).map(c => ({ call: c.call, grid: c.grid, snr: c.snr, km: c.km })),
+      working: this.st.role === 'fox' ? this.fox.working() : undefined };
   }
 
   /** Clear the auto-ignore list (or one station). */
@@ -361,6 +401,9 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
   private changed() { this.emit('state', this.state()); }
+
+  private foxSet(): FoxSettings { return { ...DEFAULT_FOX, ...this.d.fox?.() }; }
+  private autoOn() { return this.st.autoCq || this.st.autoCall; }
 
   private auto(): AutoSettings { return { ...DEFAULT_AUTO, ...this.d.auto?.() }; }
 
@@ -374,6 +417,7 @@ export class Ft8Tx extends EventEmitter {
 
   /** Turn Auto CQ / Auto Call on or off. */
   setAuto(p: { cq?: boolean; call?: boolean }) {
+    if (this.st.role !== 'normal' && (p.cq || p.call)) { this.emit('error', `Auto CQ and Auto Call are not for ${this.st.role === 'fox' ? 'the Fox: Enable TX works the callers' : 'a Hound'}`); this.changed(); return; }
     const wasOn = this.st.autoCq || this.st.autoCall;
     if (p.cq !== undefined) this.st.autoCq = p.cq;
     if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
@@ -381,7 +425,11 @@ export class Ft8Tx extends EventEmitter {
     // "stop after N QSOs" counts from when the automation is switched on
     if (isOn && !wasOn) this.st.autoLeft = this.auto().stopAfter || undefined;
     if (!isOn) this.st.autoLeft = undefined;
-    if (p.cq && !this.st.enabled && !this.st.transmitting) this.callCq();
+    if (p.cq && !this.st.enabled && !this.st.transmitting) {
+      this.callCq();
+      const c = this.callers()[0];
+      if (c && this.st.enabled) this.work(c); // someone waits already
+    }
     if (p.cq === false && !this.st.autoCall && this.st.enabled && this.st.next === 5) this.enable(false);
     this.changed();
   }
@@ -402,6 +450,13 @@ export class Ft8Tx extends EventEmitter {
     this.st.dxCall = this.st.dxCall.toUpperCase();
     this.st.dxGrid = this.st.dxGrid.toUpperCase();
     this.st.txFreq = Math.max(200, Math.min(3000, Math.round(this.st.txFreq)));
+    if (this.st.role !== 'normal' && this.mode() !== 'FT8') this.setRole('normal');
+    if (this.st.role === 'fox') { this.st.parity = 0; this.st.txFreq = Math.min(FOX_MAX, this.st.txFreq); }
+    if (this.st.role === 'hound') {
+      this.st.parity = 1;
+      if (this.st.next !== 0 && this.st.next !== 2) this.st.next = 0; // a Hound sends Tx1 and Tx3 only
+      if (p.txFreq !== undefined) this.houndFreq = this.st.txFreq;
+    }
     this.remake();
     this.changed();
   }
@@ -411,8 +466,11 @@ export class Ft8Tx extends EventEmitter {
       const err = this.cannotTransmit();
       if (err) { this.emit('error', err); return; }
       this.callingSince = this.now();
+      if (this.st.role === 'hound' && this.st.next === 0) this.houndMove();
     }
     this.st.enabled = on;
+    this.houndOn = on;
+    this.listen = null;
     // turned off by hand: Auto CQ and Auto Call would only switch it straight back on
     if (!on) { this.st.autoCq = false; this.st.autoCall = false; }
     this.changed();
@@ -423,12 +481,58 @@ export class Ft8Tx extends EventEmitter {
     const mode = this.mode();
     if (mode === 'FT8' && !this.d.ft8code()) return 'WSJT-X ft8code not found — it comes with WSJT-X, next to jt9';
     if (mode !== 'FT8' && !this.d.jt9?.()) return 'WSJT-X not found — its encoders are needed to transmit';
+    if (this.st.role === 'fox') return this.foxCannot();
+    if (this.st.role === 'hound' && !this.st.dxCall) return 'Double-click the Fox in the decode list first, or type its call';
     return null;
+  }
+
+  private foxCannot(): string | null {
+    const hz = this.d.dialHz();
+    return foxTooClose(hz) ? `A Fox must stay off the usual FT8 frequencies: move the dial at least 3 kHz away from ${(hz / 1e6).toFixed(3)} MHz` : null;
+  }
+
+  /** FT8 DXpedition mode: the Fox sends in the even periods, the Hounds in the odd ones. */
+  setRole(role: Ft8Role) {
+    if (role === this.st.role) return;
+    if (role !== 'normal' && this.mode() !== 'FT8') { this.emit('error', 'Fox and Hound is for FT8 only'); this.changed(); return; }
+    this.halt();
+    this.st.role = role;
+    this.fox.reset();
+    this.queue.clear();
+    this.qso = {};
+    this.st.dxCall = this.st.dxGrid = this.st.freeText = '';
+    this.st.next = role === 'hound' ? 0 : 5;
+    if (role === 'fox') { this.st.parity = 0; if (this.st.txFreq > FOX_MAX) this.st.txFreq = 300 + Math.floor(Math.random() * 300); }
+    if (role === 'hound') { this.st.parity = 1; this.houndFreq = this.st.txFreq; this.houndMove(); }
+    if (role === 'normal' && this.st.txFreq < 300) this.st.txFreq = 1500;
+    this.remake();
+    this.changed();
+  }
+
+  /** A Hound calls at 1000 Hz or above: below that is the Fox's. */
+  private houndMove() {
+    if (this.houndFreq < HOUND_MIN) this.houndFreq = HOUND_MIN + Math.floor(Math.random() * 1900);
+    this.st.txFreq = this.houndFreq;
+  }
+
+  /** The stations waiting, the next one first. */
+  private callers() { return sortCallers([...this.queue.values()], this.auto().callerOrder ?? 'distance'); }
+
+  /** A waiting caller: work it now (or next, when busy), or drop it. */
+  caller(call: string, drop = false) {
+    const c = this.queue.get(call.toUpperCase());
+    if (this.st.role === 'fox') { if (drop) this.fox.drop(call); else this.fox.first(call); }
+    else if (c && drop) this.queue.delete(c.call);
+    else if (c && (this.inQso() || this.listen)) c.first = true;
+    else if (c) { const err = this.cannotTransmit(); if (err) this.emit('error', err); else this.work(c); }
+    this.changed();
   }
 
   /** Stop transmitting now and disarm. */
   halt() {
     this.st.enabled = false;
+    this.houndOn = false;
+    this.listen = null;
     this.st.autoCq = false; // or it would call CQ again at once
     this.st.autoCall = false;
     this.d.stopPlay();
@@ -467,10 +571,14 @@ export class Ft8Tx extends EventEmitter {
   /** Answer a decode the user double-clicked. */
   callStation(dec: Ft8Decode) {
     const me = this.d.me();
+    if (this.st.role === 'fox') { this.foxPick(dec); return; }
+    if (this.st.role === 'hound') { this.houndCall(dec); return; }
     const c = callFor(me, dec);
     if (!c) return;
     const slotIdx = Math.floor(dec.slot / this.periodMs());
     this.qso = { rstRcvd: c.rstRcvd, timeOn: this.now() };
+    this.tries = 0;
+    this.queue.delete(c.dx.toUpperCase());
     this.st.dxCall = c.dx.toUpperCase();
     this.st.dxGrid = c.grid.toUpperCase();
     this.st.report = dec.snr;
@@ -483,6 +591,9 @@ export class Ft8Tx extends EventEmitter {
   }
 
   callCq() {
+    if (this.st.role === 'hound') { this.emit('error', 'A Hound does not call CQ: double-click the Fox to call it'); return; }
+    if (this.st.role === 'fox') { this.enable(true); return; } // the Fox calls CQ by itself when nobody waits
+    this.tries = 0;
     this.st.dxCall = '';
     this.st.dxGrid = '';
     this.st.next = 5;
@@ -492,48 +603,26 @@ export class Ft8Tx extends EventEmitter {
     this.enable(true);
   }
 
-  /** New decodes: follow the QSO. */
+  /** New decodes: follow the QSO, keep the list of callers, and pick the next station. */
   onDecodes(decodes: Ft8Decode[]) {
     const me = this.d.me();
     if (!me) return;
+    if (this.st.role === 'fox') { this.foxHears(me, decodes); return; }
+    if (this.st.role === 'hound') { this.houndHears(me, decodes); return; }
     const o = this.auto();
     const armed = this.st.enabled;
-    let acted = false;
-    for (const dec of decodes) {
-      // keep the report current for the station we're working
-      const p = parseMsg(dec.msg);
-      if (p && this.st.dxCall && p.from === this.st.dxCall) this.st.report = dec.snr;
-      const fromDx = !!p && !!this.st.dxCall && p.from === this.st.dxCall;
-      // Not armed: still follow up with our last station, and answer callers if allowed.
-      const sent = armed || fromDx ? this.st.next : o.alwaysAnswer ? 5 : -1;
-      if (sent < 0) continue;
-      const a = sequence(me, armed || fromDx ? this.st.dxCall : '', sent, dec);
-      if (a.kind === 'none') continue;
-      acted = true;
-      if (a.kind === 'send') {
-        if (!armed) { this.st.enabled = true; this.callingSince = this.now(); }
-        if (a.dx) { this.st.dxCall = a.dx; this.qso = { timeOn: this.now() }; }
-        if (a.grid !== undefined && a.grid) this.st.dxGrid = a.grid;
-        if (a.report !== undefined) this.st.report = a.report;
-        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
-        this.st.next = a.next;
-        if (a.dx) this.st.parity = ((Math.floor(dec.slot / this.periodMs()) + 1) % 2) as 0 | 1;
-        this.callingSince = this.now();
-      } else {
-        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
-        if (a.send !== undefined) {
-          this.st.next = a.send;
-          this.callingSince = this.now();
-          // They need our RR73 / 73 (again, if they missed it): make sure it goes out.
-          if (sent >= 2) this.st.enabled = true;
-        } else { this.st.enabled = false; this.complete(); } // their 73: done
-      }
-      this.st.freeText = '';
-      this.remake();
-      this.changed();
-      break;
+    this.gather(me, decodes);
+    // heard the period after our RR73 or last try: no need to wait any longer
+    if (this.listen && (this.now() >= this.listen.slot + 1.5 * this.periodMs() || decodes.some(d => d.slot > this.listen!.slot))) this.listen = null;
+    let acted = this.follow(me, decodes, armed);
+    // Free: the next caller. Without Auto only one that calls now, as WSJT-X; with it everyone who waits.
+    if (!acted && !this.listen && !this.inQso() && (armed || o.alwaysAnswer || this.autoOn())) {
+      const c = this.callers().find(x => this.autoOn() || decodes.some(d => d.slot === x.slot));
+      if (c) { this.work(c); acted = true; }
     }
-    if (acted || this.inQso() || this.st.transmitting || this.st.tuning) return;
+    if (!acted) this.again(armed, o);
+    this.changed();
+    if (acted || this.listen || this.inQso() || this.st.transmitting || this.st.tuning) return;
     // Pounce: the station in the DX box is heard calling CQ or signing 73 — call it now.
     if (o.pounce && this.st.dxCall && !this.qso.logged) {
       const hit = candidates(me, decodes, true).find(c => c.call === this.st.dxCall);
@@ -546,6 +635,175 @@ export class Ft8Tx extends EventEmitter {
       if (pick) this.callStation(pick);
     }
   }
+
+  /** What the station we are working (or just worked) sends. True when it changes what goes out next. */
+  private follow(me: string, decodes: Ft8Decode[], armed: boolean): boolean {
+    const dx = this.st.dxCall;
+    if (!dx) return false;
+    for (const dec of decodes) {
+      if (parseMsg(dec.msg)?.from !== dx) continue;
+      this.st.report = dec.snr; // keep the report current
+      const sent = this.st.next;
+      const a = sequence(me, dx, sent, dec);
+      if (a.kind === 'none') continue;
+      if (a.kind === 'send') {
+        if (!armed) this.st.enabled = true;
+        if (a.dx) this.qso = { timeOn: this.now() };
+        if (a.grid) this.st.dxGrid = a.grid;
+        if (a.report !== undefined) this.st.report = a.report;
+        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
+        this.st.next = a.next;
+        if (a.dx) this.st.parity = this.other(dec.slot);
+      } else {
+        if (a.rstRcvd) this.qso.rstRcvd = a.rstRcvd;
+        if (a.send !== undefined) {
+          // missed our RR73 or 73 again and again: leave it, others may be waiting
+          const f = this.finished.get(dx);
+          if (this.qso.logged && this.autoOn() && f && ++f.again > MAX_AGAIN) return false;
+          this.st.next = a.send;
+          // They need our RR73 / 73 (again, if they missed it): make sure it goes out.
+          if (sent >= 2) this.st.enabled = true;
+        } else { this.st.enabled = false; this.complete(); } // their 73: done
+      }
+      if (a.kind === 'done' || a.next !== sent) this.tries = 0; // asking for the same again is no progress
+      this.queue.delete(dx);
+      this.callingSince = this.now();
+      this.st.freeText = '';
+      this.listen = null;
+      this.remake();
+      return true;
+    }
+    return false;
+  }
+
+  /** Who calls me besides the station I am working. */
+  private gather(me: string, decodes: Ft8Decode[]) {
+    const where = `${this.mode()}|${this.d.dialHz()}`;
+    if (where !== this.queueFor) { this.queueFor = where; this.queue.clear(); this.finished.clear(); }
+    const now = this.now();
+    const myGrid = this.d.myGrid() ?? '';
+    for (const d of decodes) {
+      const p = parseMsg(d.msg);
+      if (!p || p.cq || d.doubtful || !isCall(p.from)) continue;
+      if (p.to !== me.toUpperCase()) { this.queue.delete(p.from); continue; } // working someone else now
+      if (p.from === this.st.dxCall && (this.inQso() || this.listen)) continue;
+      const x = p.extra;
+      const r = /^(R?)([+-]\d\d)$/.exec(x);
+      const next = isGrid(x) || x === '' ? 1 : !r ? -1 : r[1] ? (this.finished.has(p.from) ? 3 : -1) : 2;
+      if (next < 0) continue;
+      if (next === 3 && ++this.finished.get(p.from)!.again > MAX_AGAIN) continue;
+      const was = this.queue.get(p.from);
+      const grid = isGrid(x) ? x : was?.grid || this.finished.get(p.from)?.grid || this.d.gridOf?.(p.from) || '';
+      this.queue.set(p.from, {
+        call: p.from, grid, snr: d.snr, km: (myGrid && grid ? gridKm(myGrid, grid) : null) ?? -1,
+        since: was?.since ?? d.slot, slot: d.slot, next, rst: r?.[2],
+        first: was?.first || next === 3, // a missed RR73 takes one transmission: first
+        later: this.gaveUp.has(p.from),
+      });
+    }
+    for (const [call, c] of this.queue) if (now - c.slot > CALLER_PERIODS * this.periodMs()) this.queue.delete(call);
+    for (const [call, f] of this.finished) if (now - f.at > 600_000) this.finished.delete(call);
+  }
+
+  private other(slot: number) { return ((Math.floor(slot / this.periodMs()) + 1) % 2) as 0 | 1; }
+
+  /** Answer a caller: its turn now. */
+  private work(c: Caller & { next: number; rst?: string }) {
+    const old = c.next === 3 ? this.finished.get(c.call) : undefined;
+    this.queue.delete(c.call);
+    this.qso = old ? { ...old.qso } : { timeOn: this.now(), rstRcvd: c.rst };
+    this.st.dxCall = c.call;
+    this.st.dxGrid = c.grid;
+    this.st.report = c.snr;
+    this.st.next = c.next;
+    this.st.freeText = '';
+    this.st.parity = this.other(c.slot);
+    this.st.enabled = true;
+    this.callingSince = this.now();
+    this.tries = 0;
+    this.listen = null;
+    this.remake();
+  }
+
+  /** Not armed and not automatic: a finished QSO whose partner repeats its R-report still gets the RR73 again. */
+  private again(armed: boolean, o: AutoSettings) {
+    if (armed || o.alwaysAnswer || this.autoOn()) return;
+    const c = this.callers().find(x => x.next === 3);
+    if (c) this.work(c);
+  }
+
+  // ---------------- the Fox
+
+  private foxKm = (call: string, grid: string) => {
+    const g = grid || this.d.gridOf?.(call) || '', my = this.d.myGrid() ?? '';
+    return (g && my ? gridKm(my, g) : null) ?? -1;
+  };
+
+  private foxHears(me: string, decodes: Ft8Decode[]) {
+    if (this.fox.hear(me, decodes, this.now(), this.foxKm, call => !!this.d.worked?.(call, false))) this.callingSince = this.now();
+    this.changed();
+  }
+
+  /** Double-click as the Fox: that Hound is next. */
+  private foxPick(dec: Ft8Decode) {
+    const m = toMe(this.d.me(), dec.msg);
+    if (!m) { this.emit('error', 'As the Fox you work the stations that call you'); return; }
+    this.fox.hear(this.d.me(), [{ ...dec, slot: this.now() }], this.now(), this.foxKm, () => false);
+    this.fox.first(m.from);
+    this.changed();
+  }
+
+  // ---------------- a Hound
+
+  private houndCall(dec: Ft8Decode) {
+    if (this.other(dec.slot) !== 1) { this.emit('error', 'That is another Hound: the Fox sends in the even periods (:00 and :30)'); return; }
+    const f = foxMessage(dec.msg), p = parseMsg(dec.msg);
+    const call = f ? f.fox : p?.from ?? '';
+    if (!isCall(call)) { this.emit('error', 'The Fox\'s call is not in that message: wait for its CQ, or type the call'); return; }
+    if (call !== this.st.dxCall || this.qso.logged) this.qso = {};
+    this.qso.timeOn ??= this.now();
+    this.st.dxCall = call;
+    this.st.dxGrid = p?.cq && isGrid(p.extra) ? p.extra : this.d.gridOf?.(call) ?? '';
+    this.st.report = dec.snr;
+    this.st.next = 0;
+    this.st.freeText = '';
+    this.houndMove();
+    this.remake();
+    this.enable(true);
+    this.houndHears(this.d.me(), [dec]);
+  }
+
+  private houndHears(me: string, decodes: Ft8Decode[]) {
+    const fox = baseCall(this.st.dxCall);
+    if (!fox) return;
+    for (const dec of decodes) {
+      const m = toMe(me, dec.msg);
+      // '...': the Fox's call came as a hash we can't read; down there it is the Fox
+      if (!m || dec.doubtful || !(baseCall(m.from) === fox || (/^\.+$/.test(m.from) && dec.freq < HOUND_MIN))) continue;
+      if (/^[+-]\d\d$/.test(m.extra) && this.houndOn && !this.qso.logged) {
+        // its report: answer on the Fox's own frequency
+        this.qso.rstRcvd = m.extra;
+        this.st.report = dec.snr;
+        this.st.next = 2;
+        this.st.txFreq = Math.max(200, dec.freq);
+        this.houndFox = dec.freq;
+        this.st.enabled = true;
+        this.callingSince = this.now();
+      } else if (/^(RR73|RRR)$/.test(m.extra) && this.qso.rstRcvd) {
+        // done: a Hound sends no 73
+        this.st.enabled = this.houndOn = false;
+        this.st.next = 0;
+        this.complete();
+        this.st.txFreq = this.houndFreq;
+      } else continue;
+      this.remake();
+      break;
+    }
+    this.changed();
+  }
+  private houndFox = 0;
+  /** calling a Fox, also when the 5 minutes are over; off once TX is switched off by hand */
+  private houndOn = false;
 
   /** stations ignored after the watchdog, with when */
   private ignored = new Map<string, number>();
@@ -570,6 +828,7 @@ export class Ft8Tx extends EventEmitter {
   private complete() {
     if (!this.st.dxCall || this.qso.logged) return;
     this.qso.logged = true;
+    this.finished.set(this.st.dxCall, { at: this.now(), grid: this.st.dxGrid, qso: this.qso, again: 0 });
     // Auto CQ and Auto Call run unattended: their QSOs are logged without asking
     const byAuto = this.st.autoCq || this.st.autoCall;
     if (byAuto && this.st.autoLeft !== undefined) {
@@ -612,7 +871,10 @@ export class Ft8Tx extends EventEmitter {
   private periodMs() { return Math.round((this.d.period?.() ?? 15) * 1000); }
   private isWspr() { return this.mode() === 'WSPR'; }
 
+  private foxPlan(): FoxPlan { return this.fox.plan(this.d.me(), this.st.msgs[5].toUpperCase(), this.foxSet()); }
+
   private nextMsg() {
+    if (this.st.role === 'fox') return this.foxPlan().messages.join(FOX_JOIN);
     if (this.isWspr()) {
       const w = this.d.wspr?.() ?? { dbm: 37, pct: 20 };
       return `${this.d.me()} ${grid4(this.d.myGrid())} ${w.dbm}`.toUpperCase();
@@ -626,7 +888,15 @@ export class Ft8Tx extends EventEmitter {
     if (mode === 'FT8') {
       const code = this.d.ft8code();
       if (!code) throw new Error('ft8code not found');
-      const enc = await encodeFt8(code, msg);
+      const encode = (m: string) => this.d.encode?.(m) ?? encodeFt8(code, m);
+      const parts = msg.split(FOX_JOIN);
+      if (parts.length > 1) {
+        // the Fox: one signal each, 60 Hz apart, together as loud as one alone
+        const encs = await Promise.all(parts.map(encode));
+        return { wave: mixWaves(encs.map((e, i) => ft8Wave(e.tones, freq + i * FOX_STEP, RATE_OUT, 1)), this.d.level()),
+          rate: RATE_OUT, startMs: 500, decoded: encs.map(e => e.decoded).join(FOX_JOIN), kind: 'Fox' };
+      }
+      const enc = await encode(msg);
       return { wave: ft8Wave(enc.tones, freq, RATE_OUT, this.d.level()), rate: RATE_OUT, startMs: 500, decoded: enc.decoded, kind: enc.kind };
     }
     const jt9 = this.d.jt9?.();
@@ -656,8 +926,12 @@ export class Ft8Tx extends EventEmitter {
   private wsprSlot: { slot: number; tx: boolean } | null = null;
 
   private tick() {
-    // Auto CQ: back to CQ whenever we're idle (after a QSO, or after giving up on a station)
-    if (!this.st.enabled && this.st.autoCq && !this.st.transmitting && !this.st.tuning && this.d.me() && !this.isWspr()) this.callCq();
+    if (this.listen && this.now() > this.listen.until) this.listen = null;
+    // Auto, and free (a QSO done and heard out, or a station given up): the next caller, and CQ when nobody waits
+    if (!this.st.enabled && this.autoOn() && !this.listen && !this.st.transmitting && !this.st.tuning && this.d.me() && !this.isWspr()) {
+      const c = this.callers()[0];
+      if (c) { this.work(c); this.changed(); } else if (this.st.autoCq) this.callCq();
+    }
     if (!this.st.enabled || this.st.transmitting || this.st.tuning) return;
     const now = this.now();
     const P = this.periodMs();
@@ -667,11 +941,12 @@ export class Ft8Tx extends EventEmitter {
     if (upcoming - now < 1500 && ours(upcoming)) this.prepare(upcoming).catch(() => undefined);
     if (!ours(slot) || slot === this.lastTxSlot) return;
     if (now - slot > (P >= 15000 ? 2500 : 1000)) return; // too late to start in this slot
-    const wd = this.d.watchdogMin();
+    const hound = this.st.role === 'hound';
+    const wd = hound ? Math.min(this.d.watchdogMin() || HOUND_MIN_CALLING, HOUND_MIN_CALLING) : this.d.watchdogMin();
     if (wd > 0 && now - this.callingSince > wd * 60_000) {
       this.st.enabled = false;
       // WSJT-Z "Auto ignore": don't call this station again for a while
-      if (this.auto().autoIgnore && this.st.dxCall && this.st.next !== 5) this.ignored.set(this.st.dxCall, now);
+      if (!hound && this.auto().autoIgnore && this.st.dxCall && this.st.next !== 5) this.ignored.set(this.st.dxCall, now);
       // the watchdog is a safety stop: it ends the automation too
       const wasAuto = this.st.autoCq || this.st.autoCall;
       this.st.autoCq = false;
@@ -691,8 +966,11 @@ export class Ft8Tx extends EventEmitter {
   }
 
   private async transmit(slot: number) {
-    const msg = this.nextMsg();
-    const sentIdx = this.st.freeText || this.isWspr() ? -1 : this.st.next;
+    const fox = this.st.role === 'fox' ? this.foxPlan() : null;
+    const no = fox && this.foxCannot();
+    if (no) { this.halt(); this.emit('error', no); return; }
+    const msg = fox ? fox.messages.join(FOX_JOIN) : this.nextMsg();
+    const sentIdx = fox || this.st.freeText || this.isWspr() ? -1 : this.st.next;
     const p = this.prepared;
     const audio = p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, this.st.txFreq);
     this.prepared = null;
@@ -707,13 +985,32 @@ export class Ft8Tx extends EventEmitter {
     // each mode's signal starts a set time into the period (FT8 0.5 s, FT4 0.3 s, most others 1 s)
     await this.d.play(audio.wave, audio.rate, Math.max(slot + audio.startMs, this.now() + 200));
     await rig?.ptt(false);
+    const halted = !this.st.transmitting;
     this.st.transmitting = false;
     this.onAir(false);
+    if (fox) { if (!halted) this.foxSent(fox); this.changed(); return; }
+    if (this.st.role === 'hound') {
+      // not heard on the Fox's own frequency: the next R-report goes out 300 Hz away
+      if (sentIdx === 2 && this.st.next === 2) this.st.txFreq = this.houndFox <= 600 ? this.houndFox + 300 : this.houndFox - 300;
+      this.changed();
+      return;
+    }
+    const P = this.periodMs();
+    // before anything else goes out: hear what they send in the next period
+    const hearOut = () => { if (!halted) this.listen = { slot, until: slot + 2 * P + (P >= 15000 ? 1500 : 600) }; };
     // RR73 or 73 sent: the QSO is complete. Stop; if they repeat their
     // R-report (missed our RR73), the sequencer re-arms and sends it again.
     if (sentIdx === 3 || sentIdx === 4) {
       this.complete();
       this.st.enabled = false;
+      hearOut();
+    }
+    // Auto: a caller we answered that went quiet doesn't hold up the others.
+    if ((sentIdx === 1 || sentIdx === 2) && this.autoOn() && this.st.enabled && ++this.tries >= this.auto().maxCalls) {
+      this.gaveUp.add(this.st.dxCall); // its next turn comes after the others'
+      this.st.enabled = false;
+      hearOut();
+      this.emit('error', `Nothing more from ${this.st.dxCall} after ${this.tries} tries — moving on`);
     }
     // Auto Call: a station that doesn't answer gets maxCalls tries, then we move on.
     if (sentIdx === 0 && this.st.autoCall && this.st.dxCall) {
@@ -722,9 +1019,22 @@ export class Ft8Tx extends EventEmitter {
       if (n >= this.auto().maxCalls) {
         this.gaveUp.add(this.st.dxCall);
         this.st.enabled = false;
+        hearOut();
         this.emit('error', `No answer from ${this.st.dxCall} after ${n} calls — moving on`);
       }
     }
     this.changed();
+  }
+
+  /** The Fox's transmission is out: log the QSOs it finished. */
+  private foxSent(plan: FoxPlan) {
+    const now = this.now();
+    for (const q of this.fox.sent(plan, now)) {
+      this.callingSince = now;
+      this.logQso({
+        call: q.call, grid: q.grid || undefined, rstSent: q.sent, rstRcvd: q.rcvd, freqHz: this.d.dialHz() + this.st.txFreq,
+        mode: 'FT8', timeOn: q.start, timeOff: now, myCall: this.d.me(), myGrid: this.d.myGrid(),
+      }).catch(e => this.emit('error', `Log: ${(e as Error).message}`));
+    }
   }
 }
