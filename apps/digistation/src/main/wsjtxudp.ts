@@ -54,8 +54,9 @@ export class Writer {
   u64(v: number) { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(Math.max(0, Math.round(v)))); this.parts.push(b); return this; }
   i64(v: number) { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(Math.round(v))); this.parts.push(b); return this; }
   f64(v: number) { const b = Buffer.alloc(8); b.writeDoubleBE(v); this.parts.push(b); return this; }
+  /** nothing to say is sent as null, as WSJT-X does: HRD Alert loses a status with an empty string in it, band and all */
   utf8(s: string | null | undefined) {
-    if (s === null || s === undefined) return this.u32(0xffffffff);
+    if (!s) return this.u32(0xffffffff);
     const b = Buffer.from(s, 'utf8');
     this.u32(b.length); this.parts.push(b); return this;
   }

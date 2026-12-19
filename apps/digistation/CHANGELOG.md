@@ -38,6 +38,8 @@
   - Signals heard while the band was being changed are not reported: they could be from either band.
   - The status sent to other programs says when each decode starts and ends, as WSJT-X does. Before, it said *decoding*
     all the time.
+  - Empty fields are sent the way WSJT-X sends them. HRD Alert dropped the message with the band because of them, and
+    stayed on 20 m.
   - DigiStation now gives the name *WSJT-X* to these programs, and fills in every field as WSJT-X does. Some programs
     only know that name.
   - A program started after DigiStation is told the band within 15 seconds. Before, it could wait until something changed.

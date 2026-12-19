@@ -154,6 +154,23 @@ test('PSK Reporter: band activity feedback on sends every station; off only CQs 
   srv.close();
 });
 
+test('WSJT-X UDP: an idle status is byte for byte what WSJT-X 3.0.0 sends (recorded on the air, other call and grid)', async () => {
+  const client = dgram.createSocket('udp4');
+  await new Promise<void>(r => client.bind(0, '127.0.0.1', () => r()));
+  const udp = new WsjtxUdp('test');
+  udp.apply({ udpServer: true, udpHost: '127.0.0.1', udpPort: (client.address() as { port: number }).port });
+  const got = new Promise<Buffer>(r => client.on('message', m => { if (readHeader(m)?.type === T.Status) r(m); }));
+  udp.status({ dialHz: 7_074_000, mode: 'FT8', dxCall: '', report: '-15', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: true,
+    rxDf: 2027, txDf: 2970, deCall: 'N0CALL', deGrid: 'CN84', dxGrid: '', watchdog: false, submode: '', txMessage: '' });
+  const none = 'ffffffff', ft8 = '00000003465438';
+  assert.equal((await got).toString('hex'), [
+    'adbccbda', '00000002', '00000001', '0000000657534a542d58', '00000000006bf0d0', ft8, none, '000000032d3135', ft8, '00', '00', '01',
+    '000007eb', '00000b9a', '000000064e3043414c4c', '00000004434e3834', none, '00', none, '00', '00', none, none, '0000000744656661756c74', none,
+  ].join(''));
+  udp.stop();
+  client.close();
+});
+
 test('WSJT-X UDP: heartbeat, status, decode and logged QSO, and requests coming back', async () => {
   const client = dgram.createSocket('udp4');
   await new Promise<void>(r => client.bind(0, '127.0.0.1', () => r()));
