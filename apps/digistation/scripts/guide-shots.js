@@ -91,6 +91,7 @@ async function waitFor(fn, ms = 30000) {
 
 server.on('listening', () => {
   process.env.DIGISTATION_LATEST_URL = `http://127.0.0.1:${server.address().port}/latest.json`;
+  process.env.DIGISTATION_NO_DOWNLOADS = '1';   // the FT8 screen would fetch the FCC's list
   require('../dist/main/main.js');
   app.whenReady().then(run).catch(e => { console.error(e); app.exit(1); });
 });

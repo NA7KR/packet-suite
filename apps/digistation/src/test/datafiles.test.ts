@@ -53,6 +53,22 @@ test('LoTW list: parse, home calls, age limit', () => {
   assert.equal(d[1].lotw, undefined);
 });
 
+test('downloads: the county list only once an FT8 screen is used, nothing when turned off', async () => {
+  let auto = true;
+  const files = new DataFiles(() => fs.mkdtempSync(path.join(os.tmpdir(), 'ds-files-')), () => auto);
+  const asked: string[] = [];
+  files.update = async k => { asked.push(k); return ''; };
+  await files.tick();
+  assert.deepEqual(asked.splice(0), ['cty', 'lotw']);           // packet only: not the big one
+  files.need();
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(asked.splice(0), ['cty', 'lotw', 'county']);
+  auto = false;
+  files.need();
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(asked, []);
+});
+
 test('downloads: a bad file is refused and the old one kept', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-files-'));
   const files = new DataFiles(() => dir, () => true);

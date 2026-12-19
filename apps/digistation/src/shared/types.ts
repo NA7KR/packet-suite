@@ -677,7 +677,7 @@ export interface Ft8Settings {
   myGrid?: string;
   /** decode list distances in km instead of miles */
   distKm?: boolean;
-  /** download the country file and LoTW user list again every month (default on) */
+  /** download the country file, LoTW user list and US county list, and again every month (default on); off hides columns C and Cty and the LoTW tag */
   dataAuto?: boolean;
   /** mark LoTW users in the decode list (default on) */
   lotw?: boolean;

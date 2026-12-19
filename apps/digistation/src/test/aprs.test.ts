@@ -156,8 +156,9 @@ test('APRS over a KISS link (DigiStation\'s sound card): positions shown, a mess
   const lines: string[] = [];
   t.on('data', (d: Buffer) => lines.push(d.toString('latin1')));
   t.on('system', () => undefined);
+  const open = new Promise(r => { t.once('open', r); });
   t.open();
-  await new Promise(r => setTimeout(r, 10));
+  await open;
   const other = new SoundModem({ speed: '1200' }, async () => {});
   const frame = (info: string) => new Uint8Array(encodeFrame({ dest: { call: 'APRS', ssid: 0 }, src: { call: 'N1CALL', ssid: 0 }, digis: [], command: true, control: 3, pid: 0xf0, info: Buffer.from(info) }));
   modem!.push(other.wave([frame('!4800.00N/12200.00W-home'), frame(':N0CALL   :hi{7')]));

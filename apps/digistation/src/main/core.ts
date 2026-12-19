@@ -165,9 +165,9 @@ export class Core extends EventEmitter {
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
       addCountries(decodes, {
         b4: (kind, key, mode) => this.b4(kind, key, mode),
-        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, county: !!f().wantCounty, prefix: !!f().wantPfx },
+        wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, county: !!f().wantCounty && f().dataAuto !== false, prefix: !!f().wantPfx },
         myGrid: f().myGrid, miles: f().distKm !== true,
-        lotw: f().lotw !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
+        lotw: f().lotw !== false && f().dataAuto !== false ? call => this.files.isLotw(call, f().lotwDays ?? 365) : undefined,
         grids: this.grids,
         countyOf: call => this.files.countyOf(call),
       });
@@ -885,7 +885,8 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ FT8 / FT4
 
-  ft8Status(): Ft8Status { return this.ft8.status(true); }
+  /** asked for when an FT8 screen opens */
+  ft8Status(): Ft8Status { this.files.need(); return this.ft8.status(true); }
 
   ft8Start(): Ft8Status {
     if (!this.audio) throw new Error('Audio is not available');
@@ -1157,6 +1158,7 @@ export class Core extends EventEmitter {
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
     if (JSON.stringify(saved.clock ?? {}) !== JSON.stringify(prev.clock ?? {})) { this.clock.schedule(); void this.clock.check(); }
+    if (saved.ft8?.dataAuto !== false && prev.ft8?.dataAuto === false) this.files.need();
     this.applyReporting();
     if (JSON.stringify([saved.swr, saved.catShare]) !== JSON.stringify([prev.swr, prev.catShare])) this.swr.reset();
     if (JSON.stringify(saved.swrAlarm) !== JSON.stringify(prev.swrAlarm)) this.alarm.refresh();

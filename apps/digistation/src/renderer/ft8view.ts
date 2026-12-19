@@ -38,7 +38,7 @@ const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
   const v = d.b4?.[k];
   const what = k === 's' ? d.state : k === 'c' ? d.county : k === 'cty' ? d.country : k === 'p' ? d.b4?.pfx : undefined;
   const tip = `${name}${what ? ' ' + what : ''}: ${v === undefined ? 'not known' : v === 0 ? 'new on this band and mode' : v === 2 ? 'worked and confirmed' : 'worked, not confirmed'}`;
-  return h('span', { class: `b4 ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
+  return h('span', { class: `b4 col-${k} ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
 };
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
 
@@ -100,6 +100,27 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const level = h('div', { class: 'level', title: 'Audio input level (aim for about -30 to -20 dBFS on a quiet band)' }, h('div', { class: 'lvl-bar' }, levelBar), levelText);
   const clock = h('span', { class: 'clock' }, '--:--:--');
   const slotBar = h('i');
+  /** the US county list on its way, the first time: why column C is still empty */
+  const listText = h('span', {});
+  const listAgain = h('button', { type: 'button', class: 'ghost', onclick: () => { void api.updateDataFile('county').catch(() => {}); watchLists(); } }, 'Try again') as HTMLButtonElement;
+  const listLine = h('div', { class: 'ft8-status note ft8-lists', hidden: true }, listText, listAgain);
+  let listTimer = 0;
+  const listsOn = () => settings().ft8?.dataAuto !== false;
+  const checkLists = async () => {
+    const st = listsOn() ? await api.dataFiles().catch(() => null) : null;
+    const c = st?.county;
+    const failed = !!c && !c.calls && !c.busy && !!c.result;
+    listLine.hidden = !c || !!c.calls;
+    listAgain.hidden = !failed;
+    listText.textContent = failed ? `${c.result} Column C stays empty without it.`
+      : `Downloading the US county list for column C${c?.busy ? `: ${c.pct}%` : '…'} (about 140 MB, the first time only)`;
+    if (!c || c.calls || failed) { window.clearInterval(listTimer); listTimer = 0; }
+  };
+  const watchLists = () => {
+    view.classList.toggle('no-lists', !listsOn());
+    if (!listTimer) listTimer = window.setInterval(() => { void checkLists(); }, 1500);
+    void checkLists();
+  };
   const statusLine = h('div', { class: 'ft8-status note' });
 
   // ---------------- waterfall
@@ -409,13 +430,14 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
       startBtn),
     freq.el,
     statusLine,
+    listLine,
     wf,
     logCard,   // a pop-up: placed over the screen, whatever the window's size
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
         h('div', { class: 'ft8-head' },
           h('span', {}, 'UTC'), h('span', {}, 'dB'), h('span', {}, 'DT'), h('span', {}, 'Freq'), h('span', {}, 'Message'),
-          ...B4_COLS.map(([, l, name]) => h('span', { class: 'b4', title: `${name}: ✓ worked on this band and mode (green: confirmed), ✗ new` }, l)),
+          ...B4_COLS.map(([, l, name]) => h('span', { class: `b4 col-${l.toLowerCase()}`, title: `${name}: ✓ worked on this band and mode (green: confirmed), ✗ new` }, l)),
           h('span', { class: 'ctry' }, 'Country')),
         list,
         h('div', { class: 'ft8-foot' },
@@ -563,7 +585,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   renderStatus();
   return {
     tab, view,
-    refresh: () => freq.update(),
+    refresh: () => { freq.update(); if (loaded) watchLists(); },
     async shown() {
       if (loaded) return;
       loaded = true;
@@ -571,6 +593,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
       addDecodes(status.recent ?? [], false);
       status.recent = undefined;
       renderStatus();
+      watchLists();
       tx = await api.ft8TxState();
       freq.update();
       renderTx();

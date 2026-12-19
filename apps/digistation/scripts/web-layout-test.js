@@ -42,6 +42,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fail = m => { console.error('WEB LAYOUT FAIL: ' + m); app.exit(1); };
 const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); console.log('ok  ' + what); };
+process.env.DIGISTATION_NO_DOWNLOADS = '1';   // the FT8 screen would fetch the FCC's list
 require('../dist/main/main.js');
 app.whenReady().then(run).catch(e => fail(e.stack || e));
 
