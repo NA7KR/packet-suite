@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.39 — 2026-12-19
 
 ### Added
 - **My frequencies…** next to the frequency list on the FT8 screen: add your own for the mode, such as a DXpedition's,
@@ -11,6 +11,13 @@
   out. New ones still flash first. The light theme is unchanged, and so is the underline highlight style.
 - **FT8 and the other WSJT-X modes have one frequency list.** The one next to the mode is gone; choosing in *Usual
   frequencies* changes the band at once, with or without radio control.
+
+### Fixed
+- Options saved on the FT8 screen (Auto, Fox, TX level) could be undone by the next save in Settings.
+
+### Known issues
+- Your own frequencies were tried with a simulated radio, not yet with a real one.
+- Fox and Hound, working several callers and the TX level during Tune have not been tried on the air yet.
 
 ## 0.1.38 — 2026-12-19
 
@@ -61,7 +68,7 @@
 - Settings → Logging said the HRD Logbook is read every 15 seconds; it is every 10.
 
 ### Known issues
-- HRD Alert's band was fixed from a recording of both programs; please say if it still shows the wrong one.
+- HRD Alert's band was fixed from a recording of both programs. Confirmed since: it shows the right band.
 - Fox and Hound, working several callers and the TX level during Tune have not been tried on the air yet.
 
 ## 0.1.37 — 2026-12-18
