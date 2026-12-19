@@ -528,8 +528,12 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** counts the halts: one that comes while a message is being made or the radio is being keyed counts too */
+  private halts = 0;
+
   /** Stop transmitting now and disarm. */
   halt() {
+    this.halts++;
     this.st.enabled = false;
     this.houndOn = false;
     this.listen = null;
@@ -555,6 +559,7 @@ export class Ft8Tx extends EventEmitter {
     this.stopTune = () => { stopped = true; };
     try {
       await this.d.rig()?.ptt(true);
+      if (stopped) return; // halted while the radio was being keyed
       await this.d.play(toneWave(this.st.txFreq, 30, RATE_OUT, this.d.level()), RATE_OUT, this.now() + 150);
     } catch (e) {
       this.emit('error', `Tune: ${(e as Error).message}`);
@@ -969,11 +974,13 @@ export class Ft8Tx extends EventEmitter {
     const fox = this.st.role === 'fox' ? this.foxPlan() : null;
     const no = fox && this.foxCannot();
     if (no) { this.halt(); this.emit('error', no); return; }
+    const halts = this.halts;
     const msg = fox ? fox.messages.join(FOX_JOIN) : this.nextMsg();
     const sentIdx = fox || this.st.freeText || this.isWspr() ? -1 : this.st.next;
     const p = this.prepared;
     const audio = p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, this.st.txFreq);
     this.prepared = null;
+    if (halts !== this.halts) return; // halted while the message was being made
     if (audio.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${audio.decoded}" (${audio.kind})`);
     this.st.transmitting = true;
     this.onAir(true);
@@ -982,6 +989,7 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
     const rig = this.d.rig();
     await rig?.ptt(true);
+    if (halts !== this.halts) { await rig?.ptt(false); return; } // halted while the radio was being keyed
     // each mode's signal starts a set time into the period (FT8 0.5 s, FT4 0.3 s, most others 1 s)
     await this.d.play(audio.wave, audio.rate, Math.max(slot + audio.startMs, this.now() + 200));
     await rig?.ptt(false);
