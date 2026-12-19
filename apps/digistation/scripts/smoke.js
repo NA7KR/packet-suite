@@ -320,9 +320,9 @@ app.whenReady().then(async () => {
       return fail('ft8 tx: dial frequency not read from the radio: ' + await js(`document.querySelector('.tx-rig').textContent`));
     }
     // band change moves the radio
-    await js(`(() => { const b = document.querySelector('select.dial-sel'); b.value = '7074000'; b.dispatchEvent(new Event('change')); })()`);
+    await js(`(() => { const b = document.querySelector('.ft8-view.active select.freq-sel'); b.value = '7074000 USB'; b.dispatchEvent(new Event('change')); })()`);
     if (!(await waitFor(() => rigFreq === 7_074_000, 5000))) return fail('ft8 tx: radio not moved to 7.074 MHz');
-    await js(`(() => { const b = document.querySelector('select.dial-sel'); b.value = '14074000'; b.dispatchEvent(new Event('change')); })()`);
+    await js(`(() => { const b = document.querySelector('.ft8-view.active select.freq-sel'); b.value = '14074000 USB'; b.dispatchEvent(new Event('change')); })()`);
     // wait for a fresh decode of K1ABC's CQ and answer it right away, as an operator would
     const before = rigLog.length;
     if (!(await waitFor(async () => (await js(`(() => { const r = [...document.querySelectorAll('.ft8-row')].reverse().find(r => r.textContent.includes('CQ DX K1ABC FN42')); return r ? (r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true) : false; })()`)), 30000))) {

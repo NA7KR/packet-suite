@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+### Added
+- **My frequencies…** next to the frequency list on the FT8 screen: add your own for the mode, such as a DXpedition's,
+  with a name (DX when left empty). They are listed after the standard ones, which are marked STD.
+
 ### Changed
 - **Dark theme: calls to you, and the station you are working, are red on white** in the FT8 decode list, so they stand
   out. New ones still flash first. The light theme is unchanged, and so is the underline highlight style.
+- **FT8 and the other WSJT-X modes have one frequency list.** The one next to the mode is gone; choosing in *Usual
+  frequencies* changes the band at once, with or without radio control.
 
 ## 0.1.38 — 2026-12-19
 

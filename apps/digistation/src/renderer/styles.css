@@ -859,6 +859,8 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+.my-freqs { display: grid; gap: 4px; }
+.my-freq { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 13px var(--mono); }
 
 /* FT8 transmit panel: HRD not on radio sharing, the live TX level, the radio's ALC */
 .ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }

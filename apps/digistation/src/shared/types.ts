@@ -659,6 +659,8 @@ export interface RttyQso {
 
 export type DigiMode = 'FT8' | 'FT4' | 'JT65' | 'JT9' | 'JT4' | 'Q65' | 'FST4' | 'FST4W' | 'MSK144' | 'WSPR';
 
+export interface MyFreq { hz: number; name?: string }
+
 export interface Ft8Settings {
   /** audio input, remembered by its label (e.g. "USB Audio CODEC") */
   inputLabel?: string;
@@ -671,6 +673,8 @@ export interface Ft8Settings {
   periods?: Partial<Record<DigiMode, number>>;
   /** submode letter, per mode (JT65, JT4, Q65) */
   submodes?: Partial<Record<DigiMode, string>>;
+  /** my own dial frequencies, per mode, next to the usual ones (a DXpedition's, say) */
+  myFreqs?: Partial<Record<DigiMode, MyFreq[]>>;
   /** keep each slot's WAV file in DigiStation/FT8 */
   saveWav: boolean;
   /** 4- or 6-character Maidenhead locator, sent in CQ and Tx1 */

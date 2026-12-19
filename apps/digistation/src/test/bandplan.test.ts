@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { COUNTRIES, checkRange, choices, findCountry, keyboardNow, onAir, sidebandAt, voiceNow, wsjtNow, type ModeNow } from '../shared/bandplan';
 import { FREEDV_MODES, MODE_FAMILIES, type KeyboardMode, type RttySettings } from '../shared/types';
 import { MODES } from '../shared/modes';
+import { bandOf, readDial } from '../shared/bands';
 import { RTTY_DEFAULTS } from '../main/rttyengine';
 import { keyboardSignal } from '../main/signal';
 
@@ -145,4 +146,11 @@ test('sideband: pictures and voice on LSB below 10 MHz but for 60 m, data on USB
   assert.equal(sidebandAt(voiceNow('M17'), 144_875_000), 'FM');
   assert.equal(sidebandAt(now('PSK31'), 7_070_000), 'USB');
   for (const m of [now('SSTV'), voiceNow('RADE')]) for (const x of choices(m)) assert.equal(sidebandAt(m, x.dialHz), x.sb, `${m.name} ${x.dialHz}`);
+});
+
+test('a typed dial frequency: MHz or kHz, on an amateur band', () => {
+  assert.deepEqual(['14.090', '14,090', '14090', ' 14.09 MHz', '14090.5 kHz', '3567', '50.313', '144.174', '432.174', '10368.2'].map(readDial),
+    [14_090_000, 14_090_000, 14_090_000, 14_090_000, 14_090_500, 3_567_000, 50_313_000, 144_174_000, 432_174_000, 10_368_200_000]);
+  assert.deepEqual(['', 'abc', '0', '-7', '12.5', '9000000'].map(readDial), Array(6).fill(undefined));
+  assert.equal(bandOf(14_090_000), '20m');
 });
