@@ -21,7 +21,7 @@
  * introductions between a phone and a station, and tells each of them which internet address it is seen from (STUN). What the two
  * say to each other afterwards goes directly between them, never through here.
  * Kept: the list of stations (stations.js), which is a callsign and the SHA-256 of that station's key. Passwords never get here,
- * and no codes or addresses are logged.
+ * and no codes are logged. An address is logged only when it went over the limit of tries, for fail2ban.
  * Settings (environment): PORT, STUN_PORT, ORIGIN (https://name:port), STATE_DIRECTORY (for stations.json), CREDENTIALS_DIRECTORY
  * with cert.pem and key.pem; LOCAL=1 for a test on 127.0.0.1 without a certificate.
  */
@@ -108,6 +108,7 @@ function first(ws, ip, browser) {
     const st = !browser && typeof m.station === 'string' && m.station.length >= 32 ? list.check(call, m.station) : null;
     if (st === 'ok') { asStation(ws, call); return; }          // an approved station may come back as often as it likes
     const n = (tries.get(ip) ?? 0) + 1;
+    if (n === TRIES + 1) { tries.set(ip, n); log(`too many tries from ${ip}`); }          // once in TRIES_MS; fail2ban reads this line
     if (n > TRIES || ++triesAll > TRIES_ALL) { send(ws, { no: 'tries' }); ws.close(); return; }
     tries.set(ip, n);
     if (st === null) { if (m.station) ws.close(); else asPhone(ws, call, m); return; }
