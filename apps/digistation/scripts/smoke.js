@@ -84,6 +84,7 @@ const fake = require('./fake-bbs.js');
 fake.startTelnet(2323);
 fake.startAgw(18000);
 fake.startKiss(18001);
+process.env.DIGISTATION_NO_DOWNLOADS = '1';   // the FT8 screen would fetch the FCC's list
 require('../dist/main/main.js');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -963,6 +963,11 @@ async function editSettings() {
   const lotwOn = h('input', { type: 'checkbox', checked: f8.lotw !== false }) as HTMLInputElement;
   const lotwDays = h('input', { type: 'number', min: 1, max: 3650, value: f8.lotwDays ?? 365 }) as HTMLInputElement;
   const dataAuto = h('input', { type: 'checkbox', checked: f8.dataAuto !== false }) as HTMLInputElement;
+  dataAuto.addEventListener('change', () => {
+    if (!dataAuto.checked && !confirm('Turn these downloads off?\n\nThe decode list then loses:\n'
+      + '• column C (US county) and flashing for a new county\n• column Cty (worked before by country)\n• the LoTW tag on stations that use LoTW\n'
+      + '• new countries and prefixes: the country file is no longer updated\n\nYou can turn them on again here at any time.')) dataAuto.checked = true;
+  });
   const ctyLine = h('div', { class: 'hint' }), lotwLine = h('div', { class: 'hint' }), countyLine = h('div', { class: 'hint' });
   const dataLine = { cty: ctyLine, lotw: lotwLine, county: countyLine };
   const when = (t?: number) => t ? new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
@@ -973,7 +978,7 @@ async function editSettings() {
     lotwLine.textContent = st.lotw.busy ? 'Downloading…' : [
       st.lotw.downloaded ? `${st.lotw.users.toLocaleString()} users, downloaded ${when(st.lotw.downloaded)}` : 'Not downloaded yet', st.lotw.result].filter(Boolean).join(' · ');
     countyLine.textContent = st.county.busy ? `Downloading… ${st.county.pct}%` : [
-      st.county.downloaded ? `${st.county.calls.toLocaleString()} calls, FCC list of ${st.county.date}` : 'Not downloaded yet: column C stays empty', st.county.result].filter(Boolean).join(' · ');
+      st.county.downloaded ? `${st.county.calls.toLocaleString()} calls, FCC list of ${st.county.date}` : 'Not downloaded yet: it comes by itself when you open an FT8 screen', st.county.result].filter(Boolean).join(' · ');
   };
   const dlButton = (which: DataFileKind) => {
     const b = h('button', { type: 'button', class: 'ghost' }, 'Download now') as HTMLButtonElement;
@@ -1001,7 +1006,7 @@ async function editSettings() {
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
     h('div', { class: 'full section-title' }, 'Decode list'),
-    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging). C needs the US county list (below).'),
+    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging). C, Cty and the LoTW tag are only there with the downloads below turned on.'),
     field('✓ worked, not confirmed', b4Color, '', 'Colour of the tick when worked but not yet confirmed'),
     h('label', { class: 'check' }, wantDxcc, 'Flash orange: a new DXCC country'),
     h('label', { class: 'check' }, wantState, 'Flash orange: a new US state (from the station\'s grid)'),
@@ -1010,11 +1015,11 @@ async function editSettings() {
     h('label', { class: 'check' }, lotwOn, 'Mark LoTW users (LoTW tag)'),
     field('LoTW: uploaded in the last (days)', lotwDays, '', 'As WSJT-X: only users who uploaded to LoTW this recently'),
     h('div', { class: 'full section-title' }, 'Country file, LoTW users and US counties'),
-    h('label', { class: 'check full' }, dataAuto, 'Download them again every month (country-files.com and lotw.arrl.org; the US county list from fcc.gov only once you have downloaded it)'),
+    h('label', { class: 'check full' }, dataAuto, 'Download these by themselves and renew them every month (country-files.com, lotw.arrl.org, fcc.gov). Off: the decode list has no C, Cty and LoTW tag.'),
     h('div', { class: 'full data-file' }, h('b', {}, 'Country file (cty.dat) '), dlButton('cty'), ctyLine),
     h('div', { class: 'full data-file' }, h('b', {}, 'LoTW users '), dlButton('lotw'), lotwLine),
     h('div', { class: 'full data-file' }, h('b', {}, 'US county list '), dlButton('county'), countyLine,
-      h('div', { class: 'hint' }, 'Fills column C. Downloads about 140 MB of the FCC\'s public licence list and keeps only each call\'s county (5 MB). It is the county of the licence address; a portable call, or a grid in another state, shows none.')),
+      h('div', { class: 'hint' }, 'Fills column C. Downloaded when you first open an FT8 screen: about 140 MB of the FCC\'s public licence list, of which DigiStation keeps only each call\'s county (5 MB). It is the county of the licence address, as of the list\'s date; a portable call, or a grid in another state, shows none.')),
   ];
 
   // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio

@@ -18,7 +18,7 @@
  */
 /*
  * Files DigiStation keeps up to date from the internet, as WSJT-X does: AD1C's country file (cty.dat,
- * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv), and once asked for, each call's US county (county.ts). Downloaded copies live
+ * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv), and each call's US county (county.ts), from the first use of an FT8 screen on: it is a big download. Downloaded copies live
  * in the data folder (Data/), are checked before they replace the old one, and are fetched again
  * once a month when automatic updates are on (default), or at once with "Download now".
  */
@@ -59,6 +59,7 @@ export class DataFiles {
   private counties: CountyList | null | undefined;
   private worker: Worker | null = null;
   private pct = 0;
+  private used = false;
   private busy = new Set<DataFileKind>();
   private timer: NodeJS.Timeout | null = null;
 
@@ -79,11 +80,15 @@ export class DataFiles {
 
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; void this.worker?.terminate(); }
 
+  /** The FT8 screen is in use (or the downloads were just turned on): get now what is missing or old. */
+  need() { this.used = true; void this.tick(); }
+
   async tick() {
-    if (!this.auto()) return;
+    if (!this.auto() || process.env.DIGISTATION_NO_DOWNLOADS) return;
     for (const k of ['cty', 'lotw', 'county'] as DataFileKind[]) {
-      if (k === 'county' && !this.mtime(k)) continue;   // a big download: only once the user has asked for it
-      if (Date.now() - this.mtime(k) < MONTH || Date.now() - this.fail[k] < RETRY) continue;
+      const have = k !== 'county' || !!this.countyList();
+      if (!have && !this.used) continue;
+      if ((have && Date.now() - this.mtime(k) < MONTH) || Date.now() - this.fail[k] < RETRY) continue;
       await this.update(k);
     }
   }

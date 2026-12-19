@@ -14,14 +14,17 @@
   - *Fox*: works up to five Hounds at once, with RR73 to one and a report to the next in the same message. Not within
     3 kHz of the usual FT8 frequencies.
   - SuperFox is not included: it is another kind of signal.
-- **Column C (US county) is filled in.** Settings → Digital modes → *US county list*, Download now: about 140 MB of the
-  FCC's public licence list, of which only each call's county is kept (5 MB, no names or addresses). After that it is
-  renewed every month with the other files. Counties worked come from your logs (the county in the log, else that of the
-  licence). *Flash orange: a new US county* is a new choice, off at first.
+- **Column C (US county) is filled in.** The first time an FT8 screen is opened, DigiStation downloads about 140 MB of the
+  FCC's public licence list in the background (the screen shows how far it is) and keeps only each call's county (5 MB, no
+  names or addresses). It is renewed every month with the other files. Counties worked come from
+  your logs (the county in the log, else that of the licence). *Flash orange: a new US county* is a new choice, off at
+  first.
   - It is the county of the licence address, from its ZIP code: a ZIP code that crosses a county line counts for the
     county with most of its land. A portable call, or a grid in another state, shows none.
 
 ### Changed
+- Turning the downloads off (Settings → Digital modes: country file, LoTW users, US counties) now says what is lost, and
+  hides columns C and Cty and the LoTW tag.
 - With Auto on, a station you answered that goes quiet is left after the set number of tries (⚙ Auto…, 3), so it
   doesn't hold up the others. Before, only calls to a CQ were counted.
 - Without Auto, when several stations answer your CQ, the farthest is worked, not the first one decoded.

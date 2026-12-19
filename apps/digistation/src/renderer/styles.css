@@ -443,6 +443,11 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
   display: grid; grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) repeat(3, 18px) 26px 18px minmax(0, 220px); gap: 6px; padding: 2px 14px;
   font: var(--term-size)/1.45 var(--mono);
 }
+/* downloads turned off in Settings: no C, Cty and LoTW tag */
+.no-lists .ft8-head, .no-lists .ft8-row { grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) repeat(3, 18px) minmax(0, 220px); }
+.no-lists :is(.col-c, .col-cty, .lotw) { display: none; }
+.ft8-lists { display: flex; align-items: center; gap: 10px; }
+.ft8-lists[hidden], .ft8-lists [hidden] { display: none; }
 .ft8-head .ctry { overflow: hidden; }
 .ft8-head { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding-top: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
 .ft8-head span:nth-child(2), .ft8-head span:nth-child(3), .ft8-head span:nth-child(4),
@@ -627,6 +632,7 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
 @media (max-width: 720px) {
   /* a phone: DT and Freq make room for the worked-before columns */
   .ft8-head, .ft8-row { grid-template-columns: 46px 26px minmax(0, 1fr) repeat(3, 13px) 20px 13px 20px; gap: 3px; padding: 2px 6px; font-size: 12px; }
+  .no-lists .ft8-head, .no-lists .ft8-row { grid-template-columns: 46px 26px minmax(0, 1fr) repeat(3, 13px) 20px; }
   .ft8-head span:nth-child(3), .ft8-head span:nth-child(4), .ft8-row > span:nth-child(3), .ft8-row > span:nth-child(4) { display: none; }
   .ft8-row .ctry .name, .ft8-head .ctry { font-size: 0; } /* narrow: the flag only (name on hover) */
   .ft8-row .ctry .lotw, .ft8-row .ctry .dist, .ft8-row .ctry .state { display: none; }

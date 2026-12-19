@@ -66,6 +66,7 @@ rigctld.listen(0, '127.0.0.1', () => {
     sevenPlusHead: '', sevenPlusFoot: '', logSessions: false, updateCheck: false, profiles: [],
     rig: { kind: 'hamlib', host: '127.0.0.1', port: rigctld.address().port },
   }));
+  process.env.DIGISTATION_NO_DOWNLOADS = '1';   // the FT8 screen would fetch the FCC's list
   require('../dist/main/main.js');
   app.whenReady().then(run).catch(e => fail(e.stack || e));
 });
