@@ -159,7 +159,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const alcLine = h('div', { class: 'tx-alc', hidden: true });
   let alcHigh = 0;
   void api.getSettings().then(s => { txLevel.value = String(Math.round((s.ft8?.txLevel ?? 0.3) * 100)); txLevelNum.textContent = txLevel.value + '%'; });
-  txLevel.addEventListener('input', () => { txLevelNum.textContent = txLevel.value + '%'; });
+  txLevel.addEventListener('input', () => {
+    txLevelNum.textContent = txLevel.value + '%';
+    void api.ft8Tx({ a: 'level', level: Number(txLevel.value) / 100 }); // heard at once, also during Tune
+  });
   txLevel.addEventListener('change', async () => {
     const cur = await api.getSettings();
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
@@ -328,6 +331,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     hrdLine,
     txBanner,
+    // what is needed while on the air comes first, in sight without scrolling
+    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    alcLine,
+    h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
     roleRow,
     roleNote,
@@ -339,9 +346,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     msgList,
     freeText,
     h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
-    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
-    alcLine,
-    h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
 
   const renderTx = () => {

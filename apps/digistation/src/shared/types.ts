@@ -1024,6 +1024,8 @@ export type Ft8TxCommand =
   | { a: 'enable'; on: boolean }
   | { a: 'halt' }
   | { a: 'tune'; on: boolean }
+  /** the level of what is on the air now, 0 to 1 (kept through the settings) */
+  | { a: 'level'; level: number }
   | { a: 'cq' }
   | { a: 'call'; decode: Ft8Decode }
   | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }

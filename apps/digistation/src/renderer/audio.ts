@@ -25,7 +25,8 @@ import type { AlarmCmd, AlarmResult } from '../shared/types';
 import { blynclightReport, BLYNC_VENDORS } from '../shared/blynclight.js';
 
 interface AlarmMsg { cmd: 'alarm'; id: number; alarm: AlarmCmd }
-interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string }
+interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string; gain?: number }
+interface GainCmd { cmd: 'gain'; gain: number }
 interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
 interface SpeakCmd { cmd: 'speak'; samples: Float32Array; rate: number; label?: string }
 interface MicCmd { cmd: 'micStart'; label?: string; rate: number }
@@ -37,7 +38,7 @@ interface AudioBridge {
   devices(d: { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }): void;
   played(id: number, error?: string): void;
   alarm(id: number, r: AlarmResult): void;
-  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop' | 'micStop' | 'speakStop'; label?: string; rate?: number } | PlayCmd | StreamCmd | SpeakCmd | MicCmd | AlarmMsg) => void): void;
+  onCommand(cb: (c: { cmd: 'start' | 'stop' | 'devices' | 'stopPlay' | 'streamStop' | 'micStop' | 'speakStop'; label?: string; rate?: number } | PlayCmd | GainCmd | StreamCmd | SpeakCmd | MicCmd | AlarmMsg) => void): void;
 }
 const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 
@@ -103,7 +104,7 @@ async function start(label?: string, rate = 12000) {
 // ---------------------------------------------------------------- transmit audio
 
 let out: { ctx: AudioContext; label: string; rate: number } | null = null;
-let playing: { src: AudioBufferSourceNode; id: number } | null = null;
+let playing: { src: AudioBufferSourceNode; level: GainNode; id: number } | null = null;
 
 async function outputCtx(rate: number, label = '') {
   if (out && out.label === label && out.rate === rate && out.ctx.state !== 'closed') return out.ctx;
@@ -136,10 +137,13 @@ async function play(c: PlayCmd) {
     buf.copyToChannel(new Float32Array(c.samples), 0);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(ctx.destination);
+    // the transmit level is set here, not in the samples, so that it can be moved while they play
+    const level = ctx.createGain();
+    level.gain.value = c.gain ?? 1;
+    src.connect(level).connect(ctx.destination);
     // Start at the wall-clock moment asked for, allowing for the device's output delay.
     const lead = (c.startMs - Date.now()) / 1000 - (ctx.outputLatency || ctx.baseLatency || 0);
-    playing = { src, id: c.id };
+    playing = { src, level, id: c.id };
     src.onended = () => { if (playing?.id === c.id) { playing = null; bridge.played(c.id); } };
     src.start(ctx.currentTime + Math.max(0, lead));
   } catch (e) {
@@ -347,6 +351,7 @@ bridge.onCommand(async c => {
   if (c.cmd === 'speak') { await speak(c); return; }
   if (c.cmd === 'speakStop') { speakStop(); return; }
   if (c.cmd === 'play') { await play(c); return; }
+  if (c.cmd === 'gain') { playing?.level.gain.setTargetAtTime(c.gain, playing.level.context.currentTime, 0.02); return; }
   if (c.cmd === 'stream') { await streamChunk(c); return; }
   if (c.cmd === 'streamStop') { streamStop(); return; }
   if (c.cmd === 'stopPlay') { stopPlay(); return; }
