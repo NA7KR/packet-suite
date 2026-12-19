@@ -77,3 +77,27 @@ test('engine: audio streamed in real-time chunks is decoded at the end of the UT
   assert.ok(rows.length > 60, `waterfall rows: ${rows.length}`);
   assert.deepEqual(eng.status(true).recent!.length, 4);
 });
+
+test('a band change during a period is known, so what was heard then is not reported on the wrong band', () => {
+  let now = 1_000_000;
+  const e = new Ft8Engine({ jt9: () => null, workDir: () => '', now: () => now });
+  e.setDial(14_074_000);
+  now += 15_000;
+  const slot = now;
+  e.setDial(14_074_000); // the same dial again is no change
+  assert.equal(e.dialMovedSince(slot), false);
+  now += 5_000;
+  e.setDial(1_840_000);
+  assert.equal(e.dialMovedSince(slot), true);
+  assert.equal(e.dialMovedSince(slot + 15_000), false);
+});
+
+test('the decoder says when it starts and when it is done, also when it fails', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-busy-'));
+  const e = new Ft8Engine({ jt9: () => path.join(work, 'no-such-jt9'), workDir: () => work });
+  const seen: [boolean, boolean][] = [];
+  e.on('busy', (b: boolean) => seen.push([b, e.decoding]));
+  await assert.rejects(e.decodeSlot(0, new Int16Array(12000)));
+  assert.deepEqual(seen, [[true, true], [false, false]]);
+  fs.rmSync(work, { recursive: true, force: true });
+});

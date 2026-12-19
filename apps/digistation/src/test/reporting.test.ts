@@ -200,6 +200,12 @@ test('WSJT-X UDP: heartbeat, status, decode and logged QSO, and requests coming 
   await new Promise(r => setTimeout(r, 100));
   assert.equal(msgs.length, before);
 
+  // with every heartbeat, though, or a program started later never learns the band
+  udp.heartbeat();
+  await wait(before + 2);
+  const again = msgs.slice(before).find(m => m.type === T.Status);
+  assert.equal(again?.r.u64(), 14_074_000);
+
   // a client answers to where the messages came from: Reply, Halt TX, Free text
   const back = msgs[0].from;
   const send = (b: Buffer) => new Promise<void>(r => client.send(b, back.port, '127.0.0.1', () => r()));

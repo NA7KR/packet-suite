@@ -29,6 +29,13 @@
 ### Fixed
 - With the US county list, the state of a station on a state line is that of its licence, not always the first state of
   the grid square, and it shows without a grid too.
+- **The wrong band is no longer reported** to HRD Alert, JTAlert, PSK Reporter and the log:
+  - When the radio doesn't go to the band picked in DigiStation, DigiStation goes back to the band the radio is on.
+  - When the radio stops giving its frequency, the FT8 screen says so and nothing is sent to PSK Reporter.
+  - Signals heard while the band was being changed are not reported: they could be from either band.
+  - The status sent to other programs says when each decode starts and ends, as WSJT-X does. Before, it said *decoding*
+    all the time.
+  - A program started after DigiStation is told the band within 15 seconds. Before, it could wait until something changed.
 - Settings → Logging said the HRD Logbook is read every 15 seconds; it is every 10.
 
 ## 0.1.37 — 2026-12-18

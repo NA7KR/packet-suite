@@ -303,7 +303,16 @@ export class Ft8Engine extends EventEmitter {
   }
 
   setMode(mode: DigiMode) { this.configure(mode, undefined, this.submode); }
-  setDial(hz: number) { this.dialHz = hz; this.emit('status', this.status()); }
+  setDial(hz: number) {
+    if (hz !== this.dialHz) this.dialMovedAt = this.now();
+    this.dialHz = hz;
+    this.emit('status', this.status());
+  }
+  private dialMovedAt = 0;
+  /** the decoder is at work on a period */
+  get decoding() { return this.busy; }
+  /** the dial has changed since then: what was heard may be from the band before */
+  dialMovedSince(ms: number) { return this.dialMovedAt > ms; }
 
   fail(msg: string) {
     this.error = msg;
@@ -380,7 +389,8 @@ export class Ft8Engine extends EventEmitter {
     if (!jt9) { this.fail('WSJT-X decoder (jt9) not found — install WSJT-X or set its path in Settings'); return []; }
     if (this.busy) return []; // the previous decode is still running: skip rather than pile up
     this.busy = true;
-    const mode = this.mode;
+    this.emit('busy', true);
+    const mode = this.mode, dialHz = this.dialHz;
     const { slotMs } = this.timing();
     const isWspr = modeDef(mode).decoder === 'wsprd';
     try {
@@ -394,23 +404,24 @@ export class Ft8Engine extends EventEmitter {
       // WSJT-X names: yymmdd_hhmmss for short periods, yymmdd_hhmm from one minute up
       const wav = path.join(dir, `${ymd}_${slotMs >= 60000 ? hms.slice(0, 4) : hms}.wav`);
       fs.writeFileSync(wav, wavBytes(full));
-      const lines = await runJt9(jt9, wav, { mode, period: this.period, submode: this.submode, dialHz: this.dialHz, rxFreq: this.rxFreq }, dir, this.o.depth?.() ?? 3);
+      const lines = await runJt9(jt9, wav, { mode, period: this.period, submode: this.submode, dialHz, rxFreq: this.rxFreq }, dir, this.o.depth?.() ?? 3);
       const keep = this.o.saveDir?.();
       if (keep) { fs.mkdirSync(keep, { recursive: true }); fs.renameSync(wav, path.join(keep, path.basename(wav))); }
       else fs.rmSync(wav, { force: true });
       const decodes: Ft8Decode[] = [];
       for (const l of lines) {
-        const p = isWspr ? parseWsprdLine(l, this.dialHz) : parseJt9Line(l);
+        const p = isWspr ? parseWsprdLine(l, dialHz) : parseJt9Line(l);
         if (p) decodes.push({ ...p, slot, utc: hms, mode });
       }
       decodes.sort((a, b) => a.freq - b.freq);
       this.recent.push(...decodes);
       if (this.recent.length > 3000) this.recent.splice(0, this.recent.length - 3000);
       if (this.error?.startsWith('Decoder')) { this.error = undefined; this.emit('status', this.status()); }
-      this.emit('decodes', decodes);
+      this.emit('decodes', decodes, dialHz);
       return decodes;
     } finally {
       this.busy = false;
+      this.emit('busy', false);
     }
   }
 }

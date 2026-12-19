@@ -162,7 +162,7 @@ export class Core extends EventEmitter {
     this.ft8.configure(f().mode, f().periods?.[f().mode], f().submodes?.[f().mode]);
     this.ft8.dialHz = f().dialHz;
     const ev = (e: Ft8Event) => this.emit('ft8', e);
-    this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
+    this.ft8.on('decodes', (decodes: Ft8Decode[], dialHz: number) => {
       addCountries(decodes, {
         b4: (kind, key, mode) => this.b4(kind, key, mode),
         wanted: { dxcc: f().wantDxcc !== false, state: !!f().wantState, county: !!f().wantCounty, prefix: !!f().wantPfx },
@@ -172,7 +172,7 @@ export class Core extends EventEmitter {
         countyOf: call => this.files.countyOf(call),
       });
       ev({ type: 'decodes', decodes });
-      this.logDecodes(decodes);
+      this.logDecodes(decodes, dialHz);
     });
     this.ft8.on('spectrum', (row: Uint8Array) => ev({ type: 'spectrum', row: Buffer.from(row).toString('base64') }));
     this.ft8.on('level', (db: number) => { if (++this.levelN % 5 === 0) ev({ type: 'level', db }); });
@@ -319,11 +319,20 @@ export class Core extends EventEmitter {
     this.udp.on('request', (r: UdpRequest) => this.onUdpRequest(r));
     this.udp.on('error', (e: Error) => this.emit('ft8', { type: 'notice', text: `UDP server: ${e.message}`, level: 'error' }));
     this.psk = new PskReporter(() => ({ call: getSettings().mycall || '', grid: f().myGrid || '', software: `DigiStation ${appVersion()}` }));
-    this.ft8.on('decodes', (decodes: Ft8Decode[]) => {
+    this.ft8.on('decodes', (decodes: Ft8Decode[], dialHz: number) => {
+      if (!decodes.length) return;
+      // the band was changed while these were heard: which band they are from is not known, so they are not reported
+      const moved = () => this.ft8.dialMovedSince(decodes[0].slot);
+      if (moved()) return;
       this.udp.decodes(decodes);
-      this.psk.add(decodes, this.ft8.dialHz, getSettings().reporting?.pskAllStations ?? true);
+      // the radio is asked every 3 s, so a change made on the radio itself shows up to that much later
+      setTimeout(() => {
+        if (!moved() && !this.rigSilent) this.psk.add(decodes, dialHz, getSettings().reporting?.pskAllStations ?? true);
+      }, 4000).unref();
     });
     this.ft8.on('status', () => this.udpStatus());
+    // as WSJT-X: a status when the decoder starts and one when it is done, which programs like HRD Alert go by
+    this.ft8.on('busy', () => this.udpStatus());
     this.tx.on('state', () => this.udpStatus());
     this.applyReporting();
 
@@ -418,7 +427,7 @@ export class Core extends EventEmitter {
     const tx = this.tx.state(), st = this.ft8.status();
     const s: UdpStatus = {
       dialHz: this.ft8.dialHz, mode: st.mode, dxCall: tx.dxCall, report: tx.dxCall ? fmtDb(tx.report) : '', txMode: st.mode,
-      txEnabled: tx.enabled, transmitting: tx.transmitting || tx.tuning, decoding: st.running, rxDf: tx.txFreq, txDf: tx.txFreq,
+      txEnabled: tx.enabled, transmitting: tx.transmitting || tx.tuning, decoding: this.ft8.decoding, rxDf: tx.txFreq, txDf: tx.txFreq,
       deCall: getSettings().mycall || '', deGrid: getSettings().ft8?.myGrid || '', dxGrid: tx.dxGrid, watchdog: false,
       submode: st.submode ?? '', periodS: st.period, txMessage: tx.lastSent ?? '',
     };
@@ -470,6 +479,10 @@ export class Core extends EventEmitter {
   private rig: Rig | null = null;
   private rigError?: string;
   private rigDial?: number;
+  /** linked, but it has stopped giving its frequency: the band is not known */
+  private rigSilent = false;
+  /** counts the changes of frequency sent to the radio, so that an answer from before one is not taken as news */
+  private dialSets = 0;
   private rigPoll: NodeJS.Timeout | null = null;
 
   private hrdRelink: NodeJS.Timeout | null = null;
@@ -515,9 +528,31 @@ export class Core extends EventEmitter {
       });
       if (rs.kind !== 'vox') {
         if (dataMode) await modeKeepDial(rig, 'DATA').catch(() => undefined);
+        let missed = 0, asking = false;
         const poll = async () => {
+          if (asking) return;
+          asking = true;
+          const sets = this.dialSets;
           const hz = await rig.getFreq().catch(() => null);
-          if (hz && hz !== this.rigDial) { this.rigDial = hz; this.ft8.setDial(hz); this.tx.emit('state', this.tx.state()); }
+          asking = false;
+          if (this.rig !== rig) return;
+          if (!hz) {
+            if (++missed < 4 || this.rigSilent) return;
+            this.rigSilent = true;
+            this.rigDial = undefined;
+            this.rigError = `${rigLabel(rs)}: the radio does not give its frequency. Check the band: ${(this.ft8.dialHz / 1e6).toFixed(3)} MHz is used for the log`;
+            this.tx.emit('state', this.tx.state());
+            return;
+          }
+          missed = 0;
+          if (sets !== this.dialSets) return; // moved meanwhile: the next answer counts
+          const back = this.rigSilent;
+          if (back) { this.rigSilent = false; this.rigError = undefined; }
+          // the radio is right, also when it did not go where DigiStation sent it
+          const astray = !!getSettings().rig?.qsy && this.ft8.dialHz !== hz;
+          if (hz !== this.rigDial || astray) { this.rigDial = hz; this.ft8.setDial(hz); }
+          else if (!back) return;
+          this.tx.emit('state', this.tx.state());
         };
         await poll();
         this.rigPoll = setInterval(poll, 3000);
@@ -534,6 +569,7 @@ export class Core extends EventEmitter {
     this.rigPoll = null;
     if (this.rig) { const r = this.rig; this.rig = null; r.ptt(false).catch(() => undefined).finally(() => r.close()); }
     this.rigDial = undefined;
+    this.rigSilent = false;
   }
 
   /** the radio, opened if need be, to put on another frequency; throws when there is none or it is transmitting */
@@ -587,6 +623,7 @@ export class Core extends EventEmitter {
       if (plan.digi && this.ft8.running) this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
       await tuneRig(rig, plan.hz, plan.mode);
       this.rigDial = plan.hz;
+      if (this.ft8.running) this.ft8.setDial(plan.hz);
       return { ok: true, note: `${plan.note}${req.call ? ' · ' + String(req.call).slice(0, 20) : ''}` };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
@@ -1117,8 +1154,14 @@ export class Core extends EventEmitter {
       this.ft8.setDial(p.dialHz);
       // Move the radio too, if that's wanted and we're connected.
       if (this.rig && s.rig?.qsy && s.rig.kind !== 'vox') {
-        this.rig.setFreq(p.dialHz).then(() => { this.rigDial = p.dialHz; })
-          .catch(e => this.emit('ft8', { type: 'notice', text: `Radio: ${(e as Error).message}`, level: 'error' }));
+        const n = ++this.dialSets;
+        this.rig.setFreq(p.dialHz).then(() => { if (n === this.dialSets) this.rigDial = p.dialHz; })
+          .catch(e => {
+            // still where it was: that is the band to report
+            if (n === this.dialSets && this.rigDial) this.ft8.setDial(this.rigDial);
+            this.emit('ft8', { type: 'notice', text: `Radio: ${(e as Error).message}`, level: 'error' });
+          })
+          .finally(() => { this.dialSets++; });
       }
     }
     saveSettings({ ...s, ft8 });
@@ -1130,13 +1173,13 @@ export class Core extends EventEmitter {
   }
 
   /** ALL.TXT-style log of every decode, one file per UTC day. */
-  private logDecodes(decodes: Ft8Decode[]) {
+  private logDecodes(decodes: Ft8Decode[], dialHz: number) {
     if (!decodes.length) return;
     try {
       const dir = dirs.ft8();
       fs.mkdirSync(dir, { recursive: true });
       const day = new Date(decodes[0].slot).toISOString().slice(0, 10);
-      const mhz = (this.ft8.dialHz / 1e6).toFixed(3);
+      const mhz = (dialHz / 1e6).toFixed(3);
       const lines = decodes.map(d =>
         `${day} ${d.utc} ${mhz.padStart(8)} Rx ${d.mode} ${String(d.snr).padStart(4)} ${d.dt.toFixed(1).padStart(4)} ${String(d.freq).padStart(4)} ${d.msg}`);
       fs.appendFileSync(path.join(dir, `ALL ${day}.TXT`), lines.join('\n') + '\n');

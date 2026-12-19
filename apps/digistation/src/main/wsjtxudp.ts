@@ -128,6 +128,7 @@ export class WsjtxUdp extends EventEmitter {
   private socks: dgram.Socket[] = [];
   private beat: NodeJS.Timeout | null = null;
   private lastStatus = '';
+  private lastStatusMsg: Buffer | null = null;
   readonly id = 'DigiStation';
   private cfgKey = '';
   error = '';
@@ -182,6 +183,7 @@ export class WsjtxUdp extends EventEmitter {
     }
     this.socks = [];
     this.lastStatus = '';
+    this.lastStatusMsg = null;
     this.cfgKey = '';
   }
 
@@ -189,7 +191,11 @@ export class WsjtxUdp extends EventEmitter {
     for (const s of this.socks) { try { s.send(b, this.port, this.host); } catch { /* not bound yet */ } }
   }
 
-  heartbeat() { this.send(header(T.Heartbeat, this.id).u32(3).utf8(this.version).utf8('').buf()); }
+  /** with the status again: a program started after DigiStation learns the band from it */
+  heartbeat() {
+    this.send(header(T.Heartbeat, this.id).u32(3).utf8(this.version).utf8('').buf());
+    if (this.lastStatusMsg) this.send(this.lastStatusMsg);
+  }
 
   status(st: UdpStatus, force = false) {
     if (!this.running) return;
@@ -200,6 +206,7 @@ export class WsjtxUdp extends EventEmitter {
     const k = b.toString('base64');
     if (!force && k === this.lastStatus) return;
     this.lastStatus = k;
+    this.lastStatusMsg = b;
     this.send(b);
   }
 
