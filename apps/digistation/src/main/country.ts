@@ -25,6 +25,7 @@ import { loadCty } from './dxc/spots';
 import { flagOf } from './dxc/flags';
 import { senderOf } from './pskreporter';
 import { gridKm } from '../shared/modes';
+import type { County } from './county';
 import type { DxStatus, Ft8B4, Ft8Decode } from '../shared/types';
 import fs from 'fs';
 import path from 'path';
@@ -57,6 +58,19 @@ export function stateOf(grid: string | undefined, file?: string): string | undef
   return loadStates(file).get(grid.slice(0, 4).toUpperCase())?.split('-')[0];
 }
 
+export interface UsPlace { state?: string; county?: County }
+
+/**
+ * Where a US station is: the licence's state and county when its grid square touches that state (or it gave no grid),
+ * so a square on a state line shows the right state. Elsewhere it is away from home: the grid's state, no county.
+ */
+export function usPlace(call: string, grid: string | undefined, countyOf?: (call: string) => County | undefined, gridFile?: string): UsPlace {
+  const home = countyOf?.(call);
+  if (!home) return { state: stateOf(grid, gridFile) };
+  if (grid && !loadStates(gridFile).get(grid.slice(0, 4).toUpperCase())?.split('-').includes(home.state)) return { state: stateOf(grid, gridFile) };
+  return { state: home.state, county: home };
+}
+
 /** Entities licensed from the US call blocks whose stations can be operating from a state (WSJT-X's list). */
 const US_FAMILY = new Set(['K', 'KL', 'KH6', 'KH0', 'KH2', 'KH8', 'KP2', 'KP4', 'KG4']);
 /** Alaska and Hawaii are "states" in grid.dat: a KL / KH6 call there is at home. */
@@ -68,11 +82,11 @@ export function countryOf(call: string, ctyFile?: string): string | undefined {
   return cty.lookup(call)?.name;
 }
 
-/** What the log knows of a call, country or US state on the current band in this mode: 0 not worked, 1 worked, 2 confirmed. */
-export type B4Fn = (kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, mode: string) => 0 | 1 | 2;
+/** What the log knows of a call, country, US state or county on the current band in this mode: 0 not worked, 1 worked, 2 confirmed. */
+export type B4Fn = (kind: 'call' | 'ctry' | 'state' | 'cnty' | 'pfx', key: string, mode: string) => 0 | 1 | 2;
 
 /** What the user is hunting: these flash orange when not worked on this band and mode. */
-export interface Wanted { dxcc?: boolean; state?: boolean; prefix?: boolean }
+export interface Wanted { dxcc?: boolean; state?: boolean; county?: boolean; prefix?: boolean }
 
 /** portable suffixes that are not a place */
 const NOT_PLACE = /^(P|M|MM|AM|QRP|QRPP|A|B|LH|R|J)$/;
@@ -93,22 +107,24 @@ export function wpxPrefix(call: string): string | undefined {
 }
 
 /**
- * What is new about a station, on this band and mode: each column (this call, its US state, its DXCC country, its
+ * What is new about a station, on this band and mode: each column (this call, its US state and county, its DXCC country, its
  * WPX prefix), and so the row: wanted (something the user hunts is new: flashes), new (something is), done (nothing).
  */
-export function dxStatus(call: string, country: string | undefined, state: string | undefined, mode: string, b4: B4Fn, wanted: Wanted = {}):
+export function dxStatus(call: string, country: string | undefined, state: string | undefined, mode: string, b4: B4Fn, wanted: Wanted = {}, county?: County):
   { dx: DxStatus; b4: Ft8B4; why?: string } {
   const f: Ft8B4 = { b: b4('call', call, mode) };
   if (state) f.s = b4('state', state, mode);
+  if (county) f.c = b4('cnty', `${county.state},${county.name}`, mode);
   if (country) f.cty = b4('ctry', country, mode);
   const pfx = wpxPrefix(call);
   if (pfx) { f.p = b4('pfx', pfx, mode); f.pfx = pfx; }
   const why: string[] = [];
   if (wanted.dxcc && f.cty === 0) why.push(`New country (${country})`);
   if (wanted.state && f.s === 0) why.push(`New state (${state})`);
+  if (wanted.county && f.c === 0) why.push(`New county (${county!.name}, ${county!.state})`);
   if (wanted.prefix && f.p === 0) why.push(`New prefix (${pfx})`);
   if (why.length) return { dx: 'wanted', b4: f, why: why.join(' · ') };
-  return { dx: [f.b, f.s, f.cty, f.p].includes(0) ? 'new' : 'done', b4: f };
+  return { dx: [f.b, f.s, f.c, f.cty, f.p].includes(0) ? 'new' : 'done', b4: f };
 }
 
 export interface CountryOptions {
@@ -122,6 +138,8 @@ export interface CountryOptions {
   ctyFile?: string;
   /** is this call a LoTW user? (Settings → Digital modes) */
   lotw?: (call: string) => boolean;
+  /** the US county of a call's licence address (the FCC list, once downloaded) */
+  countyOf?: (call: string) => County | undefined;
   /** WSJT-X's grid.dat, for the US state (default: next to cty.dat) */
   gridFile?: string;
   /**
@@ -165,7 +183,8 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
     if (!e) continue;
     d.country = e.name;
     let flag = flagOf(e.prefix);
-    const state = US_FAMILY.has(e.prefix) ? stateOf(grid, o.gridFile) : undefined;
+    const { state, county }: UsPlace = US_FAMILY.has(e.prefix) ? usPlace(s.call, grid, o.countyOf, o.gridFile) : {};
+    if (county) d.county = `${county.name}, ${county.state}`;
     if (state) {
       d.state = state;
       // a KL7 or KP4 call sending a grid in the lower 48 is operating from there: show United States
@@ -174,7 +193,7 @@ export function addCountries(decodes: Ft8Decode[], o: CountryOptions = {}) {
     if (flag) d.flag = flag;
     if (o.lotw?.(s.call)) d.lotw = true;
     if (o.b4) {
-      const st = dxStatus(s.call, e.name, US_FAMILY.has(e.prefix) ? state : undefined, d.mode ?? 'FT8', o.b4, o.wanted);
+      const st = dxStatus(s.call, e.name, state, d.mode ?? 'FT8', o.b4, o.wanted, county);
       d.dx = st.dx;
       d.b4 = st.b4;
       if (st.why) d.dxWhy = st.why;

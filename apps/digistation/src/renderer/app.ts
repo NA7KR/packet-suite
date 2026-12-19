@@ -959,10 +959,12 @@ async function editSettings() {
   const wantPfx = h('input', { type: 'checkbox', checked: !!f8.wantPfx }) as HTMLInputElement;
   const wantDxcc = h('input', { type: 'checkbox', checked: f8.wantDxcc !== false }) as HTMLInputElement;
   const wantState = h('input', { type: 'checkbox', checked: !!f8.wantState }) as HTMLInputElement;
+  const wantCounty = h('input', { type: 'checkbox', checked: !!f8.wantCounty }) as HTMLInputElement;
   const lotwOn = h('input', { type: 'checkbox', checked: f8.lotw !== false }) as HTMLInputElement;
   const lotwDays = h('input', { type: 'number', min: 1, max: 3650, value: f8.lotwDays ?? 365 }) as HTMLInputElement;
   const dataAuto = h('input', { type: 'checkbox', checked: f8.dataAuto !== false }) as HTMLInputElement;
-  const ctyLine = h('div', { class: 'hint' }), lotwLine = h('div', { class: 'hint' });
+  const ctyLine = h('div', { class: 'hint' }), lotwLine = h('div', { class: 'hint' }), countyLine = h('div', { class: 'hint' });
+  const dataLine = { cty: ctyLine, lotw: lotwLine, county: countyLine };
   const when = (t?: number) => t ? new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   const showFiles = (st: DataFilesStatus) => {
     ctyLine.textContent = st.cty.busy ? 'Downloading…' : [
@@ -970,12 +972,16 @@ async function editSettings() {
       st.cty.downloaded ? `downloaded ${when(st.cty.downloaded)}` : 'the copy that came with DigiStation', st.cty.result].filter(Boolean).join(' · ');
     lotwLine.textContent = st.lotw.busy ? 'Downloading…' : [
       st.lotw.downloaded ? `${st.lotw.users.toLocaleString()} users, downloaded ${when(st.lotw.downloaded)}` : 'Not downloaded yet', st.lotw.result].filter(Boolean).join(' · ');
+    countyLine.textContent = st.county.busy ? `Downloading… ${st.county.pct}%` : [
+      st.county.downloaded ? `${st.county.calls.toLocaleString()} calls, FCC list of ${st.county.date}` : 'Not downloaded yet: column C stays empty', st.county.result].filter(Boolean).join(' · ');
   };
   const dlButton = (which: DataFileKind) => {
     const b = h('button', { type: 'button', class: 'ghost' }, 'Download now') as HTMLButtonElement;
     b.addEventListener('click', async () => {
-      b.disabled = true; (which === 'cty' ? ctyLine : lotwLine).textContent = 'Downloading…';
-      try { showFiles(await api.updateDataFile(which)); } catch (e) { (which === 'cty' ? ctyLine : lotwLine).textContent = (e as Error).message; }
+      b.disabled = true; dataLine[which].textContent = 'Downloading…';
+      const poll = window.setInterval(() => { api.dataFiles().then(st => { if (b.disabled) showFiles(st); }).catch(() => {}); }, 1000);
+      try { showFiles(await api.updateDataFile(which)); } catch (e) { dataLine[which].textContent = (e as Error).message; }
+      window.clearInterval(poll);
       b.disabled = false;
     });
     return b;
@@ -995,17 +1001,20 @@ async function editSettings() {
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
     h('label', { class: 'check full' }, saveWav, 'Keep a WAV recording of every slot (DigiStation/FT8)'),
     h('div', { class: 'full section-title' }, 'Decode list'),
-    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging).'),
+    h('div', { class: 'full note' }, 'Columns B (call), S (US state), C (county), Cty (country), P (WPX prefix): ✓ worked on this band and mode (green when confirmed in LoTW), ✗ new. The row: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not worked on this band and mode, flashing orange = something you hunt (below), red = calling you. From your log, HRD Logbook and LoTW (Settings → Logging). C needs the US county list (below).'),
     field('✓ worked, not confirmed', b4Color, '', 'Colour of the tick when worked but not yet confirmed'),
     h('label', { class: 'check' }, wantDxcc, 'Flash orange: a new DXCC country'),
     h('label', { class: 'check' }, wantState, 'Flash orange: a new US state (from the station\'s grid)'),
+    h('label', { class: 'check' }, wantCounty, 'Flash orange: a new US county (needs the US county list below)'),
     h('label', { class: 'check' }, wantPfx, 'Flash orange: a new WPX prefix'),
     h('label', { class: 'check' }, lotwOn, 'Mark LoTW users (LoTW tag)'),
     field('LoTW: uploaded in the last (days)', lotwDays, '', 'As WSJT-X: only users who uploaded to LoTW this recently'),
-    h('div', { class: 'full section-title' }, 'Country file and LoTW user list'),
-    h('label', { class: 'check full' }, dataAuto, 'Download them again every month (country-files.com and lotw.arrl.org)'),
+    h('div', { class: 'full section-title' }, 'Country file, LoTW users and US counties'),
+    h('label', { class: 'check full' }, dataAuto, 'Download them again every month (country-files.com and lotw.arrl.org; the US county list from fcc.gov only once you have downloaded it)'),
     h('div', { class: 'full data-file' }, h('b', {}, 'Country file (cty.dat) '), dlButton('cty'), ctyLine),
     h('div', { class: 'full data-file' }, h('b', {}, 'LoTW users '), dlButton('lotw'), lotwLine),
+    h('div', { class: 'full data-file' }, h('b', {}, 'US county list '), dlButton('county'), countyLine,
+      h('div', { class: 'hint' }, 'Fills column C. Downloads about 140 MB of the FCC\'s public licence list and keeps only each call\'s county (5 MB). It is the county of the licence address; a portable call, or a grid in another state, shows none.')),
   ];
 
   // Radio control, like WSJT-X: VOX, Ham Radio Deluxe, or a Hamlib radio
@@ -1542,7 +1551,7 @@ async function editSettings() {
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
       txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
-      b4Color: b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked, wantPfx: wantPfx.checked,
+      b4Color: b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked, wantCounty: wantCounty.checked, wantPfx: wantPfx.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,
     };
     saveClock();

@@ -687,6 +687,8 @@ export interface Ft8Settings {
   wantDxcc?: boolean;
   /** … for a US state not worked on this band and mode */
   wantState?: boolean;
+  /** … for a US county not worked on this band and mode (needs the US county list) */
+  wantCounty?: boolean;
   /** … for a WPX prefix not worked on this band and mode */
   wantPfx?: boolean;
   /** colour for stations already worked on this band (default amber); '' = dim them instead */
@@ -943,8 +945,10 @@ export interface Ft8Decode {
   dist?: string;
   /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
   lotw?: boolean;
-  /** US state from the station's grid square, as WSJT-X ("IL"; one state, the main one, on a state line) */
+  /** US state from the station's grid square, as WSJT-X ("IL"); on a state line the licence's if known, else the main one */
   state?: string;
+  /** US county of the licence address ("Hartford, CT"), with the county list downloaded and the grid not against it */
+  county?: string;
 }
 
 export interface HrdLogTest { kind?: 'sqlite' | 'mysql'; file?: string; host?: string; port?: number; database?: string; user?: string; password?: string; table?: string }
@@ -956,7 +960,7 @@ export type DxStatus = 'wanted' | 'new' | 'done';
 /** B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
 export interface Ft8B4 { b: 0 | 1 | 2; s?: 0 | 1 | 2; c?: 0 | 1 | 2; cty?: 0 | 1 | 2; p?: 0 | 1 | 2; pfx?: string }
 
-export type DataFileKind = 'cty' | 'lotw';
+export type DataFileKind = 'cty' | 'lotw' | 'county';
 
 /** Settings → Clock */
 export interface ClockSettings {
@@ -985,11 +989,13 @@ export interface ClockStatus {
   canApply: boolean;
 }
 
-/** The country file and LoTW user list: what is loaded and when it was last downloaded. */
+/** The country file, LoTW user list and US county list: what is loaded and when it was last downloaded. */
 export interface DataFilesStatus {
   auto: boolean;
   cty: { version: string; entities: number; downloaded?: number; result: string; busy: boolean };
   lotw: { users: number; downloaded?: number; result: string; busy: boolean };
+  /** date: the FCC list's own; pct: how far a running download is */
+  county: { calls: number; date?: string; downloaded?: number; result: string; busy: boolean; pct: number };
 }
 
 export interface Ft8Status {

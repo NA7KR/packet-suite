@@ -41,3 +41,7 @@ fs.mkdirSync(ctyDst, { recursive: true });
 fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'dxc', 'cty.dat'), path.join(ctyDst, 'cty.dat'));
 // WSJT-X's grid.dat (NJ0A, GPL-3): grid square to US state for the FT8 decode list.
 fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'dxc', 'grid.dat'), path.join(ctyDst, 'grid.dat'));
+// ZIP code to US county (Census Bureau, made by make-counties.js), for the decode list's C column.
+const dataDst = path.join(__dirname, '..', 'dist', 'main', 'data');
+fs.mkdirSync(dataDst, { recursive: true });
+fs.copyFileSync(path.join(__dirname, '..', 'src', 'main', 'data', 'counties.dat'), path.join(dataDst, 'counties.dat'));

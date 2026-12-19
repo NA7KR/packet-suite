@@ -65,7 +65,7 @@ export function qsoMode(mode?: string, submode?: string): string {
   return m === 'MFSK' && s ? s : m;
 }
 
-export interface LogQso { call: string; band: string; mode: string; confirmed: boolean; state?: string; grid?: string }
+export interface LogQso { call: string; band: string; mode: string; confirmed: boolean; state?: string; grid?: string; county?: string }
 
 /**
  * One ADIF record as the worked-before list needs it; undefined if it lacks the call, band or mode. Confirmed means
@@ -81,6 +81,7 @@ export function logQso(r: Record<string, string>, lotwReport = false): LogQso | 
     confirmed: /^[YV]$/i.test((lotwReport ? r.QSL_RCVD : r.LOTW_QSL_RCVD) ?? ''),
     state: r.STATE?.toUpperCase() || undefined,
     grid: r.GRIDSQUARE?.toUpperCase().slice(0, 4) || undefined,
+    ...(r.CNTY ? { county: r.CNTY } : {}),
   };
 }
 

@@ -25,7 +25,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { findHrdSqlite, HrdLog, readHrdSqlite } from '../main/hrdlog';
 import { B4Index } from '../main/b4index';
-import { countryOf, stateOf } from '../main/country';
+import { countryOf, usPlace } from '../main/country';
 
 function makeLog(dir: string) {
   const file = path.join(dir, 'HRDLLC', 'HRD Logbook', 'MyLog.db');
@@ -87,7 +87,7 @@ test('50,000 QSOs: built in slices (nothing else waits long), and 50 decodes loo
     call: `${pre[i % 10]}${i}X`,
     band: ['20m', '40m', '15m'][i % 3], mode: i % 2 ? 'FT8' : 'FT4', confirmed: i % 4 === 0, grid: 'FN31',
   }));
-  const index = new B4Index(c => countryOf(c), g => stateOf(g));
+  const index = new B4Index(c => countryOf(c), (c, g) => usPlace(c, g));
   let longest = 0, last = performance.now(), ticking = true;
   const tick = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (ticking) setImmediate(tick); };
   setImmediate(tick);

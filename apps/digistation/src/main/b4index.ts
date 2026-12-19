@@ -17,13 +17,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
- * Worked before and confirmed, by call, DXCC country and US state, on a band in a mode: one index per log
+ * Worked before and confirmed, by call, DXCC country, US state and county, on a band in a mode: one index per log
  * (DigiStation's own, LoTW, HRD Logbook). Looking a decode up is one Map.get per source, so 50 decodes a slot cost
  * nothing; building an index is done in slices, letting the rest of DigiStation run in between, and only when a
  * log changed.
  */
 import type { LogQso } from './lotwlog';
-import { wpxPrefix } from './country';
+import { wpxPrefix, type UsPlace } from './country';
+import { countyNamed } from './county';
 
 export type B4Source = 'own' | 'lotw' | 'hrd';
 type Index = Map<string, 1 | 2>;
@@ -37,13 +38,13 @@ export class B4Index {
   private builds: Record<B4Source, number> = { own: 0, lotw: 0, hrd: 0 };
   private ctry = new Map<string, string | undefined>();
 
-  constructor(private countryOf: (call: string) => string | undefined, private stateOf: (grid?: string) => string | undefined) {}
+  constructor(private countryOf: (call: string) => string | undefined, private placeOf: (call: string, grid?: string) => UsPlace) {}
 
   /** the country file changed: countries are looked up afresh */
   forgetCountries() { this.ctry.clear(); }
 
   /** 0 not worked, 1 worked, 2 confirmed */
-  level(kind: 'call' | 'ctry' | 'state' | 'pfx', key: string, band: string, mode: string): 0 | 1 | 2 {
+  level(kind: 'call' | 'ctry' | 'state' | 'cnty' | 'pfx', key: string, band: string, mode: string): 0 | 1 | 2 {
     const k = `${kind}|${key.toUpperCase()}|${band}|${mode.toUpperCase()}`;
     let best: 0 | 1 | 2 = 0;
     for (const m of Object.values(this.maps)) { const v = m.get(k); if (v && v > best) best = v; }
@@ -58,8 +59,13 @@ export class B4Index {
     let ct = this.ctry.get(q.call);
     if (ct === undefined && !this.ctry.has(q.call)) { ct = this.countryOf(q.call)?.toUpperCase(); this.ctry.set(q.call, ct); }
     if (ct) add(`ctry|${ct}${tail}`, lvl);
-    const st = q.state ?? (ct && /^(UNITED STATES|ALASKA|HAWAII)$/.test(ct) ? this.stateOf(q.grid) : undefined);
+    const us = !!ct && /^(UNITED STATES|ALASKA|HAWAII)$/.test(ct);
+    const at = us ? this.placeOf(q.call, q.grid) : {};
+    const st = q.state ?? at.state;
     if (st) add(`state|${st}${tail}`, lvl);
+    // the county in the log, else that of the licence unless the log says another state
+    const co = (us && countyNamed(q.county, st)) || (at.county?.state === st ? at.county : undefined);
+    if (co) add(`cnty|${co.state},${co.name.toUpperCase()}${tail}`, lvl);
     const p = wpxPrefix(q.call);
     if (p) add(`pfx|${p}${tail}`, lvl);
   }
