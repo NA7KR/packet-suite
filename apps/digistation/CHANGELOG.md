@@ -1,5 +1,28 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Auto works everyone who calls you.** When two or more stations answer, they wait in a list on the transmit panel and
+  Auto CQ / Auto Call works them one after the other, then goes back to CQ. Farthest first; ⚙ Auto… changes that to
+  strongest or longest waiting first. Click a waiting call to work it next, ✕ drops it.
+- **After RR73 or 73 it listens for one period before going on.** A station that repeats its report missed the RR73 and
+  gets it again, also later on while the next ones are worked. The QSO is logged once.
+- **Fox and Hound (FT8 DXpedition mode)**, after WSJT-X: *Operating as* on the FT8 transmit panel.
+  - *Hound*: double-click the Fox. DigiStation calls above 1000 Hz, sends its report on the Fox's frequency, and is done
+    at the Fox's RR73. It stops calling after 5 minutes.
+  - *Fox*: works up to five Hounds at once, with RR73 to one and a report to the next in the same message. Not within
+    3 kHz of the usual FT8 frequencies.
+  - SuperFox is not included: it is another kind of signal.
+
+### Changed
+- With Auto on, a station you answered that goes quiet is left after the set number of tries (⚙ Auto…, 3), so it
+  doesn't hold up the others. Before, only calls to a CQ were counted.
+- Without Auto, when several stations answer your CQ, the farthest is worked, not the first one decoded.
+
+### Fixed
+- Settings → Logging said the HRD Logbook is read every 15 seconds; it is every 10.
+
 ## 0.1.37 — 2026-12-18
 
 ### Added

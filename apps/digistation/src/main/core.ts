@@ -35,7 +35,7 @@ import type {
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
-import { modeDef, DEFAULT_AUTO } from '../shared/modes';
+import { modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
@@ -193,6 +193,8 @@ export class Core extends EventEmitter {
       log: q => this.logQso(q),
       auto: () => ({ ...DEFAULT_AUTO, ...f().auto }),
       worked: (call, any) => this.workedBefore('call', call, any),
+      gridOf: call => this.grids.get(call),
+      fox: () => ({ ...DEFAULT_FOX, ...f().fox }),
       workedGrid: (grid, any) => this.workedBefore('grid', grid, any),
       mode: () => this.ft8.mode,
       period: () => this.ft8.period,
@@ -629,6 +631,8 @@ export class Core extends EventEmitter {
         this.tx.setAuto({ cq: c.cq, call: c.call });
         break;
       case 'unignore': this.tx.unignore(c.call); break;
+      case 'role': this.tx.setRole(c.role); break;
+      case 'caller': this.tx.caller(c.call, c.drop); break;
     }
     return this.ft8TxState();
   }

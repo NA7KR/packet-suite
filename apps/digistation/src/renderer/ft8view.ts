@@ -21,8 +21,8 @@
  * waterfall, and band activity. Works the same in the desktop app and in a
  * browser (all data comes through window.packet).
  */
-import type { DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8TxState, PacketApi, Settings } from '../shared/types';
-import { MODES, modeDef, DEFAULT_AUTO } from '../shared/modes.js';
+import type { CallerOrder, DigiMode, Ft8Decode, Ft8Event, Ft8Role, Ft8Status, Ft8TxState, PacketApi, Settings } from '../shared/types';
+import { MODES, modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes.js';
 import { wsjtNow } from '../shared/bandplan.js';
 import { createFreqBar } from './freqbar.js';
 import { h, toast } from './ui.js';
@@ -178,6 +178,32 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   autoCq.onchange = () => set({ a: 'auto', cq: autoCq.checked });
   autoCall.onchange = () => set({ a: 'auto', call: autoCall.checked });
   const autoInfo = h('div', { class: 'tx-auto-info note' });
+  // FT8 DXpedition mode: the Fox works many Hounds at once; a Hound calls a Fox
+  const role = h('select', { title: 'Fox and Hound (FT8 DXpedition mode): the Fox is the DXpedition, the Hounds call it' },
+    h('option', { value: 'normal' }, 'Normal'), h('option', { value: 'hound' }, 'Hound'), h('option', { value: 'fox' }, 'Fox')) as HTMLSelectElement;
+  role.onchange = () => { void set({ a: 'role', role: role.value as Ft8Role }); };
+  const roleRow = h('label', { class: 'tx-role' }, 'Operating as', role);
+  const roleNote = h('div', { class: 'note tx-role-note', hidden: true });
+  const order = (v?: string) => h('select', {}, ...[['distance', 'Farthest first'], ['snr', 'Strongest first'], ['first', 'Longest waiting first']]
+    .map(([k, l]) => h('option', { value: k, selected: (v ?? 'distance') === k }, l))) as HTMLSelectElement;
+  const foxSlots = h('select', { title: 'Hounds worked at once. The power is shared between the signals' }, ...[1, 2, 3, 4, 5].map(n => h('option', { value: n }, String(n)))) as HTMLSelectElement;
+  const foxOrder = order();
+  const foxCq = h('input', { type: 'checkbox', title: 'Also call CQ now and then while Hounds are waiting' }) as HTMLInputElement;
+  void api.getSettings().then(s => {
+    const f = { ...DEFAULT_FOX, ...s.ft8?.fox };
+    foxSlots.value = String(f.slots); foxOrder.value = f.order; foxCq.checked = f.moreCq;
+  }).catch(() => undefined);
+  const saveFox = async () => {
+    const cur = await api.getSettings();
+    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }),
+      fox: { slots: Number(foxSlots.value), order: foxOrder.value as CallerOrder, moreCq: foxCq.checked } };
+    await api.saveSettings(cur).catch(e => toast((e as Error).message, 'err'));
+  };
+  for (const el of [foxSlots, foxOrder, foxCq]) el.addEventListener('change', () => { void saveFox(); });
+  const foxRow = h('div', { class: 'tx-fox', hidden: true },
+    h('label', {}, 'Signals', foxSlots), h('label', {}, 'Order', foxOrder), h('label', { class: 'cq' }, foxCq, 'More CQs'));
+  const foxWork = h('div', { class: 'tx-working', hidden: true });
+  const callersBox = h('div', { class: 'tx-callers', hidden: true });
   const autoRow = h('div', { class: 'tx-auto' },
     h('label', { title: 'Keep calling CQ, and go back to CQ after each QSO' }, autoCq, 'Auto CQ'),
     h('label', { title: 'When not in a QSO, call the best qualifying station' }, autoCall, 'Auto Call'),
@@ -204,6 +230,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     const callBand = chk(a.skipWorked), callAny = chk(a.skipCallAny), gridBand = chk(a.skipGridBand), gridAny = chk(a.skipGridAny);
     const treat73 = chk(a.treat73AsCq), pounce = chk(a.pounce), autoIgn = chk(a.autoIgnore), always = chk(a.alwaysAnswer);
     const ignReset = num(a.ignoreResetMin, 0, 1440);
+    const callOrder = order(a.callerOrder);
     const ignore = h('textarea', { placeholder: 'Calls never to call, e.g. K1ABC W9XYZ', rows: 2 }, a.ignore) as HTMLTextAreaElement;
     const tgtMode = h('select', {}, opt('off', 'Off', a.cqTargetMode), opt('include', 'Include', a.cqTargetMode), opt('exclude', 'Exclude', a.cqTargetMode), opt('prefer', 'Prefer', a.cqTargetMode)) as HTMLSelectElement;
     const tgts = h('input', { value: a.cqTargets ?? '', placeholder: 'e.g. DX EU POTA', style: 'text-transform:uppercase' }) as HTMLInputElement;
@@ -230,11 +257,12 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         lab('Prefixes', pfxMode), lab('List', pfxs, '', 'start of the callsign'),
         lab('Never call', ignore, 'full'),
         h('div', { class: 'full section-title' }, 'Giving up'),
-        lab('Give up on a station after (calls)', maxCalls),
+        lab('Give up on a station after (tries)', maxCalls),
         lab('Forget auto-ignored after (min, 0 = never)', ignReset),
         box(autoIgn, 'Auto ignore: when the watchdog stops us calling a station, don\'t call it again', 'check full'),
         h('div', { class: 'full section-title' }, 'Both'),
         box(always, 'Always answer stations calling me, even when TX is off', 'check full'),
+        lab('Several stations calling me', callOrder, 'full', 'Auto works them all, one after the other, then goes back to CQ. After RR73 it listens for one period: if they repeat their report they get RR73 again'),
         h('div', { class: 'full note' }, 'The TX watchdog (Settings) still stops calling after its time without progress, and switches the automation off.')),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
@@ -253,6 +281,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
           cqTargetMode: tgtMode.value as 'off' | 'include' | 'exclude' | 'prefer', cqTargets: tgts.value.trim().toUpperCase(),
           prefixMode: pfxMode.value as 'off' | 'include' | 'exclude', prefixes: pfxs.value.trim().toUpperCase(),
           stopAfter: Math.max(0, Number(stopAfter.value) || 0),
+          callerOrder: callOrder.value as CallerOrder,
         },
       };
       await api.saveSettings(cur);
@@ -279,7 +308,12 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     hrdLine,
     txBanner,
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
+    roleRow,
+    roleNote,
+    foxRow,
     autoRow,
+    foxWork,
+    callersBox,
     h('div', { class: 'tx-dx' }, dxCall, dxGrid, report),
     msgList,
     freeText,
@@ -306,6 +340,24 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     }, h('b', {}, `Tx${i + 1}`), m)));
     autoCq.checked = t.autoCq;
     autoCall.checked = t.autoCall;
+    role.value = t.role;
+    for (const r of ['fox', 'hound'] as const) txPanel.classList.toggle(r, t.role === r);
+    foxRow.hidden = t.role !== 'fox';
+    roleNote.hidden = t.role === 'normal';
+    roleNote.textContent = t.role === 'fox'
+      ? 'You are the Fox: Enable TX calls CQ and works the Hounds that call you, above 1000 Hz. QSOs are logged without asking.'
+      : 'Double-click the Fox to call it. When it answers, your report goes out on its own frequency; its RR73 ends the QSO.';
+    const w = t.working ?? [];
+    foxWork.hidden = !w.length;
+    foxWork.replaceChildren(h('b', {}, 'Working'), ...w.map(q => h('div', {}, h('span', {}, q.call),
+      h('span', {}, `${q.sent} / ${q.rcvd ?? '…'}`), h('span', { class: q.done ? 'ok' : '' }, q.done ? 'RR73 sent' : q.rcvd ? 'RR73 next' : `try ${q.tries}`))));
+    const cs = t.callers ?? [];
+    callersBox.hidden = !cs.length;
+    callersBox.replaceChildren(h('b', {}, `Waiting (${cs.length})`), ...cs.slice(0, 12).map(c => h('span', { class: 'caller' },
+      h('button', { type: 'button', class: 'ghost', title: `${c.grid ? c.grid + ' · ' : ''}${c.snr} dB${c.km >= 0 ? ` · ${c.km} km` : ''} — click to work it next`,
+        onclick: () => set({ a: 'caller', call: c.call }) }, c.call),
+      h('button', { type: 'button', class: 'ghost drop', title: `Drop ${c.call}`, 'aria-label': `Drop ${c.call}`, onclick: () => set({ a: 'caller', call: c.call, drop: true }) }, '✕'))),
+      ...(cs.length > 12 ? [h('span', { class: 'note' }, `+${cs.length - 12}`)] : []));
     const ign = t.autoIgnored ?? [];
     autoInfo.replaceChildren(
       ...(t.autoLeft !== undefined ? [h('span', {}, `QSOs left: ${t.autoLeft}`)] : []),
@@ -387,6 +439,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     (view.querySelector('.ft8-bar .title > span') as HTMLElement).textContent = s.mode;
     txPanel.classList.toggle('no-tx', !def.tx);
     txPanel.classList.toggle('wspr', s.mode === 'WSPR');
+    roleRow.hidden = s.mode !== 'FT8';
     const bands = def.bands;
     band.replaceChildren(...bands.map(([name, hz, note]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}${note ? ` ${note}` : ''}`)),
       ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));
@@ -413,6 +466,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     if (mode === 'WSPR' || mode === 'FST4W') return msg.split(/\s+/)[0].replace(/[<>]/g, '');
     // the station sending: "CQ [DX] CALL GRID" → CALL; "TO FROM ..." → FROM
     const w = msg.split(/\s+/);
+    if (w[1] === 'RR73;' && w[3]) return w[3].replace(/[<>]/g, ''); // a Fox to two Hounds
     if (w[0] === 'CQ') return (w.length > 3 && !/\d/.test(w[1]) && w[1].length <= 4 ? w[2] : w[1]) ?? '';
     return w[1] ?? '';
   };
@@ -425,7 +479,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         list.append(h('div', { class: 'slot-sep' }, `${d.utc.slice(0, 2)}:${d.utc.slice(2, 4)}:${d.utc.slice(4, 6)} · ${d.mode}`));
       }
       const words = d.msg.split(/\s+/);
-      const toMe = !!me && words.includes(me);
+      const toMe = !!me && (words.includes(me) || (words[1] === 'RR73;' && words[2] === me));
       // the station we are working, whoever it is sending to
       const inQso = !toMe && !!tx?.dxCall && words.includes(tx.dxCall.toUpperCase());
       const cls = ['ft8-row',

@@ -703,6 +703,8 @@ export interface Ft8Settings {
   autoLog?: boolean;
   /** Auto CQ / Auto Call options (like WSJT-Z) */
   auto?: AutoSettings;
+  /** FT8 Fox and Hound: my settings as the Fox */
+  fox?: FoxSettings;
   /** WSPR beacon: power reported in the message, dBm */
   wsprDbm?: number;
   /** WSPR beacon: share of 2-minute periods to transmit in, % */
@@ -746,7 +748,15 @@ export interface AutoSettings {
   prefixes?: string;
   /** turn Auto CQ / Auto Call off after this many QSOs (0 = no limit) */
   stopAfter?: number;
+  /** several stations calling me: whose turn it is (default distance) */
+  callerOrder?: CallerOrder;
 }
+
+/** farthest, strongest, or longest waiting first */
+export type CallerOrder = 'distance' | 'snr' | 'first';
+
+/** FT8 Fox: how many Hounds at once (1-5), whose turn it is, and a CQ now and then while there are callers */
+export interface FoxSettings { slots: number; order: CallerOrder; moreCq: boolean }
 export interface RigSettings {
   /** share: DigiStation talks to the radio itself through radio sharing's CAT port (Yaesu), and HRD connects to DigiStation */
   kind: 'vox' | 'hrd' | 'hamlib' | 'share';
@@ -896,7 +906,15 @@ export interface Ft8TxState {
   dialFromRig?: number;
   /** waiting for the user to log this QSO */
   pendingLog?: Ft8Qso;
+  /** FT8 DXpedition mode: the Fox, a Hound calling one, or neither */
+  role: Ft8Role;
+  /** stations calling me that wait their turn, the next one first */
+  callers?: { call: string; grid: string; snr: number; km: number }[];
+  /** Fox: the Hounds in a QSO now */
+  working?: { call: string; sent: string; rcvd?: string; done: boolean; tries: number }[];
 }
+
+export type Ft8Role = 'normal' | 'fox' | 'hound';
 
 export interface Ft8Decode {
   /** slot start, ms since epoch (UTC) */
@@ -1007,7 +1025,10 @@ export type Ft8TxCommand =
   | { a: 'dismissLog' }
   | { a: 'reconnectRig' }
   | { a: 'auto'; cq?: boolean; call?: boolean }
-  | { a: 'unignore'; call?: string };
+  | { a: 'unignore'; call?: string }
+  | { a: 'role'; role: Ft8Role }
+  /** a waiting caller: work it next, or drop it */
+  | { a: 'caller'; call: string; drop?: boolean };
 
 export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 

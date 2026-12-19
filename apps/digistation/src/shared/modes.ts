@@ -21,13 +21,16 @@
  * what they need: T/R period choices, decoder and flags, submodes, when to
  * decode, and the usual dial frequencies.
  */
-import type { AutoSettings, DigiMode } from './types';
+import type { AutoSettings, FoxSettings, DigiMode } from './types';
 
 export const DEFAULT_AUTO: AutoSettings = {
   cqWord: '', callMinSnr: -20, skipWorked: true, skipCallAny: false, skipGridBand: false, skipGridAny: false,
   maxCalls: 3, ignore: '', alwaysAnswer: true, priority: 'snr', treat73AsCq: false, pounce: false,
   autoIgnore: true, ignoreResetMin: 60, cqTargetMode: 'off', cqTargets: '', prefixMode: 'off', prefixes: '', stopAfter: 0,
+  callerOrder: 'distance',
 };
+
+export const DEFAULT_FOX: FoxSettings = { slots: 3, order: 'distance', moreCq: true };
 
 /** Maidenhead locator (4 or 6 chars) → great-circle distance in km. */
 export function gridKm(a: string, b: string): number | null {

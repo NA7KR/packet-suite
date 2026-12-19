@@ -93,6 +93,10 @@ export function senderOf(msg: string, mode: string): { call: string; grid: strin
     const [call, grid] = w;
     return call && CALL.test(call) ? { call, grid: grid && GRID.test(grid) ? grid : '' } : null;
   }
+  if (w[1] === 'RR73;' && w[3]) { // a Fox to two Hounds: K1ABC RR73; W9XYZ <KH7Z> -08
+    const fox = w[3].replace(/^<|>$/g, '');
+    return CALL.test(fox) && !fox.includes('.') ? { call: fox, grid: '' } : null;
+  }
   let i: number;
   if (w[0] === 'CQ' || w[0] === 'QRZ' || w[0] === 'DE') i = w.length >= 3 && !CALL.test(w[1] ?? '') ? 2 : 1;
   else i = 1;
