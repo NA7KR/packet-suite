@@ -16,7 +16,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/** the stylesheet with its light-theme rules always on (light), always off (dark) or left to the browser (system) */
+/** the stylesheet with its light-theme and dark-theme rules on for that theme and off for the other, or left to the browser (system) */
 export function themedCss(css: string, theme: 'dark' | 'light' | 'system' | undefined): string {
-  return theme === 'system' ? css : css.replace(/@media \(prefers-color-scheme: light\)/g, theme === 'light' ? '@media all' : '@media not all');
+  if (theme === 'system') return css;
+  const light = theme === 'light';
+  return css.replace(/@media \(prefers-color-scheme: (light|dark)\)/g, (_m, c: string) => ((c === 'light') === light ? '@media all' : '@media not all'));
 }

@@ -24,6 +24,7 @@
 import type { CallerOrder, DigiMode, Ft8Decode, Ft8Event, Ft8Role, Ft8Status, Ft8TxState, PacketApi, Settings } from '../shared/types';
 import { MODES, modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes.js';
 import { wsjtNow } from '../shared/bandplan.js';
+import { bandOf } from '../shared/bands.js';
 import { createFreqBar } from './freqbar.js';
 import { h, toast } from './ui.js';
 
@@ -73,6 +74,9 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   let lastSlot = 0;
   let stick = true;
 
+  /** the app's copy of the settings follows what is saved here, or its next save would undo it */
+  const keepFt8 = (saved: Settings) => { settings().ft8 = saved.ft8; };
+
   // ---------------- toolbar
   const dot = h('span', { class: 'status-dot' });
   const tabLabel = h('span', {}, 'Digital');
@@ -85,7 +89,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const modeBox = h('div', { class: 'row' }, modeSel, periodSel, subSel);
   modeSel.onchange = async () => {
     // keep the band when switching mode; the radio stays where it is when the mode is not used on HF
-    const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0];
+    const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0] ?? bandOf(status.dialHz);
     const def = modeDef(modeSel.value as DigiMode);
     const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? status.dialHz;
     status = await api.ft8Set({ mode: def.id, dialHz: hz });
@@ -93,7 +97,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   periodSel.onchange = async () => { status = await api.ft8Set({ period: Number(periodSel.value) }); renderStatus(); };
   subSel.onchange = async () => { status = await api.ft8Set({ submode: subSel.value }); renderStatus(); };
-  const band = h('select', { class: 'band dial-sel', title: 'Dial frequency (USB)' }) as HTMLSelectElement;
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
   const levelBar = h('i');
   const levelText = h('span', { class: 'lvl-text' }, '—');
@@ -166,7 +169,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   txLevel.addEventListener('change', async () => {
     const cur = await api.getSettings();
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
-    await api.saveSettings(cur).catch(e => toast((e as Error).message, 'err'));
+    await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
   });
   const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
@@ -221,7 +224,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     const cur = await api.getSettings();
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }),
       fox: { slots: Number(foxSlots.value), order: foxOrder.value as CallerOrder, moreCq: foxCq.checked } };
-    await api.saveSettings(cur).catch(e => toast((e as Error).message, 'err'));
+    await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
   };
   for (const el of [foxSlots, foxOrder, foxCq]) el.addEventListener('change', () => { void saveFox(); });
   const foxRow = h('div', { class: 'tx-fox', hidden: true },
@@ -308,7 +311,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
           callerOrder: callOrder.value as CallerOrder,
         },
       };
-      await api.saveSettings(cur);
+      keepFt8(await api.saveSettings(cur));
       dlg.close();
       toast('Auto options saved', 'ok');
     });
@@ -424,12 +427,19 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
 
   const freq = createFreqBar(api, settings, () => ({
     mode: wsjtNow(status.mode, tx?.txFreq), dialHz: tx?.dialFromRig ?? status.dialHz, dialName: tx?.dialFromRig ? 'Radio on' : 'Dial',
-    pick: status.dialHz, busy: tx?.transmitting, rigMode: () => 'DATA',
-  }), async dialHz => { if (tx) tx = { ...tx, dialFromRig: dialHz }; status = await api.ft8Set({ dialHz }); renderStatus(); });
+    mine: settings().ft8?.myFreqs?.[status.mode], pick: status.dialHz, busy: tx?.transmitting, rigMode: () => 'DATA',
+  }), async dialHz => { if (tx) tx = { ...tx, dialFromRig: dialHz }; status = await api.ft8Set({ dialHz }); renderStatus(); },
+  async dialHz => { status = await api.ft8Set({ dialHz }); renderStatus(); },
+  async list => {
+    const cur = await api.getSettings();
+    const ft8 = cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false };
+    cur.ft8 = { ...ft8, myFreqs: { ...ft8.myFreqs, [status.mode]: list } };
+    keepFt8(await api.saveSettings(cur));
+  });
   const view = h('section', { class: 'view ft8-view' },
     h('div', { class: 'toolbar ft8-bar' },
       h('div', { class: 'title' }, h('span', {}, 'FT8'), h('span', { class: 'sub dial' })),
-      modeBox, band, level,
+      modeBox, level,
       h('div', { class: 'slot', title: 'UTC time and position in the current slot' }, clock, h('div', { class: 'slot-bar' }, slotBar)),
       startBtn),
     freq.el,
@@ -466,9 +476,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     txPanel.classList.toggle('no-tx', !def.tx);
     txPanel.classList.toggle('wspr', s.mode === 'WSPR');
     roleRow.hidden = s.mode !== 'FT8';
-    const bands = def.bands;
-    band.replaceChildren(...bands.map(([name, hz, note]) => h('option', { value: hz, selected: hz === s.dialHz }, `${name}  ${fmtMHz(hz)}${note ? ` ${note}` : ''}`)),
-      ...(bands.some(b => b[1] === s.dialHz) ? [] : [h('option', { value: s.dialHz, selected: true }, fmtMHz(s.dialHz))]));
     (view.querySelector('.dial') as HTMLElement).textContent = `${fmtMHz(s.dialHz)} MHz USB`;
     freq.update();
     startBtn.textContent = s.running ? 'Stop' : 'Start';
@@ -482,7 +489,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     if (s.error) statusLine.textContent = s.error + (bits.length ? ' · ' + bits.join(' · ') : '');
   };
 
-  band.onchange = async () => { status = await api.ft8Set({ dialHz: Number(band.value) }); renderStatus(); };
   startBtn.onclick = async () => {
     try { status = status.running ? await api.ft8Stop() : await api.ft8Start(); renderStatus(); }
     catch (e) { toast((e as Error).message, 'err'); }

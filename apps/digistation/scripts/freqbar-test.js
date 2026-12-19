@@ -78,7 +78,7 @@ async function run() {
   const shot = async name => { if (shots) { await js("document.querySelectorAll('.toast').forEach(t => t.remove())"); await sleep(300); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, name + '.png'), (await w.webContents.capturePage()).toPNG()); } };
   await waitFor(() => js("!!document.querySelector('#open-freedv')?.onclick"));
   const bar = () => js(`(() => { const b = document.querySelector('.view.active .freq-bar'); if (!b) return null;
-    const s = b.querySelector('select'), st = b.querySelector('.freq-state'), t = b.querySelector('button');
+    const s = b.querySelector('select'), st = b.querySelector('.freq-state'), t = [...b.querySelectorAll('button')].find(x => x.textContent === 'Tune radio');
     return { list: [...s.options].map(o => o.text), value: s.value, button: !t.hidden && !t.disabled, state: st.hidden ? '' : st.textContent, cls: st.className, hint: b.querySelector('.note').textContent, right: b.scrollWidth <= b.clientWidth }; })()`);
   const country = async code => {
     await js("document.querySelector('#open-settings').click()");
@@ -92,7 +92,7 @@ async function run() {
   const open = async id => { await js("document.querySelector('#open-" + id + "').click()"); await sleep(400); return waitFor(bar); };
   // choose the row starting with this and press the button; what the radio got
   const tune = async start => {
-    await js(`(() => { const s = document.querySelector('.view.active .freq-bar select'); s.value = [...s.options].find(o => o.text.startsWith('${start}')).value; document.querySelector('.view.active .freq-bar button').click(); })()`);
+    await js(`(() => { const s = document.querySelector('.view.active .freq-bar select'); s.value = [...s.options].find(o => o.text.startsWith('${start}')).value; [...document.querySelectorAll('.view.active .freq-bar button')].find(x => x.textContent === 'Tune radio').click(); })()`);
     await sleep(900);
     return { ...radio };
   };
@@ -130,9 +130,39 @@ async function run() {
   is('FT8 40 m', await tune('40m'), { hz: 7074000, mode: 'PKTUSB' });
   is('FT8 screen follows', await js("document.querySelector('.view.active .dial').textContent"), '7.074 MHz USB');
   await shot('ft8-us');
+  is('FT8 has one frequency list', await js("[...document.querySelectorAll('.view.active select')].filter(s => [...s.options].some(o => o.text.includes('7.074'))).length"), 1);
+  // choosing in the list is enough, no button
+  const pick = async start => { await js(`(() => { const s = document.querySelector('.view.active .freq-bar select'); s.value = [...s.options].find(o => o.text.startsWith('${start}')).value; s.dispatchEvent(new Event('change')); })()`); await sleep(900); };
+  await pick('20m');
+  is('FT8: choosing 20 m moves the radio', [radio.hz, await js("document.querySelector('.view.active .dial').textContent")], [14074000, '14.074 MHz USB']);
+  await js(`(() => { const s = [...document.querySelectorAll('.view.active .ft8-bar select')][0]; s.value = 'FT4'; s.dispatchEvent(new Event('change')); })()`);
+  await sleep(900);
+  is('FT4: the list follows', [(await bar()).value, radio.hz], ['14080000 USB', 14080000]);
+  await js(`(() => { const s = [...document.querySelectorAll('.view.active .ft8-bar select')][0]; s.value = 'FT8'; s.dispatchEvent(new Event('change')); })()`);
+  await sleep(900);
+  is('the standard ones are named', (await bar()).list.every(x => x.includes(' · STD')), true);
+  // my own frequency: added in MHz, listed by its name, gone to like the others
+  await js("[...document.querySelectorAll('.view.active .freq-bar button')].find(x => x.textContent.startsWith('My freq')).click()");
+  await js(`(() => { const d = document.querySelector('#freq-dialog'), i = d.querySelectorAll('input'); i[0].value = '14.090'; i[1].value = 'K1ABC'; d.querySelector('button[type=submit]').click(); })()`);
+  await sleep(600);
+  await shot('my-freqs');
+  await js("document.querySelector('#freq-dialog').close()");
+  b = await bar();
+  is('my frequency is listed', [b.list.at(-1), b.right], ['20m · 14.090 MHz USB · K1ABC', true]);
+  await pick('20m · 14.090');
+  is('my frequency: the radio goes there', [radio.hz, (await bar()).value], [14090000, '14090000 USB']);
+  await shot('ft8-mine');
+  await country('US');
+  is('my frequency is still there after Settings', (await bar()).list.at(-1), '20m · 14.090 MHz USB · K1ABC');
+  await js("[...document.querySelectorAll('.view.active .freq-bar button')].find(x => x.textContent.startsWith('My freq')).click()");
+  await js("document.querySelector('#freq-dialog .my-freq button').click()"); await sleep(600);
+  await js("document.querySelector('#freq-dialog').close()");
+  is('my frequency removed; the dial is still shown', (await bar()).list.filter(x => !x.includes(' · STD')), ['14.090 MHz · set now']);
+  await pick('60m');
   await country('GB');
   b = await bar();
   is('UK: no FT8 on 60 m', b.list.some(x => x.startsWith('60m')), false);
+  is('UK: a dial that is not in the list is shown', [b.list.at(-1).endsWith('set now'), b.value.split(' ')[0]], [true, String(radio.hz)]);
   is('UK: the bar fits', b.right, true);
   await country('FR');
   await open('psk');

@@ -629,6 +629,16 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
   .ft8-row.cq { color: #15803d; }
   .ft8-row.me { color: #b91c1c; }
 }
+/* dark theme: a call to you, and the station you are working, stand out as red on white (not with the underline style) */
+@media (prefers-color-scheme: dark) {
+  body:not(.hl-underline) .ft8-row.me { color: #c80000; background: #fff; font-weight: 700; opacity: 1; }
+  body:not(.hl-underline) .ft8-row.me.flash { animation-name: ft8-flash-dark; }
+  body:not(.hl-underline) .ft8-row.me :is(.ctry, .dist) { color: inherit; }
+  body:not(.hl-underline) .ft8-row.me .b4.yes { color: #a16207; }
+  body:not(.hl-underline) .ft8-row.me .b4.conf { color: #15803d; }
+  body:not(.hl-underline) .ft8-row.me .b4.no { color: #c2410c; }
+}
+@keyframes ft8-flash-dark { from { background: #c80000; color: #fff; } }
 @media (max-width: 720px) {
   /* a phone: DT and Freq make room for the worked-before columns */
   .ft8-head, .ft8-row { grid-template-columns: 46px 26px minmax(0, 1fr) repeat(3, 13px) 20px 13px 20px; gap: 3px; padding: 2px 6px; font-size: 12px; }
@@ -849,6 +859,8 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+.my-freqs { display: grid; gap: 4px; }
+.my-freq { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 13px var(--mono); }
 
 /* FT8 transmit panel: HRD not on radio sharing, the live TX level, the radio's ALC */
 .ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }

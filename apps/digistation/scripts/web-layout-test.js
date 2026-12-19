@@ -60,6 +60,12 @@ async function run() {
   const load = async () => { await w.loadURL(base + '/'); await sleep(1200); };
   const bg = () => js("return getComputedStyle(document.body).backgroundColor");
 
+  // rows as the FT8 screen makes them: a call to us, the station we work, one not worked yet, one worked
+  const rows = () => js(`document.querySelector('#open-ft8').click(); await w(400); const l = document.querySelector('.ft8-view.active .ft8-list');
+    const row = (c, m) => '<div class="ft8-row ' + c + '"><span>120000</span><span>-10</span><span>0.1</span><span>1500</span><span class="msg">' + m + '</span><span class="b4 yes">✓</span><span class="b4 no">✗</span><span class="b4 conf">✓</span><span class="b4 na col-cty">–</span><span class="b4 yes">✓</span><span class="ctry"><span class="lotw">LoTW</span><span class="name">United States</span><span class="dist"> [900mi]</span></span></div>';
+    l.innerHTML = row('cq dx-new', 'CQ W1AW FN31') + row('me dx-new', 'N0CALL W1AW FN31') + row('me qso dx-done', 'K1ABC W1AW -12') + row('me doubtful', 'N0CALL K1ABC R-08') + row('cq dx-done', 'CQ K1ABC FN42');
+    return [...l.querySelectorAll('.ft8-row.me')].map(e => { const s = getComputedStyle(e); return s.color + ' on ' + s.backgroundColor; });`);
+
   // the theme is the app's, whatever the browser's own is
   nativeTheme.themeSource = 'light';
   await load();
@@ -70,8 +76,12 @@ async function run() {
   is('saving settings keeps the browser connected', await js("return (await packet.getSettings()).theme"), 'light');
   await load();
   is('light in Settings, a dark browser: light', await bg(), 'rgb(241, 245, 249)');
+  is('light: calls to us are dark red', (await rows()).every(c => c.startsWith('rgb(185, 28, 28) on ') && !c.endsWith('rgb(255, 255, 255)')), true);
+  await shot('rows-light');
   await js(`const s = await packet.getSettings(); await packet.saveSettings({ ...s, theme: 'dark' });`);
   await load();
+  is('dark: calls to us are red on white', await rows(), Array(3).fill('rgb(200, 0, 0) on rgb(255, 255, 255)'));
+  await shot('rows-dark');
 
   for (const [n, x, y] of [['phone', 375, 812], ['phone-sideways', 812, 375], ['small-laptop', 1024, 600], ['laptop', 1280, 720]]) {
     await size(x, y);

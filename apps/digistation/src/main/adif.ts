@@ -19,15 +19,10 @@
 // ADIF (Amateur Data Interchange Format) records for logged QSOs, and sending
 // them to a logbook (HRD Logbook's QSO Forwarding, N1MM, Log4OM …) over UDP.
 import dgram from 'node:dgram';
+import { bandOf } from '../shared/bands';
 import type { Ft8Qso, LogSettings } from '../shared/types';
 
-const BANDS: [string, number, number][] = [
-  ['2190m', 0.1357, 0.1378], ['630m', 0.472, 0.479], ['160m', 1.8, 2.0], ['80m', 3.5, 4.0], ['60m', 5.06, 5.45],
-  ['40m', 7.0, 7.3], ['30m', 10.1, 10.15], ['20m', 14.0, 14.35], ['17m', 18.068, 18.168], ['15m', 21.0, 21.45],
-  ['12m', 24.89, 24.99], ['10m', 28.0, 29.7], ['6m', 50, 54], ['4m', 70, 71], ['2m', 144, 148], ['1.25m', 222, 225], ['70cm', 420, 450],
-];
-
-export const bandOf = (hz: number) => BANDS.find(([, lo, hi]) => hz / 1e6 >= lo && hz / 1e6 <= hi)?.[0] ?? '';
+export { bandOf };
 
 const field = (name: string, v: string | undefined) => (v ? `<${name}:${Buffer.byteLength(v, 'utf8')}>${v} ` : '');
 
