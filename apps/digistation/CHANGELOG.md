@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+### Changed
+- **Dark theme: calls to you, and the station you are working, are red on white** in the FT8 decode list, so they stand
+  out. New ones still flash first. The light theme is unchanged, and so is the underline highlight style.
+
 ## 0.1.38 — 2026-12-19
 
 ### Added

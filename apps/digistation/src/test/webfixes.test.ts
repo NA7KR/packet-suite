@@ -68,4 +68,6 @@ test('the web page\'s stylesheet follows the theme in Settings', () => {
   for (const t of ['dark', 'light', undefined] as const) assert.equal(asks(themedCss(css, t)), 0, String(t));
   assert.equal(themedCss('@media (prefers-color-scheme: light) {', 'light'), '@media all {');
   assert.equal(themedCss('@media (prefers-color-scheme: light) {', 'dark'), '@media not all {');
+  assert.equal(themedCss('@media (prefers-color-scheme: dark) {', 'dark'), '@media all {');
+  assert.equal(themedCss('@media (prefers-color-scheme: dark) {', 'light'), '@media not all {');
 });
