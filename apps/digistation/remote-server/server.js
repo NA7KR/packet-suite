@@ -24,6 +24,8 @@
  * and no codes or addresses are logged.
  * Settings (environment): PORT, STUN_PORT, ORIGIN (https://name:port), STATE_DIRECTORY (for stations.json), CREDENTIALS_DIRECTORY
  * with cert.pem and key.pem; LOCAL=1 for a test on 127.0.0.1 without a certificate.
+ * Two servers: ALSO is the other one's https://name:port, set on both. Stations stay on both, and a phone's page tries the other
+ * one when this one doesn't answer. On the backup COPY=1: its stations.json is a copy of the main one's, so it adds nobody itself.
  */
 const crypto = require('crypto');
 const dgram = require('dgram');
@@ -32,7 +34,8 @@ const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 const { Stations, CALL } = require('./stations.js');
 
-const { PORT = 8443, STUN_PORT = 3478, ORIGIN, STATE_DIRECTORY, CREDENTIALS_DIRECTORY: CRED = '', LOCAL } = process.env;
+const { PORT = 8443, STUN_PORT = 3478, ORIGIN, STATE_DIRECTORY, CREDENTIALS_DIRECTORY: CRED = '', LOCAL, COPY } = process.env;
+const ALSO = process.env.ALSO ? new URL(process.env.ALSO).origin : '', ORIGINS = [ORIGIN, ...(ALSO ? [ALSO] : [])];
 if (!ORIGIN || !STATE_DIRECTORY) throw new Error('ORIGIN and STATE_DIRECTORY must be set');
 const HOST = LOCAL ? '127.0.0.1' : '0.0.0.0';
 const MAX_PHONES = 200, MAX_SOCKETS = 1500, MAX_FROM_ONE = 20, PHONE_MESSAGES = 80, PHONE_MS = 120000, WAIT_MS = 330000, FIRST_MS = 8000;
@@ -43,20 +46,36 @@ const log = t => console.log(t);
 
 const sha = t => `'sha256-${crypto.createHash('sha256').update(t).digest('base64')}'`;
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n');
-const page = read('phone.html').replace('STUN_PORT', () => String(+STUN_PORT)), screen = read('screen.html');
+const page = read('phone.html').replace('STUN_PORT', () => String(+STUN_PORT)).replace('ALSO_SERVER', () => ALSO), screen = read('screen.html');
 const banner = fs.readFileSync(path.join(__dirname, 'banner.jpg'));     // the picture of packet.na7kr.radio, from here so that the page loads nothing from elsewhere
 const inner = tag => page.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1];
 const HEAD = {
-  'Content-Security-Policy': `default-src 'none'; script-src ${sha(inner('script'))}; style-src ${sha(inner('style'))}; frame-src ${ORIGIN}/screen; img-src 'self' data:; connect-src 'self' ${ORIGIN.replace(/^http/, 'ws')}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  'Content-Security-Policy': `default-src 'none'; script-src ${sha(inner('script'))}; style-src ${sha(inner('style'))}; frame-src ${ORIGINS.map(o => o + '/screen').join(' ')}; worker-src 'self'; img-src 'self' data:; connect-src 'self' ${ORIGINS.map(o => o.replace(/^http/, 'ws')).join(' ')}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store',
   ...(LOCAL ? {} : { 'Strict-Transport-Security': 'max-age=86400' }),
 };
 // The frame the station's own screens run in. They come from the station, not from here, so the frame is shut in: an origin of
 // its own (no access to this site's storage or the phone's pass), and no way to load or send anything except through the page.
-const FRAME = { ...HEAD, 'Content-Security-Policy': `sandbox allow-scripts allow-modals allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${ORIGIN}` };
+const FRAME = { ...HEAD, 'Content-Security-Policy': `sandbox allow-scripts allow-modals allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors ${ORIGINS.join(' ')}` };
+// Keeps a copy of the page on the phone, for when this server is down and the other one has to do: the newest page when it can be had.
+const WORKER = `'use strict';
+const FILES = ['/', '/banner.jpg'];
+addEventListener('install', e => { skipWaiting(); e.waitUntil(caches.open('page').then(c => c.addAll(FILES))); });
+addEventListener('activate', e => e.waitUntil(clients.claim()));
+addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || !FILES.includes(u.pathname)) return;
+  e.respondWith((async () => {
+    const kept = await caches.open('page'), stop = new AbortController(), t = setTimeout(() => stop.abort(), 5000);
+    try { const r = await fetch(u.pathname, { signal: stop.signal }); clearTimeout(t); if (r.ok) e.waitUntil(kept.put(u.pathname, r.clone())); return r; }
+    catch { return (await kept.match(u.pathname)) ?? Response.error(); }
+  })());
+});
+`;
 function web(q, r) {
   if (q.method !== 'GET' && q.method !== 'HEAD') { r.writeHead(405, HEAD); r.end(); return; }
   if (q.url === '/screen') { r.writeHead(200, { ...FRAME, 'Content-Type': 'text/html; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : screen); return; }
+  if (q.url === '/sw.js') { r.writeHead(200, { ...HEAD, 'Content-Type': 'text/javascript; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : WORKER); return; }
   if (q.url === '/banner.jpg') { r.writeHead(200, { ...HEAD, 'Content-Type': 'image/jpeg', 'Content-Length': banner.length, 'Cache-Control': 'public, max-age=86400' }); r.end(q.method === 'HEAD' ? undefined : banner); return; }
   if (q.url !== '/') { r.writeHead(404, { ...HEAD, 'Content-Type': 'text/plain' }); r.end('Not found'); return; }
   r.writeHead(200, { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : page);
@@ -88,7 +107,7 @@ const from = new Map();                // how many sockets an address has
 server.on('upgrade', (q, sock, head) => {
   sock.on('error', () => {});
   const o = q.headers.origin, ip = q.socket.remoteAddress;     // a browser always says where its page came from; a station sends none
-  if (q.url !== '/ws' || (o !== undefined && o !== ORIGIN) || wss.clients.size >= MAX_SOCKETS || (from.get(ip) ?? 0) >= MAX_FROM_ONE) { sock.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
+  if (q.url !== '/ws' || (o !== undefined && !ORIGINS.includes(o)) || wss.clients.size >= MAX_SOCKETS || (from.get(ip) ?? 0) >= MAX_FROM_ONE) { sock.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
   wss.handleUpgrade(q, sock, head, ws => {
     from.set(ip, (from.get(ip) ?? 0) + 1);
     ws.on('close', () => { const n = from.get(ip) - 1; if (n) from.set(ip, n); else from.delete(ip); });
@@ -106,14 +125,15 @@ function first(ws, ip, browser) {
     const m = parse(raw), call = m && text(m.call, 12).toUpperCase();
     if (!m || !CALL.test(call)) { send(ws, { no: 'call' }); ws.close(); return; }
     const st = !browser && typeof m.station === 'string' && m.station.length >= 32 ? list.check(call, m.station) : null;
+    if (st) ws.key = m.station;
     if (st === 'ok') { asStation(ws, call); return; }          // an approved station may come back as often as it likes
     const n = (tries.get(ip) ?? 0) + 1;
     if (n > TRIES || ++triesAll > TRIES_ALL) { send(ws, { no: 'tries' }); ws.close(); return; }
     tries.set(ip, n);
     if (st === null) { if (m.station) ws.close(); else asPhone(ws, call, m); return; }
     if (st === 'other') { send(ws, { no: 'taken' }); ws.close(); return; }
-    if (st === 'new' && !list.add(call, m.station)) { send(ws, { no: 'full' }); ws.close(); return; }
-    if (st === 'new') log(`${call} asks to be added`);
+    if (st === 'new' && !COPY && !list.add(call, m.station)) { send(ws, { no: 'full' }); ws.close(); return; }
+    if (st === 'new' && !COPY) log(`${call} asks to be added`);
     waiting.get(call)?.close();
     waiting.set(call, ws);
     ws.on('close', () => { if (waiting.get(call) === ws) waiting.delete(call); });
@@ -125,15 +145,15 @@ function parse(raw) { try { const m = JSON.parse(raw.toString()); return m && ty
 // The list is also changed from outside (admin.js): approved stations go on at once, removed ones off.
 setInterval(() => {
   if (!list.reload()) return;
-  for (const [call, ws] of [...waiting]) { const s = list.state(call); if (s === 'ok') { waiting.delete(call); asStation(ws, call); } else if (!s) ws.close(); }
-  for (const [call, ws] of [...online]) if (list.state(call) !== 'ok') ws.close();
+  for (const [call, ws] of [...waiting]) { const s = list.check(call, ws.key); if (s === 'ok') { waiting.delete(call); asStation(ws, call); } else if (s === 'other' || (s === 'new' && !COPY)) ws.close(); }
+  for (const [call, ws] of [...online]) if (list.check(call, ws.key) !== 'ok') ws.close();
 }, LOCAL ? 200 : 3000).unref();
 
 function asStation(ws, call) {
   online.get(call)?.close();
   online.set(call, ws);
   log(`${call} connected`);
-  send(ws, { welcome: 1 });
+  send(ws, { welcome: 1, ...(ALSO ? { also: ALSO } : {}) });
   ws.on('message', raw => {
     const m = parse(raw), p = m && phones.get(m.to);
     if (!p || p.station !== ws) return;

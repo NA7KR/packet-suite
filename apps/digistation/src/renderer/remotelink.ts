@@ -23,17 +23,16 @@
  */
 interface Station {
   intro(m: object): void; state(id: number, s: string): void; heard(id: number, text: string): void;
-  onNew(f: (id: number) => void): void;
+  onNew(f: (id: number, stun: string[]) => void): void;
   onDrop(f: (id: number) => void): void;
   onIntro(f: (m: { phone: number; sdp?: RTCSessionDescriptionInit; cand?: RTCIceCandidateInit }) => void): void;
   onSend(f: (m: { id: number; live: boolean; zip: boolean; data: Uint8Array }) => void): void;
 }
 const station = (window as unknown as { station: Station }).station;
-const stun = new URLSearchParams(location.search).get('stun') ?? '';
 const BLOCK = 16384, AHEAD = 131072, LIVE_MAX = 65536, WAITING_MAX = 8 * 1048576, QUIET_MS = 15000;
 
 class Phone {
-  private pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: stun }] : [] });
+  private pc: RTCPeerConnection;
   private ch: RTCDataChannel | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private early: RTCIceCandidateInit[] = [];
@@ -42,7 +41,8 @@ class Phone {
   private heardAt = Date.now();
   private watch = setInterval(() => { if (Date.now() - this.heardAt > (this.ch ? QUIET_MS : 60000)) this.close('nothing heard'); }, 1000);
 
-  constructor(private id: number) {
+  constructor(private id: number, stun: string[]) {
+    this.pc = new RTCPeerConnection({ iceServers: stun.length ? [{ urls: stun }] : [] });
     this.pc.onicecandidate = e => { if (e.candidate?.candidate) station.intro({ to: id, cand: e.candidate.toJSON() }); };
     this.pc.onconnectionstatechange = () => { if (this.pc.connectionState === 'failed') this.close('failed'); };
     this.pc.ondatachannel = e => {
@@ -108,7 +108,7 @@ class Phone {
 }
 
 const phones = new Map<number, Phone>();
-station.onNew(id => { phones.set(id, new Phone(id)); });
+station.onNew((id, stun) => { phones.set(id, new Phone(id, stun)); });
 station.onDrop(id => phones.get(id)?.close('removed'));
 station.onIntro(m => phones.get(m.phone)?.intro(m));
 station.onSend(m => phones.get(m.id)?.send(m));

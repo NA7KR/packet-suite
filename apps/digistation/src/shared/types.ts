@@ -1136,6 +1136,8 @@ export interface RemoteStatus {
   name: string;
   /** the page to open, without a code */
   page: string;
+  /** the backup introduction server, when there is one */
+  also?: { page: string; online: boolean };
   /** the code for a new device and when it ends, while one is asked for */
   code?: string; codeEnds?: number;
   devices: RemoteDevice[];

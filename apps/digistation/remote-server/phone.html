@@ -48,14 +48,15 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 <div id="live" hidden><div id="bar"><span id="dot"></span><span id="line">Looking only</span><button id="halt" hidden>Stop TX</button><button id="control" class="second" hidden>Control</button><button id="leave" class="second">Disconnect</button></div><div id="asks" role="alert"></div><iframe id="screen" title="DigiStation" sandbox="allow-scripts allow-modals allow-forms"></iframe></div>
 <script>
 'use strict';
-const $ = id => document.getElementById(id), KEY = 'ds-remote', GIVE_UP_MS = 25000, LOST_MS = 12000;
+const $ = id => document.getElementById(id), KEY = 'ds-remote', GIVE_UP_MS = 25000, LOST_MS = 12000, NO_SERVER_MS = 6000;
+const SERVERS = [location.origin, 'ALSO_SERVER'].filter(Boolean);      // the second one when the first doesn't answer, or the station isn't there
 const NO = {
   code: 'That code is not right, or it has been used. Show a new one in DigiStation: Settings → Remote access.', pass: 'This device is not let in any more. Sign in again.', password: 'Wrong callsign or password.',
   nopassword: 'This station has no password set. Use the code shown in DigiStation: Settings → Remote access.', locked: 'Too many wrong tries at this station. Wait 10 minutes.', backup: 'That backup code is not right. Sign in again to try another.',
   denied: 'It was not allowed, or nobody answered.', station: 'That station is not connected right now. Its computer has to be on, with DigiStation running.', call: 'That is not a callsign.',
   busy: 'Too many devices at the moment. Try again in a minute.', tries: 'Too many tries from here. Wait 10 minutes.',
 };
-let pc = null, ch = null, ws = null, port = null, mic = null, timer = 0, run = 0, again = 0, dropped = false, last = null, may = {};
+let pc = null, ch = null, ws = null, port = null, mic = null, timer = 0, run = 0, again = 0, dropped = false, last = null, may = {}, server = SERVERS[0];
 
 function kindOf(c) {       // what sort of address, not the address itself
   const a = (c.candidate || '').split(' ')[4] || '';
@@ -152,7 +153,7 @@ function toScreen(text) {
   port = c.port1;
   port.onmessage = e => { if (typeof e.data !== 'string' || e.data.length > 60000) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (typeof m?.id === 'number' && typeof m.m === 'string') say(JSON.stringify({ id: m.id, m: m.m, a: m.a, w: Date.now() })); };   // requests only, not Control or Allow
   f.onload = () => { f.onload = null; f.contentWindow.postMessage(text, '*', [c.port2]); };
-  f.src = '/screen';
+  f.src = server + '/screen';
   live(true);
 }
 
@@ -171,11 +172,21 @@ async function connect(how) {
     mic = m;
   }
   const withMic = !!mic;
-  show('Asking for the station…');
-  ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
-  ws.onopen = () => tell({ call, name: device(), ...(pass ? { pass } : how.code ? { code: how.code } : { login: 1 }) });
-  ws.onclose = () => { if (mine() && !up) end('Not connected', 'The server closed the connection. Try again.'); };
-  ws.onmessage = e => { const m = JSON.parse(e.data); queue = queue.then(async () => {
+  dial(0, 'The server does not answer. Try again in a few minutes.');
+
+  function dial(n, why) {
+    server = SERVERS[n];
+    const s = ws = new WebSocket(server.replace(/^http/, 'ws') + '/ws'), here = () => mine() && ws === s;
+    let heard = false;
+    const next = reason => { if (!here() || up) return; ws = null; clearTimeout(slow); s.close(); if (n + 1 < SERVERS.length) dial(n + 1, reason); else end('Not connected', reason); };
+    let slow = setTimeout(() => next(why), NO_SERVER_MS + (n ? 4000 : 0));
+    show('Asking for the station…', n ? 'Trying the other server…' : '');
+    // the server is there: from now on it is the station that is waited for, and a code that was sent must not be sent again
+    s.onopen = () => { if (!here()) return; clearTimeout(slow); slow = setTimeout(() => { if (here() && !heard) end('Not connected', 'The station does not answer. Try again in a minute.'); }, GIVE_UP_MS); tell({ call, name: device(), ...(pass ? { pass } : how.code ? { code: how.code } : { login: 1 }) }); };
+    s.onclose = () => { if (!here() || up) return; if (heard) end('Not connected', 'The server closed the connection. Try again.'); else next(why); };
+    s.onmessage = e => { const m = JSON.parse(e.data); if (!here()) return; if (m.no === 'station') { next(NO.station); return; } heard = true; clearTimeout(slow); $('more').textContent = ''; take(m); };
+  }
+  function take(m) { queue = queue.then(async () => {
     if (!mine()) return;
     if (m.no) { if (m.no === 'pass') keep(call, ''); end('Not connected', NO[m.no] ?? 'The station said no.'); $('call').value = call; return; }
     if (m.ask) { show('Checking the password…'); tell({ proof: await prove(how.password, m.ask) }); how.password = ''; return; }
@@ -183,11 +194,11 @@ async function connect(how) {
     if (m.ok) { $('wait').hidden = true; if (m.pass) keep(call, m.pass); await start(); return; }
     if (m.sdp) { await pc.setRemoteDescription(m.sdp); for (const c of early.splice(0)) await pc.addIceCandidate(c); }
     if (m.cand) { if (pc.remoteDescription) await pc.addIceCandidate(m.cand); else early.push(m.cand); }
-  }).catch(err => { if (mine()) end('Something went wrong', String(err)); }); };
+  }).catch(err => { if (mine()) end('Something went wrong', String(err)); }); }
 
   async function start() {
     show('Station found, connecting directly…');
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:' + location.hostname + ':STUN_PORT' }] });
+    pc = new RTCPeerConnection({ iceServers: [{ urls: SERVERS.map(s => 'stun:' + new URL(s).hostname + ':STUN_PORT') }] });
     pc.onicecandidate = e => { if (e.candidate?.candidate) { kinds.add(kindOf(e.candidate)); tell({ cand: e.candidate.toJSON() }); } else if (!e.candidate) micOff(); };
     pc.onconnectionstatechange = () => { if (mine() && pc.connectionState === 'failed') { if (up) lost(); else blocked(); } };
     setTimeout(() => { if (mine() && !up) blocked(); }, GIVE_UP_MS);
@@ -269,6 +280,7 @@ function fromLink() {
   $('scanned')?.remove();
   $('more').after(b);
 }
+navigator.serviceWorker?.register('/sw.js').catch(() => { /* private browsing: without the copy */ });
 window.addEventListener('hashchange', fromLink);
 live(false);
 fromLink();

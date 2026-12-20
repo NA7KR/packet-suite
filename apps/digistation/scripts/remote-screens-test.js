@@ -29,7 +29,7 @@ const os = require('os');
 const path = require('path');
 const { WebSocket } = require('ws');
 const BROWSER = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(f => fs.existsSync(f));
-const shots = process.argv[2], PORT = 18445, STUN = 13480, ORIGIN = `http://127.0.0.1:${PORT}`, CALL = 'N0CALL', PASS = 'a long test password ' + crypto.randomInt(1e6);
+const shots = process.argv[2], PORT = 18445, STUN = 13480, ORIGIN = `http://127.0.0.1:${PORT}`, CALL = 'N0CALL', PASS = 'a long test password ' + crypto.randomInt(1e6), PORT2 = 18446, ORIGIN2 = `http://127.0.0.1:${PORT2}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-remote-')), state = path.join(tmp, 'state'), logFile = path.join(tmp, 'ds', 'data', 'logs', 'remote.log');
 fs.mkdirSync(state);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -53,7 +53,9 @@ async function attach(url) {
 }
 
 (async () => {
-  const srv = run(process.execPath, ['remote-server/server.js'], { LOCAL: '1', TRIES: '60', PORT, STUN_PORT: STUN, ORIGIN, STATE_DIRECTORY: state });
+  const srv = run(process.execPath, ['remote-server/server.js'], { LOCAL: '1', TRIES: '60', PORT, STUN_PORT: STUN, ORIGIN, ALSO: ORIGIN2, STATE_DIRECTORY: state });
+  const state2 = path.join(tmp, 'state2'); fs.mkdirSync(state2, { recursive: true });
+  const srv2 = run(process.execPath, ['remote-server/server.js'], { LOCAL: '1', TRIES: '60', PORT: PORT2, STUN_PORT: STUN + 1, ORIGIN: ORIGIN2, ALSO: ORIGIN, COPY: '1', STATE_DIRECTORY: state2 });
   await until('the server', () => srv.out.includes('ready'));
   const ds = run(require('electron'), ['--remote-debugging-port=19224', 'scripts/remote-demo.js'], { DEMO_SERVER: ORIGIN, DEMO_PASSWORD: PASS, DEMO_DIR: path.join(tmp, 'ds'), DIGISTATION_REMOTE_STUN: `stun:127.0.0.1:${STUN}` });
   const station = await attach((await until('the station\'s window', async () => (await fetch('http://127.0.0.1:19224/json').then(r => r.json()).catch(() => [])).find(t => t.url.endsWith('/index.html')), 60000)).webSocketDebuggerUrl);
@@ -65,6 +67,8 @@ async function attach(url) {
   check(/N0CALL +waiting/.test(admin('waiting')), 'a new station is on the server\'s list, waiting to be approved');
   admin('approve', 'n0call');
   await until('approved', async () => (await st()).state === 'online', 10000); check(true, 'approved: it goes on by itself');
+  const copyList = () => fs.copyFileSync(path.join(state, 'stations.json'), path.join(state2, 'stations.json')); copyList();
+  await until('on the backup too', async () => (await st()).also?.online, 15000); check(true, 'and to the backup server, once that has a copy of the list');
   // Settings → Remote access, as a person would
   const settings = e => s(`document.querySelector('#open-settings').click(); for (let i = 0; i < 200 && !(document.querySelector('#settings-dialog').open && document.querySelector('#settings-dialog .remote-devices')?.childElementCount); i++) await w(50);
     const d = document.querySelector('#settings-dialog'); [...d.querySelectorAll('.tab-btn')].find(b => b.textContent === 'Remote access').click(); const btn = t => [...d.querySelectorAll('button')].find(b => b.textContent.startsWith(t)); ${e}`);
@@ -209,7 +213,8 @@ async function attach(url) {
   await signIn('W1AW', PASS); await until('an answer', async () => /not connected right now/.test(await says(pc)), 10000); check(true, 'another callsign: that station is not there');
   await signIn('n0call', 'not the password'); await until('an answer', async () => /Wrong callsign or password/.test(await says(pc)), 15000); check(await stationAsks() === '', 'a wrong password is refused, and nobody is bothered');
   await signIn('n0call', PASS); await until('the question', async () => /gave your password/.test(await phoneAsks()), 15000);
-  check(/gave your password/.test(await stationAsks()) && /has to be allowed/.test(await says(pc)) && !(await inside(pc)), 'the right password is not enough: the phone and the station are asked');
+  await until('the station\'s question', async () => /gave your password/.test(await stationAsks()), 3000); await until('the new computer told to wait', async () => /has to be allowed/.test(await says(pc)), 3000);
+  check(!(await inside(pc)), 'the right password is not enough: the phone and the station are asked');
   await shot('asks'); if (shots) fs.writeFileSync(path.join(shots, 'waiting.png'), Buffer.from((await pc.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
   await tap(top, '#asks', 'No'); await until('no', async () => /not allowed/.test(await says(pc)), 8000); check(await stationAsks() === '' && await phoneAsks() === '', 'No on the phone: not let in, and the question is gone everywhere');
   await signIn('n0call', PASS); await until('the question', async () => /gave your/.test(await phoneAsks()), 15000); await tap(top, '#asks', 'Just once');
@@ -231,9 +236,16 @@ async function attach(url) {
   await backup(gone[2][0]); await until('let in', () => inside(pc), 15000); check(true, 'no phone: a backup code lets it in');
   await pc.js("document.querySelector('#leave').click()"); await backup(gone[2][0]); await until('refused', async () => /backup code is not right/.test(await says(pc)), 8000); check(true, 'the same backup code a second time: refused');
   check(sent.length > 8 && !sent.some(x => x.includes(PASS) || x.includes('not the password')), 'the password itself was never sent');
-  check(!srv.out.includes(PASS) && !/\d{8}|127\.0\.0\.1/.test(srv.out.replace(/ready.*/, '')) && !read(path.join(state, 'stations.json')).includes('keyPlain'), 'nothing secret in the server\'s log', srv.out);
+  check(!(srv.out + srv2.out).includes(PASS) && !/\d{8}|127\.0\.0\.1/.test(srv.out.replace(/ready.*/, '')) && !read(path.join(state, 'stations.json')).includes('keyPlain'), 'nothing secret in the server\'s log', srv.out);
   check(!read(logFile).includes(PASS), 'nor in the station\'s');
-  admin('remove', 'n0call'); await until('off the list', async () => (await st()).state !== 'online', 10000); check(true, 'removed from the server\'s list: it can\'t be reached any more');
+  // ---------------- the main server is gone
+  check(await top.js("return !!(await navigator.serviceWorker.ready).active && !!(await (await caches.open('page')).match('/'))"), 'the phone keeps a copy of the page');
+  stop(srv); await until('the main server gone', async () => !(await fetch(ORIGIN + '/').then(() => 1, () => 0)), 8000);
+  await until('the station sees it', async () => /introduction server went away/.test(read(logFile)), 10000); check((await st()).state === 'online', 'the main server is down: the station can still be reached');
+  await top.send('Page.navigate', { url: ORIGIN + '/' }); await until('the page from the copy', () => top.js("return document.readyState === 'complete' && !!document.querySelector('[data-call=N0CALL]')").catch(() => false), 15000); check(true, 'the page opens all the same');
+  await top.js("document.querySelector('[data-call=N0CALL]').click()"); await until('in through the backup', () => inside(top), 30000).catch(async e => { console.log(await status(), srv2.out); throw e; });
+  check(await inFrame(top, "return !!window.packet && (await packet.getSettings()).mycall") === 'N0CALL', 'and the phone gets in through the backup server, with the pass it had');
+  fs.writeFileSync(path.join(state2, 'stations.json'), '{}'); await until('off the list', async () => (await st()).state !== 'online', 10000); check(true, 'removed from the list there too: it can\'t be reached any more');
   check(!/Uncaught|TypeError|ReferenceError/.test(ds.out), 'no errors in DigiStation', ds.out.slice(-600));
 })().catch(e => { bad++; console.log('FAIL ' + e.stack); console.log(read(logFile)); }).finally(async () => {
   for (const k of kids.reverse()) stop(k);

@@ -138,6 +138,12 @@ const ASK_MS = 300_000, LOG_MAX = 1_000_000;
 /** https only, except to this computer itself (tests) */
 const serverOf = (s: string | undefined) => { try { const u = new URL(s || SERVER); return u.protocol === 'https:' || (u.protocol === 'http:' && u.hostname === '127.0.0.1') ? u : new URL(SERVER); } catch { return new URL(SERVER); } };
 
+/** the backup a server tells of: another one, with the same rule */
+function backupOf(s: unknown, main: URL): URL | null {
+  if (typeof s !== 'string' || s.length > 200) return null;
+  try { const u = new URL(s); return (u.protocol === 'https:' || (main.protocol === 'http:' && u.protocol === 'http:' && u.hostname === '127.0.0.1')) && u.origin !== main.origin ? u : null; } catch { return null; }
+}
+
 /** What the phone needs to show the screens: the page's body, the stylesheet and the script, all from this version. */
 export function screens(rendererDir: string, theme: Parameters<typeof themedCss>[1]) {
   const html = fs.readFileSync(path.join(rendererDir, 'index.html'), 'utf8');
@@ -174,12 +180,14 @@ export async function answer(text: string, call: (m: string, a: unknown[]) => Pr
 /** What a phone or computer says when it comes in, as the server passes it on. */
 interface Hello { phone: number; name?: string; code?: string; pass?: string; login?: 1; proof?: string; backup?: string; sdp?: unknown; cand?: unknown; report?: string; gone?: 1 }
 
+/** an introduction server this station is on: first the main one, then the backup that the main one told it of */
+interface Door { url: URL; ws: WebSocket | null; pause: number; state: RemoteStatus['state']; error?: string }
+
 export class Remote {
   private state: RemoteStatus['state'] = 'off';
   private error?: string;
   private running = '';
-  private ws: WebSocket | null = null;
-  private pause = 2000;
+  private doors: Door[] = [];
   private win: BrowserWindow | null = null;
   private ready: Promise<void> = Promise.resolve();
   private gate: Gate;
@@ -211,7 +219,7 @@ export class Remote {
     core.on('ft8', (d: { type?: string }) => { if (d?.type === 'tx' && this.linked.size && this.airNow() !== this.air) this.tellControl(); });
     core.on('settings', () => this.apply());
     const ours = (e: Electron.IpcMainEvent) => !!this.win && !this.win.isDestroyed() && e.sender === this.win.webContents;
-    ipcMain.on('remote:intro', (e, m: object) => { if (ours(e)) this.tell(m); });
+    ipcMain.on('remote:intro', (e, m: { to?: number }) => { if (ours(e)) this.tell(m); });
     ipcMain.on('remote:state', (e, id: number, s: string) => { if (ours(e)) this.linkState(id, s); });
     ipcMain.on('remote:heard', (e, id: number, text: string) => { if (ours(e)) this.heard(id, text); });
   }
@@ -227,12 +235,19 @@ export class Remote {
       fs.appendFileSync(f, `${new Date().toISOString().slice(0, 19)} ${t}\n`);
     } catch { /* the log is not worth stopping for */ }
   }
+  /** reachable through either server is reachable; otherwise it is the main one that counts */
+  private door(d: Door, state: Door['state'], error?: string) {
+    d.state = state; d.error = error;
+    const b = this.doors.find(x => x.state === 'online') ?? this.doors[0];
+    if (b) this.set(b.state, b.error);
+  }
   private set(state: RemoteStatus['state'], error?: string) { this.state = state; this.error = error; this.changed(this.status()); }
 
   status(): RemoteStatus {
     const c = this.cfg(), on = new Set([...this.linked].map(id => this.let.get(id)));
     return {
       state: this.state, error: this.error, name: c.name, page: c.server.origin,
+      ...(this.doors[1] ? { also: { page: this.doors[1].url.origin, online: this.doors[1].state === 'online' } } : {}),
       ...(this.showCode && this.state === 'online' ? { code: this.gate.freshCode(), codeEnds: this.gate.codeEnds } : {}),
       devices: this.gate.list().map(d => ({ ...d, online: on.has(d.id), control: !!this.controller && this.let.get(this.controller) === d.id })),
       asks: [...this.logins].filter(([, l]) => l.asked).map(([id, l]) => ({ id, name: l.name })),
@@ -271,14 +286,16 @@ export class Remote {
     this.running = want;
     this.set('connecting');
     this.ready = this.open();
-    this.join(want, c.name, c.server, key);
+    this.doors = [c.server, this.keptAlso(c.server)].filter(u => !!u).map(url => ({ url, ws: null, pause: 2000, state: 'connecting' }));
+    for (const d of this.doors) this.join(want, c.name, d, key);
   }
 
   stop() {
     this.quiet('Remote access stopped: the phone\'s transmission too.');
     this.running = '';
-    this.ws?.terminate();
-    this.ws = null;
+    const doors = this.doors;
+    this.doors = [];
+    for (const d of doors) d.ws?.terminate();
     const w = this.win;
     this.win = null;
     if (w && !w.isDestroyed()) w.destroy();
@@ -292,32 +309,67 @@ export class Remote {
 
   // ------------------------------------------------------------ the introduction server
 
-  private tell(m: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
+  /** Each server counts its phones itself, and from 1 again after a restart: here every phone gets a number of its own. */
+  private routes = new Map<number, { ws: WebSocket; to: number }>();
+  private lastPhone = 0;
+  private numberOf(ws: WebSocket, to: number) {
+    for (const [id, r] of this.routes) if (r.ws === ws && r.to === to) return id;
+    this.routes.set(++this.lastPhone, { ws, to });
+    return this.lastPhone;
+  }
+  private tell(m: { to?: number; [k: string]: unknown }) {
+    const r = this.routes.get(Number(m.to));
+    if (r?.ws.readyState === WebSocket.OPEN) r.ws.send(JSON.stringify({ ...m, to: r.to }));
+  }
 
-  private join(run: string, call: string, server: URL, key: string) {
-    if (this.running !== run) return;
-    const w = this.ws = new WebSocket(`${server.origin.replace(/^http/, 'ws')}/ws`, { maxPayload: 65536, handshakeTimeout: 10_000 });
+  private alsoFile() { return path.join(app.getPath('userData'), 'remote-server.json'); }
+  /** the backup the main server told of last time, for when the main one is down at the start */
+  private keptAlso(main: URL): URL | null {
+    try { const k = JSON.parse(fs.readFileSync(this.alsoFile(), 'utf8')); return k.main === main.origin ? backupOf(k.also, main) : null; } catch { return null; }
+  }
+  private toldAlso(run: string, call: string, key: string, also: unknown) {
+    const main = this.doors[0].url, u = backupOf(also, main), was = this.doors[1];
+    if (u?.origin === was?.url.origin) return;
+    try { if (u) fs.writeFileSync(this.alsoFile(), JSON.stringify({ main: main.origin, also: u.origin })); else fs.rmSync(this.alsoFile(), { force: true }); } catch { /* it is told again next time */ }
+    this.doors.length = 1;
+    was?.ws?.terminate();
+    if (!u) return;
+    const d: Door = { url: u, ws: null, pause: 2000, state: 'connecting' };
+    this.doors.push(d);
+    this.join(run, call, d, key);
+  }
+
+  private join(run: string, call: string, d: Door, key: string) {
+    const here = () => this.running === run && this.doors.includes(d), which = () => (this.doors[0] === d ? 'the introduction server' : 'the backup server');
+    if (!here()) return;
+    const w = d.ws = new WebSocket(`${d.url.origin.replace(/^http/, 'ws')}/ws`, { maxPayload: 65536, handshakeTimeout: 10_000 });
     let heard = Date.now();
     const watch = setInterval(() => { if (Date.now() - heard > 70_000) w.terminate(); }, 5000);
     w.on('open', () => w.send(JSON.stringify({ station: key, call })));
     w.on('ping', () => { heard = Date.now(); });
-    w.on('error', e => { if (this.running === run) this.set('connecting', e.message); });
+    w.on('error', e => { if (here()) this.door(d, 'connecting', e.message); });
     w.on('close', () => {
       clearInterval(watch);
-      if (this.running !== run) return;
-      if (this.state === 'online') this.log('the introduction server went away');
-      if (this.state === 'online' || this.state === 'waiting') this.set('connecting');
-      setTimeout(() => this.join(run, call, server, key), this.pause);
-      this.pause = Math.min(this.pause * 2, 60_000);
+      for (const [id, r] of [...this.routes]) if (r.ws === w) { this.comes({ phone: id, gone: 1 }); this.routes.delete(id); }
+      if (!here()) return;
+      if (d.state === 'online') this.log(`${which()} went away`);
+      if (d.state === 'online' || d.state === 'waiting') this.door(d, 'connecting');
+      setTimeout(() => this.join(run, call, d, key), d.pause);
+      d.pause = Math.min(d.pause * 2, 60_000);
     });
     w.on('message', raw => {
       heard = Date.now();
-      let m: Partial<Hello> & { welcome?: 1; waiting?: 1; no?: string };
+      let m: Partial<Hello> & { welcome?: 1; also?: unknown; waiting?: 1; no?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
-      if (m.welcome) { this.pause = 2000; this.log(`on the introduction server as ${call}`); this.set('online'); }
-      else if (m.waiting) { this.pause = 60_000; this.set('waiting'); }
-      else if (m.no) { this.pause = 300_000; this.set(m.no === 'taken' ? 'taken' : 'error', m.no === 'taken' ? undefined : m.no === 'call' ? `${call} is not a callsign the server takes.` : 'The server has no room or had too many tries. It is tried again later.'); }
-      else if (typeof m.phone === 'number') this.comes(m as Hello);
+      if (!here()) return;
+      if (m.welcome) { d.pause = 2000; this.log(`on ${which()} as ${call}`); this.door(d, 'online'); if (d === this.doors[0]) this.toldAlso(run, call, key, m.also); }
+      else if (m.waiting) { d.pause = 60_000; this.door(d, 'waiting'); }
+      else if (m.no) { d.pause = 300_000; this.door(d, m.no === 'taken' ? 'taken' : 'error', m.no === 'taken' ? undefined : m.no === 'call' ? `${call} is not a callsign the server takes.` : 'The server has no room or had too many tries. It is tried again later.'); }
+      else if (typeof m.phone === 'number') {
+        const id = this.numberOf(w, m.phone);
+        this.comes({ ...m, phone: id } as Hello);
+        if (m.gone) this.routes.delete(id);
+      }
     });
   }
 
@@ -370,7 +422,7 @@ export class Remote {
   private admit(id: number, dev: string, name: string, pass = '') {
     this.let.set(id, dev);
     this.log(`${id}: ${name}`);
-    void this.ready.then(() => { if (!this.let.has(id) || !this.win) return; this.win.webContents.send('remote:new', id); this.tell({ to: id, ok: 1, pass }); });
+    void this.ready.then(() => { if (!this.let.has(id) || !this.win) return; this.win.webContents.send('remote:new', id, this.stun()); this.tell({ to: id, ok: 1, pass }); });
     this.changed(this.status());
   }
   /** The station's window and the devices let in for good are asked; any of them may answer. */
@@ -393,9 +445,9 @@ export class Remote {
       w.destroy();
       if (this.running) this.ready = this.open();
     });
-    const stun = process.env.DIGISTATION_REMOTE_STUN ?? `stun:${this.cfg().server.hostname}:3478`;
-    await w.loadFile(path.join(this.rendererDir, 'remote-link.html'), { query: { stun } }).catch(() => { /* closed meanwhile */ });
+    await w.loadFile(path.join(this.rendererDir, 'remote-link.html')).catch(() => { /* closed meanwhile */ });
   }
+  private stun() { return process.env.DIGISTATION_REMOTE_STUN !== undefined ? [process.env.DIGISTATION_REMOTE_STUN].filter(Boolean) : this.doors.map(d => `stun:${d.url.hostname}:3478`); }
   private push(id: number, text: string, live = false) {
     if (!this.win || this.win.isDestroyed()) return;
     const big = text.length > 1024;
@@ -469,7 +521,7 @@ export class Remote {
     const on = this.airNow();
     this.halt();
     if (!on) return;
-    this.log(`transmitting stopped: ${why}`);
+    this.log(why);
     this.core.emit('ft8', { type: 'notice', text: why, level: 'error' });
   }
   /** Nothing heard from the phone: stop, and it has to tap Control again, so that nothing still on its way starts it again. */

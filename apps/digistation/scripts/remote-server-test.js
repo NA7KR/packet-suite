@@ -32,12 +32,12 @@ const srv = spawn(process.execPath, [path.join(__dirname, '../remote-server/serv
 let out = '', bad = 0; srv.stdout.on('data', d => { out += d; }); srv.stderr.on('data', d => { out += d; });
 const check = (ok, t) => { if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + t); };
 const wait = async (f, ms = 3000) => { for (const e = Date.now() + ms; Date.now() < e; await new Promise(r => setTimeout(r, 10))) if (f()) return true; return false; };
-function open(first, origin) { const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, origin ? { origin } : {}); const c = { ws, got: [], closed: false };
+function open(first, origin, port = PORT) { const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, origin ? { origin } : {}); const c = { ws, got: [], closed: false };
   ws.on('message', d => c.got.push(JSON.parse(d))); ws.on('error', () => {}); ws.on('close', () => { c.closed = true; }); ws.on('open', () => first && ws.send(JSON.stringify(first))); return c; }
 const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
 (async () => {
   await wait(() => out.includes('ready'), 8000);
-  const r = await fetch(ORIGIN + '/'); const body = await r.text();
+  const r = await fetch(ORIGIN + '/'); const body = await r.text(), csp0 = r.headers.get('content-security-policy');
   check(r.status === 200 && body.includes(`:' + '${SP}'`) === false && body.includes(String(SP)), 'the page is served, with the address port filled in');
   check(/script-src 'sha256-/.test(r.headers.get('content-security-policy')), 'and may only run its own script');
   const pic = await fetch(ORIGIN + '/banner.jpg');
@@ -78,6 +78,24 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   const u = dgram.createSocket('udp4'); u.bind(0, '127.0.0.1'); await once(u, 'listening'); const ask = Buffer.alloc(20); ask.writeUInt16BE(1, 0); ask.writeUInt32BE(0x2112a442, 4); crypto.randomFillSync(ask, 8);
   let a = null, n = 0; u.on('message', m => { a = m; n++; }); u.send(Buffer.from('junk'), SP, '127.0.0.1'); u.send(Buffer.alloc(600), SP, '127.0.0.1'); u.send(ask, SP, '127.0.0.1'); await wait(() => a); await new Promise(r => setTimeout(r, 200));
   check(n === 1 && a.subarray(8, 20).equals(ask.subarray(8)) && (a.readUInt16BE(26) ^ 0x2112) === u.address().port, 'the address server gives the right address, and ignores junk'); u.close();
+  // a second server whose list is a copy of the first one's
+  const state2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-stations-')), file2 = path.join(state2, 'stations.json'), PORT2 = 18453, O2 = `http://127.0.0.1:${PORT2}`;
+  const srv2 = spawn(process.execPath, [path.join(__dirname, '../remote-server/server.js')], { env: { ...process.env, LOCAL: '1', COPY: '1', ALSO: ORIGIN, TRIES: '24', PORT: PORT2, STUN_PORT: 13488, ORIGIN: O2, STATE_DIRECTORY: state2 } });
+  let out2 = ''; srv2.stdout.on('data', d => { out2 += d; }); srv2.stderr.on('data', d => { out2 += d; });
+  try {
+    await wait(() => out2.includes('ready'), 8000);
+    const at2 = (m, origin) => open(m, origin, PORT2), r2 = await fetch(O2 + '/'), csp2 = r2.headers.get('content-security-policy');
+    check((await r2.text()).includes(`'${ORIGIN}'`) && csp2.includes(`connect-src 'self' ws://127.0.0.1:${PORT2} ws://127.0.0.1:${PORT};`) && csp2.includes(`frame-src ${O2}/screen ${ORIGIN}/screen;`), 'two servers: the page knows the other one, and may use only those two');
+    const a = at2({ station: KEY, call }), b = at2({ station: KEY2, call }); await wait(() => a.got.length); check(a.got[0]?.waiting === 1 && !fs.existsSync(file2), 'the backup adds nobody to its list itself');
+    b.ws.close(); await wait(() => b.closed); a.ws.close(); await wait(() => a.closed);
+    const wrong = at2({ station: KEY2, call }); await wait(() => wrong.got.length);
+    const good = { [call]: { key: crypto.createHash('sha256').update(KEY).digest('hex'), state: 'ok', since: '2026-12-19T00:00' } };
+    fs.writeFileSync(file2, JSON.stringify(good)); check(await wait(() => wrong.closed, 4000) && !wrong.got.some(m => m.welcome), 'the list came: a station with the right callsign but another key is not let on');
+    const right = at2({ station: KEY, call }); await wait(() => right.got.length); check(right.got[0]?.welcome === 1 && right.got[0].also === ORIGIN, 'the right one is, and is told of the other server');
+    const ph = at2({ call, code: '9' }, ORIGIN), bad2 = at2({ call, code: '9' }, 'https://evil.example'); await wait(() => right.got.length > 1 && bad2.closed); check(right.got[1]?.code === '9' && bad2.closed && !bad2.got.length, 'the other server\'s page may come here, other sites may not'); ph.ws.close();
+    fs.writeFileSync(file2, JSON.stringify({ [call]: { ...good[call], key: 'ab'.repeat(32) } }) + '  '); check(await wait(() => right.closed, 4000), 'the callsign went to another key: the old station is put off');
+  } finally { srv2.kill(); await new Promise(r => setTimeout(r, 200)); fs.rmSync(state2, { recursive: true, force: true }); }
+  const worker = await fetch(ORIGIN + '/sw.js'); check(worker.headers.get('content-type').startsWith('text/javascript') && /worker-src 'self'/.test(csp0), 'the page can keep a copy of itself');
   const idle = open(null, ORIGIN); check(await wait(() => idle.closed, 10000), 'a caller that says nothing is dropped');
   check(!/1234|127\.0\.0\.1|undefined|Error/.test(out) && !out.includes(KEY), 'no codes or addresses in the log');
 })().catch(e => check(false, e.stack)).finally(() => { srv.kill(); fs.rmSync(state, { recursive: true, force: true }); console.log(bad ? bad + ' FAILED' : 'All passed'); if (bad) console.log(out); process.exit(bad ? 1 : 0); });

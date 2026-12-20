@@ -57,7 +57,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
       off: r.enabled ? 'Not running.' : 'Off. Turn it on and Save: then the QR code for your phone shows here.',
       connecting: `Connecting to the introduction server…${st.error ? ` (${st.error})` : ''}`,
       waiting: `${st.name} is new on the server and waits to be approved. Nothing more to do here: it goes on by itself.`,
-      online: `Ready: ${st.name} can be reached from away.`,
+      online: `Ready: ${st.name} can be reached from away.${st.also ? st.also.online ? ' The backup server is connected too.' : ' The backup server isn\'t connected right now.' : ''}`,
       taken: `Another DigiStation uses the name ${st.name}. Use another one below (such as ${st.name.replace(/-\d+$/, '')}-2), or ask for the old one to be removed.`,
       error: st.error ?? 'Not working.',
     };
