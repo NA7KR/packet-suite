@@ -68,8 +68,12 @@ export class Gate {
   }
   private save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.f, null, 1), { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    const text = JSON.stringify(this.f, null, 1), tmp = this.file + '.tmp';
+    // On Windows a virus scanner may hold a file that was just written: that passes in a moment, and must not keep anybody out
+    for (let i = 0; i < 10; i++) {
+      try { fs.writeFileSync(tmp, text, { mode: 0o600 }); fs.renameSync(tmp, this.file); return; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }
+    }
+    try { fs.writeFileSync(this.file, text, { mode: 0o600 }); } catch { setTimeout(() => this.save(), 2000).unref(); }
   }
 
   /** The code for a new device: it works once, for 15 minutes. */

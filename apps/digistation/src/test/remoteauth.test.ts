@@ -71,3 +71,14 @@ test('QR codes: as npm\'s qrcode-terminal draws them', () => {
   assert.equal(qr('x').length, 21); assert.equal(qr('x'.repeat(106)).length, 41); assert.throws(() => qr('x'.repeat(107)));
   assert.equal(sum('https://remote.na7kr.radio:8443/#N0CALL/12345678', 3), '5e4da9c333c7151b'); assert.equal(sum('x'.repeat(100), 5), '103b849692b0e6f9');
 });
+
+test('remote: the list is saved also when another program holds the file for a moment', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-gate-')), file = path.join(dir, 'devices.json'), rename = fs.renameSync;
+  t.after(() => { fs.renameSync = rename; fs.rmSync(dir, { recursive: true, force: true }); });
+  const held = (times: number) => { let n = 0; fs.renameSync = ((a, b) => { if (n++ < times) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); rename(a, b); }) as typeof rename; };
+  const g = new Gate(file), a = g.add('iPhone'), b = g.add('Lost phone');
+  held(3); assert.equal(g.byPass(a.pass), a.id, 'let in all the same'); assert.ok(new Gate(file).byPass(a.pass));
+  held(Infinity); g.remove(b.id); fs.renameSync = rename;
+  assert.equal(new Gate(file).byPass(b.pass), undefined, 'a removed phone stays out after a restart, however long the file was held');
+  assert.equal(new Gate(file).byPass(a.pass), a.id);
+});
