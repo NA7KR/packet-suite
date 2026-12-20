@@ -618,8 +618,9 @@ turn it on.
 **From away**: open https://remote.na7kr.radio:8443 and tap your station. Tap *Control* to change anything; one device at a
 time has it. The station's computer has to be on, with DigiStation running.
 
-**On another computer** sign in with your callsign and the password from the same Settings page. Then tap *Allow* on a phone
-that is connected, or at the station; or give one of the backup codes. The password itself is never sent.
+**On another computer** sign in with your callsign and the password from the same Settings page. Then somebody has to
+allow it: click *Always* at the station, where DigiStation asks, or tap *Allow* on a phone that is connected; or give one of the
+backup codes. The password itself is never sent.
 
 **Transmitting** (FT8 screen: Enable TX, Call CQ, two taps on a decode to answer it, Log QSO) goes on only while the phone is
 there. When nothing is heard from it for 2 seconds, also when it is locked, the station stops transmitting and the phone has

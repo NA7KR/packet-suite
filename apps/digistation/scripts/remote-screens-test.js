@@ -21,6 +21,7 @@
  * Edge or Chrome at phone size as the phone. The real screens must show, live; nothing may be changed until the station allows it and the phone
  * took control, and then only the frequency, the mode and the receiver; transmitting is a setting of its own, and stops when the phone is lost. A second browser signs in with the password and has to be allowed.
  * Run: npm run build && node scripts/remote-screens-test.js [folder for screenshots]
+ * MODES=FT4,JT65: only transmitting from the phone in these modes; INSTANCE=1, 2 … beside another one.
  */
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -29,7 +30,7 @@ const os = require('os');
 const path = require('path');
 const { WebSocket } = require('ws');
 const BROWSER = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(f => fs.existsSync(f));
-const shots = process.argv[2], PORT = 18445, STUN = 13480, ORIGIN = `http://127.0.0.1:${PORT}`, CALL = 'N0CALL', PASS = 'a long test password ' + crypto.randomInt(1e6), PORT2 = 18446, ORIGIN2 = `http://127.0.0.1:${PORT2}`;
+const N = +(process.env.INSTANCE ?? 0) * 50, ONLY = process.env.MODES?.split(','), shots = process.argv[2], PORT = 18445 + N, STUN = 13480 + N, ORIGIN = `http://127.0.0.1:${PORT}`, CALL = 'N0CALL', PASS = 'a long test password ' + crypto.randomInt(1e6), PORT2 = 18446 + N, ORIGIN2 = `http://127.0.0.1:${PORT2}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-remote-')), state = path.join(tmp, 'state'), logFile = path.join(tmp, 'ds', 'data', 'logs', 'remote.log');
 fs.mkdirSync(state);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -57,8 +58,8 @@ async function attach(url) {
   const state2 = path.join(tmp, 'state2'); fs.mkdirSync(state2, { recursive: true });
   const srv2 = run(process.execPath, ['remote-server/server.js'], { LOCAL: '1', TRIES: '60', PORT: PORT2, STUN_PORT: STUN + 1, ORIGIN: ORIGIN2, ALSO: ORIGIN, COPY: '1', STATE_DIRECTORY: state2 });
   await until('the server', () => srv.out.includes('ready'));
-  const ds = run(require('electron'), ['--remote-debugging-port=19224', 'scripts/remote-demo.js'], { DEMO_SERVER: ORIGIN, DEMO_PASSWORD: PASS, DEMO_DIR: path.join(tmp, 'ds'), DIGISTATION_REMOTE_STUN: `stun:127.0.0.1:${STUN}` });
-  const station = await attach((await until('the station\'s window', async () => (await fetch('http://127.0.0.1:19224/json').then(r => r.json()).catch(() => [])).find(t => t.url.endsWith('/index.html')), 60000)).webSocketDebuggerUrl);
+  const ds = run(require('electron'), [`--remote-debugging-port=${19224 + N}`, 'scripts/remote-demo.js'], { DEMO_SERVER: ORIGIN, DEMO_PASSWORD: PASS, DEMO_DIR: path.join(tmp, 'ds'), DIGISTATION_REMOTE_STUN: `stun:127.0.0.1:${STUN}` });
+  const station = await attach((await until('the station\'s window', async () => (await fetch(`http://127.0.0.1:${19224 + N}/json`).then(r => r.json()).catch(() => [])).find(t => t.url.endsWith('/index.html')), 60000)).webSocketDebuggerUrl);
   const s = e => station.js('const w = ms => new Promise(r => setTimeout(r, ms)); ' + e);
   await until('the station\'s screens', () => s("return !!document.querySelector('#open-settings')?.onclick && !!window.packet"), 30000);
   const st = () => s("return packet.remote({ a: 'status' })");
@@ -75,7 +76,7 @@ async function attach(url) {
   const addCode = await settings("btn('Add a phone').click(); for (let i = 0; i < 100 && !d.querySelector('.remote-digits'); i++) await w(50); return [d.querySelector('.remote-digits').textContent.replace(' ', ''), !!d.querySelector('canvas.remote-qr'), d.querySelector('.remote-state').textContent]");
   check(/^\d{8}$/.test(addCode[0]) && addCode[1] && /can be reached/.test(addCode[2]), 'Settings shows the QR code and the digits', addCode);
   if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, 'settings.png'), Buffer.from((await station.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')); }
-  const DBG = 19223;
+  const DBG = 19223 + N;
   run(BROWSER, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', `--remote-debugging-port=${DBG}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-site-isolation-trials', '--force-device-scale-factor=1',
     `--user-data-dir=${path.join(tmp, 'browser')}`, 'about:blank']);
   const list = () => fetch(`http://127.0.0.1:${DBG}/json`).then(r => r.json()).catch(() => []);
@@ -194,6 +195,19 @@ async function attach(url) {
   await take(); await onAir(); await top.js("document.querySelector('#control').click()"); ms = await offAir(3000); check(ms < 1000, `Give back: receiving after ${ms} ms`);
   await take(); await onAir(); await mayTx(false); ms = await offAir(3000); check(!(await txState()).enabled, 'turned off in Settings: receiving at once');
   await mayTx(true); await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  if (ONLY) {
+    await s('const x = await packet.getSettings(); await packet.saveSettings({ ...x, ft8: { ...x.ft8, wsprPct: 100 } })');      // WSPR: every second period, not a random share
+    for (const mode of ONLY) {
+      if (await button() === 'Control') await take();
+      await f(`await packet.ft8Set({ mode: '${mode}' })`); await until(mode, async () => (await s('return (await packet.ft8Status()).mode')) === mode, 5000);
+      const start = async () => { mark = ds.out.length; await f(`await packet.ft8Tx(${mode === 'WSPR' ? "{ a: 'enable', on: true }" : "{ a: 'cq' }"})`); await until(mode + ' keyed', () => /KEYED/.test(moved()), mode === 'WSPR' ? 1500000 : 260000); await sleep(1000); mark = ds.out.length; };
+      await start(); const sent = (await txState()).lastSent; await top.js("document.querySelector('#halt').click()"); const a = await offAir(5000);
+      await start(); await top.js("setTimeout(() => { for (const e = Date.now() + 6000; Date.now() < e;); }, 0)"); const b = await offAir(9000);
+      check(/N0CALL/.test(sent) && a < 1000 && b > 1000 && b < 3500, `${mode}: sends "${sent}", Stop TX after ${a} ms, phone lost after ${b} ms`);
+      await until('back', async () => await button() === 'Control', 20000);
+    }
+    return;
+  }
   // a whole QSO from the phone: two taps on a CQ
   await until('a CQ from W1AW', () => f("const r = [...document.querySelectorAll('.ft8-view.active .ft8-row')].filter(r => r.textContent.includes('CQ W1AW')).at(-1); if (!r) return false; r.click(); r.click(); return true"), 60000);
   await until('answering it', async () => { const t = await txState(); return t.enabled && t.dxCall === 'W1AW'; }, 5000); check(true, 'two taps on a CQ: answering it');

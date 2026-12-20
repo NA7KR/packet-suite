@@ -30,10 +30,10 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 <body><main>
 <a href="https://packet.na7kr.radio/"><img class="banner" src="/banner.jpg" width="1600" height="726" alt="NA7KR Packet Radio, the home page"></a>
 <h1>DigiStation Remote</h1>
-<p class="dim">Your station, from anywhere. Test version: look, and if the station allows it, change the frequency and mode and transmit in FT8.</p>
+<p class="dim">Your station, from anywhere. See its screens, and if the station allows it, change the frequency and the mode and transmit on the FT8 screen.</p>
 <div class="cards">
 <section><p id="status" role="status">Not connected</p><p id="more" class="dim"></p></section>
-<section id="wait" hidden><p>On your phone, open this page, connect to your station and tap <b>Allow</b>. You can also allow it at the station's own computer.</p>
+<section id="wait" hidden><p><b>Go to your station's computer.</b> DigiStation asks there “Let this one in?”: click <b>Always</b>. Or tap <b>Allow</b> on a phone that is connected to your station. The question waits 5 minutes.</p>
 <div id="nophone" hidden><label for="backup">No phone with you? A backup code</label><input id="backup" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="11"><button id="usebackup">Use the backup code</button></div>
 <button id="stop" class="second">Cancel</button></section>
 <section id="mine" hidden><h2>My stations</h2><div id="stations"></div></section>
@@ -190,7 +190,7 @@ async function connect(how) {
     if (!mine()) return;
     if (m.no) { if (m.no === 'pass') keep(call, ''); end('Not connected', NO[m.no] ?? 'The station said no.'); $('call').value = call; return; }
     if (m.ask) { show('Checking the password…'); tell({ proof: await prove(how.password, m.ask) }); how.password = ''; return; }
-    if (m.wait) { show('Right password. Now it has to be allowed'); $('wait').hidden = false; $('nophone').hidden = !m.backup; return; }
+    if (m.wait) { show('Right password. Now it has to be allowed at the station'); $('wait').hidden = false; $('nophone').hidden = !m.backup; return; }
     if (m.ok) { $('wait').hidden = true; if (m.pass) keep(call, m.pass); await start(); return; }
     if (m.sdp) { await pc.setRemoteDescription(m.sdp); for (const c of early.splice(0)) await pc.addIceCandidate(c); }
     if (m.cand) { if (pc.remoteDescription) await pc.addIceCandidate(m.cand); else early.push(m.cand); }

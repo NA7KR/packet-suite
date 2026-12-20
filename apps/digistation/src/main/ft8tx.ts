@@ -928,14 +928,16 @@ export class Ft8Tx extends EventEmitter {
 
   /** WSPR: transmit in a random share of periods (never two in a row), like WSJT-X. */
   private wsprWants(slot: number) {
-    if (this.wsprSlot?.slot !== slot) {
-      const pct = this.d.wspr?.().pct ?? 20;
-      const prevTx = this.wsprSlot?.tx && this.wsprSlot.slot === slot - this.periodMs();
-      this.wsprSlot = { slot, tx: !prevTx && Math.random() * 100 < pct };
+    // asked many times, for this period and the next one: drawn once for each, and only a period that was sent in holds back the next
+    let want = this.wsprDrawn.get(slot);
+    if (want === undefined) {
+      want = Math.random() * 100 < (this.d.wspr?.().pct ?? 20);
+      this.wsprDrawn.set(slot, want);
+      for (const s of this.wsprDrawn.keys()) if (this.wsprDrawn.size > 3) this.wsprDrawn.delete(s);
     }
-    return this.wsprSlot.tx;
+    return want && this.lastTxSlot !== slot - this.periodMs();
   }
-  private wsprSlot: { slot: number; tx: boolean } | null = null;
+  private wsprDrawn = new Map<number, boolean>();
 
   private tick() {
     if (this.listen && this.now() > this.listen.until) this.listen = null;

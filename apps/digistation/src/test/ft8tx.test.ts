@@ -530,3 +530,26 @@ test('after hold() nothing starts by itself until someone does it by hand', () =
   tx.halt(); tx.onDecodes([dec('NA7KR G4ABC IO91', -11, now)]);
   assert.equal(tx.state().enabled, true, 'and then always answer works as before');
 });
+
+test('WSPR: the share of periods is what was set, and never two in a row', async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0), P = 120_000;
+  const run = async (pct: number, periods: number) => {
+    let now = t0 + 30_000;
+    const sent: number[] = [];
+    const tx = new Ft8Tx({
+      me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, jt9: () => 'x', rig: () => null, rigLabel: () => 'fake', play: async (_s, _r, at) => { sent.push(Math.floor(at / P) - t0 / P); }, stopPlay: () => undefined,
+      level: () => 0.3, watchdogMin: () => 0, autoLog: () => true, dialHz: () => 14_095_600, log: async () => 'log', now: () => now, mode: () => 'WSPR', period: () => 120, wspr: () => ({ dbm: 37, pct }),
+    });
+    const inside = tx as unknown as { tick(): void; makeAudio(msg: string): Promise<unknown> };
+    inside.makeAudio = async msg => ({ wave: new Float32Array(1), rate: 48000, startMs: 1000, decoded: msg, kind: 'x' });
+    tx.enable(true);
+    for (; now < t0 + periods * P; now += now % P > 117_000 || now % P < 3000 ? 250 : 5000) { inside.tick(); await new Promise(r => setImmediate(r)); }
+    tx.stop();
+    return sent;
+  };
+  assert.deepEqual(await run(100, 8), [1, 3, 5, 7], '100 %: every second period');
+  assert.deepEqual(await run(0, 8), [], '0 %: never');
+  const some = await run(50, 600);
+  assert.ok(some.length > 150 && some.length < 250, `50 %: about a third of the periods, as none follow each other (got ${some.length} of 600)`);
+  assert.ok(some.every((s, i) => !i || s - some[i - 1] > 1), 'never two in a row');
+});

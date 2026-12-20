@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.1.40 — 2026-12-20
+
+### Added
+- **Remote access: your station from anywhere, on a phone or in any browser.** No VPN, and nothing to change in the router.
+  Turn it on in Settings → Remote access; it is off until you do. A new callsign waits until the owner of the server has
+  approved it.
+  - *Add a phone or computer…* shows a QR code to scan. On another computer, sign in with your callsign and a password;
+    somebody then has to allow it at the station or on a phone that is already in. Backup codes are for when you have no
+    phone with you, and a lost phone can be removed.
+  - Phones only look, until you allow more: changing the frequency and the mode, and, as a second choice, transmitting on
+    the FT8 screen. One device at a time has control.
+  - **Transmitting lasts only while the phone is there.** When nothing is heard from it for 2 seconds, also when it is
+    locked, the station goes back to receive, and the phone has to take control again. *Stop TX* stops at once.
+  - The phone and the station talk directly; nothing passes through a server after they have found each other. A few
+    networks don't allow that, and the page says so.
+  - Not from away yet: sound, transmitting in the keyboard modes, pictures and voice, packet connections, Tune, Auto, the
+    TX level, Fox and Hound.
+- On a touch screen, tap a decode twice to answer it.
+
+### Fixed
+- **Halt TX could be missed** when it was pressed just as a transmission was starting (while the message was being made,
+  the radio keyed or the sound output opened), and the transmission went on. Now it stops then too, and so does Tune.
+- **WSPR never transmitted with its share of periods set to 100 %**, and less often than set with other high values. Now
+  100 % is every second period; two in a row are still never sent.
+
+### Known issues
+- Remote access was tried with one iPhone and one real radio, in FT8. The other modes of the FT8 screen were tried with a
+  pretend radio.
+
 ## 0.1.39 — 2026-12-19
 
 ### Added
