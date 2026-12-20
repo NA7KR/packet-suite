@@ -230,7 +230,7 @@ async function attach(url) {
   await until('the station\'s question', async () => /gave your password/.test(await stationAsks()), 3000); await until('the new computer told to wait', async () => /has to be allowed/.test(await says(pc)), 3000);
   check(!(await inside(pc)), 'the right password is not enough: the phone and the station are asked');
   await shot('asks'); if (shots) fs.writeFileSync(path.join(shots, 'waiting.png'), Buffer.from((await pc.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
-  await tap(top, '#asks', 'No'); await until('no', async () => /not allowed/.test(await says(pc)), 8000); check(await stationAsks() === '' && await phoneAsks() === '', 'No on the phone: not let in, and the question is gone everywhere');
+  await tap(top, '#asks', 'No'); await until('no', async () => /not allowed/.test(await says(pc)), 8000); await until('the question gone', async () => await stationAsks() === '' && await phoneAsks() === '', 2000); check(!(await inside(pc)), 'No on the phone: not let in, and the question is gone everywhere');
   await signIn('n0call', PASS); await until('the question', async () => /gave your/.test(await phoneAsks()), 15000); await tap(top, '#asks', 'Just once');
   await until('let in', () => inside(pc), 15000); check(await pc.js("return localStorage.getItem('ds-remote')") === null && (await st()).devices.length === 1, 'Just once on the phone: let in, and not remembered');
   check(await top.js("return !document.querySelector('#live').hidden"), 'the phone stays connected too');
