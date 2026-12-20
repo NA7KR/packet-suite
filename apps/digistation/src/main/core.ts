@@ -639,6 +639,9 @@ export class Core extends EventEmitter {
 
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
 
+  /** Halt TX, and nothing starts again by itself until someone starts it. */
+  holdTx(): Ft8TxState { this.tx.hold(); return this.ft8TxState(); }
+
   ft8Tx(c: Ft8TxCommand): Ft8TxState {
     const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
     if (starts && !modeDef(this.ft8.mode).tx && c.a !== 'tune') {

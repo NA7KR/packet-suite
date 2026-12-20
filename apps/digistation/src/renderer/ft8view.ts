@@ -87,16 +87,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const periodSel = h('select', { class: 'band', title: 'T/R period' }) as HTMLSelectElement;
   const subSel = h('select', { class: 'band', title: 'Submode (tone spacing)' }) as HTMLSelectElement;
   const modeBox = h('div', { class: 'row' }, modeSel, periodSel, subSel);
+  // refused (a phone that may only look): say why, and show again what is set
+  const setMode = async (p: Parameters<PacketApi['ft8Set']>[0]) => { try { status = await api.ft8Set(p); } catch (e) { toast((e as Error).message, 'err'); } renderStatus(); };
   modeSel.onchange = async () => {
     // keep the band when switching mode; the radio stays where it is when the mode is not used on HF
     const name = modeDef(status.mode).bands.find(b => b[1] === status.dialHz)?.[0] ?? bandOf(status.dialHz);
     const def = modeDef(modeSel.value as DigiMode);
     const hz = def.bands.find(b => b[0] === name)?.[1] ?? def.bands.find(b => b[0] === '20m')?.[1] ?? status.dialHz;
-    status = await api.ft8Set({ mode: def.id, dialHz: hz });
-    renderStatus();
+    await setMode({ mode: def.id, dialHz: hz });
   };
-  periodSel.onchange = async () => { status = await api.ft8Set({ period: Number(periodSel.value) }); renderStatus(); };
-  subSel.onchange = async () => { status = await api.ft8Set({ submode: subSel.value }); renderStatus(); };
+  periodSel.onchange = () => setMode({ period: Number(periodSel.value) });
+  subSel.onchange = () => setMode({ submode: subSel.value });
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
   const levelBar = h('i');
   const levelText = h('span', { class: 'lvl-text' }, '—');
@@ -320,6 +321,8 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   const set = (p: Parameters<PacketApi['ft8Tx']>[0]) => api.ft8Tx(p).catch(e => toast((e as Error).message, 'err'));
   const onChange = (el: HTMLInputElement | HTMLSelectElement, f: () => void) => el.addEventListener('change', f);
+  let called = 0, tapped: { d?: Ft8Decode; at: number } = { at: 0 };
+  const callNow = (d: Ft8Decode) => { if (Date.now() - called < 800) return; called = Date.now(); void set({ a: 'call', decode: d }); };
   onChange(dxCall, () => set({ a: 'set', p: { dxCall: dxCall.value.trim() } }));
   onChange(dxGrid, () => set({ a: 'set', p: { dxGrid: dxGrid.value.trim() } }));
   onChange(report, () => set({ a: 'set', p: { report: Number(report.value) } }));
@@ -525,8 +528,11 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         d.b4 ? `b4b${d.b4.b}` : ''].join(' ');
       const row = h('div', {
         class: cls, title: d.doubtful ? 'Low confidence decode' : 'Double-click to call',
-        ondblclick: () => { set({ a: 'call', decode: d }); },
+        ondblclick: () => callNow(d),
         onclick: () => {
+          // two taps: not every phone makes a double-click of them
+          if (tapped.d === d && Date.now() - tapped.at < 500) callNow(d);
+          tapped = { d, at: Date.now() };
           list.querySelectorAll('.ft8-row.sel').forEach(r => r.classList.remove('sel'));
           row.classList.add('sel');
           const call = callOf(d.msg, d.mode);

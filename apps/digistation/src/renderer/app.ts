@@ -29,6 +29,7 @@ import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
 import { createFreeDvView } from './freedvview.js';
 import { openMail, mailEvent } from './mailview.js';
+import { remoteSection, watchRemote } from './remoteview.js';
 
 const KIND_LABEL: Record<ConnKind, string> = { telnet: 'TEL', agw: 'AGW', kiss: 'KSS', serial: 'TNC', monitor: 'MON', dxcluster: 'DXC', aprs: 'APR', js8: 'JS8', ardop: 'ARD', vara: 'VAR' };
 /** connections that are not a BBS session: no mail, 7PLUS or YAPP */
@@ -1387,6 +1388,7 @@ async function editSettings() {
   const webStatus = info.webUrls.length
     ? h('div', { class: 'full note web-urls' }, 'Running at ', ...info.webUrls.flatMap((u, i) => [i ? ' · ' : '', h('code', {}, u)]))
     : info.webError ? h('div', { class: 'full note err-note' }, `Web interface not running: ${info.webError}`) : null;
+  const remote = api.isWeb ? null : remoteSection(api, s);
   const webSection = api.isWeb
     ? [h('div', { class: 'full section-title' }, 'Web access'),
       h('div', { class: 'full row' }, h('span', { class: 'note' }, 'You are using the web interface. It is set up in the desktop app.'),
@@ -1502,6 +1504,7 @@ async function editSettings() {
     ['scanai', 'Mode scanner AI', noTitle(aiSection)],
     ['clock', 'Clock', clockSection],
     ['web', 'Web access', noTitle(webSection)],
+    ...(remote ? [['remote', 'Remote access', remote.els] as [string, string, Node[]]] : []),
   ];
   const panes = new Map<string, HTMLElement>();
   const tabBtns = new Map<string, HTMLElement>();
@@ -1602,6 +1605,11 @@ async function editSettings() {
       highlightStyle: hlStyle.value as HighlightStyle,
     };
     if (pskOn.checked && !(s.ft8?.myGrid)) { toast('PSK Reporter needs your grid (Digital modes → My grid).', 'err'); showTabFor(myGrid); myGrid.focus(); return; }
+    if (remote) {
+      const r = remote.read();
+      if (typeof r === 'string') { toast(r, 'err'); showTab('remote'); return; }
+      s.remote = r;
+    }
     if (!api.isWeb) {
       if (webOn.checked && !w.hasPassword && !webPass.value) { toast('Set a password to turn on web access.', 'err'); showTabFor(webPass); webPass.focus(); return; }
       s.web = {
@@ -1632,6 +1640,7 @@ async function editSettings() {
     }
   });
   dlg.replaceChildren(form);
+  if (remote) dlg.addEventListener('close', () => remote.closed(), { once: true });
   dlg.showModal();
 }
 
@@ -1763,6 +1772,7 @@ async function boot() {
     const s = e.status;
     $('#ft8-sub').textContent = s.running ? `${s.mode} · ${(s.dialHz / 1e6).toFixed(3)} MHz · running` : 'WSJT-X modes';
   });
+  watchRemote(api);
   api.onRadio(e => {
     if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
     if (e.type !== 'swr') return;

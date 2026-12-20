@@ -453,7 +453,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .ft8-head span:nth-child(2), .ft8-head span:nth-child(3), .ft8-head span:nth-child(4),
 .ft8-row span:nth-child(2), .ft8-row span:nth-child(3), .ft8-row span:nth-child(4) { text-align: right; }
 .ft8-list { flex: 1; min-height: 0; overflow-y: auto; background: var(--term-bg); padding-bottom: 6px; }
-.ft8-row { cursor: pointer; }
+.ft8-row { cursor: pointer; touch-action: manipulation; }
 .ft8-row:hover { background: var(--panel-2); }
 .ft8-row.cq { color: #4ade80; }
 .ft8-row.me { color: #fca5a5; background: color-mix(in srgb, var(--err) 14%, transparent); }
@@ -870,3 +870,15 @@ body.login-page, body.files-page { overflow: auto; }
 .ft8-tx .tx-level-num { text-align: right; font-family: var(--mono); color: var(--text); }
 .ft8-tx .tx-alc { font: 12px var(--mono); color: #4ade80; }
 .ft8-tx .tx-alc.high { color: #fff; background: var(--err); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+
+/* Settings → Remote access */
+.remote-state { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; }
+.remote-state.ok { border-color: var(--ok); }
+.remote-state.bad { border-color: var(--err); }
+.remote-code { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
+.remote-code > div { flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.remote-code:empty { display: none; }
+.remote-qr { border-radius: 8px; }
+.remote-digits { font: 700 24px var(--mono); letter-spacing: 2px; }
+.remote-devices { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.remote-backup { margin: 0 0 6px; padding: 10px; columns: 2; font: 15px/1.7 var(--mono); border: 1px solid var(--border); border-radius: 8px; user-select: text; }

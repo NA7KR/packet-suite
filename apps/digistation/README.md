@@ -603,6 +603,38 @@ screens to any browser (phones included), sharing the sessions open in the app, 
 - Plain HTTP by default (fine on your LAN or VPN); give a certificate and key for HTTPS.
 - In the browser, choosing a file uploads it, and "Show file" downloads it.
 
+## Remote access
+
+Use DigiStation from away, on a phone or in any browser. No VPN, and nothing to change in the router. It is off until you
+turn it on.
+
+**At the station, once**
+1. Settings → Remote access: tick *Use this DigiStation from away* and Save. The first time, your callsign waits until the
+   owner of the introduction server approves it; after that it goes on by itself.
+2. Click *Add a phone or computer…* and scan the QR code with the phone's camera. The code works once, for 15 minutes.
+3. Tick what phones may do: change the frequency and the mode, and, as a second tick, transmit on the FT8 screen.
+   Without either they only look.
+
+**From away**: open https://remote.na7kr.radio:8443 and tap your station. Tap *Control* to change anything; one device at a
+time has it. The station's computer has to be on, with DigiStation running.
+
+**On another computer** sign in with your callsign and the password from the same Settings page. Then somebody has to
+allow it: click *Always* at the station, where DigiStation asks, or tap *Allow* on a phone that is connected; or give one of the
+backup codes. The password itself is never sent.
+
+**Transmitting** (FT8 screen: Enable TX, Call CQ, two taps on a decode to answer it, Log QSO) goes on only while the phone is
+there. When nothing is heard from it for 2 seconds, also when it is locked, the station stops transmitting and the phone has
+to take control again. *Stop TX* at the top stops at once. Tune, Auto, the TX level, Fox and Hound, the other modes, voice
+and Settings stay at the station.
+
+- **A lost phone**: *Remove* it in Settings → Remote access. It is disconnected at once and can't come back.
+- **Five wrong tries** stop new sign-ins for 10 minutes; devices that were let in before still work.
+- **"A direct connection is blocked on this network"**: leave *Ask for the microphone* ticked and allow it, or try Wi-Fi or
+  another network. The two ends talk directly and nothing is passed on by a server, so a few networks don't work. The
+  microphone is turned off again at once, and no sound is sent.
+- The introduction server sees your callsign, the two internet addresses and when you connect; not the screens, the
+  password or what you do. What happened is in `logs/remote.log` at the station.
+
 ## Run it from VS Code
 
 1. Install Node.js 20+ and open this folder in VS Code.

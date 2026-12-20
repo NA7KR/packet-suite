@@ -418,6 +418,7 @@ export class Ft8Tx extends EventEmitter {
   /** Turn Auto CQ / Auto Call on or off. */
   setAuto(p: { cq?: boolean; call?: boolean }) {
     if (this.st.role !== 'normal' && (p.cq || p.call)) { this.emit('error', `Auto CQ and Auto Call are not for ${this.st.role === 'fox' ? 'the Fox: Enable TX works the callers' : 'a Hound'}`); this.changed(); return; }
+    if (p.cq || p.call) this.held = false;
     const wasOn = this.st.autoCq || this.st.autoCall;
     if (p.cq !== undefined) this.st.autoCq = p.cq;
     if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
@@ -465,6 +466,7 @@ export class Ft8Tx extends EventEmitter {
     if (on) {
       const err = this.cannotTransmit();
       if (err) { this.emit('error', err); return; }
+      this.held = false;
       this.callingSince = this.now();
       if (this.st.role === 'hound' && this.st.next === 0) this.houndMove();
     }
@@ -524,12 +526,16 @@ export class Ft8Tx extends EventEmitter {
     if (this.st.role === 'fox') { if (drop) this.fox.drop(call); else this.fox.first(call); }
     else if (c && drop) this.queue.delete(c.call);
     else if (c && (this.inQso() || this.listen)) c.first = true;
-    else if (c) { const err = this.cannotTransmit(); if (err) this.emit('error', err); else this.work(c); }
+    else if (c) { const err = this.cannotTransmit(); if (err) this.emit('error', err); else { this.held = false; this.work(c); } }
     this.changed();
   }
 
   /** counts the halts: one that comes while a message is being made or the radio is being keyed counts too */
   private halts = 0;
+  /** nothing arms the transmitter by itself until someone does it by hand */
+  private held = false;
+  /** Halt, and stay off: also when the station being worked calls again, or "always answer" is on. For when nobody may be watching. */
+  hold() { this.held = true; this.halt(); }
 
   /** Stop transmitting now and disarm. */
   halt() {
@@ -617,6 +623,7 @@ export class Ft8Tx extends EventEmitter {
     const o = this.auto();
     const armed = this.st.enabled;
     this.gather(me, decodes);
+    if (this.held) { this.changed(); return; }
     // heard the period after our RR73 or last try: no need to wait any longer
     if (this.listen && (this.now() >= this.listen.slot + 1.5 * this.periodMs() || decodes.some(d => d.slot > this.listen!.slot))) this.listen = null;
     let acted = this.follow(me, decodes, armed);
@@ -921,14 +928,16 @@ export class Ft8Tx extends EventEmitter {
 
   /** WSPR: transmit in a random share of periods (never two in a row), like WSJT-X. */
   private wsprWants(slot: number) {
-    if (this.wsprSlot?.slot !== slot) {
-      const pct = this.d.wspr?.().pct ?? 20;
-      const prevTx = this.wsprSlot?.tx && this.wsprSlot.slot === slot - this.periodMs();
-      this.wsprSlot = { slot, tx: !prevTx && Math.random() * 100 < pct };
+    // asked many times, for this period and the next one: drawn once for each, and only a period that was sent in holds back the next
+    let want = this.wsprDrawn.get(slot);
+    if (want === undefined) {
+      want = Math.random() * 100 < (this.d.wspr?.().pct ?? 20);
+      this.wsprDrawn.set(slot, want);
+      for (const s of this.wsprDrawn.keys()) if (this.wsprDrawn.size > 3) this.wsprDrawn.delete(s);
     }
-    return this.wsprSlot.tx;
+    return want && this.lastTxSlot !== slot - this.periodMs();
   }
-  private wsprSlot: { slot: number; tx: boolean } | null = null;
+  private wsprDrawn = new Map<number, boolean>();
 
   private tick() {
     if (this.listen && this.now() > this.listen.until) this.listen = null;

@@ -163,7 +163,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
 
   /** when the user last changed the receiver (the scanner's Decode leaves it alone for a while after) */
   let userAt = 0;
-  const set = async (p: Partial<RttySettings>, auto = false) => { if (!auto) userAt = Date.now(); try { st = await api.rttySet(p); render(); } catch (e) { toast(clean(e), 'err'); } };
+  const set = async (p: Partial<RttySettings>, auto = false) => { if (!auto) userAt = Date.now(); try { st = await api.rttySet(p); } catch (e) { toast(clean(e), 'err'); } render(); };
   baudSel.onchange = () => set({ baud: Number(baudSel.value) });
   bitsSel.onchange = () => set({ rttyBits: Number(bitsSel.value) as RttySettings['rttyBits'] });
   paritySel.onchange = () => set({ rttyParity: paritySel.value as RttySettings['rttyParity'] });
