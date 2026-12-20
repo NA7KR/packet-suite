@@ -73,6 +73,7 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   const w = phone({ code: '3' }); await wait(() => st.got.at(-1).code === '3'); say(st, { to: st.got.at(-1).phone, no: 'code' }); await wait(() => w.closed); check(w.got[0]?.no === 'code', 'a wrong code is refused');
   let last; for (let i = 0; i < 30; i++) { last = phone({ code: 'x' }); await wait(() => last.got.length || st.got.at(-1).code === 'x'); if (last.got.length) break; st.got.push({}); }
   check(last.got[0]?.no === 'tries', 'too many tries from one address are refused');
+  last = phone({ code: 'x' }); await wait(() => last.closed); check(last.got[0]?.no === 'tries' && out.match(/^too many tries from 127\.0\.0\.1$/gm)?.length === 1, 'and the address is in the log once, for fail2ban');
   const again = open({ station: KEY, call }); await wait(() => again.got.length); check(again.got[0]?.welcome === 1 && await wait(() => st.closed), 'but the station can still come back, and takes over');
   admin('remove', 'W1AW'); check(await wait(() => again.closed, 4000), 'removed from the list: it is put off');
   const u = dgram.createSocket('udp4'); u.bind(0, '127.0.0.1'); await once(u, 'listening'); const ask = Buffer.alloc(20); ask.writeUInt16BE(1, 0); ask.writeUInt32BE(0x2112a442, 4); crypto.randomFillSync(ask, 8);
@@ -97,5 +98,5 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   } finally { srv2.kill(); await new Promise(r => setTimeout(r, 200)); fs.rmSync(state2, { recursive: true, force: true }); }
   const worker = await fetch(ORIGIN + '/sw.js'); check(worker.headers.get('content-type').startsWith('text/javascript') && /worker-src 'self'/.test(csp0), 'the page can keep a copy of itself');
   const idle = open(null, ORIGIN); check(await wait(() => idle.closed, 10000), 'a caller that says nothing is dropped');
-  check(!/1234|127\.0\.0\.1|undefined|Error/.test(out) && !out.includes(KEY), 'no codes or addresses in the log');
+  check(!/1234|127\.0\.0\.1|undefined|Error/.test(out.replace('too many tries from 127.0.0.1', '')) && !out.includes(KEY), 'no codes or other addresses in the log');
 })().catch(e => check(false, e.stack)).finally(() => { srv.kill(); fs.rmSync(state, { recursive: true, force: true }); console.log(bad ? bad + ' FAILED' : 'All passed'); if (bad) console.log(out); process.exit(bad ? 1 : 0); });
