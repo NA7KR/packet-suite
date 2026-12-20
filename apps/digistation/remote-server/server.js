@@ -25,7 +25,8 @@
  * Settings (environment): PORT, STUN_PORT, ORIGIN (https://name:port), STATE_DIRECTORY (for stations.json), CREDENTIALS_DIRECTORY
  * with cert.pem and key.pem; LOCAL=1 for a test on 127.0.0.1 without a certificate.
  * Two servers: ALSO is the other one's https://name:port, set on both. Stations stay on both, and a phone's page tries the other
- * one when this one doesn't answer. On the backup COPY=1: its stations.json is a copy of the main one's, so it adds nobody itself.
+ * one when this one doesn't answer. When one name is moved between the two (DNS), ORIGIN is that name on both, and ALSO the other
+ * one's own fixed name, so that stations are on both whichever way the name points. On the backup COPY=1: its stations.json is a copy of the main one's, so it adds nobody itself.
  */
 const crypto = require('crypto');
 const dgram = require('dgram');

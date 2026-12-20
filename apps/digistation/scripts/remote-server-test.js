@@ -63,7 +63,7 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   say(st, { to: id, ok: 1, pass: 'P' }); await wait(() => p.got.length); say(p, { sdp: { type: 'offer', sdp: 'S', evil: 1 }, evil: 2 }); say(p, { evil: 3 }); say(p, 'not json'); say(p, { cand: { candidate: 'C', sdpMid: '0', sdpMLineIndex: 0 } });
   await wait(() => st.got.length > 3);
   check(JSON.stringify(st.got.slice(2)) === JSON.stringify([{ phone: id, sdp: { type: 'offer', sdp: 'S' } }, { phone: id, cand: { candidate: 'C', sdpMid: '0', sdpMLineIndex: 0 } }]), 'after that only introductions, nothing extra');
-  say(p, JSON.stringify({ sdp: { type: 'offer', sdp: 'x'.repeat(20000) } })); await wait(() => p.closed); check(p.closed && st.got.at(-1).gone, 'a message that is too large ends the connection, and the station hears of it');
+  say(p, JSON.stringify({ sdp: { type: 'offer', sdp: 'x'.repeat(20000) } })); await wait(() => p.closed && st.got.at(-1).gone); check(p.closed && st.got.at(-1).gone, 'a message that is too large ends the connection, and the station hears of it');
   const q = phone({ code: '2' }); await wait(() => st.got.at(-1).code === '2'); const qid = st.got.at(-1).phone; say(st, { to: qid, ok: 1 }); await wait(() => q.got.length);
   for (let i = 0; i < 120 && q.ws.readyState === 1; i++) say(q, { cand: { candidate: 'f' + i } }); await wait(() => q.closed); check(q.closed && st.got.filter(m => m.phone === qid && m.cand).length === 80, 'a flood is cut off');
   const lo = phone({ login: 1, name: 'PC' }); await wait(() => st.got.at(-1).login); const lid = st.got.at(-1).phone;
