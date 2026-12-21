@@ -250,7 +250,7 @@ specification* (https://github.com/f6bvp/rose-spec).
 
 Not done: relaying calls for other nodes (they are cleared as *not obtainable*), learning routes (FPAC's `fpacrtd`),
 FPAC's White Pages, and reaching ROSE by typing an address as a digipeater. **Tested between two URONode-NG nodes and
-against the example packet in the specification, not yet with a real FPAC node.**
+against the example packet in the specification, and both ways with the ROSE in the Linux kernel, not yet with an FPAC node.**
 
 ## APRS
 

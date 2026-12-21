@@ -134,3 +134,37 @@ test('a link reset by the other end resends what was not acknowledged in the rig
   link.disconnect();
   await closed;
 });
+
+test('frames that come twice are not asked for again, frames that are missing are', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-'));
+  const pc: PortConfig = { ...defaultConfig().ports[0], name: 'p', kind: 'axudp', frack: 5, retries: 5 };
+  const sent: string[] = [];
+  class Tap extends Port {
+    constructor() { super(pc); this.up = true; }
+    start() {} stop() {} detail() { return 'test'; }
+    send(raw: Buffer) { const f = decode(raw)!; sent.push(`${f.type}${f.type === 'UA' ? '' : f.nr}${f.pf ? ' F' : ''}`); }
+  }
+  const port = new Tap(), st = new Ax25Stack(new Store(path.join(tmp)));
+  st.addPort(port);
+  st.listen('B1B-1');
+  const rx = (type: Frame['type'], ns = 0, pf = false) => (port as any).received(encode({ dest: parseCall('B1B-1')!, src: parseCall('A1A-2')!, digis: [], cmd: true, type, pf, ns, nr: 0, pid: PID_NONE, info: type === 'I' ? Buffer.from(String(ns)) : undefined }));
+  let got = '';
+  st.once('incoming', ({ link }) => link.on('data', (_p: number, d: Buffer) => { got += d.toString(); }));
+  const answers = () => sent.splice(0);
+  rx('SABM', 0, true);
+  assert.deepEqual(answers(), ['UA F']);
+  rx('I', 0); rx('I', 1, true);
+  assert.deepEqual(answers(), ['RR2 F']);
+  for (let i = 0; i < 5; i++) { rx('I', 0); rx('I', 1, true); }
+  assert.deepEqual(answers(), [], 'copies right after the answer');
+  await new Promise(r => setTimeout(r, 60));
+  answers();
+  rx('I', 0); rx('I', 1, true);
+  assert.deepEqual(answers(), ['RR2 F'], 'our answer may have been lost: a later copy gets one');
+  rx('I', 3); rx('I', 3);
+  assert.deepEqual(answers(), ['REJ2'], '2 is missing');
+  rx('I', 2); rx('I', 3, true);
+  assert.deepEqual(answers(), ['RR4 F']);
+  assert.equal(got, '0123');
+  rx('DISC', 0, true);
+});

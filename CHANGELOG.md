@@ -14,6 +14,9 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 ### Fixed
 - **URONode-NG: data out of order after a link was reset.** When the other end restarted an AX.25 link (SABM on a link
   that was up), the frames it had not acknowledged were sent again in reverse order. They now go oldest first.
+- **URONode-NG: floods of repeated frames with Linux nodes.** When the network between two nodes mixed up the order of
+  frames, a frame that came twice was asked for again, and on a fast link the two ends could keep each other busy with
+  thousands of copies a second. Frames we already have are no longer asked for again.
 - **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
   numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
   looked up either way.
