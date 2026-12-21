@@ -56,6 +56,9 @@ class Queue {
   }
 }
 
+/** No reply in time. */
+class NoAnswer extends Error {}
+
 abstract class TcpPtt implements Ptt {
   abstract readonly kind: PttKind;
   up = false;
@@ -87,12 +90,22 @@ abstract class TcpPtt implements Ptt {
 
   async setFreq(hz: number) {
     if (!this.up) throw new Error(`${this.detail()}`);
-    await this.freq(Math.round(hz));
+    await this.answered(this.freq(Math.round(hz)));
   }
 
   async setMode(mode: string) {
     if (!this.up) throw new Error(`${this.detail()}`);
-    await this.mode(mode);
+    await this.answered(this.mode(mode));
+  }
+
+  /**
+   * Replies carry nothing that says which command they are for. When one is late, the next command
+   * would take it for its own and the radio would be thought to be on a frequency it is not on yet.
+   * So after a missing reply start over on a new connection.
+   */
+  private async answered(p: Promise<void>) {
+    try { await p; }
+    catch (e) { if (e instanceof NoAnswer) { this.up = false; this.sock?.destroy(); } throw e; }
   }
 
   private open() {
@@ -175,7 +188,7 @@ export class HrdPtt extends TcpPtt {
   private cmd(text: string, withContext = true): Promise<string> {
     return this.q.run(() => new Promise<string>((resolve, reject) => {
       if (!this.sock) { reject(new Error('HRD not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new Error(`HRD did not answer "${text}"`)); }, 3000);
+      const t = setTimeout(() => { this.waiting = null; reject(new NoAnswer(`HRD did not answer "${text}"`)); }, 3000);
       this.waiting = r => { clearTimeout(t); resolve(r); };
       this.sock.write(hrdFrame(withContext ? this.ctx + text : text));
     }));
@@ -226,7 +239,7 @@ export class RigctldPtt extends TcpPtt {
   private cmd(text: string): Promise<string> {
     return this.q.run(() => new Promise<string>((resolve, reject) => {
       if (!this.sock) { reject(new Error('rigctld not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new Error(`rigctld did not answer "${text}"`)); }, 3000);
+      const t = setTimeout(() => { this.waiting = null; reject(new NoAnswer(`rigctld did not answer "${text}"`)); }, 3000);
       this.waiting = r => { clearTimeout(t); resolve(r); };
       this.sock.write(text + '\n');
     }));

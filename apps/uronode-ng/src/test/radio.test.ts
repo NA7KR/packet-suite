@@ -245,6 +245,19 @@ test('calling out is refused when the radio can\'t be tuned, and works again aft
   } finally { done(); }
 });
 
+test('a late answer for the old frequency is not taken for the new one: the call is refused', async () => {
+  const { srv, r, done } = await callOutSetup();
+  try {
+    srv.rig.delayMs = 3300; // longer than the 3 s the node waits
+    r.start();
+    await until(() => srv.got.includes('F 7100000'));
+    await assert.rejects(r.prepareCall('hfpkt'), /could not tune the radio to 10\.1473 MHz: .*not connected/);
+    await new Promise(res => setTimeout(res, 600)); // the late answer is in by now
+    assert.equal(r.tunedKhz, null);
+    await assert.rejects(r.prepareCall('hfpkt'), /not connected/);
+  } finally { done(); }
+});
+
 test('the schedule does not take the radio back while a call out is being set up', async () => {
   const { srv, pkt, vara, r, done } = await callOutSetup({ from: '00:00', to: '01:00' }); // not on now
   try {
