@@ -57,6 +57,9 @@ export class Ax25Link extends EventEmitter {
   owner: 'none' | 'user' | 'netrom' | 'rose' | 'gateway' = 'none';
 
   private sent: (Sent | undefined)[] = new Array(8);
+  /** the last poll we answered on an I frame: N(R) and when */
+  private answeredNr = -1;
+  private answeredAt = 0;
   private txq: Sent[] = [];
   private t1: NodeJS.Timeout | null = null;
   private t2: NodeJS.Timeout | null = null;
@@ -181,6 +184,13 @@ export class Ax25Link extends EventEmitter {
       this.stopT3();
       if (!this.t1) this.startT1();
     }
+  }
+
+  /** The link was reset: put what was sent but not acknowledged back at the front of the queue, oldest first. */
+  private requeueSent() {
+    const back: Sent[] = [];
+    for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { back.push(s); this.bytesQueued += s.data.length; } }
+    this.txq.unshift(...back);
   }
 
   private resendFrom(n: number) {
@@ -309,7 +319,7 @@ export class Ax25Link extends EventEmitter {
       case 'SABM': case 'SABME':
         if (f.type === 'SABME') { this.out(this.frame('DM', false, f.pf)); return; }
         // link reset by the other end: start numbering again, keep unsent data
-        for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { this.txq.unshift(s); this.bytesQueued += s.data.length; } }
+        this.requeueSent();
         this.sent = new Array(8);
         this.vs = this.vr = this.va = 0;
         this.state = 'connected';
@@ -351,16 +361,33 @@ export class Ax25Link extends EventEmitter {
     if (f.ns === this.vr) {
       this.vr = (this.vr + 1) % 8;
       this.rejSent = false;
-      if (f.pf) { this.cancelT2(); this.out(this.frame('RR', false, true)); } else this.scheduleAck();
+      if (f.pf) this.answerPoll(); else this.scheduleAck();
       this.emit('data', f.pid ?? PID_NONE, f.info ?? Buffer.alloc(0));
+    } else if ((f.ns - this.vr + 8) % 8 >= 4) {
+      // Behind us: we have this one already (sent twice, or overtaken on the way). A REJ would make the other end
+      // send everything again, and that again...; only say where we are.
+      if (f.pf) this.answerPoll(true); else this.scheduleAck();
     } else if (!this.rejSent) {
       this.rejSent = true;
       this.cancelT2();
       this.out(this.frame('REJ', false, f.pf));
     } else if (f.pf) {
-      this.out(this.frame('RR', false, true));
+      this.answerPoll(true);
     }
     if (this.state === 'connected') this.pump();
+  }
+
+  /**
+   * RR with F. Linux sends its whole window again for every one it gets while it is recovering, so copies of the same
+   * polled frame (`repeat`) that come in a bunch get one answer; if that is lost, its T1 polls again.
+   */
+  private answerPoll(repeat = false) {
+    const now = Date.now();
+    if (repeat && this.vr === this.answeredNr && now - this.answeredAt < this.t2ms) return;
+    this.answeredNr = this.vr;
+    this.answeredAt = now;
+    this.cancelT2();
+    this.out(this.frame('RR', false, true));
   }
 
   private onS(f: Frame) {
