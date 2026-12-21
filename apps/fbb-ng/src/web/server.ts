@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { Bbs, baseCall, SOFTWARE, VERSION, wireText } from '../core';
+import { Bbs, badAt, baseCall, SOFTWARE, VERSION, wireText } from '../core';
 import { SharedAccounts } from '../accounts';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { Store, User } from '../db';
@@ -44,6 +44,9 @@ const STATIC = path.join(__dirname, '..', '..', 'web');
 const KEEP_SECRET = '(unchanged)';
 /** first path element after /api/ */
 const seg0 = (p: string) => p.split('/').filter(Boolean)[1] ?? '';
+/** Why a message can't be addressed like this, or '': both fields go into space-separated forwarding lines. */
+const badFields = (to: string, at: string) => !/^[\x21-\x7e]+$/.test(to) ? 'The addressee must be one word: a call or a category.'
+  : at && badAt(at) ? `"${at}" is not a valid @ address: ${badAt(at)}.` : '';
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
@@ -470,7 +473,10 @@ export class WebConsole {
       if (!seg[1] && m === 'POST') {
         const b = await this.body(req);
         if (!b.to || !b.subject) return this.json(res, 400, { error: 'to and subject are required' });
-        const msg = this.bbs.post({ type: b.type === 'B' ? 'B' : b.type === 'T' ? 'T' : 'P', from: b.from || sess.call, to: String(b.to), at: b.at ?? '', subject: String(b.subject), body: String(b.body ?? '') });
+        const to = String(b.to).trim(), at = String(b.at ?? '').trim();
+        const bad = badFields(to, at);
+        if (bad) return this.json(res, 400, { error: bad });
+        const msg = this.bbs.post({ type: b.type === 'B' ? 'B' : b.type === 'T' ? 'T' : 'P', from: b.from || sess.call, to, at, subject: String(b.subject), body: String(b.body ?? '') });
         return this.json(res, 200, msg);
       }
       const num = Number(seg[1]);
@@ -481,6 +487,10 @@ export class WebConsole {
         const b = await this.body(req);
         const f: any = {};
         for (const k of ['status', 'to_call', 'at_bbs', 'subject', 'body', 'type', 'from_call']) if (b[k] !== undefined) f[k] = typeof b[k] === 'string' && k !== 'body' && k !== 'subject' ? b[k].toUpperCase() : b[k];
+        for (const k of ['to_call', 'at_bbs']) if (typeof f[k] === 'string') f[k] = f[k].trim();
+        // only what is changed is checked, so an old message with a bad address can still be held or killed
+        const bad = badFields(f.to_call !== undefined && f.to_call !== msg.to_call ? f.to_call : 'X', f.at_bbs !== undefined && f.at_bbs !== msg.at_bbs ? f.at_bbs : '');
+        if (bad) return this.json(res, 400, { error: bad });
         st.updateMessage(num, f);
         bus.info('msg', `#${num} edited by ${sess.call}: ${Object.keys(f).join(', ')}`);
         return this.json(res, 200, st.getMessage(num));

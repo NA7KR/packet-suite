@@ -33,7 +33,7 @@
  */
 import crypto from 'node:crypto';
 import { bus } from '../bus';
-import { Bbs, baseCall, isCallsign, originBbs } from '../core';
+import { Bbs, badAt, baseCall, isCallsign, originBbs } from '../core';
 import type { Message } from '../db';
 import { sendMail, type OutMail, type MailServer } from './smtp';
 import { ImapClient, imapDate } from './imap';
@@ -407,7 +407,7 @@ export class EmailGateway {
       const [call, ...rest] = key.to.split('@');
       to = baseCall(call); at = rest.join('@');
       if (!isCallsign(to)) return refuse(`"${call}" is not a callsign. Only personal mail can be sent by email, no bulletins.`);
-      if (at && !/^[A-Z0-9][A-Z0-9#.-]*$/.test(at)) return refuse(`"${at}" is not a BBS address.`);
+      if (at && badAt(at)) return refuse(`"${at}" is not a BBS address: ${badAt(at)}.`);
       subj = toPacketText(key.subject).trim();
       if (!subj) return refuse('the subject is empty: use [CALL][Your subject].');
     }

@@ -27,7 +27,8 @@
  * A radio can also have a channel schedule (Radios page): dial frequencies, the ports that listen
  * on each and the UTC hours it is used. When more than one channel is on at the same time the
  * radio scans them, `dwellSec` on each. It never moves while a port has a session or a station is
- * calling, and a user calling out on a port first tunes the radio to that port's channel.
+ * calling, and a user calling out on a port first tunes the radio to that port's channel;
+ * the call is refused if the radio can't be put there.
  * Tuning is through HRD Rig Control or Hamlib rigctld; without either the schedule still decides
  * which ports listen (for a radio set by hand).
  */
@@ -93,6 +94,10 @@ export class RadioGroup {
   lastError = '';
   private since = 0;
   private tuning: Promise<void> | null = null;
+  /** the frequency `tuning` is setting */
+  private tuningKhz = 0;
+  /** a call out on this port is being set up: the radio stays on its channel until the call starts or is refused */
+  private calling: { port: string; ready: Promise<void> } | null = null;
   private lastTry = 0;
   private timer: NodeJS.Timeout | null = null;
 
@@ -129,8 +134,8 @@ export class RadioGroup {
       bus.emit('ports:changed');
     }
     const now = this.now();
-    // never move while a port has a session or a station is calling; a full dwell after it ends
-    if (owner || this.members.some(m => m.pending)) { this.since = now; return; }
+    // never move while a port has a session, is about to call out, or a station is calling; a full dwell after it ends
+    if (owner || this.calling || this.members.some(m => m.pending)) { this.since = now; return; }
     const on = this.channels.filter(c => channelOn(c, new Date(now)));
     if (!on.length) { if (this.channel) this.setChannel(null); return; }
     const cur = this.channel && on.includes(this.channel) ? this.channel : null;
@@ -167,9 +172,25 @@ export class RadioGroup {
     if (this.tunedKhz === ch.freqKhz) return Promise.resolve();
     // after a failure, try again every 15 s, not every tick
     if (this.lastError && this.now() - this.lastTry < 15_000) return Promise.resolve();
+    return this.startTune(ch.freqKhz);
+  }
+
+  private startTune(khz: number): Promise<void> {
     this.lastTry = this.now();
-    this.tuning = this.tune(ch.freqKhz).finally(() => { this.tuning = null; });
+    this.tuningKhz = khz;
+    this.tuning = this.tune(khz).finally(() => { this.tuning = null; });
     return this.tuning;
+  }
+
+  /** Before a call out: the radio is on the channel's frequency when this resolves; rejects when it can't be put there. */
+  private async tuneForCall(ch: RadioChannel) {
+    if (!this.rig) return; // set by hand
+    let tried = false;
+    // tuning already under way may be for the channel the radio was on before: let it finish, then set ours
+    while (this.tuning) { tried = this.tuningKhz === ch.freqKhz; await this.tuning; }
+    if (!this.rig.up) throw new Error(`could not tune the radio to ${fmtKhz(ch.freqKhz)}: ${this.rig.detail()}`);
+    if (this.tunedKhz !== ch.freqKhz && !tried) await this.startTune(ch.freqKhz);
+    if (this.tunedKhz !== ch.freqKhz) throw new Error(this.lastError);
   }
 
   private async tune(khz: number) {
@@ -191,17 +212,29 @@ export class RadioGroup {
   /**
    * A user calls out on a port of this radio: move the radio to that port's channel first (the
    * one on the schedule now, else its first channel). Nothing to do without a schedule, or while
-   * another port has the radio (the call is refused as before).
+   * another port has the radio (the call is refused as before). Rejects when the radio can't be
+   * tuned there: the call must not go out on another frequency.
    */
   async prepareCall(port: string): Promise<void> {
     if (!this.channels.length || this.owner) return;
-    if (this.channel && this.portOn(this.channel, port)) { await this.retune(); return; }
+    if (this.calling) {
+      if (this.calling.port !== port) throw new Error(`the radio is being tuned for a call on port ${this.calling.port}; try again when it is free`);
+      return this.calling.ready;
+    }
+    const ch = this.callChannel(port);
+    if (!ch) return;
+    const calling = { port, ready: Promise.resolve() };
+    this.calling = calling;
+    if (ch !== this.channel) this.setChannel(ch);
+    calling.ready = this.tuneForCall(ch).finally(() => { this.calling = null; });
+    return calling.ready;
+  }
+
+  private callChannel(port: string): RadioChannel | undefined {
+    if (this.channel && this.portOn(this.channel, port)) return this.channel;
     const now = new Date(this.now());
     const mine = this.channels.filter(c => c.enabled && c.freqKhz > 0 && this.portOn(c, port));
-    const ch = mine.find(c => channelOn(c, now)) ?? mine[0];
-    if (!ch) return;
-    this.setChannel(ch);
-    await this.retune();
+    return mine.find(c => channelOn(c, now)) ?? mine[0];
   }
 
   status(): RadioStatus {

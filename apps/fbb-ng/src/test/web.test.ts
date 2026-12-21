@@ -84,6 +84,26 @@ test('BBS users sign in, change a temporary password, and only reach their own p
   assert.equal((await sysop.call('GET', '/api/messages')).status, 200);
 });
 
+test('web console: a new or edited message needs a usable address', async () => {
+  B.bbs.store.updateUser('AA7WB', { password: Store.hashPassword('sysop-pass-1'), must_change: 0 });
+  const s = await signIn('AA7WB', 'sysop-pass-1');
+  const post = (o: object) => s.call('POST', '/api/messages', { type: 'B', to: 'KEPS', at: 'WW', subject: 's', body: 'x', ...o });
+  const bad = await post({ at: 'ROSE TEST, ALPHA-5' });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /must be one word/);
+  assert.equal((await post({ to: 'KE PS' })).status, 400);
+  assert.equal((await post({ at: '' })).status, 200);
+  const ok = await post({ at: ' n0call.#wor.or.usa.noam ' });
+  assert.equal(ok.body.at_bbs, 'N0CALL.#WOR.OR.USA.NOAM');
+
+  // a message stored by an older version: other edits still work, and the address can be corrected
+  const old = B.bbs.post({ type: 'B', from: 'AA7WB', to: 'KEPS', at: 'ROSE TEST', subject: 'old', body: 'x' });
+  const patch = (o: object) => s.call('PATCH', `/api/messages/${old.num}`, o);
+  assert.equal((await patch({ at_bbs: 'ROSE TEST', to_call: 'KEPS', subject: 'edited' })).body.subject, 'edited');
+  assert.equal((await patch({ at_bbs: 'STILL BAD' })).status, 400);
+  assert.equal((await patch({ at_bbs: 'ww' })).body.at_bbs, 'WW');
+});
+
 test('telnet: a temporary password must be replaced at login; NP changes it', async () => {
   B.bbs.store.ensureUser('K7TMP');
   B.bbs.store.updateUser('K7TMP', { password: Store.hashPassword('temp-5678'), must_change: 1 });

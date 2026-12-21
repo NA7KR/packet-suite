@@ -2,6 +2,58 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **URONode-NG: a link could stop sending and still look connected.** When an acknowledgement came late and the answer
+  to the node's "did you get that?" was then lost, the node never asked again: it still received on that link but sent
+  nothing until one end closed it. It now keeps asking until it is answered, and closes the link if the other end is gone.
+
+## 0.1.28 — pre-release beta — 2026-12-21
+
+### New
+- **URONode-NG: ROSE, the network of FPAC nodes and RATS switches (first step).** The node can link to ROSE neighbours,
+  call a station with `C <call> <address>`, and answer calls to the node, the BBS, the cluster and chat at its own
+  10-digit address. Neighbours and routes are typed in on the new **ROSE** page. Off until you turn it on. It does not
+  relay calls for other nodes or learn routes yet. Tested both ways with the ROSE in the Linux kernel, which FPAC uses,
+  but not with an FPAC node.
+
+### Fixed
+- **URONode-NG: data out of order after a link was reset.** When the other end restarted an AX.25 link (SABM on a link
+  that was up), the frames it had not acknowledged were sent again in reverse order. They now go oldest first.
+- **URONode-NG: floods of repeated frames with Linux nodes.** When the network between two nodes mixed up the order of
+  frames, a frame that came twice was asked for again, and on a fast link the two ends could keep each other busy with
+  thousands of copies a second. Frames we already have are no longer asked for again.
+- **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
+  numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
+  looked up either way.
+- **FBB-NG: a bulletin with spaces in its distribution was forwarded with the wrong address.** The answer to
+  "@ distribution" was stored as typed, and the partner BBS then read the wrong addressee, distribution and BID. A
+  distribution or BBS address that can't be used is now explained and asked again (Enter cancels), also for
+  `S.. X @ Y`, `SC`, the web console and mail by email. A message already stored with a broken address is not sent:
+  the log says so and its forwarding shows *rejected*. Correct the address in the web console and use **Re-route**.
+- **URONode-NG: a call out on a shared HF radio could go out on the wrong frequency.** With a channel schedule and
+  HRD or rigctld tuning, `C <port> <call>` could start while the radio was still being tuned to another channel, or
+  after tuning had failed. The node now waits for the right frequency, and refuses the call with the reason if the
+  radio can't be tuned. A late answer from a slow radio is no longer taken for the answer to the next command (it
+  made the node think the radio had moved). The schedule also no longer takes the radio back while a call is being set up.
+
+### Tested with
+- All suite tests: FBB-NG 70, URONode-NG 94, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running and the node link
+  between them as before. On both, calls out on a shared radio with stand-ins for Hamlib rigctld and the modems: the
+  radio still tuning, slow, refusing, not answering in time and not connected.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.27.
+
+### Known issues
+- ROSE has not been tried with an FPAC node. Under heavy load, a network that delivers small packets out of order can
+  still lose a few lines of a ROSE call.
+- Sharing a radio on HF has not been tried on the air yet, nor the new tuning checks with HRD Rig Control or a real
+  radio. Reports welcome.
+- When a radio is set to be tuned by HRD or rigctld and that program is not running, calls out on a port with a
+  channel are refused. For a radio set by hand choose *Nothing* on the Radios page.
+- A NET/ROM link on the HF packet port holds the radio while it is up: set NET/ROM quality 0 on that port.
+
 ## 0.1.27 — pre-release beta — 2026-12-11
 
 ### New

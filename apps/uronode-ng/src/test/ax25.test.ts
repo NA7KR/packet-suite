@@ -28,7 +28,7 @@ import { Port } from '../transports/port';
 import { Ax25Stack } from '../ax25/stack';
 import { Store } from '../store';
 import { defaultConfig, PortConfig } from '../config';
-import type { Ax25Link } from '../ax25/link';
+import { Ax25Link } from '../ax25/link';
 
 process.env.URO_QUIET = '1';
 
@@ -106,4 +106,104 @@ test('AX.25 link survives lost frames and delivers everything in order', async (
   await closed;
   assert.equal(sa.links.size, 0);
   assert.equal(sb.links.size, 0);
+});
+
+test('a link reset by the other end resends what was not acknowledged in the right order', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-'));
+  const pc: PortConfig = { ...defaultConfig().ports[0], name: 'p', frack: 5, retries: 5, maxframe: 4, paclen: 100 };
+  let deaf = false;
+  const a = new LossyPort(pc, () => deaf), b = new LossyPort(pc, () => false);
+  a.other = b; b.other = a;
+  const sa = new Ax25Stack(new Store(path.join(tmp))), sb = new Ax25Stack(new Store(path.join(tmp)));
+  sa.addPort(a); sb.addPort(b);
+  sb.listen('B1B-1');
+  const incoming = new Promise<Ax25Link>(r => sb.once('incoming', ({ link }) => r(link)));
+  const link = await sa.connect('p', 'A1A-2', 'B1B-1');
+  const lb = await incoming;
+  const got: string[] = [];
+  lb.on('data', (_pid: number, d: Buffer) => got.push(d.toString()));
+  deaf = true; // these are sent and lost; the last two wait in the queue
+  const want = ['one', 'two', 'three', 'four', 'five', 'six'];
+  for (const w of want) link.send(Buffer.from(w));
+  deaf = false;
+  (a as any).received(encode({ dest: parseCall('A1A-2')!, src: parseCall('B1B-1')!, digis: [], cmd: true, type: 'SABM', pf: true, ns: 0, nr: 0 }));
+  const deadline = Date.now() + 3000;
+  while (got.length < want.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(got, want);
+  const closed = new Promise<string>(r => link.once('closed', r));
+  link.disconnect();
+  await closed;
+});
+
+test('a link whose poll answer is lost asks again and goes on sending', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cfg: PortConfig = { ...defaultConfig().ports[0], name: 'p', kind: 'axudp', frack: 5, retries: 5, maxframe: 4 };
+  const us = parseCall('A1A-2')!, them = parseCall('B1B-1')!;
+  /** 'one' is sent, T1 runs out and we poll; then `late` comes in and the answer to that poll does not */
+  const run = (late: Partial<Frame> | null, answers: boolean) => {
+    const out: Frame[] = [];
+    let closed = '';
+    const rx = (o: Partial<Frame>) => link.handle({ dest: us, src: them, digis: [], cmd: false, type: 'RR', pf: false, ns: 0, nr: 0, ...o });
+    const link = new Ax25Link({ sendFrame: (_p, f) => { out.push(f); }, linkClosed: () => {} }, { name: 'p', cfg } as Port, us, them, [], true);
+    link.on('closed', (why: string) => { closed = why; });
+    link.connect();
+    rx({ type: 'UA', pf: true });
+    link.send(Buffer.from('one'));
+    t.mock.timers.tick(5000);
+    assert.equal(link.state, 'recovery');
+    if (late) rx(late);
+    link.send(Buffer.from('two'));
+    out.length = 0;
+    for (let i = 0; i < 10 && !closed; i++) {
+      t.mock.timers.tick(5000);
+      const polled = out.some(f => f.cmd && f.pf);
+      if (answers && polled) { rx({ pf: true, nr: 1 }); break; }
+    }
+    const sent = out.filter(f => f.type === 'I' && f.info?.toString() === 'two').length;
+    const why = closed;
+    link.abort();
+    return { sent, closed: why };
+  };
+  const ok = { sent: 1, closed: '' };
+  assert.deepEqual(run({ nr: 1 }, true), ok, 'late RR');
+  assert.deepEqual(run({ type: 'I', cmd: true, nr: 1, pid: PID_NONE, info: Buffer.from('hi') }, true), ok, 'ack on a data frame');
+  assert.deepEqual(run({ pf: true, nr: 6 }, true), ok, 'an answer with an impossible N(R)');
+  // and a far end that is really gone is given up, not waited for
+  const gone = run({ nr: 1 }, false);
+  assert.equal(gone.sent, 0);
+  assert.match(gone.closed, /retry count exceeded/);
+});
+
+test('frames that come twice are not asked for again, frames that are missing are', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-'));
+  const pc: PortConfig = { ...defaultConfig().ports[0], name: 'p', kind: 'axudp', frack: 5, retries: 5 };
+  const sent: string[] = [];
+  class Tap extends Port {
+    constructor() { super(pc); this.up = true; }
+    start() {} stop() {} detail() { return 'test'; }
+    send(raw: Buffer) { const f = decode(raw)!; sent.push(`${f.type}${f.type === 'UA' ? '' : f.nr}${f.pf ? ' F' : ''}`); }
+  }
+  const port = new Tap(), st = new Ax25Stack(new Store(path.join(tmp)));
+  st.addPort(port);
+  st.listen('B1B-1');
+  const rx = (type: Frame['type'], ns = 0, pf = false) => (port as any).received(encode({ dest: parseCall('B1B-1')!, src: parseCall('A1A-2')!, digis: [], cmd: true, type, pf, ns, nr: 0, pid: PID_NONE, info: type === 'I' ? Buffer.from(String(ns)) : undefined }));
+  let got = '';
+  st.once('incoming', ({ link }) => link.on('data', (_p: number, d: Buffer) => { got += d.toString(); }));
+  const answers = () => sent.splice(0);
+  rx('SABM', 0, true);
+  assert.deepEqual(answers(), ['UA F']);
+  rx('I', 0); rx('I', 1, true);
+  assert.deepEqual(answers(), ['RR2 F']);
+  for (let i = 0; i < 5; i++) { rx('I', 0); rx('I', 1, true); }
+  assert.deepEqual(answers(), [], 'copies right after the answer');
+  await new Promise(r => setTimeout(r, 60));
+  answers();
+  rx('I', 0); rx('I', 1, true);
+  assert.deepEqual(answers(), ['RR2 F'], 'our answer may have been lost: a later copy gets one');
+  rx('I', 3); rx('I', 3);
+  assert.deepEqual(answers(), ['REJ2'], '2 is missing');
+  rx('I', 2); rx('I', 3, true);
+  assert.deepEqual(answers(), ['RR4 F']);
+  assert.equal(got, '0123');
+  rx('DISC', 0, true);
 });

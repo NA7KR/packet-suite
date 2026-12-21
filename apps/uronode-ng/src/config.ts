@@ -274,6 +274,34 @@ export function defaultWinlink(): WinlinkConfig {
   };
 }
 
+/** A ROSE neighbour: an FPAC node or RATS switch reached over one AX.25 link. */
+export interface RoseNeighbourConfig {
+  enabled: boolean;
+  /** the callsign of its ROSE side (e.g. F6BVP-9), not of its user access */
+  call: string;
+  /** our port it is on */
+  port: string;
+  digis: string[];
+}
+
+/** ROSE: calls to and from FPAC nodes and RATS switches. This node is an end point, it relays nothing. */
+export interface RoseConfig {
+  enabled: boolean;
+  /** callsign of this node's ROSE links, with an SSID of its own */
+  call: string;
+  /** this node's ROSE address: 10 digits, the country (3100 = USA) and six more */
+  address: string;
+  /** ROSE callers may use the node (off = only application calls answer) */
+  users: boolean;
+  neighbours: RoseNeighbourConfig[];
+  /** address prefix (0-10 digits, empty = everything else) → neighbours, best first */
+  routes: { prefix: string; neighbours: string[] }[];
+}
+
+export function defaultRose(): RoseConfig {
+  return { enabled: false, call: '', address: '', users: true, neighbours: [], routes: [] };
+}
+
 export interface Config {
   node: {
     /** NET/ROM + AX.25 node callsign, e.g. NA7KR-3 */
@@ -337,6 +365,8 @@ export interface Config {
   aprs: AprsConfig;
   /** Winlink RMS gateway */
   winlink: WinlinkConfig;
+  /** ROSE network layer */
+  rose: RoseConfig;
   /** shared HF radios: rig control and channel schedules (ports join one with Ports → Radio) */
   radios: RadioConfig[];
 }
@@ -384,6 +414,7 @@ export function defaultConfig(): Config {
     mysql: defaultMysql('uronode'),
     aprs: defaultAprs(),
     winlink: defaultWinlink(),
+    rose: defaultRose(),
     radios: [],
   };
 }
@@ -435,6 +466,16 @@ export class ConfigStore {
     }
     c.winlink.call = (c.winlink.call ?? '').trim().toUpperCase();
     c.winlink.ports = (c.winlink.ports ?? []).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const r = c.rose;
+    r.call = (r.call ?? '').trim().toUpperCase();
+    r.address = String(r.address ?? '').replace(/\D+/g, '');
+    r.neighbours = (r.neighbours ?? []).filter(n => n && String(n.call ?? '').trim()).map(n => ({
+      enabled: n.enabled !== false, call: n.call.trim().toUpperCase(), port: String(n.port ?? '').trim().toLowerCase(),
+      digis: (n.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean),
+    }));
+    r.routes = (r.routes ?? []).filter(Boolean).map(x => ({
+      prefix: String(x.prefix ?? '').replace(/\D+/g, '').slice(0, 10), neighbours: (x.neighbours ?? []).map(n => n.trim().toUpperCase()).filter(Boolean),
+    }));
     for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }
   }
 

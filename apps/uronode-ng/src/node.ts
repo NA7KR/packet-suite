@@ -33,7 +33,8 @@ import { SixpackPort } from './transports/sixpack';
 import { VaraPort, VaraIncoming } from './transports/vara';
 import { ArdopPort } from './transports/ardop';
 import { Pk232Port } from './transports/pk232';
-import { Ax25Channel, NetromChannel } from './channels';
+import { Ax25Channel, NetromChannel, RoseChannel } from './channels';
+import { Rose, RoseCall } from './rose/rose';
 import { PID_NETROM, PID_NONE, normCall } from './ax25/frame';
 import { bus } from './bus';
 import type { Session } from './shell/session';
@@ -53,6 +54,7 @@ export class Node extends EventEmitter {
   readonly netrom: NetRom;
   readonly aprs: Aprs;
   readonly winlink: WinlinkGateway;
+  readonly rose: Rose;
   /** the Winlink gateway call the stack answers to now */
   private wlListening = '';
   sessions = new Set<Session>();
@@ -65,7 +67,7 @@ export class Node extends EventEmitter {
   stats: import('./stats').NodeStats | null = null;
   private beaconTimers: NodeJS.Timeout[] = [];
   /** set by main: starts a user session on a channel */
-  runSession: (ch: import('./channel').Channel, via: 'ax25' | 'netrom' | 'telnet' | 'web', from: string, call?: string, sysop?: boolean) => Promise<void> = async () => {};
+  runSession: (ch: import('./channel').Channel, via: 'ax25' | 'netrom' | 'rose' | 'telnet' | 'web', from: string, call?: string, sysop?: boolean) => Promise<void> = async () => {};
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {
     super();
@@ -75,6 +77,8 @@ export class Node extends EventEmitter {
     this.netrom.stateFile = path.join(conf.dataDir, 'netrom-routes.json');
     this.aprs = new Aprs(() => this.conf.cfg, this.stack, conf.dataDir, c => this.stack.isMine(c));
     this.winlink = new WinlinkGateway(() => this.conf.cfg, SOFTWARE, VERSION);
+    this.rose = new Rose(() => this.conf.cfg, this.stack, c => c === this.call || c === this.alias || c === this.winlink.call || !!this.appAt(c));
+    this.rose.answers = c => !this.shuttingDown && (!!this.appAt(c) || (this.cfg.rose.users && (c === this.call || c === this.alias || c === this.rose.call)));
     // a packet session starting or ending on a shared radio hands it on at once
     bus.on('links:changed', () => { for (const r of this.radios.values()) r.tick(); });
   }
@@ -93,6 +97,7 @@ export class Node extends EventEmitter {
       if (this.shuttingDown) return false;
       // another modem has the shared radio, or it is on a channel that isn't this port's
       if (port.heldBy) return false;
+      if (this.rose.call && to === this.rose.call) return this.rose.isNeighbour(port.name, _from);
       if (this.winlink.call && to === this.winlink.call) return this.winlink.answers(to, port.name) && (this.cfg.winlink.ports.length > 0 || port.cfg.users);
       if (this.appAt(to)) return port.cfg.users;
       // gateway calls are only for links we opened
@@ -101,10 +106,12 @@ export class Node extends EventEmitter {
     };
     this.stack.on('incoming', (c: IncomingCall) => this.onIncoming(c));
     this.netrom.on('incoming', (c: NrCircuit) => this.onCircuit(c));
+    this.rose.on('incoming', (c: RoseCall) => this.onRoseCall(c));
     this.startPorts();
     this.netrom.start();
     this.aprs.start();
     this.winlink.start();
+    this.rose.start();
   }
 
   /** application calls and aliases answer AX.25 connects too (C NA7KR-1 / C SALBBS on a port) */
@@ -206,6 +213,7 @@ export class Node extends EventEmitter {
 
   /** after Ports / Settings change in the web console */
   restartPorts() {
+    this.rose.stop();
     this.stopPorts();
     this.netrom.cfg = this.cfg;
     this.netrom.loadLocked();
@@ -213,6 +221,7 @@ export class Node extends EventEmitter {
     this.startPorts();
     this.aprs.restart();
     this.winlink.start();
+    this.rose.start();
   }
 
   /** the application with this call or alias, if any */
@@ -223,6 +232,7 @@ export class Node extends EventEmitter {
   }
 
   private onIncoming({ link, to }: IncomingCall) {
+    if (this.rose.call && to === this.rose.call) { this.rose.adoptLink(link); return; }
     if (this.winlink.call && to === this.winlink.call) {
       link.owner = 'user';
       void this.winlink.serve(new Ax25Channel(link), `${link.port.name}${link.digis.length ? ' via ' + link.digis.map(x => normCall(`${x.call}-${x.ssid}`)).join(',') : ''}`);
@@ -294,8 +304,17 @@ export class Node extends EventEmitter {
     void this.runSession(ch, 'netrom', `${c.userNode} via ${c.remoteNode}`, c.user);
   }
 
-  /** A NET/ROM or AX.25 connect to one of our application calls: straight to the program, no node prompt. */
-  private async runApp(ch: NetromChannel | Ax25Channel | import('./transports/vara').VaraChannel, app: AppCall) {
+  /** a call over ROSE to the node or one of its applications (known by callsign only, so never as sysop) */
+  private onRoseCall(c: RoseCall) {
+    const ch = new RoseChannel(c);
+    const app = this.appAt(c.localCall);
+    if (app) { void this.runApp(ch, app); return; }
+    if (this.sessions.size >= this.cfg.limits.maxUsers) { ch.writeLine(`${this.nodeId}} Sorry, the node is full. Try later.`); ch.disconnect(); return; }
+    void this.runSession(ch, 'rose', `${c.remoteAddress} via ${c.nb?.call ?? '?'}`, c.remoteCall);
+  }
+
+  /** A NET/ROM, ROSE or AX.25 connect to one of our application calls: straight to the program, no node prompt. */
+  private async runApp(ch: NetromChannel | RoseChannel | Ax25Channel | import('./transports/vara').VaraChannel, app: AppCall) {
     const m = /^\s*telnet\s+(\S+)\s+(\d+)\s*$/i.exec(app.command);
     if (!m) { bus.warn('app', `${app.alias}:${app.call}: only "telnet <host> <port>" commands work for application calls`); ch.disconnect(); return; }
     bus.info('app', `${ch.call} connected to ${app.alias}:${app.call}`);
@@ -326,6 +345,6 @@ export class Node extends EventEmitter {
     this.netrom.stop();
     this.aprs.stop();
     this.winlink.stop();
-    setTimeout(() => this.stopPorts(), 1000).unref();
+    setTimeout(() => { this.rose.stop(); this.stopPorts(); }, 1000).unref();
   }
 }

@@ -54,9 +54,12 @@ export class Ax25Link extends EventEmitter {
   framesOut = 0;
   bytesQueued = 0;
   /** who uses this link: a user session, a NET/ROM neighbour, ... */
-  owner: 'none' | 'user' | 'netrom' | 'gateway' = 'none';
+  owner: 'none' | 'user' | 'netrom' | 'rose' | 'gateway' = 'none';
 
   private sent: (Sent | undefined)[] = new Array(8);
+  /** the last poll we answered on an I frame: N(R) and when */
+  private answeredNr = -1;
+  private answeredAt = 0;
   private txq: Sent[] = [];
   private t1: NodeJS.Timeout | null = null;
   private t2: NodeJS.Timeout | null = null;
@@ -183,6 +186,13 @@ export class Ax25Link extends EventEmitter {
     }
   }
 
+  /** The link was reset: put what was sent but not acknowledged back at the front of the queue, oldest first. */
+  private requeueSent() {
+    const back: Sent[] = [];
+    for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { back.push(s); this.bytesQueued += s.data.length; } }
+    this.txq.unshift(...back);
+  }
+
   private resendFrom(n: number) {
     let k = n;
     let first = true;
@@ -259,8 +269,12 @@ export class Ax25Link extends EventEmitter {
     if (n > out) return false; // N(R) error: ignore it
     for (let i = 0; i < n; i++) { this.sent[this.va] = undefined; this.va = (this.va + 1) % 8; }
     if (n) {
-      if (this.state === 'connected') this.retries = 0;
-      if (this.outstanding === 0) { this.stopT1(); this.startT3(); } else if (this.state === 'connected') this.startT1();
+      // In recovery T1 keeps running until our poll is answered (onS): this may be a late ack, and without T1 a lost
+      // answer would never be asked for again and the link would stay in recovery, sending nothing.
+      if (this.state === 'connected') {
+        this.retries = 0;
+        if (this.outstanding === 0) { this.stopT1(); this.startT3(); } else this.startT1();
+      }
     }
     return true;
   }
@@ -309,7 +323,7 @@ export class Ax25Link extends EventEmitter {
       case 'SABM': case 'SABME':
         if (f.type === 'SABME') { this.out(this.frame('DM', false, f.pf)); return; }
         // link reset by the other end: start numbering again, keep unsent data
-        for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { this.txq.unshift(s); this.bytesQueued += s.data.length; } }
+        this.requeueSent();
         this.sent = new Array(8);
         this.vs = this.vr = this.va = 0;
         this.state = 'connected';
@@ -351,16 +365,33 @@ export class Ax25Link extends EventEmitter {
     if (f.ns === this.vr) {
       this.vr = (this.vr + 1) % 8;
       this.rejSent = false;
-      if (f.pf) { this.cancelT2(); this.out(this.frame('RR', false, true)); } else this.scheduleAck();
+      if (f.pf) this.answerPoll(); else this.scheduleAck();
       this.emit('data', f.pid ?? PID_NONE, f.info ?? Buffer.alloc(0));
+    } else if ((f.ns - this.vr + 8) % 8 >= 4) {
+      // Behind us: we have this one already (sent twice, or overtaken on the way). A REJ would make the other end
+      // send everything again, and that again...; only say where we are.
+      if (f.pf) this.answerPoll(true); else this.scheduleAck();
     } else if (!this.rejSent) {
       this.rejSent = true;
       this.cancelT2();
       this.out(this.frame('REJ', false, f.pf));
     } else if (f.pf) {
-      this.out(this.frame('RR', false, true));
+      this.answerPoll(true);
     }
     if (this.state === 'connected') this.pump();
+  }
+
+  /**
+   * RR with F. Linux sends its whole window again for every one it gets while it is recovering, so copies of the same
+   * polled frame (`repeat`) that come in a bunch get one answer; if that is lost, its T1 polls again.
+   */
+  private answerPoll(repeat = false) {
+    const now = Date.now();
+    if (repeat && this.vr === this.answeredNr && now - this.answeredAt < this.t2ms) return;
+    this.answeredNr = this.vr;
+    this.answeredAt = now;
+    this.cancelT2();
+    this.out(this.frame('RR', false, true));
   }
 
   private onS(f: Frame) {
@@ -369,8 +400,8 @@ export class Ax25Link extends EventEmitter {
     if (this.state === 'recovery') {
       if (!f.cmd && f.pf) {
         // the answer to our poll: carry on from where they are
+        if (!this.ackUpTo(f.nr)) return; // T1 polls again
         this.stopT1();
-        if (!this.ackUpTo(f.nr)) return;
         this.state = 'connected';
         this.retries = 0;
         if (this.outstanding && !this.peerBusy) this.resendFrom(this.va);
