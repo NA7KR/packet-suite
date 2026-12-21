@@ -183,6 +183,13 @@ export class Ax25Link extends EventEmitter {
     }
   }
 
+  /** The link was reset: put what was sent but not acknowledged back at the front of the queue, oldest first. */
+  private requeueSent() {
+    const back: Sent[] = [];
+    for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { back.push(s); this.bytesQueued += s.data.length; } }
+    this.txq.unshift(...back);
+  }
+
   private resendFrom(n: number) {
     let k = n;
     let first = true;
@@ -309,7 +316,7 @@ export class Ax25Link extends EventEmitter {
       case 'SABM': case 'SABME':
         if (f.type === 'SABME') { this.out(this.frame('DM', false, f.pf)); return; }
         // link reset by the other end: start numbering again, keep unsent data
-        for (let k = this.va; k !== this.vs; k = (k + 1) % 8) { const s = this.sent[k]; if (s) { this.txq.unshift(s); this.bytesQueued += s.data.length; } }
+        this.requeueSent();
         this.sent = new Array(8);
         this.vs = this.vr = this.va = 0;
         this.state = 'connected';

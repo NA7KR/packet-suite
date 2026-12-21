@@ -8,9 +8,12 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **URONode-NG: ROSE, the network of FPAC nodes and RATS switches (first step).** The node can link to ROSE neighbours,
   call a station with `C <call> <address>`, and answer calls to the node, the BBS, the cluster and chat at its own
   10-digit address. Neighbours and routes are typed in on the new **ROSE** page. Off until you turn it on. It does not
-  relay calls for other nodes or learn routes yet, and has not been tried with a real FPAC node.
+  relay calls for other nodes or learn routes yet. Tested both ways with the ROSE in the Linux kernel, which FPAC uses,
+  but not with an FPAC node.
 
 ### Fixed
+- **URONode-NG: data out of order after a link was reset.** When the other end restarted an AX.25 link (SABM on a link
+  that was up), the frames it had not acknowledged were sent again in reverse order. They now go oldest first.
 - **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
   numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
   looked up either way.

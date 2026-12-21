@@ -107,3 +107,30 @@ test('AX.25 link survives lost frames and delivers everything in order', async (
   assert.equal(sa.links.size, 0);
   assert.equal(sb.links.size, 0);
 });
+
+test('a link reset by the other end resends what was not acknowledged in the right order', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-'));
+  const pc: PortConfig = { ...defaultConfig().ports[0], name: 'p', frack: 5, retries: 5, maxframe: 4, paclen: 100 };
+  let deaf = false;
+  const a = new LossyPort(pc, () => deaf), b = new LossyPort(pc, () => false);
+  a.other = b; b.other = a;
+  const sa = new Ax25Stack(new Store(path.join(tmp))), sb = new Ax25Stack(new Store(path.join(tmp)));
+  sa.addPort(a); sb.addPort(b);
+  sb.listen('B1B-1');
+  const incoming = new Promise<Ax25Link>(r => sb.once('incoming', ({ link }) => r(link)));
+  const link = await sa.connect('p', 'A1A-2', 'B1B-1');
+  const lb = await incoming;
+  const got: string[] = [];
+  lb.on('data', (_pid: number, d: Buffer) => got.push(d.toString()));
+  deaf = true; // these are sent and lost; the last two wait in the queue
+  const want = ['one', 'two', 'three', 'four', 'five', 'six'];
+  for (const w of want) link.send(Buffer.from(w));
+  deaf = false;
+  (a as any).received(encode({ dest: parseCall('A1A-2')!, src: parseCall('B1B-1')!, digis: [], cmd: true, type: 'SABM', pf: true, ns: 0, nr: 0 }));
+  const deadline = Date.now() + 3000;
+  while (got.length < want.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(got, want);
+  const closed = new Promise<string>(r => link.once('closed', r));
+  link.disconnect();
+  await closed;
+});
