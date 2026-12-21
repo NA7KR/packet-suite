@@ -24,7 +24,7 @@
 import net from 'node:net';
 import dns from 'node:dns/promises';
 import { Channel } from '../channel';
-import { Ax25Channel, NetromChannel } from '../channels';
+import { Ax25Channel, NetromChannel, RoseChannel } from '../channels';
 import { telnetConnect } from '../transports/telnet';
 import { parseCall, callStr, normCall } from '../ax25/frame';
 import { bus } from '../bus';
@@ -53,6 +53,10 @@ export async function ax25Out(node: Node, user: string, port: string, target: st
 export async function netromOut(node: Node, user: string, dest: string): Promise<Channel> {
   const c = await node.netrom.connect(dest, user);
   return new NetromChannel(c, c.remoteNode);
+}
+
+export async function roseOut(node: Node, user: string, call: string, address: string): Promise<Channel> {
+  return new RoseChannel(await node.rose.connect(user, call, address));
 }
 
 /** private, loopback and AMPRNet (44/8) addresses count as "local" for permissions */

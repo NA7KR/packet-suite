@@ -111,6 +111,7 @@ export class NodeStats {
   login(call: string, via: string, from: string): number {
     if (via === 'telnet' || via === 'web') return this.log.add('login', base(call), via);
     if (via === 'netrom') return this.log.add('login', base(call), 'NET/ROM', from.split(' ')[0] ?? '');
+    if (via === 'rose') return this.log.add('login', base(call), 'ROSE', from.split(' ')[0] ?? '');
     const port = from.split(' ')[0] ?? '';
     const kind = this.node.cfg.ports.find(p => p.name === port)?.kind ?? '';
     return this.log.add('login', base(call), KIND[kind] ?? (kind || 'RF'), port);

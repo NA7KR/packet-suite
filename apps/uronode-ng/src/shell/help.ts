@@ -26,6 +26,7 @@ export const HELP: Record<string, string> = {
   Disconnect from the node.`,
   connect: `Connect <port> <call> [via <digi> ...] [s|d]   AX.25 on a port
 Connect <node | alias | link> [s|d]               NET/ROM node, fixed link or station heard
+Connect <call> <ROSE address> [s|d]               over ROSE, when it is on
   Opens a connection for you. With one name the node looks in the
   NET/ROM nodes list, then its fixed links, then the stations it has
   heard. "s" brings you back to this node when the far end disconnects,
@@ -40,6 +41,10 @@ Connect <node | alias | link> [s|d]               NET/ROM node, fixed link or st
   routes: `Routes
   The NET/ROM neighbours: port, callsign, quality, number of nodes
   reached through each, and whether a link to it is up.`,
+  rose: `ROSE
+  This node's ROSE call and address, its ROSE neighbours and routes. To call a
+  station over ROSE: C <call> <10-digit address>, or the last 6 digits for an
+  address in the same country, e.g. C F6KKR-8 2080 178520.`,
   links: `Links
   The fixed AX.25 links set up by the sysop, and the AX.25 links up now.`,
   interfaces: `INTerfaces   (also Ports)
