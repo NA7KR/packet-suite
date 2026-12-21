@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.28 — pre-release beta — 2026-12-21
 
 ### New
 - **URONode-NG: ROSE, the network of FPAC nodes and RATS switches (first step).** The node can link to ROSE neighbours,
@@ -30,6 +30,22 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   after tuning had failed. The node now waits for the right frequency, and refuses the call with the reason if the
   radio can't be tuned. A late answer from a slow radio is no longer taken for the answer to the next command (it
   made the node think the radio had moved). The schedule also no longer takes the radio back while a call is being set up.
+
+### Tested with
+- All suite tests: FBB-NG 70, URONode-NG 94, DXCluster-NG 26, Chat-NG 10, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running and the node link
+  between them as before. On both, calls out on a shared radio with stand-ins for Hamlib rigctld and the modems: the
+  radio still tuning, slow, refusing, not answering in time and not connected.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.27.
+
+### Known issues
+- ROSE has not been tried with an FPAC node. Under heavy load, a network that delivers small packets out of order can
+  still lose a few lines of a ROSE call.
+- Sharing a radio on HF has not been tried on the air yet, nor the new tuning checks with HRD Rig Control or a real
+  radio. Reports welcome.
+- When a radio is set to be tuned by HRD or rigctld and that program is not running, calls out on a port with a
+  channel are refused. For a radio set by hand choose *Nothing* on the Radios page.
+- A NET/ROM link on the HF packet port holds the radio while it is up: set NET/ROM quality 0 on that port.
 
 ## 0.1.27 — pre-release beta — 2026-12-11
 
