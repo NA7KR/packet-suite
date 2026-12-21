@@ -28,7 +28,7 @@ import { Port } from '../transports/port';
 import { Ax25Stack } from '../ax25/stack';
 import { Store } from '../store';
 import { defaultConfig, PortConfig } from '../config';
-import type { Ax25Link } from '../ax25/link';
+import { Ax25Link } from '../ax25/link';
 
 process.env.URO_QUIET = '1';
 
@@ -133,6 +133,45 @@ test('a link reset by the other end resends what was not acknowledged in the rig
   const closed = new Promise<string>(r => link.once('closed', r));
   link.disconnect();
   await closed;
+});
+
+test('a link whose poll answer is lost asks again and goes on sending', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cfg: PortConfig = { ...defaultConfig().ports[0], name: 'p', kind: 'axudp', frack: 5, retries: 5, maxframe: 4 };
+  const us = parseCall('A1A-2')!, them = parseCall('B1B-1')!;
+  /** 'one' is sent, T1 runs out and we poll; then `late` comes in and the answer to that poll does not */
+  const run = (late: Partial<Frame> | null, answers: boolean) => {
+    const out: Frame[] = [];
+    let closed = '';
+    const rx = (o: Partial<Frame>) => link.handle({ dest: us, src: them, digis: [], cmd: false, type: 'RR', pf: false, ns: 0, nr: 0, ...o });
+    const link = new Ax25Link({ sendFrame: (_p, f) => { out.push(f); }, linkClosed: () => {} }, { name: 'p', cfg } as Port, us, them, [], true);
+    link.on('closed', (why: string) => { closed = why; });
+    link.connect();
+    rx({ type: 'UA', pf: true });
+    link.send(Buffer.from('one'));
+    t.mock.timers.tick(5000);
+    assert.equal(link.state, 'recovery');
+    if (late) rx(late);
+    link.send(Buffer.from('two'));
+    out.length = 0;
+    for (let i = 0; i < 10 && !closed; i++) {
+      t.mock.timers.tick(5000);
+      const polled = out.some(f => f.cmd && f.pf);
+      if (answers && polled) { rx({ pf: true, nr: 1 }); break; }
+    }
+    const sent = out.filter(f => f.type === 'I' && f.info?.toString() === 'two').length;
+    const why = closed;
+    link.abort();
+    return { sent, closed: why };
+  };
+  const ok = { sent: 1, closed: '' };
+  assert.deepEqual(run({ nr: 1 }, true), ok, 'late RR');
+  assert.deepEqual(run({ type: 'I', cmd: true, nr: 1, pid: PID_NONE, info: Buffer.from('hi') }, true), ok, 'ack on a data frame');
+  assert.deepEqual(run({ pf: true, nr: 6 }, true), ok, 'an answer with an impossible N(R)');
+  // and a far end that is really gone is given up, not waited for
+  const gone = run({ nr: 1 }, false);
+  assert.equal(gone.sent, 0);
+  assert.match(gone.closed, /retry count exceeded/);
 });
 
 test('frames that come twice are not asked for again, frames that are missing are', async () => {

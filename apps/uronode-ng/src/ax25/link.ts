@@ -269,8 +269,12 @@ export class Ax25Link extends EventEmitter {
     if (n > out) return false; // N(R) error: ignore it
     for (let i = 0; i < n; i++) { this.sent[this.va] = undefined; this.va = (this.va + 1) % 8; }
     if (n) {
-      if (this.state === 'connected') this.retries = 0;
-      if (this.outstanding === 0) { this.stopT1(); this.startT3(); } else if (this.state === 'connected') this.startT1();
+      // In recovery T1 keeps running until our poll is answered (onS): this may be a late ack, and without T1 a lost
+      // answer would never be asked for again and the link would stay in recovery, sending nothing.
+      if (this.state === 'connected') {
+        this.retries = 0;
+        if (this.outstanding === 0) { this.stopT1(); this.startT3(); } else this.startT1();
+      }
     }
     return true;
   }
@@ -396,8 +400,8 @@ export class Ax25Link extends EventEmitter {
     if (this.state === 'recovery') {
       if (!f.cmd && f.pf) {
         // the answer to our poll: carry on from where they are
+        if (!this.ackUpTo(f.nr)) return; // T1 polls again
         this.stopT1();
-        if (!this.ackUpTo(f.nr)) return;
         this.state = 'connected';
         this.retries = 0;
         if (this.outstanding && !this.peerBusy) this.resendFrom(this.va);

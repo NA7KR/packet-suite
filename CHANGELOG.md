@@ -2,6 +2,13 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **URONode-NG: a link could stop sending and still look connected.** When an acknowledgement came late and the answer
+  to the node's "did you get that?" was then lost, the node never asked again: it still received on that link but sent
+  nothing until one end closed it. It now keeps asking until it is answered, and closes the link if the other end is gone.
+
 ## 0.1.28 — pre-release beta — 2026-12-21
 
 ### New
