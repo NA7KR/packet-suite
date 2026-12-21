@@ -54,7 +54,7 @@ export class Ax25Link extends EventEmitter {
   framesOut = 0;
   bytesQueued = 0;
   /** who uses this link: a user session, a NET/ROM neighbour, ... */
-  owner: 'none' | 'user' | 'netrom' | 'gateway' = 'none';
+  owner: 'none' | 'user' | 'netrom' | 'rose' | 'gateway' = 'none';
 
   private sent: (Sent | undefined)[] = new Array(8);
   private txq: Sent[] = [];

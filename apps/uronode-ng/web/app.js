@@ -180,7 +180,7 @@ function setStatus(s) {
 
 const VIEWS = {};
 const TITLES = { dashboard: 'Dashboard', terminal: 'Terminal', nodes: 'NET/ROM nodes & routes', heard: 'Heard', sessions: 'Sessions & links',
-  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS', winlink: 'Winlink RMS gateway', radios: 'Radios (shared HF radio, channel schedule)' };
+  monitor: 'Frame monitor', ports: 'Ports', users: 'Users', log: 'Log', settings: 'Settings', account: 'My account', stats: 'Stats', aprs: 'APRS', winlink: 'Winlink RMS gateway', rose: 'ROSE (FPAC network)', radios: 'Radios (shared HF radio, channel schedule)' };
 const USER_VIEWS = new Set(['terminal', 'nodes', 'heard', 'stats', 'account', 'aprs']);
 const isSysop = () => !!S.me?.sysop;
 
@@ -499,7 +499,7 @@ async function aprsSettings() {
 // ------------------------------------------------------------------ sessions
 
 VIEWS.sessions = async view => {
-  const users = h('div'), links = h('div'), circ = h('div');
+  const users = h('div'), links = h('div'), circ = h('div'), rose = h('div');
   const draw = st => {
     users.replaceChildren(table([...SESSION_COLS, { t: '', f: s => h('span', { class: 'actions' },
       h('button', { class: 'btn small', onclick: guard(async e => { e.stopPropagation(); const t = prompt(`Message to ${s.call}:`); if (t) { await api('POST', `/api/sessions/${s.channel}/message`, { text: t }); toast('Sent'); } }) }, 'Message'),
@@ -516,10 +516,11 @@ VIEWS.sessions = async view => {
       { t: 'Far node', cls: 'call', f: c => c.remoteNode }, { t: 'State', f: c => pill(c.state === 'connected', c.state, c.state) },
       { t: 'Direction', f: c => c.outgoing ? 'out' : 'in' }, { t: 'Window', num: true, f: c => c.window }, { t: 'Up', f: c => dur(c.started) },
     ], st.circuits, null, 'No NET/ROM circuits.'));
+    rose.replaceChildren(...(st.rose?.running ? [card('ROSE calls', roseCalls(st.rose))] : []));
   };
   draw(await get('/api/status'));
   S.live.status = draw;
-  view.replaceChildren(card('Users on the node', users), card('AX.25 links', links), card('NET/ROM circuits', circ));
+  view.replaceChildren(card('Users on the node', users), card('AX.25 links', links), card('NET/ROM circuits', circ), rose);
 };
 
 // ------------------------------------------------------------------ monitor
@@ -877,6 +878,70 @@ VIEWS.winlink = async view => {
       await saveConfig(cfg); render();
     }) }, 'Save')));
   view.replaceChildren(statusCard, card('Settings', form));
+};
+
+// ------------------------------------------------------------------ ROSE
+
+const roseAddr = a => a && a.length > 4 ? `${a.slice(0, 4)} ${a.slice(4)}` : a;
+const roseCalls = r => table([
+  { t: 'On this node', cls: 'call', f: c => c.localCall }, { t: 'With', cls: 'call', f: c => c.remoteCall }, { t: 'Address', cls: 'mono', f: c => roseAddr(c.remoteAddress) },
+  { t: 'Neighbour', f: c => c.neighbour }, { t: 'State', f: c => pill(c.state === 'data', 'connected', c.state) }, { t: 'Direction', f: c => c.outgoing ? 'out' : 'in' },
+  { t: 'In / out', num: true, f: c => `${c.bytesIn} / ${c.bytesOut}` }, { t: 'Up', f: c => dur(c.started) },
+], r.calls, null, 'No ROSE calls.');
+
+VIEWS.rose = async view => {
+  const [cfg, st] = await Promise.all([get('/api/config'), get('/api/rose')]);
+  const r = cfg.rose;
+  const ports = cfg.ports.filter(p => !isModem(p)).map(p => p.name);
+  const state = h('div'), calls = h('div');
+  const draw = x => {
+    state.replaceChildren(
+      h('div', { class: 'card-body' }, x.running ? [pill(true, 'on'), ` as ${x.call} at ${roseAddr(x.address)}`] : x.enabled ? pill(false, '', x.problem || 'not running') : 'off'),
+      x.running ? table([
+        { t: 'Neighbour', cls: 'call', f: n => n.call }, { t: 'Port', f: n => n.port },
+        { t: 'Link', f: n => n.restarted ? pill(true, 'ready') : n.link ? pill(false, '', n.link) : h('span', { class: 'muted' }, 'down (opens with the first call)') },
+        { t: 'Calls', num: true, f: n => n.calls },
+      ], x.neighbours, null, 'No neighbours yet.') : null);
+    calls.replaceChildren(roseCalls(x));
+  };
+  draw(st);
+  S.live.status = s => { if (s.rose) draw(s.rose); };
+  const nbBox = h('div'), rtBox = h('div');
+  const drawNbs = () => nbBox.replaceChildren(
+    ...r.neighbours.map((n, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
+      field(n, 'enabled', 'On', 'check'), field(n, 'call', 'Its ROSE callsign (e.g. N0CALL-9)'),
+      field(n, 'port', 'Port', 'select', [...new Set([n.port, ...ports])].map(p => [p, p])), field(n, 'digis', 'Via digipeaters (optional)', 'list'),
+      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { r.neighbours.splice(i, 1); drawNbs(); } }, 'Remove neighbour')))),
+    h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { r.neighbours.push({ enabled: true, call: '', port: ports[0] || '', digis: [] }); drawNbs(); } }, '+ Add neighbour')));
+  const drawRoutes = () => rtBox.replaceChildren(
+    ...r.routes.map((x, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
+      field(x, 'prefix', 'Addresses that start with (empty = all others)'), field(x, 'neighbours', 'Go to (ROSE callsigns, best first)', 'list'),
+      h('div', {}, h('button', { class: 'btn small danger', onclick: () => { r.routes.splice(i, 1); drawRoutes(); } }, 'Remove route')))),
+    h('div', { class: 'card-body' }, h('button', { class: 'btn small', onclick: () => { r.routes.push({ prefix: '', neighbours: r.neighbours[0]?.call ? [r.neighbours[0].call] : [] }); drawRoutes(); } }, '+ Add route')));
+  drawNbs(); drawRoutes();
+  const callOk = c => /^[A-Z0-9]{1,6}(-\d{1,2})?$/.test(c);
+  view.replaceChildren(card('ROSE', state), card('Calls', calls),
+    card('Settings', h('div', { class: 'card-body form-grid' },
+      field(r, 'enabled', 'ROSE on', 'check'), field(r, 'users', 'ROSE callers may use the node (off = only the application calls answer)', 'check'),
+      field(r, 'call', 'ROSE call, with an SSID of its own (e.g. N0CALL-9)'), field(r, 'address', 'This node’s ROSE address (10 digits, e.g. 3100 and six more)'))),
+    card('Neighbours', nbBox), card('Routes', rtBox),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: guard(async () => {
+      r.call = String(r.call || '').trim().toUpperCase();
+      r.address = String(r.address || '').replace(/\D+/g, '');
+      if (r.enabled && !callOk(r.call)) throw new Error('Give the ROSE call, e.g. N0CALL-9.');
+      if (r.enabled && r.address.length !== 10) throw new Error('A ROSE address has 10 digits.');
+      for (const n of r.neighbours) { n.call = String(n.call || '').trim().toUpperCase(); if (!callOk(n.call)) throw new Error('Each neighbour needs its ROSE callsign.'); }
+      for (const x of r.routes) {
+        x.prefix = String(x.prefix || '').replace(/\D+/g, '');
+        x.neighbours = x.neighbours.map(n => n.toUpperCase());
+        if (!x.neighbours.length) throw new Error('Each route needs a neighbour.');
+        const bad = x.neighbours.filter(n => !r.neighbours.some(k => k.call === n));
+        if (bad.length) throw new Error(`Not in the neighbours list: ${bad.join(', ')}`);
+      }
+      await saveConfig(cfg); render();
+    }) }, 'Save')),
+    h('div', { class: 'muted' }, 'ROSE is the network of FPAC nodes and RATS switches. Over AXUDP, add the neighbour under Ports as a peer too. Users call a station with "C <call> <address>". ',
+      'This node makes and answers calls; it does not pass on calls for other nodes, and it does not learn routes. Agree on your address with the other sysops first: two nodes must not have the same one.'));
 };
 
 // ------------------------------------------------------------------ users

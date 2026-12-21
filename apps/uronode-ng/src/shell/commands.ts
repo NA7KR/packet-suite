@@ -28,8 +28,9 @@ import { spawn } from 'node:child_process';
 import { expand } from '../config';
 import { parseCall, normCall } from '../ax25/frame';
 import { helpFor } from './help';
-import { ax25Out, netromOut, telnetOut, bridge, isLocalAddress, resolveHost, escapeChar, loginFor } from './gateway';
+import { ax25Out, netromOut, roseOut, telnetOut, bridge, isLocalAddress, resolveHost, escapeChar, loginFor } from './gateway';
 import { SOFTWARE, VERSION } from '../node';
+import { showAddress } from '../rose/packet';
 import { bus } from '../bus';
 import type { Session } from './session';
 import type { Channel } from '../channel';
@@ -103,6 +104,24 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
     digis = digis.flatMap(d => d.split(',')).filter(Boolean);
     if (digis.some(d => !normCall(d))) { s.say(`${s.prefix}Bad digipeater call`); return 'ok'; }
     return gatewayAx25(s, port.name, target, digis.map(normCall), stay);
+  }
+
+  // Connect <call> <ROSE address>: 10 digits, or the last 6 for an address in our own country
+  const digits = args.slice(1).join('').replace(/[,.-]/g, '');
+  if (node.rose.running && args.length >= 2 && args.length <= 3 && /^(\d{6}|\d{10})$/.test(digits)) {
+    if (!perms.netrom) { s.say(`${s.prefix}Sorry, you may not make network connects from this node.`); return 'ok'; }
+    const target = normCall(args[0]);
+    if (!target) { s.say(`${s.prefix}${args[0]} is not a callsign`); return 'ok'; }
+    const address = digits.length === 6 ? node.rose.address.slice(0, 4) + digits : digits;
+    const label = `${target} at ${showAddress(address)}`;
+    s.say(`${s.prefix}Trying ${label}... Type ${node.cfg.escapeChar} alone on a line to abort`);
+    s.setState(`connecting to ${label}`);
+    try {
+      return runBridge(s, await roseOut(node, s.call, target, address), label, stay);
+    } catch (e) {
+      s.say(`${s.prefix}*** Failure with ${label}: ${(e as Error).message}`);
+      return 'ok';
+    }
   }
 
   const name = args[0].toUpperCase();
@@ -245,6 +264,18 @@ function doRoutes(s: Session) {
   for (const x of r) s.say(`${pad(x.port, 5)} ${pad(x.call, 11)} ${lpad(x.quality, 4)}${x.locked ? '!' : ' '}${lpad(x.dests, 5)} ${pad(x.link || '-', 11)} ${x.inp3 ? (x.rtt !== null ? `${x.rtt} ms` : 'yes') : '-'}`.trimEnd());
 }
 
+function doRose(s: Session) {
+  const r = s.node.rose;
+  if (!r.running) { s.say(`${s.prefix}ROSE is not on at this node.`); return; }
+  s.say(`${s.prefix}${s.node.nodeId} ROSE: ${r.call} at ${showAddress(r.address)}`);
+  s.say('Neighbour   Port  Link        Calls');
+  for (const n of r.status().neighbours) s.say(`${pad(n.call, 11)} ${pad(n.port, 5)} ${pad(n.restarted ? 'ready' : n.link || '-', 11)} ${lpad(n.calls, 5)}`);
+  if (!r.neighbours.size) s.say('  none');
+  s.say('Address     Neighbours');
+  for (const x of s.node.cfg.rose.routes) s.say(`${pad(x.prefix ? showAddress(x.prefix) : '(the rest)', 11)} ${x.neighbours.join(' ')}`);
+  if (!s.node.cfg.rose.routes.length) s.say('  no routes');
+}
+
 function doLinks(s: Session) {
   const { node } = s;
   s.say(`${s.prefix}${node.nodeId} Links:`);
@@ -272,7 +303,8 @@ function doSessions(s: Session) {
   s.say(`${s.prefix}${node.nodeId} Sessions:`);
   const links = [...node.stack.links.values()];
   const circ = [...node.netrom.circuits.values()];
-  if (!links.length && !circ.length) { s.say('  none'); return; }
+  const rose = node.rose.calls();
+  if (!links.length && !circ.length && !rose.length) { s.say('  none'); return; }
   if (links.length) {
     s.say('AX.25  Port  Local      Remote     State       Vs Vr Va Up');
     for (const l of links) s.say(`       ${pad(l.port.name, 5)} ${pad(l.localCall, 10)} ${pad(l.remoteCall, 10)} ${pad(l.state, 11)} ${l.vs}  ${l.vr}  ${l.va}  ${since(l.started)}`);
@@ -280,6 +312,10 @@ function doSessions(s: Session) {
   if (circ.length) {
     s.say('NET/ROM  Idx User       Node       State       Up');
     for (const c of circ) s.say(`         ${lpad(c.myIdx, 3)} ${pad(c.user, 10)} ${pad(c.remoteNode, 10)} ${pad(c.state, 11)} ${since(c.started)}`);
+  }
+  if (rose.length) {
+    s.say('ROSE     User       With       Address     State       Up');
+    for (const c of rose) s.say(`         ${pad(c.localCall, 10)} ${pad(c.remoteCall, 10)} ${pad(showAddress(c.remoteAddress), 11)} ${pad(c.state, 11)} ${since(c.started)}`);
   }
 }
 
@@ -408,6 +444,7 @@ const COMMANDS: Cmd[] = [
   { name: 'Ping', fn: (s, a) => doPing(s, a) },
   { name: 'Ports', fn: s => doPorts(s), hidden: true },
   { name: 'Quit', fn: () => 'bye' },
+  { name: 'ROSE', fn: s => doRose(s) },
   { name: 'Routes', fn: s => doRoutes(s) },
   { name: 'Sessions', fn: s => doSessions(s) },
   { name: 'STatus', fn: s => doStatus(s) },

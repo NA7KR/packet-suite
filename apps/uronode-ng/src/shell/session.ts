@@ -30,7 +30,7 @@ import { runCommand } from './commands';
 import { SOFTWARE, VERSION } from '../node';
 import type { Node } from '../node';
 
-export type Via = 'ax25' | 'netrom' | 'telnet' | 'web';
+export type Via = 'ax25' | 'netrom' | 'rose' | 'telnet' | 'web';
 
 export class Session {
   call = '';

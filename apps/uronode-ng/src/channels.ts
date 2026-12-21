@@ -24,6 +24,7 @@
 import { Channel } from './channel';
 import type { Ax25Link } from './ax25/link';
 import type { NrCircuit } from './netrom/netrom';
+import type { RoseCall } from './rose/rose';
 import { PID_NONE } from './ax25/frame';
 
 export class Ax25Channel extends Channel {
@@ -49,6 +50,17 @@ export class Ax25Channel extends Channel {
   protected sendRaw(b: Buffer) { this.link.send(b, PID_NONE); }
   queued() { return this.link.queued + this.link.outstanding * 64; }
   disconnect() { this.link.disconnect(); }
+}
+
+export class RoseChannel extends Channel {
+  constructor(readonly rose: RoseCall) {
+    super(rose.remoteCall, `rose:${rose.remoteAddress}`, 'rose', '\r', rose.outgoing);
+    rose.on('data', (d: Buffer) => this.feed(d));
+    rose.once('closed', (why: string) => this.ended(why));
+  }
+  protected sendRaw(b: Buffer) { this.rose.send(b); }
+  queued() { return this.rose.queued; }
+  disconnect() { this.rose.disconnect(); }
 }
 
 export class NetromChannel extends Channel {
