@@ -32,6 +32,7 @@ import { defaultConfig } from '../config';
 import { buildCompressed, parseFS, parseProposal } from '../forward/fbb';
 import { lzhufDecode } from '../lzhuf';
 import { bus, LogEntry } from '../bus';
+import { badAt } from '../core';
 
 process.env.FBB_QUIET = '1';
 
@@ -241,6 +242,103 @@ for (const proto of ['b', 'fbb', 'mbl'] as const) {
     p.protocol = 'auto';
   });
 }
+
+test('@ addresses: normal ones pass, anything that is not one word does not', () => {
+  for (const ok of ['WW', 'USA', 'ALLUS', '#WOR', 'N0CALL', 'N0CALL-1', 'N0CALL.#WOR.OR.USA.NOAM', '#WOR.OR.USA.NOAM', 'ww']) assert.equal(badAt(ok), '', ok);
+  for (const bad of ['ROSE TEST, ALPHA-5 ELEMENTS', 'WW USA', 'TEST,', 'WW.', '.WW', 'A..B', '<', '#', 'WW\t', 'X'.repeat(41)]) assert.notEqual(badAt(bad), '', bad);
+});
+
+for (const proto of ['b1', 'b', 'fbb', 'mbl'] as const) {
+  test(`a stored message with a broken address is not offered, the others still go (${proto})`, async () => {
+    for (let i = 0; i < 50 && [...A.bbs.channels, ...B.bbs.channels].length; i++) await sleep(100);
+    const p = A.bbs.partner('BB1BBB')!;
+    p.protocol = proto;
+    p.bulletins = ['*'];
+    const before = B.bbs.store.listMessages({}).length;
+    // as stored by older versions: post() itself does not check
+    const bad = A.bbs.post({ type: 'B', from: 'KC1USR', to: 'KEPS', at: 'ROSE TEST, ALPHA-5 ELEMENTS', subject: 'Broken @', body: 'x' });
+    const badTo = A.bbs.post({ type: 'B', from: 'KC1USR', to: 'KE PS', at: 'WW', subject: 'Broken to', body: 'x' });
+    const good = A.bbs.post({ type: 'B', from: 'KC1USR', to: 'KEPS', at: 'WW', subject: `Good ${proto}`, body: 'y' });
+    const logs: LogEntry[] = [];
+    const onLog = (e: LogEntry) => logs.push(e);
+    bus.on('log', onLog);
+    try {
+      const st = await A.forwarder.run(p);
+      assert.equal(st!.error, undefined);
+      assert.equal(st!.sent, 1);
+    } finally { bus.off('log', onLog); p.protocol = 'auto'; p.bulletins = ['WW', 'USA']; }
+    await sleep(300);
+    const got = B.bbs.store.getByBid(good.bid)!;
+    assert.deepEqual([got.to_call, got.at_bbs], ['KEPS', 'WW']);
+    assert.equal(B.bbs.store.listMessages({}).length, before + 1, 'nothing else arrived');
+    for (const m of [bad, badTo]) {
+      assert.equal(A.bbs.store.fwdFor(m.num)[0].state, 'rejected');
+      assert.equal(logs.filter(e => e.cat === 'forward' && e.text.includes(`#${m.num} not sent`)).length, 1, 'logged once');
+    }
+    assert.equal(A.bbs.store.getMessage(bad.num)!.status, '$', 'still readable here');
+    // corrected by the sysop and re-routed, it is queued again
+    A.bbs.store.updateMessage(bad.num, { at_bbs: 'WW' });
+    A.bbs.store.db.prepare(`DELETE FROM fwd WHERE num = ? AND state <> 'sent'`).run(bad.num);
+    assert.deepEqual(A.bbs.queueForward(A.bbs.store.getMessage(bad.num)!, true), ['BB1BBB']);
+    A.bbs.store.setStatus(bad.num, 'K');
+  });
+}
+
+test('posting: a bad distribution is explained and asked again, or cancelled', async () => {
+  const t = new Term(PORT_A);
+  await t.waitFor('Callsign :');
+  t.send('KC1USR');
+  await t.waitFor('Password :');
+  t.send('hunter22');
+  await t.waitFor('AA1AAA BBS >');
+  const last = () => A.bbs.store.listMessages({ limit: 1 })[0];
+
+  t.send('SB KEPS');
+  await t.waitFor('for this BBS only :');
+  t.send('ROSE TEST, ALPHA-5 ELEMENTS');
+  assert.match(await t.waitFor('to cancel :'), /"ROSE TEST, ALPHA-5 ELEMENTS" is not a valid @ address: it must be one word/);
+  t.send('TEST,');
+  assert.match(await t.waitFor('to cancel :'), /only letters, digits/);
+  t.send('#wor');
+  await t.waitFor('Subject :');
+  t.send('Asked again');
+  await t.waitFor('end with /EX');
+  t.send('x'); t.send('/EX');
+  await t.waitFor(/saved, .* @ #WOR/);
+  await t.waitFor('AA1AAA BBS >');
+  assert.deepEqual([last().subject, last().at_bbs], ['Asked again', '#WOR']);
+
+  // on the command line, bulletin and personal; <CR> cancels
+  const num = last().num;
+  for (const c of ['SB KEPS @ TEST,', 'SP KC2XYZ @ BB1BBB,', 'SP KC2XYZ@BB1BBB..USA', 'ST KC2XYZ @ <']) {
+    t.send(c);
+    await t.waitFor('to cancel :');
+    t.send('');
+    await t.waitFor('Message cancelled.');
+    await t.waitFor('AA1AAA BBS >');
+  }
+  assert.match(await t.cmd(`SC ${num} KC2XYZ@BB1BBB,`), /not a BBS address/);
+  assert.match(await t.cmd(`SC ${num} @WW`), /addressee must be/);
+  assert.equal(last().num, num, 'nothing stored');
+
+  // no @ is still a bulletin for this BBS only
+  t.send('SB LOCAL');
+  await t.waitFor('for this BBS only :');
+  t.send('');
+  await t.waitFor('Subject :');
+  t.send('Local');
+  await t.waitFor('end with /EX');
+  t.send('x'); t.send('/EX');
+  await t.waitFor(/saved/);
+  await t.waitFor('AA1AAA BBS >');
+  assert.equal(last().at_bbs, '');
+  t.close();
+});
+
+test('personal mail does not take a broken home BBS from the white pages', () => {
+  A.bbs.store.wpUpdate({ call: 'KC9BAD', home_bbs: 'BB1BBB NEAR YORK', updated: Date.now() }, 'U');
+  assert.equal(A.bbs.post({ type: 'P', from: 'KC1USR', to: 'KC9BAD', subject: 's', body: 'x' }).at_bbs, '');
+});
 
 test('reading, listing and killing mail as the user', async () => {
   const t = new Term(PORT_A);

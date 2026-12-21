@@ -14,6 +14,11 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
   numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
   looked up either way.
+- **FBB-NG: a bulletin with spaces in its distribution was forwarded with the wrong address.** The answer to
+  "@ distribution" was stored as typed, and the partner BBS then read the wrong addressee, distribution and BID. A
+  distribution or BBS address that can't be used is now explained and asked again (Enter cancels), also for
+  `S.. X @ Y`, `SC`, the web console and mail by email. A message already stored with a broken address is not sent:
+  the log says so and its forwarding shows *rejected*. Correct the address in the web console and use **Re-route**.
 
 ## 0.1.27 — pre-release beta — 2026-12-11
 

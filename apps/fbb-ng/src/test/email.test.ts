@@ -215,6 +215,7 @@ test('new personal mail by email needs the personal key and a callsign', async (
   assert.deepEqual([m.from_call, m.to_call, m.subject, m.at_bbs], ['K7AAA', 'K7BBB', 'New one', '']);
   const r2 = await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][W7XYZ@W7XYZ.#WOR.WA.USA.NOAM][Far away]`, body: 'Hi' }));
   assert.equal(bbs.store.getMessage(Number(/#(\d+)/.exec(r2)![1]))!.at_bbs, 'W7XYZ.#WOR.WA.USA.NOAM');
+  assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][W7XYZ@W7XYZ, WA][Bad address]`, body: 'Hi' })), /refused: "W7XYZ,WA" is not a BBS address: only letters, digits/);
   assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA][K7BBB][No key]', body: 'x' })), /refused: the key .* missing or wrong/);
   assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: '[AA1AAA:AAAAAA][K7BBB][Wrong key]', body: 'x' })), /refused: the key .* missing or wrong/);
   assert.match(await g.handleIncoming(mail({ from: 'a@x.org', subject: `[AA1AAA:${key}][ALL][Bulletin?]`, body: 'x' })), /not a callsign/);

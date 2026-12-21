@@ -68,6 +68,22 @@ const checksumOf = (lines: string[]) => {
 function atOf(bbs: Bbs, m: Message) { return m.at_bbs || bbs.mailCall; }
 
 /**
+ * Mail waiting for a partner that can be offered. The proposal and S lines are fields separated by spaces, so one
+ * with a space in it (or empty) shifts the rest: wrong addressee, distribution and BID at the partner. Such a message
+ * stays here, marked rejected for this partner; the sysop can correct its address and re-route it.
+ */
+function sendable(bbs: Bbs, pc: string): Message[] {
+  return bbs.store.pendingFor(pc).filter(m => {
+    const fields = { from: m.from_call, '@': atOf(bbs, m), to: m.to_call, BID: m.bid };
+    const bad = Object.entries(fields).find(([, v]) => !/^[\x21-\x7e]+$/.test(v));
+    if (!bad) return true;
+    bbs.store.setFwd(m.num, pc, 'rejected');
+    bus.warn('forward', `${pc}: #${m.num} not sent, its ${bad[0]} field "${bad[1]}" is not one word; edit the message and re-route it`);
+    return false;
+  });
+}
+
+/**
  * Run the proposal / FS / data cycle until both sides are empty.
  * caller: we connected, so we propose first.
  */
@@ -105,7 +121,7 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
     for (let round = 0; round < 10000; round++) {
       if (ch.closed) throw new ProtocolError('link lost');
       if (myTurn) {
-        const pending = bbs.store.pendingFor(pc).filter(m => !offered.has(m.num));
+        const pending = sendable(bbs, pc).filter(m => !offered.has(m.num));
         const batch: Message[] = [];
         let total = 0;
         for (const m of pending) {
@@ -360,7 +376,7 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
   ch.eol = '\r';
   ch.setState(`forward ${pc} MBL`);
   try {
-    for (const m of bbs.store.pendingFor(pc)) {
+    for (const m of sendable(bbs, pc)) {
       ch.writeLine(`S${m.type} ${m.to_call} @ ${atOf(bbs, m)} < ${m.from_call} $${m.bid}`);
       let answer = '';
       for (;;) {

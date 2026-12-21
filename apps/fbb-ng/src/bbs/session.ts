@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Bbs, baseCall, isCallsign, originBbs, SOFTWARE, VERSION, wireText } from '../core';
+import { Bbs, badAt, baseCall, isCallsign, originBbs, SOFTWARE, VERSION, wireText } from '../core';
 import type { Channel } from '../channel';
 import { Store, User, Message, MsgType } from '../db';
 import { bus } from '../bus';
@@ -880,13 +880,17 @@ class Session {
       type = 'P';
       to = m.from_call;
       at = originBbs(m.headers) || this.store.wpGet(m.from_call)?.home_bbs || '';
+      if (badAt(at)) at = ''; // junk in an R: line or the white pages: post() looks the address up
       subject = m.subject.toUpperCase().startsWith('RE:') ? m.subject : `Re: ${m.subject}`;
     } else if (word === 'SC') {
       const m = this.store.getMessage(Number(tokens[0]));
       if (!m || !this.canSee(m) || !tokens[1]) { this.w('Usage: SC <msg#> <call>[@bbs]'); return; }
       const [c, a] = tokens[1].toUpperCase().split('@');
+      const cat = (a ?? (tokens[2] === '@' ? tokens[3] ?? '' : '')).toUpperCase();
+      if (!/^[A-Z0-9#]{1,6}$/.test(c)) { this.w('The addressee must be 1 to 6 letters or digits.'); return; }
+      if (cat && badAt(cat)) { this.w(`"${cat}" is not a BBS address: ${badAt(cat)}.`); return; }
       const msg = this.bbs.post({
-        type: 'P', from: this.user.call, to: c, at: a ?? (tokens[2] === '@' ? tokens[3] : ''),
+        type: 'P', from: this.user.call, to: c, at: cat,
         subject: m.subject, body: `Copy of msg #${m.num} from ${m.from_call} to ${m.to_call}:\n\n${m.body}`, hold: this.holdMine,
       });
       this.w(`Msg #${msg.num} (copy) for ${c}.`);
@@ -914,13 +918,19 @@ class Session {
       if (this.isBbs) { this.w('NO - missing addressee'); return; }
       to = ((await this.ask('To : ')) ?? '').trim().toUpperCase();
       if (!to) { this.w('Cancelled.'); return; }
-      if (to.includes('@')) [to, at] = to.split('@');
+      if (to.includes('@')) [to, at] = to.split('@').map(x => x.trim());
     }
     if (!/^[A-Z0-9#]{1,6}$/.test(to)) { this.w(this.isBbs ? 'NO - bad addressee' : 'The addressee must be 1 to 6 letters or digits.'); return; }
     if (bid && (this.store.bidExists(bid) || this.bbs.receiving.has(bid))) { this.w('NO - BID already received'); return; }
     if (type === 'B' && !this.isBbs && !at) {
       const dist = ((await this.ask('@ distribution (e.g. WW, USA, ALLUS, #WOR), <CR> for this BBS only : ')) ?? '').trim().toUpperCase();
       at = dist;
+    }
+    // a BBS passes on other stations' mail: its @ field is one word already and not ours to judge
+    while (at && !this.isBbs && badAt(at)) {
+      this.w(`"${at}" is not a valid @ address: ${badAt(at)}.`);
+      at = ((await this.ask(`@ ${type === 'B' ? 'distribution (e.g. WW, USA, ALLUS, #WOR)' : 'BBS (e.g. N0CALL.#WOR.OR.USA.NOAM)'}, <CR> to cancel : `)) ?? '').trim().toUpperCase();
+      if (!at) { this.w('Message cancelled.'); return; }
     }
     if (type === 'P' && this.store.getUser(to) && !at) { /* local */ }
 

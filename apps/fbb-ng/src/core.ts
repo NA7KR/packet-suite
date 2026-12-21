@@ -38,6 +38,17 @@ export const baseCall = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 export const partnerKey = (c: string) => c.toUpperCase().trim().replace(/-0$/, '');
 export const isCallsign = (c: string) => /^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(-\d{1,2})?$/i.test(c) && /[A-Z]/i.test(c);
 
+/**
+ * What is wrong with an @ field (a distribution such as WW or #WOR, a BBS call or a full hierarchical address),
+ * or '' if it is fine. It goes into space-separated forwarding lines, so it must be one word.
+ */
+export function badAt(at: string): string {
+  if (/\s/.test(at)) return 'it must be one word, without spaces';
+  if (at.length > 40) return 'it is longer than 40 characters';
+  if (!/^#?[A-Z0-9][A-Z0-9-]*(\.#?[A-Z0-9][A-Z0-9-]*)*$/i.test(at)) return 'only letters, digits, - and # are allowed, with dots between the parts';
+  return '';
+}
+
 /** Shell-style wildcard (* ?) on upper-case strings. */
 export function wild(pattern: string, s: string): boolean {
   const re = new RegExp('^' + pattern.toUpperCase().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
@@ -191,7 +202,7 @@ export class Bbs {
       // address private mail: local user, else white pages home BBS
       const u = this.store.getUser(to);
       const wp = this.store.wpGet(to);
-      if (!(u && (!u.home_bbs || this.isLocal(u.home_bbs))) && wp?.home_bbs && !this.isLocal(wp.home_bbs)) at = wp.home_bbs;
+      if (!(u && (!u.home_bbs || this.isLocal(u.home_bbs))) && wp?.home_bbs && !this.isLocal(wp.home_bbs) && !badAt(wp.home_bbs)) at = wp.home_bbs;
     }
     if (type !== 'B' && at && this.isLocal(at)) at = this.hierarchy;
 
