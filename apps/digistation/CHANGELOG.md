@@ -1,5 +1,28 @@
 # Release notes
 
+## 0.1.41 — 2026-12-21
+
+### Added
+- **Remote access: transmit in the other modes too.** All keyboard modes that can send (RTTY, PSK, CW, Olivia and the
+  rest) with typing and macros, SSTV pictures chosen on the phone, and voice (FreeDV and M17): tap *Sound* to hear the
+  station, and *Talk* sends the phone's microphone. The keyboard screens fit a phone now: typing, TX and RX stay in
+  sight. It needs the same second tick in Settings as FT8, and stops the same
+  way when the phone is gone.
+- **FreeDV and M17 work right after installing on Windows**: the programs they need (codec2, rade_c and m17-tools) now
+  come with DigiStation, with their licences. No building and no folders to set. The download is about 25 MB larger. A
+  folder of your own still goes first. On Linux you build them, as before. Their sources are with the release, as
+  DigiStation-voice-sources.zip.
+- The phone's screen stays on while it has control, so that it doesn't lock itself in the middle of a transmission.
+
+### Fixed
+- **Stop TX in the keyboard modes, SSTV and voice could be missed** when it was pressed while the radio was still being
+  keyed or the sound output opened.
+- The SWR stop now also ends a transmission in the keyboard modes, SSTV and voice; before, it only unkeyed the radio.
+
+### Known issues
+- From a phone, PSK, SSTV and FreeDV voice were tried with one iPhone and one real radio; the other keyboard modes with a
+  pretend radio. M17 has not been tried on the air, and no other station has confirmed our FreeDV signal yet.
+
 ## 0.1.40 — 2026-12-20
 
 ### Added

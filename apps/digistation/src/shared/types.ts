@@ -595,6 +595,8 @@ export interface FreeDvStatus {
   error?: string;
   /** tools the mode needs that aren't in the folders set */
   missing?: string[];
+  /** the tools came with DigiStation: no folders to set */
+  included?: boolean;
   /** the radio's dial, Hz (when it is connected) */
   dialHz?: number;
 }
@@ -1119,7 +1121,7 @@ export interface RemoteSettings {
   name?: string;
   /** may a device that was let in change the frequency and the mode (default: looking only) */
   control?: boolean;
-  /** may the one in control also transmit, on the FT8 screen (default: no) */
+  /** may the one in control also transmit (default: no) */
   transmit?: boolean;
   /** the introduction server (default https://remote.na7kr.radio:8443) */
   server?: string;

@@ -25,12 +25,12 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 #line { flex: 1; } #bar button { white-space: nowrap; width: auto; min-height: 36px; margin: 0; padding: 0 12px; font-size: 14px; }
 #dot { width: 10px; height: 10px; border-radius: 50%; background: var(--go); } #dot.late { background: var(--bad); }
 #bar.mine { background: var(--go); color: #fff; } #bar.mine button { border-color: #fff; } #bar.mine #dot { background: #fff; }
-#bar #halt { background: var(--bad); color: #fff; border: 2px solid #fff; } #bar.air { background: var(--bad); color: #fff; } #bar.air button { border-color: #fff; } #bar.air #dot { background: #fff; }
+#bar #halt { background: var(--bad); color: #fff; border: 2px solid #fff; } #bar.air { background: var(--bad); color: #fff; } #bar.air button { border-color: #fff; } #bar #sound.want { background: #ffd43b; color: #111; border-color: #ffd43b; } #bar.air #dot { background: #fff; }
 </style></head>
 <body><main>
 <a href="https://packet.na7kr.radio/"><img class="banner" src="/banner.jpg" width="1600" height="726" alt="NA7KR Packet Radio, the home page"></a>
 <h1>DigiStation Remote</h1>
-<p class="dim">Your station, from anywhere. See its screens, and if the station allows it, change the frequency and the mode and transmit on the FT8 screen.</p>
+<p class="dim">Your station, from anywhere. See its screens, and if the station allows it, change the frequency and the mode and transmit.</p>
 <div class="cards">
 <section><p id="status" role="status">Not connected</p><p id="more" class="dim"></p></section>
 <section id="wait" hidden><p><b>Go to your station's computer.</b> DigiStation asks there “Let this one in?”: click <b>Always</b>. Or tap <b>Allow</b> on a phone that is connected to your station. The question waits 5 minutes.</p>
@@ -45,7 +45,7 @@ button.second { background: none; color: inherit; border: 1px solid var(--dim); 
 </div>
 <footer>NA7KR · Salem, Oregon · <a href="https://packet.na7kr.radio/">packet.na7kr.radio</a> · <a href="https://packet.na7kr.radio/client.html">About DigiStation</a> · <a href="https://packet.na7kr.radio/digistation/">Download DigiStation</a></footer>
 </main>
-<div id="live" hidden><div id="bar"><span id="dot"></span><span id="line">Looking only</span><button id="halt" hidden>Stop TX</button><button id="control" class="second" hidden>Control</button><button id="leave" class="second">Disconnect</button></div><div id="asks" role="alert"></div><iframe id="screen" title="DigiStation" sandbox="allow-scripts allow-modals allow-forms"></iframe></div>
+<div id="live" hidden><div id="bar"><span id="dot"></span><span id="line">Looking only</span><button id="halt" hidden>Stop TX</button><button id="sound" class="second" hidden>Sound</button><button id="control" class="second" hidden>Control</button><button id="leave" class="second">Disconnect</button></div><div id="asks" role="alert"></div><iframe id="screen" title="DigiStation" sandbox="allow-scripts allow-modals allow-forms"></iframe></div>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), KEY = 'ds-remote', GIVE_UP_MS = 25000, LOST_MS = 12000, NO_SERVER_MS = 6000;
@@ -87,6 +87,54 @@ async function prove(password, ask) {
   return hex(k.map((x, i) => x ^ m[i]));
 }
 
+// ---- voice: the station's received speech here, and this device's microphone to the station while Talk is on. Speech goes as mu-law, one byte a sample.
+let snd = null, awake = null;
+const RATE = 16000;
+async function soundOn() {
+  const Ctx = window.AudioContext || window.webkitAudioContext, s = snd = { ctx: new Ctx(), end: 0, mic: null };
+  s.ctx.resume();                                     // at once, while the tap still counts
+  showControl();
+  if (may.mine && may.transmit) await soundMic();
+  if (snd === s) say(JSON.stringify({ c: 'sound', on: true, mic: !!s.mic }));
+}
+async function soundMic() {
+  const s = snd;
+  let m = null;
+  try { m = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true, channelCount: 1 } }); } catch { alert('The microphone is not allowed on this page, so you can listen but not talk. Allow it in the browser\'s settings for this page.'); }
+  if (snd !== s) { m?.getTracks().forEach(t => t.stop()); return; }
+  if (!m) return;
+  s.mic = m;
+  const node = s.ctx.createScriptProcessor(2048, 1, 1), step = s.ctx.sampleRate / RATE, out = [];
+  let at = 0, sum = 0, n = 0;
+  node.onaudioprocess = e => {
+    if (!may.mine || may.voice !== 'talk') { out.length = 0; return; }
+    for (const x of e.inputBuffer.getChannelData(0)) { sum += x; n++; if (++at >= step) { at -= step; out.push(sum / n); sum = n = 0; } }
+    if (out.length < 640) return;                     // 40 ms or more at a time
+    const b = Uint8Array.from(out.splice(0), x => {
+      const i = Math.round(Math.max(-1, Math.min(1, x)) * 32767), v = Math.min(32635, Math.abs(i)) + 132, k = 24 - Math.clz32(v);
+      return ~((i < 0 ? 128 : 0) | (k << 4) | ((v >> (k + 3)) & 15));
+    });
+    say(JSON.stringify({ c: 'mic', r: RATE, w: Date.now(), s: btoa(String.fromCharCode(...b)) }));
+  };
+  s.ctx.createMediaStreamSource(m).connect(node); node.connect(s.ctx.destination);      // it gives silence out
+  showControl();
+}
+function hear(m) {
+  if (!snd || snd.ctx.state !== 'running') return;
+  const b = Uint8Array.from(atob(m.s), c => c.charCodeAt(0)), buf = snd.ctx.createBuffer(1, b.length, m.r), to = buf.getChannelData(0), src = snd.ctx.createBufferSource(), now = snd.ctx.currentTime;
+  for (let i = 0; i < b.length; i++) { const u = ~b[i] & 255, v = (((u & 15) << 3) + 132 << (u >> 4 & 7)) - 132; to[i] = (u & 128 ? -v : v) / 32768; }
+  if (snd.end > now + 3) return;                      // far behind: leave some out
+  if (snd.end < now + 0.02) snd.end = now + 0.25;
+  src.buffer = buf; src.connect(snd.ctx.destination); src.start(snd.end); snd.end += buf.duration;
+}
+function soundOff() { const s = snd; snd = null; if (!s) return; s.mic?.getTracks().forEach(t => t.stop()); s.ctx.close(); say('{"c":"sound","on":false}'); }
+/** While in control the screen stays on: a phone that locks itself stops the transmission. */
+async function stayAwake() {
+  if (!may.mine || document.hidden) { awake?.release().catch(() => {}); awake = null; return; }
+  if (awake) return;
+  try { const w = awake = await navigator.wakeLock.request('screen'); w.onrelease = () => { if (awake === w) awake = null; }; if (!may.mine) stayAwake(); } catch { /* an old browser, or the battery is low */ }
+}
+
 function micOff() { mic?.getTracks().forEach(t => t.stop()); mic = null; }
 function live(on) {
   $('live').hidden = !on; document.querySelector('main').hidden = on;
@@ -107,7 +155,7 @@ function home(on) {
     return d;
   }));
 }
-function end(a, b) { run++; clearInterval(timer); pc?.close(); ws?.close(); port?.close(); pc = ch = ws = port = null; may = {}; showControl(); micOff(); live(false); show(a, b); }
+function end(a, b) { run++; soundOff(); clearInterval(timer); pc?.close(); ws?.close(); port?.close(); pc = ch = ws = port = null; may = {}; showControl(); micOff(); live(false); show(a, b); }
 
 /** Lost: try again by itself a few times, while the page is in sight. */
 function lost() {
@@ -118,10 +166,15 @@ function lost() {
   if (!last || !kept()[last]) { show('Connection lost', 'Sign in again to come back.'); return; }     // let in only for once
   setTimeout(() => { if (me === run) { again++; connect({ call: last }); } }, 500 + 1500 * again);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && dropped) { again = 0; lost(); } });
+document.addEventListener('visibilitychange', () => { stayAwake(); if (!document.hidden && dropped) { again = 0; lost(); } });
 
 /** Who may change things: told by the station, which checks every request itself. */
 function showControl() {
+  if (snd && !may.voice) soundOff();
+  $('sound').hidden = !may.voice || may.voice === 'talk';
+  $('sound').classList.toggle('want', !!may.mine && !!may.transmit && !snd?.mic);
+  $('sound').textContent = !snd ? 'Sound' : may.mine && may.transmit && !snd.mic ? 'Microphone' : 'Sound off';
+  stayAwake();
   $('control').hidden = !may.allowed || may.taken;
   $('control').textContent = may.mine ? 'Give back' : 'Control';
   $('halt').hidden = !may.mine || !may.air;
@@ -147,6 +200,7 @@ function showAsks(list) {
 /** The station's own screens run in a frame that can reach nothing but this port. */
 function toScreen(text) {
   if (text.startsWith('{"c":"control"')) { may = JSON.parse(text); showControl(); return; }
+  if (text.startsWith('{"c":"speech"')) { hear(JSON.parse(text)); return; }
   if (text.startsWith('{"c":"asks"')) { showAsks(JSON.parse(text).list); return; }
   if (!text.startsWith('{"c":"screens"')) { port?.postMessage(text); return; }
   const f = $('screen'), c = new MessageChannel();
@@ -262,6 +316,7 @@ $('login').onsubmit = e => {
 $('usebackup').onclick = () => { const c = $('backup').value.trim(); if (c) { tell({ backup: c }); $('backup').value = ''; $('nophone').hidden = true; show('Checking the backup code…'); } };
 $('stop').onclick = () => end('Not connected');
 $('halt').onclick = () => say('{"c":"stop"}');
+$('sound').onclick = async () => { if (!snd) soundOn(); else if (may.mine && may.transmit && !snd.mic) { const s = snd; s.ctx.resume(); await soundMic(); if (snd === s) say(JSON.stringify({ c: 'sound', on: true, mic: !!s.mic })); } else { soundOff(); showControl(); } };
 $('control').onclick = () => say(`{"c":"control","on":${!may.mine}}`);
 $('leave').onclick = () => end('Disconnected');
 

@@ -185,7 +185,12 @@ const api: PacketApi = {
   rttyRx: () => call('rttyRx'),
   rttyAbort: () => call('rttyAbort'),
   rttyPicture: (what: 'start' | 'end') => call('rttyPicture', what),
-  rttySendPicture: (rgb: string, id: string) => call('rttySendPicture', rgb, id),
+  // a phone's messages are short: the picture goes in parts, one after the other so that its signs of life get through between them
+  rttySendPicture: async (rgb: string, id: string) => {
+    if (!remote) return call('rttySendPicture', rgb, id);
+    for (let i = 0; i * 48000 < rgb.length; i++) await call('sstvPart', i, rgb.slice(i * 48000, (i + 1) * 48000));
+    return call('rttySendPicture', '', id);
+  },
   rttyLog: q => call('rttyLog', q),
   onRtty: cb => { listeners.rtty.push(cb as Listener); },
   wrlTest: key => call('wrlTest', key ?? ''),

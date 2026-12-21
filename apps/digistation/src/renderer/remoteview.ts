@@ -96,7 +96,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
       h('label', { class: 'check full' }, on, 'Use this DigiStation from away, on a phone or any browser (no VPN, nothing to change in the router)'),
       state, codeBox,
       h('label', { class: 'check full' }, control, 'They may change the frequency and the mode (otherwise only look)'),
-      h('label', { class: 'check full' }, transmit, 'They may also transmit on the FT8 screen: Enable TX, Call CQ and answering'),
+      h('label', { class: 'check full' }, transmit, 'They may also transmit: on the FT8 screen, in the keyboard modes, SSTV pictures and voice'),
       h('div', { class: 'full note' }, 'One at a time, after Control was tapped. Transmitting stops by itself 2 seconds after the phone is lost, also when it is locked. Tune, Auto, TX level, the other modes and Settings stay at this computer.'),
       h('div', { class: 'full section-title' }, 'Phones and computers let in'), devices,
       h('div', { class: 'full section-title' }, 'Signing in on another computer'),

@@ -33,9 +33,10 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
   700C, 2400A, 2400B and 800XA, and M17 (VHF/UHF FM, through the radio's 9600 Bd data port). DigiStation runs the codec2
   tools (`freedv_rx`, `freedv_tx`, from github.com/drowe67/codec2), the RADE tools (`rade_rx_iq`, `rade_tx_iq`,
   `lpcnet_demo`, from github.com/freedv/rade_c) and m17-tools (`m17-mod`, `m17-demod`, from
-  github.com/M17-Project/m17-tools), which you build and point it at. On Windows, `scripts/freedv-tools-windows.ps1`
-  builds all three in a folder you choose, with a portable compiler it downloads (nothing is installed); the tools are
-  linked so their audio pipes are binary, which Windows needs. Receive plays the voice on a speaker you choose; Talk keys
+  github.com/M17-Project/m17-tools). **They come with DigiStation for Windows**; on Linux you build them and point it at
+  them. `scripts/freedv-tools-windows.ps1` is how the Windows ones are built, with a portable compiler it downloads
+  (nothing is installed); they are linked so their audio pipes are binary, which Windows needs. A folder of your own on
+  the Voice screen goes before the included ones. Receive plays the voice on a speaker you choose; Talk keys
   the radio and sends your microphone; M17 sends your callsign and shows the caller's. The radio's sound card is the one
   set for the digital modes (48 kHz for M17). Tested with the real tools on Linux and Windows (out and back in for 700D,
   700E, 1600, RADE V1 and V2 and M17, an off-air RADE recording, and on Windows receive and Talk through a virtual audio
@@ -612,7 +613,7 @@ turn it on.
 1. Settings → Remote access: tick *Use this DigiStation from away* and Save. The first time, your callsign waits until the
    owner of the introduction server approves it; after that it goes on by itself.
 2. Click *Add a phone or computer…* and scan the QR code with the phone's camera. The code works once, for 15 minutes.
-3. Tick what phones may do: change the frequency and the mode, and, as a second tick, transmit on the FT8 screen.
+3. Tick what phones may do: change the frequency and the mode, and, as a second tick, transmit.
    Without either they only look.
 
 **From away**: open https://remote.na7kr.radio:8443 and tap your station. Tap *Control* to change anything; one device at a
@@ -622,10 +623,15 @@ time has it. The station's computer has to be on, with DigiStation running.
 allow it: click *Always* at the station, where DigiStation asks, or tap *Allow* on a phone that is connected; or give one of the
 backup codes. The password itself is never sent.
 
-**Transmitting** (FT8 screen: Enable TX, Call CQ, two taps on a decode to answer it, Log QSO) goes on only while the phone is
+**Transmitting** works on the FT8 screen (Enable TX, Call CQ, two taps on a decode to answer it, Log QSO), in the keyboard
+modes (typing, TX and RX, the macros), with SSTV pictures from the phone, and in voice. It goes on only while the phone is
 there. When nothing is heard from it for 2 seconds, also when it is locked, the station stops transmitting and the phone has
-to take control again. *Stop TX* at the top stops at once. Tune, Auto, the TX level, Fox and Hound, the other modes, voice
-and Settings stay at the station.
+to take control again. *Stop TX* at the top stops at once. The page keeps the phone's screen on while you have control. Tune, Auto,
+the TX level, Fox and Hound and Settings stay at the station.
+
+**Voice**: start it on the Voice screen, then tap *Sound* at the top and allow the microphone. You hear what the station
+receives, and *Talk* sends your voice from the phone. The FreeDV and M17 tools come with DigiStation for Windows; a Linux
+station needs its own.
 
 - **A lost phone**: *Remove* it in Settings → Remote access. It is disconnected at once and can't come back.
 - **Five wrong tries** stop new sign-ins for 10 minutes; devices that were let in before still work.

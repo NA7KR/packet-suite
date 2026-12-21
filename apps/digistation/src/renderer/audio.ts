@@ -163,10 +163,14 @@ async function play(c: PlayCmd) {
  */
 let streamEnd = 0;
 let streamSrcs: AudioBufferSourceNode[] = [];
+/** counts the stops: a chunk whose output was still being opened then is not played */
+let cuts = 0;
 async function streamChunk(c: StreamCmd) {
+  const mine = cuts;
   try {
     const ctx = await outputCtx(c.rate, c.label);
     await ctx.resume();
+    if (mine !== cuts) return;
     const buf = ctx.createBuffer(1, c.samples.length, c.rate);
     buf.copyToChannel(new Float32Array(c.samples), 0);
     const src = ctx.createBufferSource();
@@ -181,6 +185,7 @@ async function streamChunk(c: StreamCmd) {
   } catch { /* the next chunk tries again */ }
 }
 function streamStop() {
+  cuts++;
   for (const s of streamSrcs) { try { s.stop(); } catch { /* not started */ } }
   streamSrcs = [];
   streamEnd = 0;

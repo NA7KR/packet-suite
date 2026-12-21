@@ -46,6 +46,8 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const modeNote = h('div', { class: 'note' });
   const problem = h('div', { class: 'freedv-problem' });
 
+  /** why Talk was refused: stays until it works, as a passing note is easily missed */
+  let refused = '';
   const set = async (p: Partial<FreeDvSettings>) => {
     try { st = await api.freedvSet(p); } catch (e) { toast(clean(e), 'err'); }
     render();
@@ -57,7 +59,8 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   };
   talkBtn.onclick = async () => {
     talkBtn.disabled = true;
-    try { st = await api.freedvTalk(!st.talking); render(); } catch (e) { toast(clean(e), 'err'); } finally { talkBtn.disabled = false; }
+    try { st = await api.freedvTalk(!st.talking); refused = ''; } catch (e) { refused = clean(e); toast(refused, 'err'); } finally { talkBtn.disabled = false; }
+    render();
   };
 
   // ---------------- where things are
@@ -91,10 +94,13 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     } catch { /* no audio (web browser without the app's audio) */ }
   }
   const row = (label: string, el: HTMLElement, hint?: string) => h('label', { class: 'freedv-row' }, h('span', {}, label), el, hint ? h('small', { class: 'note' }, hint) : null);
-  const setup = h('div', { class: 'freedv-setup' },
+  const toolRows = [
     row('codec2 tools', codec2In, 'For 700D, 700E, 1600, 700C, 2400A/B and 800XA: build codec2 (github.com/drowe67/codec2) and give its build folder.'),
     row('RADE tools', radeIn, 'For RADE V1 and V2: build rade_c (github.com/freedv/rade_c) and give its build folder.'),
     row('M17 tools', m17In, 'For M17: build m17-tools (github.com/M17-Project/m17-tools) and give its build folder.'),
+  ];
+  const setup = h('div', { class: 'freedv-setup' },
+    ...toolRows,
     row('M17 channel', h('span', { class: 'freedv-inline' }, canIn, h('label', { class: 'freedv-check' }, invIn, 'The radio inverts the signal')), 'CAN 0–15 (10 if unsure). Tick "inverts" if you hear stations lock but no voice, or they can\'t decode you.'),
     row('Speaker', speakerSel, 'Received voice. Not the radio\'s sound card, or you will send it back out.'),
     row('Microphone', micSel, 'Your voice for Talk. The radio\'s own audio input and output stay as set in Settings → Digital modes.'),
@@ -114,8 +120,12 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     syncBox.textContent = st.talking ? 'Transmitting' : !st.running ? 'Stopped' : st.sync ? `Locked${st.snr !== undefined ? ` · SNR ${Math.round(st.snr)} dB` : ''}${st.caller ? ` · ${st.caller}` : ''}` : `Listening: no ${st.mode === 'M17' ? 'M17' : 'FreeDV'} signal${st.caller ? ` · last heard ${st.caller}` : ''}`;
     modeNote.textContent = FREEDV_MODES.find(m => m.id === st.mode)?.note ?? '';
     const miss = st.missing?.length ? `${st.mode} needs ${st.missing.join(', ')}: not found in the folders set below.` : '';
-    problem.textContent = [st.error, miss].filter(Boolean).join(' ');
+    if (st.talking || !st.running) refused = '';
+    problem.textContent = [refused, st.error, miss].filter(Boolean).join(' ');
     problem.hidden = !problem.textContent;
+    // the tools came along: folders only show when some were set
+    const own = [codec2In, radeIn, m17In].some(i => i.value);
+    for (const r of toolRows) r.hidden = !!st.included && !own;
   }
 
   const view = h('section', { class: 'view freedv-view' },
@@ -142,6 +152,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
         for (const [i, k] of [[codec2In, 'codec2Dir'], [radeIn, 'radeDir'], [m17In, 'm17Dir']] as const) if (document.activeElement !== i) i.value = s.freedv?.[k] ?? '';
         canIn.value = String(s.freedv?.m17Can ?? 10);
         invIn.checked = !!s.freedv?.m17Invert;
+        render();
       }).then(loadDevices).catch(() => undefined);
     },
   };

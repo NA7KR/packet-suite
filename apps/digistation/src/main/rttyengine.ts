@@ -255,14 +255,7 @@ export class RttyEngine extends EventEmitter {
     this.transmitting = true;
     this.finishing = false;
     this.changed();
-    try {
-      await this.d.ptt(true);
-    } catch (e) {
-      this.transmitting = false; this.sstvTx = null;
-      this.error = `PTT: ${(e as Error).message}`;
-      this.changed();
-      throw e;
-    }
+    if (!await this.key()) return;
     this.aheadUntil = this.now() + 150;
     this.pump = setInterval(() => this.sstvFill(), 100);
     this.sstvFill();
@@ -284,8 +277,9 @@ export class RttyEngine extends EventEmitter {
     this.finishing = true;
     if (this.pump) clearInterval(this.pump);
     this.pump = null;
+    const run = this.txRun;
     await new Promise(r => setTimeout(r, Math.max(0, this.aheadUntil - this.now()) + 150));
-    if (!this.finishing) return;   // aborted meanwhile
+    if (!this.finishing || run !== this.txRun) return;   // aborted meanwhile
     this.finishing = false;
     this.transmitting = false;
     this.sstvTx = null;
@@ -479,6 +473,25 @@ export class RttyEngine extends EventEmitter {
     return norm;
   }
 
+  /** counts the transmissions and the stops: a stop that comes while the radio is still being keyed counts too */
+  private txRun = 0;
+  /** key the radio; false when it was stopped meanwhile */
+  private async key(): Promise<boolean> {
+    const mine = ++this.txRun;
+    try {
+      await this.d.ptt(true);
+    } catch (e) {
+      if (mine !== this.txRun) return false;
+      this.transmitting = false; this.sstvTx = null;
+      this.error = `PTT: ${(e as Error).message}`;
+      this.changed();
+      throw e;
+    }
+    if (mine === this.txRun) return true;
+    if (!this.transmitting) await this.d.ptt(false).catch(() => undefined);
+    return false;
+  }
+
   /** Stop at once: the rest of the text is dropped. */
   abort() {
     if (this.pump) clearInterval(this.pump);
@@ -486,6 +499,7 @@ export class RttyEngine extends EventEmitter {
     for (const t of this.echo) clearTimeout(t);
     this.echo = [];
     const was = this.transmitting;
+    this.txRun++;
     this.queue = '';
     this.endAfterQueue = false;
     this.finishing = false;
@@ -550,14 +564,7 @@ export class RttyEngine extends EventEmitter {
     this.transmitting = true;
     this.finishing = false;
     this.changed();
-    try {
-      await this.d.ptt(true);
-    } catch (e) {
-      this.transmitting = false;
-      this.error = `PTT: ${(e as Error).message}`;
-      this.changed();
-      throw e;
-    }
+    if (!await this.key()) return;
     this.aheadUntil = this.now() + 150;
     // RSID first (fldigi's TxID), on the signal's own frequency, so fldigi users see the mode
     const id = s.rsidTx ? rsidFor(s) : null;
@@ -773,9 +780,9 @@ export class RttyEngine extends EventEmitter {
       this.queueAudio(tail, '');
       this.queueAudio(mark, '');
     }
-    const wait = Math.max(0, this.aheadUntil - this.now()) + 150;
+    const wait = Math.max(0, this.aheadUntil - this.now()) + 150, run = this.txRun;
     await new Promise(r => setTimeout(r, wait));
-    if (!this.finishing) return;   // aborted meanwhile
+    if (!this.finishing || run !== this.txRun) return;   // aborted meanwhile
     this.finishing = false;
     this.endAfterQueue = false;
     this.transmitting = false;

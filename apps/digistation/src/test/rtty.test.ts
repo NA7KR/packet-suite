@@ -144,6 +144,25 @@ test('engine: keys up, streams text then idles, echoes what went out, keys down 
   eng.stop();
 });
 
+test('engine: a stop while the radio is still being keyed counts', async () => {
+  const { RttyEngine, RTTY_DEFAULTS } = await import('../main/rttyengine');
+  for (const what of ['text', 'picture'] as const) {
+    const settings = { ...RTTY_DEFAULTS, ...(what === 'picture' ? { mode: 'SSTV' as const } : {}) }, ptt: boolean[] = [];
+    let chunks = 0, keyed = () => {};
+    const eng = new RttyEngine({
+      settings: () => settings, audioStart: () => undefined, audioStop: () => undefined, stream: () => { chunks++; }, streamStop: () => undefined, txLevel: () => 0.4,
+      ptt: on => { ptt.push(on); return on ? new Promise<void>(r => { keyed = r; }) : Promise.resolve(); }, setSideband: async () => undefined,
+    });
+    await eng.start();
+    const sent = what === 'text' ? eng.send('CQ') : eng.sendPicture(new Uint8Array(320 * 256 * 3), 'M1');
+    eng.abort(); keyed(); await sent;
+    await new Promise(r => setTimeout(r, 250));
+    assert.equal(chunks, 0, `${what}: nothing is sent after the stop`);
+    assert.equal(ptt.at(-1), false, 'and the radio is left receiving'); assert.equal(eng.transmitting, false);
+    eng.stop();
+  }
+});
+
 test('decodes RTTY made by minimodem 0.24 (an independent implementation)', async () => {
   const fs = await import('node:fs');
   const path = await import('node:path');
