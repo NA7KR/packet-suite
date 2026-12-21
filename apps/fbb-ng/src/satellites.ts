@@ -64,6 +64,17 @@ export function tleOk(line: string): boolean {
   return s % 10 === Number(line[68]);
 }
 
+/**
+ * Catalogue number of a two-line set (columns 3-7). From 100000 up, Space-Track writes it as Alpha-5: a letter
+ * for the first two digits (A = 10 … Z = 33, without I and O) and four digits, so A0000 is 100000. 0 = not one.
+ */
+export function catalogNumber(field: string): number {
+  const s = field.trim().toUpperCase();
+  if (/^\d{1,5}$/.test(s)) return Number(s);
+  if (!/^[A-HJ-NP-Z]\d{4}$/.test(s)) return 0;
+  return ('ABCDEFGHJKLMNPQRSTUVWXYZ'.indexOf(s[0]) + 10) * 10000 + Number(s.slice(1));
+}
+
 /** Epoch of a two-line set (from line 1: YYDDD.DDDDDDDD) in ms. */
 export function tleEpoch(line1: string): number {
   const yy = Number(line1.slice(18, 20)), day = Number(line1.slice(20, 32));
@@ -79,7 +90,7 @@ export function parseTle(text: string): { name: string; catnr: number; line1: st
     const l1 = lines[i].trimStart(), l2 = lines[i + 1].trimStart();
     if (!/^1 /.test(l1) || !/^2 /.test(l2)) continue;
     if (!tleOk(l1) || !tleOk(l2)) continue;
-    const c1 = Number(l1.slice(2, 7)), c2 = Number(l2.slice(2, 7));
+    const c1 = catalogNumber(l1.slice(2, 7)), c2 = catalogNumber(l2.slice(2, 7));
     if (!c1 || c1 !== c2) continue;
     let name = i > 0 ? lines[i - 1].trim().replace(/^0 /, '') : '';
     if (!name || /^[12] /.test(name) || name.length > 40) name = `SAT-${c1}`;
@@ -174,6 +185,9 @@ export class Satellites {
       const n = Number(s);
       return all.find(r => r.catnr === n) ?? (n >= 1 && n <= all.length ? all[n - 1] : undefined);
     }
+    const alpha5 = /^[A-Z]\d{4}$/i.test(s) ? catalogNumber(s) : 0;
+    const byNumber = alpha5 ? all.find(r => r.catnr === alpha5) : undefined;
+    if (byNumber) return byNumber;
     const norm = (x: string) => x.toUpperCase().replace(/[\s_-]+/g, '');
     const k = norm(s);
     return all.find(r => norm(r.name) === k) ?? all.find(r => norm(r.name).startsWith(k)) ?? all.find(r => norm(r.name).includes(k));

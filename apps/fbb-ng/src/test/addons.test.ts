@@ -32,7 +32,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { verdict, makeChallenge, checkAnswer } from '../bbs/access';
 import { ruleMatches } from '../msgfilter';
-import { parseTle, passes, locatorToLatLon, tleOk } from '../satellites';
+import { parseTle, passes, locatorToLatLon, tleOk, catalogNumber } from '../satellites';
 
 process.env.FBB_QUIET = '1';
 const PORT = 16311;
@@ -167,6 +167,29 @@ test('two-line sets: checksums, locator, passes', () => {
   const ps = passes(sets[0], ll.lat, ll.lon, ISS_EPOCH, 24, 0);
   assert.ok(ps.length >= 3, `passes: ${ps.length}`);
   for (const p of ps) { assert.ok(p.los > p.aos && p.maxEl >= 0 && p.maxEl <= 90); assert.ok((p.los - p.aos) / 60000 < 15); }
+});
+
+test('catalogue numbers from 100000 up (Alpha-5) are read, listed and found', () => {
+  assert.equal(catalogNumber('25544'), 25544);
+  assert.equal(catalogNumber(' 7530'), 7530);
+  assert.equal(catalogNumber('A0000'), 100000);
+  assert.equal(catalogNumber('H9999'), 179999);
+  assert.equal(catalogNumber('J0000'), 180000);
+  assert.equal(catalogNumber('P0000'), 230000);
+  assert.equal(catalogNumber('Z9999'), 339999);
+  for (const bad of ['I0000', 'O0000', '', 'AB000', 'A000', '-1234', '1.5']) assert.equal(catalogNumber(bad), 0, bad);
+
+  const sum = (l: string) => { let s = 0; for (const c of l) { if (c >= '0' && c <= '9') s += Number(c); else if (c === '-') s++; } return l + (s % 10); };
+  const [, l1, l2] = ISS.split('\n');
+  const a5 = (l: string) => sum((l.slice(0, 2) + 'A0001' + l.slice(7)).slice(0, 68));
+  const sets = parseTle(`TESTSAT\n${a5(l1)}\n${a5(l2)}`);
+  assert.equal(sets.length, 1);
+  assert.equal(sets[0].catnr, 100001);
+  assert.ok(passes(sets[0], 44.94, -123.13, ISS_EPOCH, 24, 0).length >= 3);
+  bbs.satellites!.upsert(sets, 'test');
+  assert.equal(bbs.satellites!.find('A0001')?.name, 'TESTSAT');
+  assert.equal(bbs.satellites!.find('100001')?.name, 'TESTSAT');
+  bbs.satellites!.remove(100001);
 });
 
 test('keps bulletin updates the database; REQKEP answers by mail; SAT lists them', async () => {
