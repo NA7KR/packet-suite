@@ -146,9 +146,10 @@ test('calling out on a port first moves the radio to that port\'s channel', asyn
   assert.equal(r.channel, varaCh);
 });
 
-/** Hamlib rigctld stand-in */
+/** Hamlib rigctld stand-in; `rig.delayMs` and `rig.refuse` make setting the frequency slow or fail */
 async function fakeRigctld() {
   const got: string[] = [];
+  const rig = { delayMs: 0, refuse: false, khz: 0 };
   const srv = net.createServer(s => {
     let buf = '';
     s.on('data', d => {
@@ -157,12 +158,17 @@ async function fakeRigctld() {
       while ((i = buf.indexOf('\n')) >= 0) {
         const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         got.push(l);
-        s.write(l === 't' ? '0\n' : 'RPRT 0\n');
+        if (l.startsWith('F ')) {
+          setTimeout(() => {
+            if (!rig.refuse) rig.khz = Number(l.slice(2)) / 1000;
+            s.write(rig.refuse ? 'RPRT -1\n' : 'RPRT 0\n');
+          }, rig.delayMs);
+        } else s.write(l === 't' ? '0\n' : 'RPRT 0\n');
       }
     });
   });
   const port = await new Promise<number>(r => srv.listen(0, '127.0.0.1', () => r((srv.address() as net.AddressInfo).port)));
-  return { got, port, close: () => srv.close() };
+  return { got, rig, port, close: () => srv.close() };
 }
 
 const until = async (f: () => boolean, ms = 5000) => {
@@ -197,6 +203,67 @@ class WirePort extends Port {
   detail() { return 'wire'; }
   send(frame: Buffer) { this.txFrames++; const o = this.other; setTimeout(() => (o as any).received(Buffer.from(frame)), 2); }
 }
+
+/** VARA on 7100 kHz now, packet on 10147.3 (`pktCh` = when), tuned through a rigctld stand-in */
+async function callOutSetup(pktCh: Partial<RadioChannel> = {}) {
+  const srv = await fakeRigctld();
+  const pkt = new FakePort('hfpkt'), vara = new FakePort('vara');
+  const r = new RadioGroup('ftdx10', radio([ch({ freqKhz: 7100, ports: ['vara'] }), ch({ ports: ['hfpkt'], ...pktCh })],
+    { rigKind: 'rigctld', rigHost: '127.0.0.1', rigPort: srv.port }), [pkt, vara], () => NOON);
+  return { srv, pkt, vara, r, done: () => { r.stop(); srv.close(); } };
+}
+
+test('calling out while the radio is still tuning to another channel waits for the right frequency', async () => {
+  const { srv, pkt, r, done } = await callOutSetup();
+  try {
+    srv.rig.delayMs = 200;
+    r.start();
+    await until(() => srv.got.includes('F 7100000'));
+    assert.equal(srv.rig.khz, 0); // still on its way to 7100
+    // a second user on the same port waits for the same tuning; a call on another port is refused
+    const both = Promise.all([r.prepareCall('hfpkt'), r.prepareCall('hfpkt')]);
+    await assert.rejects(r.prepareCall('vara'), /tuned for a call on port hfpkt/);
+    await both;
+    assert.equal(srv.rig.khz, 10147.3);
+    assert.ok(!pkt.held);
+    assert.deepEqual(srv.got.filter(l => l.startsWith('F ')), ['F 7100000', 'F 10147300']);
+  } finally { done(); }
+});
+
+test('calling out is refused when the radio can\'t be tuned, and works again after', async () => {
+  const { srv, r, done } = await callOutSetup();
+  try {
+    await assert.rejects(r.prepareCall('hfpkt'), /could not tune the radio to 10\.1473 MHz: .*not connected/);
+    r.start();
+    await until(() => srv.rig.khz === 10147.3);
+    srv.rig.refuse = true;
+    await assert.rejects(r.prepareCall('vara'), /could not tune to 7\.1 MHz: rigctld answered "RPRT -1"/);
+    srv.rig.refuse = false;
+    // straight away, not after the 15 s between the schedule's own tries
+    await r.prepareCall('vara');
+    assert.equal(srv.rig.khz, 7100);
+  } finally { done(); }
+});
+
+test('the schedule does not take the radio back while a call out is being set up', async () => {
+  const { srv, pkt, vara, r, done } = await callOutSetup({ from: '00:00', to: '01:00' }); // not on now
+  try {
+    r.start();
+    await until(() => srv.rig.khz === 7100);
+    srv.rig.delayMs = 200;
+    const call = r.prepareCall('hfpkt');
+    r.tick(); r.tick();
+    await call;
+    assert.equal(srv.rig.khz, 10147.3);
+    assert.ok(!pkt.held && vara.held);
+    pkt.active = true; r.tick();
+    assert.equal(r.owner, 'hfpkt');
+    // the session over: back to the schedule
+    pkt.active = false; r.tick();
+    await until(() => srv.rig.khz === 7100);
+    assert.ok(pkt.held && !vara.held);
+  } finally { done(); }
+});
 
 test('HF packet on the shared radio: a packet caller holds VARA; while VARA has it, packet stays off the air', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-radio-'));

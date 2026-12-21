@@ -225,7 +225,8 @@ on a schedule of **channels**: a dial frequency in kHz, the ports that listen th
 all day; `22:00`–`06:00` runs over midnight) and days. Ports not listed for the channel the radio is on don't listen
 or send. When more than one channel is on at the same time the radio **scans** them, *dwell* seconds each (default
 60). It never moves while a port has a session or a station is calling (VARA/ARDOP `PENDING`), and stays a full dwell
-after a session ends. `C <port> <call>` first tunes the radio to that port's channel (the one on now, else its first).
+after a session ends. `C <port> <call>` first tunes the radio to that port's channel (the one on now, else its first);
+if the radio can't be tuned there (rig control not connected, or it reports an error) the call is refused.
 With *Tune with: nothing* the schedule still decides which ports listen, for a radio set by hand.
 
 ## ROSE (FPAC)

@@ -14,6 +14,10 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
   numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
   looked up either way.
+- **URONode-NG: a call out on a shared HF radio could go out on the wrong frequency.** With a channel schedule and
+  HRD or rigctld tuning, `C <port> <call>` could start while the radio was still being tuned to another channel, or
+  after tuning had failed. The node now waits for the right frequency, and refuses the call with the reason if the
+  radio can't be tuned. The schedule also no longer takes the radio back while a call is being set up.
 
 ## 0.1.27 — pre-release beta — 2026-12-11
 
