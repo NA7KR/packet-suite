@@ -18,6 +18,8 @@
 - **Stop TX in the keyboard modes, SSTV and voice could be missed** when it was pressed while the radio was still being
   keyed or the sound output opened.
 - The SWR stop now also ends a transmission in the keyboard modes, SSTV and voice; before, it only unkeyed the radio.
+- **DigiStation closes at once.** After closing its window it could stay in the background for up to 8 seconds, and on Linux,
+  when the system told it to end, its process stayed. It now also stops transmitting then.
 
 ### Known issues
 - From a phone, PSK, SSTV and FreeDV voice were tried with one iPhone and one real radio; the other keyboard modes with a

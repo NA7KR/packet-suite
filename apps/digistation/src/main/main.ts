@@ -389,6 +389,9 @@ let shareStopped = false;
 app.on('will-quit', e => {
   if (shareStopped) return;
   e.preventDefault();
-  // the radio back to receive first, but never more than 3 seconds
-  void Promise.race([core.stopCatShare(), new Promise(r => setTimeout(r, 3000))]).finally(() => { shareStopped = true; app.quit(); });
+  core.disposeAll(); // told to end by the system: no window-all-closed then
+  // the radio back to receive first, but never more than 3 seconds. Quit again only after this event is over: while it
+  // runs, Electron takes no notice, and DigiStation would stay (told to end by the system, for good)
+  void Promise.race([core.stopCatShare(), new Promise(r => setTimeout(r, 3000))]).finally(() => { shareStopped = true; setImmediate(() => app.quit()); });
+  setTimeout(() => app.exit(0), 8000).unref();
 });
