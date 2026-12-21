@@ -2,6 +2,13 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **FBB-NG: satellites with catalogue numbers from 100000 up** were skipped without a word. Space-Track writes these
+  numbers with a letter first (Alpha-5: `A0000` is 100000); they are now read from bulletins and CelesTrak, and can be
+  looked up either way.
+
 ## 0.1.27 — pre-release beta — 2026-12-11
 
 ### New
