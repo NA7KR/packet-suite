@@ -24,8 +24,8 @@ The web console has a dashboard, a terminal (a real node session), NET/ROM nodes
 peers, VARA activity (channel clear / signal heard / transmitting, S/N, speed, CQs and calls), users and permissions,
 settings, and the log.
 
-**Not done:** AXIP over raw IP (protocol 93; Node.js has no raw sockets, so use AXUDP), ROSE and FlexNet, INP3,
-serial KISS TNCs (put a KISS-TCP bridge or Direwolf in front), AX.25 v2.2 (SABME / modulo 128), IP over AX.25,
+**Not done:** AXIP over raw IP (protocol 93; Node.js has no raw sockets, so use AXUDP), relaying ROSE calls for other
+nodes, FlexNet, serial KISS TNCs (put a KISS-TCP bridge or Direwolf in front), AX.25 v2.2 (SABME / modulo 128), IP over AX.25,
 and the `ExtCmd` external programs.
 
 **Testing so far:** two URONode-NG nodes linked over AXUDP on one computer (NODES exchange, AX.25 user connects, NET/ROM
@@ -227,6 +227,30 @@ or send. When more than one channel is on at the same time the radio **scans** t
 60). It never moves while a port has a session or a station is calling (VARA/ARDOP `PENDING`), and stays a full dwell
 after a session ends. `C <port> <call>` first tunes the radio to that port's channel (the one on now, else its first).
 With *Tune with: nothing* the schedule still decides which ports listen, for a radio set by hand.
+
+## ROSE (FPAC)
+
+The **ROSE** page (side menu) lets the node make and answer calls on the ROSE network, the one FPAC nodes and RATS
+switches use. It is off until the sysop turns it on. It follows F6BVP's *ROSE packet layer: a descriptive
+specification* (https://github.com/f6bvp/rose-spec).
+
+| Setting | What |
+|---|---|
+| ROSE call | The callsign of the node's ROSE links, with an SSID nothing else here uses (e.g. `N0CALL-9`) |
+| ROSE address | 10 digits: the country (`3100` = USA, `2080` = France) and six more. Agree on it with the other sysops; it must be the only one |
+| Neighbours | The ROSE callsign of each neighbour and the port it is on. Only these may open a ROSE link here. Over AXUDP the neighbour must be a peer on that port too |
+| Routes | Addresses that start with these digits go to these neighbours, best first. The longest match wins; empty = everything else |
+
+- **Calling out:** `C <call> <address>`, e.g. `C F6KKR-8 2080 178520`; six digits are enough in the node's own country.
+  The call carries the user's callsign. It needs the same permission as NET/ROM connects. `ROSE` shows neighbours
+  and routes.
+- **Calling in:** the node call (or alias, or ROSE call) at this address gives a node session, and an application call
+  goes straight to the program (BBS, cluster, chat). Callers are known by callsign only, so never as sysop.
+- On an FPAC neighbour, add this node to `fpac.nodes` and a route to its address in `fpac.routes`.
+
+Not done: relaying calls for other nodes (they are cleared as *not obtainable*), learning routes (FPAC's `fpacrtd`),
+FPAC's White Pages, and reaching ROSE by typing an address as a digipeater. **Tested between two URONode-NG nodes and
+against the example packet in the specification, not yet with a real FPAC node.**
 
 ## APRS
 

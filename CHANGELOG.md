@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### New
+- **URONode-NG: ROSE, the network of FPAC nodes and RATS switches (first step).** The node can link to ROSE neighbours,
+  call a station with `C <call> <address>`, and answer calls to the node, the BBS, the cluster and chat at its own
+  10-digit address. Neighbours and routes are typed in on the new **ROSE** page. Off until you turn it on. It does not
+  relay calls for other nodes or learn routes yet, and has not been tried with a real FPAC node.
+
 ## 0.1.27 — pre-release beta — 2026-12-11
 
 ### New

@@ -166,6 +166,7 @@ export class WebConsole {
       sessions: [...n.sessions].map(s => s.info()),
       links: [...n.stack.links.values()].map(l => ({ key: l.key, ...l.info() })),
       circuits: [...n.netrom.circuits.values()].map(c => c.info()),
+      rose: n.rose.status(),
       neighbours: n.netrom.routesList(),
       l3: { in: n.netrom.l3In, out: n.netrom.l3Out, fwd: n.netrom.l3Fwd },
       telnet: { enabled: n.cfg.telnet.enabled, port: n.cfg.telnet.port },
@@ -374,6 +375,7 @@ export class WebConsole {
     }
 
     if (p === '/api/aprs/beacon' && m === 'POST') { n.aprs.beaconNow(); return this.json(res, 200, { ok: true }); }
+    if (p === '/api/rose') return this.json(res, 200, n.rose.status());
     if (p === '/api/winlink') return this.json(res, 200, n.winlink.status());
     if (p === '/api/winlink/report' && m === 'POST') return this.json(res, 200, { ok: await n.winlink.report(), status: n.winlink.status() });
     if (p === '/api/nodes/broadcast' && m === 'POST') { n.netrom.broadcast(); return this.json(res, 200, { ok: true }); }
