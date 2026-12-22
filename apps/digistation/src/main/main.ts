@@ -33,9 +33,17 @@ import { setupClusterWindows } from './clusterwin';
 import { openLink, closeInAppWindows } from './links';
 import { setupNativeClusters } from './nativecluster';
 
+// Only one DigiStation at a time: a second copy would fight over the radio, the ports and the settings file (two
+// copies writing settings.json was in the review). Bail out before any migration or state is touched; the copy that
+// already holds the lock is brought to the front by the 'second-instance' handler below.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
 migrateFromPacketTerminal();
 
 let win: BrowserWindow | null = null;
+app.on('second-instance', () => {
+  if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+});
 const core = new Core();
 const rendererDir = path.join(__dirname, '..', 'web', 'renderer');
 const web = new WebServer(core, rendererDir);
