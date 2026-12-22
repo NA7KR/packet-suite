@@ -60,7 +60,8 @@ export function suiteCaller(req: http.IncomingMessage, dataDir: string): string 
   if (!given) return null;
   if (!LOOPBACK.test(req.socket.remoteAddress ?? '')) return null;
   const key = suiteKey(suiteDirFor(dataDir));
-  if (!key || given.length !== key.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(key))) return null;
+  const a = Buffer.from(given), b = Buffer.from(key);
+  if (!key || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   const call = String(req.headers[USER_HEADER] ?? '').toUpperCase().replace(/-\d+$/, '');
   return /^[A-Z0-9]{3,7}$/.test(call) ? call : null;
 }
