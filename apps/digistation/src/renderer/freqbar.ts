@@ -50,14 +50,16 @@ const mhz = (hz: number) => (hz / 1e6).toFixed(5).replace(/(\.\d{3}\d*?)0+$/, '$
  * control, and the list shows it when it is not one of the usual frequencies.
  * `saveMine`: keeps my own frequencies for the mode; the bar then has a button to add and remove them.
  */
-export function createFreqBar(api: PacketApi, settings: () => Settings, now: () => FreqNow | null, after: (dialHz: number) => void,
+export function createFreqBar(api: PacketApi, settings: () => Settings, now: () => FreqNow | null, after?: (dialHz: number) => void,
   choose?: (dialHz: number) => Promise<void>, saveMine?: (list: MyFreq[]) => Promise<void>): FreqBar {
-  const sel = h('select', { class: 'band freq-sel', 'aria-label': 'Usual frequencies for this mode' }) as HTMLSelectElement;
-  const btn = h('button', {}, 'Tune radio') as HTMLButtonElement;
+  // Same behaviour on every mode screen: choosing a frequency in the list puts the radio on it straight away (no separate
+  // "Tune radio" button to press). Without radio control, choosing just records it so the list and screen follow, and the
+  // bar says to set the radio by hand.
+  const sel = h('select', { class: 'band freq-sel', 'aria-label': 'Frequencies for this mode: choose one to put the radio on it' }) as HTMLSelectElement;
   const state = h('span', { class: 'freq-state' });
   const hint = h('span', { class: 'note' });
   const mineBtn = h('button', { type: 'button', class: 'ghost', hidden: !saveMine, title: 'Add a frequency of your own for this mode, such as a DXpedition\'s, or remove one' }, 'My frequencies…') as HTMLButtonElement;
-  const el = h('div', { class: 'freq-bar' }, h('span', { class: 'freq-label' }, 'Usual frequencies'), sel, mineBtn, btn, state, hint);
+  const el = h('div', { class: 'freq-bar' }, h('span', { class: 'freq-label' }, 'Usual frequencies'), sel, mineBtn, state, hint);
   let drawn = '', tuning = false, picked: number | undefined;
   const hasRig = () => { const k = settings().rig?.kind; return !!k && k !== 'vox'; };
 
@@ -89,10 +91,7 @@ export function createFreqBar(api: PacketApi, settings: () => Settings, now: () 
       const o = [...sel.options].find(x => x.value.startsWith(`${n.pick} `));
       if (o) sel.value = o.value;
     }
-    sel.disabled = !list.length && !own;
-    btn.hidden = !hasRig();
-    btn.disabled = !list.length || !!n.busy || tuning;
-    btn.title = n.busy ? 'Transmitting: wait until it ends' : 'Put the radio on this frequency';
+    sel.disabled = (!list.length && !own) || !!n.busy || tuning;
 
     const r = c && n.dialHz ? checkRange(c, n.mode.kind, n.dialHz, sidebandAt(n.mode, n.dialHz), n.mode.signal) : undefined;
     state.hidden = !n.dialHz;
@@ -107,25 +106,29 @@ export function createFreqBar(api: PacketApi, settings: () => Settings, now: () 
     hint.hidden = !hint.textContent;
   }
 
-  if (choose) sel.onchange = async () => {
-    const hz = Number(sel.value.split(' ')[0]);
-    if (!hz) return;
-    try { await choose(hz); } catch (e) { toast((e as Error).message, 'err'); picked = undefined; update(); }
+  sel.onchange = async () => {
+    const [hzStr, sb] = sel.value.split(' ');
+    const hz = Number(hzStr);
+    const n = now();
+    if (!n || !hz || n.busy) { update(); return; }
+    if (hasRig()) {
+      // radio control: choosing puts the radio on it at once
+      tuning = true; update();
+      try {
+        const res = await api.rigTune({ dialHz: hz, mode: n.rigMode(sb as Sideband) });
+        if (!res.ok) { toast(res.error ?? 'The radio was not tuned.', 'err'); picked = undefined; }
+        else { toast(`Radio on ${mhz(hz)} MHz`); after?.(hz); }
+      } catch (e) { toast((e as Error).message, 'err'); picked = undefined; }
+      finally { tuning = false; update(); }
+    } else {
+      // no radio control: just record the choice (the hint tells the user to set the radio by hand)
+      try { if (choose) await choose(hz); else after?.(hz); } catch (e) { toast((e as Error).message, 'err'); picked = undefined; }
+      update();
+    }
   };
   mineBtn.onclick = () => {
     const n = now();
     if (n && saveMine) editMine(n, saveMine, update);
-  };
-  btn.onclick = async () => {
-    const n = now();
-    const [hz, sb] = sel.value.split(' ');
-    if (!n || !hz) return;
-    tuning = true; update();
-    try {
-      const res = await api.rigTune({ dialHz: Number(hz), mode: n.rigMode(sb as Sideband) });
-      if (!res.ok) toast(res.error ?? 'The radio was not tuned.', 'err');
-      else { toast(`Radio on ${mhz(Number(hz))} MHz`); after(Number(hz)); }
-    } catch (e) { toast((e as Error).message, 'err'); } finally { tuning = false; update(); }
   };
   return { el, update };
 }
