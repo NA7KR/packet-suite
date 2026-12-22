@@ -2,6 +2,22 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.31 — pre-release beta — 2026-12-22
+
+Security and stability fixes from a code review. Updating is recommended.
+
+### Fixed
+- **All apps: a received line has a length limit.** Text was kept until its end of line came, however long it got, so
+  one connection could use up the memory. A line over 64 KB now closes that link; nobody else notices. Mail and file
+  transfers are not affected.
+- **FBB-NG: 7PLUS sizes that cannot be right are refused** before the file is put together. One bad file also no longer
+  stops the hourly check of the others.
+- **FBB-NG: the web page has a limit for the size of a message**, like the other three apps.
+- **All apps: a damaged web cookie** is treated as "not signed in" instead of causing an error in the log.
+- **URONode-NG: `PING` takes a host name only**, never an option for the ping program.
+- **mysql2 updated to 3.27.0**, for a known security fault in the old version. It is used only when the MySQL archive
+  is turned on.
+
 ## 0.1.30 — pre-release beta — 2026-12-22
 
 ### Fixed
