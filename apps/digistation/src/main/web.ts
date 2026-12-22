@@ -220,6 +220,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       if (p === '/logout') {
         const t = this.cookie(req, 'pt_session');
         if (t) this.tokens.delete(t);
+        // close the open WebSocket(s) too: otherwise a terminal/audio stream kept running after sign-out, since the
+        // token is only checked at the upgrade. DigiStation is single-user, so signing out signs out everywhere.
+        for (const c of this.wss?.clients ?? []) { try { c.close(1000, 'signed out'); } catch { /* already closing */ } }
         res.writeHead(303, { Location: '/login', 'Set-Cookie': 'pt_session=; Path=/; Max-Age=0' });
         res.end();
         return;
