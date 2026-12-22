@@ -22,7 +22,8 @@
  * say to each other afterwards goes directly between them, never through here.
  * Kept: the list of stations (stations.js), which is a callsign and the SHA-256 of that station's key. Passwords never get here,
  * and no codes are logged. An address is logged only when it went over the limit of tries, for fail2ban.
- * Settings (environment): PORT, STUN_PORT, ORIGIN (https://name:port), STATE_DIRECTORY (for stations.json), CREDENTIALS_DIRECTORY
+ * Settings (environment): PORT, STUN_PORT, ORIGIN (https://name:port), STATE_DIRECTORY (for stations.json), CREDENTIALS_DIRECTORY,
+ * TRIES (bad tries per IP in 10 min, default 10) and TRIES_ALL (bad tries across all IPs in 10 min, default 1000);
  * with cert.pem and key.pem; LOCAL=1 for a test on 127.0.0.1 without a certificate.
  * Two servers: ALSO is the other one's https://name:port, set on both. Stations stay on both, and a phone's page tries the other
  * one when this one doesn't answer. When one name is moved between the two (DNS), ORIGIN is that name on both, and ALSO the other
@@ -40,7 +41,10 @@ const ALSO = process.env.ALSO ? new URL(process.env.ALSO).origin : '', ORIGINS =
 if (!ORIGIN || !STATE_DIRECTORY) throw new Error('ORIGIN and STATE_DIRECTORY must be set');
 const HOST = LOCAL ? '127.0.0.1' : '0.0.0.0';
 const MAX_PHONES = 200, MAX_SOCKETS = 1500, MAX_FROM_ONE = 20, PHONE_MESSAGES = 80, PHONE_MS = 120000, WAIT_MS = 330000, FIRST_MS = 8000;
-const TRIES = +(process.env.TRIES ?? 10), TRIES_ALL = 300, TRIES_MS = 600000;
+// TRIES is per IP; TRIES_ALL is the ceiling across all addresses in a window. A low all-ceiling meant a few dozen
+// bad addresses could lock out new sign-ins for everyone, so it is tunable and defaults higher — the per-IP limit
+// stays the first line of defence.
+const TRIES = +(process.env.TRIES ?? 10), TRIES_ALL = +(process.env.TRIES_ALL ?? 1000), TRIES_MS = 600000;
 const log = t => console.log(t);
 
 // ------------------------------------------------------------ the page
