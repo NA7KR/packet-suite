@@ -80,7 +80,7 @@ export class WebConsole {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
       if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
     }));
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.server.on('upgrade', (req, sock, head) => {
       const s = this.auth(req);
       if (!req.url?.startsWith('/ws') || !s) { sock.destroy(); return; }
@@ -161,6 +161,7 @@ export class WebConsole {
 
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
+    ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     ws.send(JSON.stringify({ type: 'hello', data: sess.sysop ? { channels: this.channels(), pages: this.pages, me: sess.call } : { channels: [], pages: [], me: sess.call } }));
     // Terminal page: a BBS session as the signed-in user, in the browser
     let term: WebChannel | null = null;

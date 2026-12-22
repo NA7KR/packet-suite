@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { WebSocket } from 'ws';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
@@ -53,7 +54,7 @@ async function signIn(call: string, password: string) {
   const call_ = (m: string, p: string, b?: unknown) => fetch(`http://127.0.0.1:${WEB}${p}`, {
     method: m, headers: { cookie, 'x-fbb': '1', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined,
   }).then(async x => ({ status: x.status, body: await x.json() }));
-  return { status: r.status, body, call: call_ };
+  return { status: r.status, body, call: call_, cookie };
 }
 
 test('BBS users sign in, change a temporary password, and only reach their own pages', async () => {
@@ -127,4 +128,22 @@ test('telnet: a temporary password must be replaced at login; NP changes it', as
   await wait(/Password changed/);
   assert.ok(Store.checkPassword(B.bbs.store.getUser('K7TMP')!.password, 'again-12345'));
   s.destroy();
+});
+
+test('web socket: a message far longer than any command closes that page only', async () => {
+  B.bbs.store.ensureUser('K7BIG');
+  B.bbs.store.updateUser('K7BIG', { password: Store.hashPassword('big-pass-1') });
+  const u = await signIn('K7BIG', 'big-pass-1');
+  assert.equal(u.status, 200);
+  const open = async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${WEB}/ws`, { headers: { cookie: u.cookie } });
+    await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+    return ws;
+  };
+  const ws = await open();
+  const code = new Promise(r => ws.once('close', r));
+  ws.send(JSON.stringify({ type: 'term', text: 'x'.repeat(200_000) }));
+  assert.equal(await code, 1009, 'message too big');
+  const again = await open();
+  again.close();
 });
