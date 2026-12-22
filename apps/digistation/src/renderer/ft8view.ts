@@ -149,7 +149,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const hrdLine = h('div', { class: 'tx-hrd note', hidden: true });
   // what the note says depends on who works the radio: through HRD nothing reaches it until HRD connects
   const hrdText = (kind?: string) => {
-    const self = kind === 'share';
+    const self = kind !== 'hrd'; // only Ham Radio Deluxe control depends on HRD; share/hamlib/vox work the radio themselves
     hrdLine.classList.toggle('down', !self);
     hrdLine.textContent = self
       ? '⚠ HRD is not connected to radio sharing (port 2001). DigiStation still works the radio; HRD follows once it connects.'
@@ -404,6 +404,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     rigLine.textContent = t.rigError ? `⚠ ${t.rigError}` : `${t.rig}${t.dialFromRig ? ' · ' + fmtMHz(t.dialFromRig) + ' MHz' : ''}`;
     rigLine.classList.toggle('err-note', !!t.rigError);
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
+    hrdText(t.rigKind); // keep the sharing note in step with the radio-control mode, so it never goes stale
     txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
     const q = t.pendingLog;
     const shown = q ? JSON.stringify(q) : '';

@@ -205,7 +205,7 @@ export class Core extends EventEmitter {
       jt9: () => findJt9(f().jt9Path),
       wspr: () => ({ dbm: f().wsprDbm ?? 37, pct: f().wsprPct ?? 20 }),
     });
-    this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigError: this.rigError, dialFromRig: this.rigDial } }));
+    this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigKind: getSettings().rig?.kind, rigError: this.rigError, dialFromRig: this.rigDial } }));
     this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
     this.tx.on('logged', ({ qso, where }: { qso: Ft8Qso; where: string }) => ev({ type: 'logged', qso, where }));
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.tx.onDecodes(decodes));
@@ -649,7 +649,7 @@ export class Core extends EventEmitter {
     return r ? hamlibModels(r) : [];
   }
 
-  ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
+  ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigKind: getSettings().rig?.kind, rigError: this.rigError, dialFromRig: this.rigDial }; }
 
   /** Halt TX in every mode, or only on the FT8 screen or in the others, and nothing starts again by itself until someone starts it. */
   holdTx(ft8 = true, others = true): Ft8TxState {
