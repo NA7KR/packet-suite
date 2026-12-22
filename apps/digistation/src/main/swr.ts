@@ -209,7 +209,8 @@ export class SwrMeter extends EventEmitter {
     const limit = this.d.settings().limit ?? SWR_LIMIT;
     const over = tx && swr !== null && limit > 0 && swr > limit;
     if (!over && this.overTimer) { clearTimeout(this.overTimer); this.overTimer = null; }
-    const next: SwrState = { tx, swr, high: over && was.high, alc: tx ? alc : null };
+    const next: SwrState = { tx, swr, high: over && was.high };
+    if (tx && alc !== null) next.alc = alc; // only when the radio actually gives ALC (Hamlib/net), so sharing/idle keep the old shape
     // the first moment of a transmission can read high: warn when it stays there
     if (over && !was.high && !this.overTimer) {
       this.overTimer = setTimeout(() => {
