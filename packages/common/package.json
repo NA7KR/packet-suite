@@ -15,6 +15,6 @@
   "license": "GPL-3.0-or-later",
   "author": "NA7KR",
   "dependencies": {
-    "mysql2": "^3.24.6"
+    "mysql2": "^3.27.0"
   }
 }
