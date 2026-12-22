@@ -87,8 +87,11 @@ function load(): StoredSettings {
 function persist(s: StoredSettings) {
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   const tmp = file() + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  // owner read/write only: the file holds the web password hash (and, where safeStorage is absent, in clear).
+  // mode on writeFileSync only applies when the file is created, so chmod the result too. No-op on Windows.
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file());
+  try { fs.chmodSync(file(), 0o600); } catch { /* not POSIX, or already right */ }
   cache = s;
 }
 
