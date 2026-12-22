@@ -413,12 +413,17 @@ export class Ax25Link extends EventEmitter {
     if (f.type === S.RNR) this.peerBusy = true;
     else this.peerBusy = false;
     if (f.command && f.pf) this.sendS(S.RR, false, true); // answer a poll
+    // A response to our poll (F=1) proves the other station is alive, even when it acknowledges nothing new.
+    // ackTo only clears the retry count when N(R) advances, so without this a link where every other poll is
+    // answered but nothing is acked would still be dropped as "too many retries".
+    if (f.command === false && f.pf) this.retries = 0;
     if (f.type === S.REJ || (f.command === false && f.pf)) this.retransmit();
     this.pump();
   }
 
   private onI(f: Frame) {
     this.ackTo(f.nr);
+    if (f.command === false && f.pf) this.retries = 0; // a response I-frame answering our poll: the link is alive
     if (f.ns === this.vr) {
       this.vr = (this.vr + 1) % 8;
       this.rejSent = false;
