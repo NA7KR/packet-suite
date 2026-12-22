@@ -880,6 +880,15 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+/* type any dial frequency, and a knob to nudge it */
+.freq-tuner { display: inline-flex; align-items: center; gap: 6px; }
+.freq-type { width: 8.5ch; text-align: right; font-family: var(--mono); padding: 3px 6px; }
+.freq-unit { margin-left: -2px; }
+.freq-knob { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #2a3550, #141b2c); border: 1px solid var(--border); position: relative; cursor: ns-resize; touch-action: none; flex: none; }
+.freq-knob:focus-visible { outline: 2px solid var(--accent, #38bdf8); outline-offset: 2px; }
+.freq-knob .freq-knob-dot { position: absolute; left: 50%; top: 3px; width: 2px; height: 8px; border-radius: 1px; background: var(--accent, #38bdf8); transform: translateX(-50%) rotate(var(--spin, 0deg)); transform-origin: 50% 10px; }
+.freq-knob.disabled { opacity: .5; pointer-events: none; }
+.freq-step { min-width: 4.5em; font-family: var(--mono); padding: 3px 6px; }
 .my-freqs { display: grid; gap: 4px; }
 .my-freq { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 13px var(--mono); }
 
