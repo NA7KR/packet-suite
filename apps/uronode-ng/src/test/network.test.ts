@@ -32,6 +32,7 @@ import { defaultConfig, Config } from '../config';
 import { Channel } from '../channel';
 import { Ax25Channel } from '../channels';
 import { bus } from '../bus';
+import { NetRom, NrCircuit } from '../netrom/netrom';
 
 process.env.URO_QUIET = '1';
 
@@ -350,4 +351,43 @@ test('C <our own application call> from the node prompt goes straight to the pro
   ch.type('\x14'); ch.type('B');
   srv.close();
   await Promise.race([sess, new Promise(r => setTimeout(r, 3000))]);
+});
+
+test('a burst of NET/ROM packets gets one acknowledgement, not one each (swapped acks made BPQ stop sending)', async () => {
+  const INFO = 5, INFOACK = 6, DISREQ = 3;
+  const sent: number[][] = [];
+  const nr = {
+    cfg: { netrom: { window: 4, timeoutSec: 60, retries: 3 } }, myCall: 'TEST-1',
+    sendL3: (_to: string, l4: Buffer) => { sent.push([l4[4], l4[3]]); }, circuitClosed: () => {},
+  } as unknown as NetRom;
+  const c = new NrCircuit(nr, 1, 1, 'TEST-2', 'USER-1', 'TEST-2', false);
+  c.acceptFrom(2, 2, 4);
+  sent.length = 0;
+  let got = '';
+  c.on('data', (d: Buffer) => { got += d.toString('latin1'); });
+  const later = () => new Promise(r => setTimeout(r, 80));
+
+  for (let i = 0; i < 4; i++) c.handle(INFO, 0, i, 0, Buffer.from(String(i)));
+  assert.equal(got, '0123', 'data is passed on at once');
+  assert.deepEqual(sent, [], 'no ack in the middle of the burst');
+  await later();
+  assert.deepEqual(sent, [[INFOACK, 4]], 'one ack for all four');
+
+  sent.length = 0;
+  c.handle(INFO, 0, 2, 0, Buffer.from('2'));
+  await later();
+  assert.deepEqual(sent, [[INFOACK, 4]], 'a repeated packet is answered with where we are');
+  assert.equal(got, '0123');
+
+  sent.length = 0;
+  c.handle(INFO, 0, 4, 0, Buffer.from('4'));
+  c.disconnect();
+  await later();
+  assert.deepEqual(sent, [[INFOACK, 5], [DISREQ, 0]], 'an ack still waiting goes out before we hang up');
+
+  sent.length = 0;
+  c.handle(INFO, 0, 5, 0, Buffer.from('5'));
+  c.close('test');
+  await later();
+  assert.deepEqual(sent, [], 'nothing after the circuit is closed');
 });
