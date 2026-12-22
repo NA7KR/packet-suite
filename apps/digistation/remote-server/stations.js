@@ -38,7 +38,13 @@ class Stations {
     try { st = fs.statSync(this.file); } catch { const had = this.stamp !== ''; this.stamp = ''; this.all = {}; if (had) this.version++; return had; }
     const stamp = `${st.mtimeMs} ${st.size} ${st.ino}`;
     if (stamp === this.stamp) return false;
-    this.all = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    let parsed;
+    // a damaged or half-written stations.json must not crash the gateway: keep the last good list and
+    // try again when the file changes. Log once per bad version, not every reload.
+    try { parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')); }
+    catch (e) { console.error(`stations.json could not be read, keeping the last good list: ${e.message}`); this.stamp = stamp; return false; }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) { console.error('stations.json is not an object, keeping the last good list'); this.stamp = stamp; return false; }
+    this.all = parsed;
     this.stamp = stamp;
     this.version++;
     return true;
