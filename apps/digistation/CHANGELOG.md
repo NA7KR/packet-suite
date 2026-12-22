@@ -1,6 +1,6 @@
 # Release notes
 
-## Not released yet
+## 0.1.42 — 2026-12-22
 
 ### Fixed
 - **Remote access: FT8 started at the station is the station's again.** After a phone had used the FT8 transmit panel, it
