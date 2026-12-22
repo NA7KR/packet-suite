@@ -20,7 +20,7 @@
 /*
  * Daily maintenance, FBB's EPURMESS + WP update generation.
  */
-import { Bbs } from './core';
+import { Bbs, baseCall, partnerKey } from './core';
 import { bus } from './bus';
 import { originDate } from './msgfilter';
 
@@ -76,8 +76,12 @@ export function sendWpUpdates(bbs: Bbs) {
     const d = new Date(e.updated);
     return `On ${p2(d.getUTCFullYear() % 100)}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())} ${e.call}/U @ ${e.home_bbs || bbs.hierarchy} zip ${e.zip || '?'} ${e.name || '?'} ${e.qth || '?'}`;
   });
-  for (const p of bbs.cfg.forwarding.partners.filter(x => x.enabled)) {
-    bbs.post({ type: 'P', from: bbs.mailCall, to: bbs.cfg.wp.updateTo || 'WP', at: p.call, subject: 'WP Update', body: lines.join('\n') });
+  const partners = bbs.cfg.forwarding.partners.filter(x => x.enabled);
+  for (const p of partners) {
+    // a BBS knows itself by its call without the SSID, unless that is another partner of ours
+    const base = baseCall(p.call);
+    const at = partners.some(x => x !== p && partnerKey(x.call) === base) ? partnerKey(p.call) : base;
+    bbs.post({ type: 'P', from: bbs.mailCall, to: bbs.cfg.wp.updateTo || 'WP', at, subject: 'WP Update', body: lines.join('\n') });
   }
   bbs.store.kvSet('wp.lastSent', String(Date.now()));
 }

@@ -33,6 +33,7 @@ import { buildCompressed, parseFS, parseProposal } from '../forward/fbb';
 import { lzhufDecode } from '../lzhuf';
 import { bus, LogEntry } from '../bus';
 import { badAt } from '../core';
+import { sendWpUpdates } from '../housekeeping';
 
 process.env.FBB_QUIET = '1';
 
@@ -338,6 +339,51 @@ test('posting: a bad distribution is explained and asked again, or cancelled', a
 test('personal mail does not take a broken home BBS from the white pages', () => {
   A.bbs.store.wpUpdate({ call: 'KC9BAD', home_bbs: 'BB1BBB NEAR YORK', updated: Date.now() }, 'U');
   assert.equal(A.bbs.post({ type: 'P', from: 'KC1USR', to: 'KC9BAD', subject: 's', body: 'x' }).at_bbs, '');
+});
+
+test('white pages: WP mail and bulletins, and guesses never replace what a user entered', () => {
+  const s = A.bbs.store;
+  const wp = (type: 'P' | 'B', body: string) => A.bbs.post({ type, from: 'KC2WPX', to: 'WP', at: type === 'B' ? 'WW' : 'AA1AAA', subject: 'WP Update', body, source: 'BB1BBB' });
+  // a bulletin is read and stays to be forwarded; private mail is read and killed
+  const b = wp('B', 'On 261201 KC3ONE/G @ BB1BBB.#TST2.XX.USA.NOAM zip ? ? ?\nOn 261201 KC3TWO/U @ BB1BBB zip 12345 Ann New York');
+  assert.equal(s.getMessage(b.num)!.status, '$');
+  assert.equal(s.wpGet('KC3ONE')!.source, 'WP');
+  assert.deepEqual({ ...s.wpGet('KC3TWO')! , updated: 0 }, { call: 'KC3TWO', home_bbs: 'BB1BBB', name: 'Ann', zip: '12345', qth: 'New York', updated: 0, source: 'WU' });
+  // a newer guess does not replace it, a newer user entry does
+  const p = wp('P', 'On 261210 KC3TWO/G @ CC1CCC zip ? ? ?\nOn 261210 KC3TWO/I @ CC1CCC zip ? ? ?');
+  assert.equal(s.getMessage(p.num)!.status, 'K');
+  assert.equal(s.wpGet('KC3TWO')!.home_bbs, 'BB1BBB');
+  wp('P', 'On 261211 KC3TWO/U @ CC1CCC zip ? ? ?');
+  assert.equal(s.wpGet('KC3TWO')!.home_bbs, 'CC1CCC');
+  assert.equal(s.wpGet('KC3TWO')!.name, 'Ann');
+  // an older user entry does replace a newer guess
+  wp('P', 'On 261101 KC3ONE/U @ DD1DDD zip ? Bob ?');
+  assert.equal(s.wpGet('KC3ONE')!.home_bbs, 'DD1DDD');
+  // a date in the future is taken as now, and a broken home BBS is left out
+  wp('B', 'On 691231 KC3FUT/U @ BB1BBB zip ? ? ?\nOn 261201 KC3BAD/U @ BB1..BBB zip ? ? ?');
+  assert.ok(s.wpGet('KC3FUT')!.updated <= Date.now());
+  assert.equal(s.wpGet('KC3BAD'), undefined);
+});
+
+test('the daily WP update has only what users entered here, @ the partner without its SSID', () => {
+  const s = A.bbs.store, partners = A.bbs.cfg.forwarding.partners;
+  s.kvSet('wp.lastSent', String(Date.now() - 1000));
+  s.wpUpdate({ call: 'KC4LOC', home_bbs: 'AA1AAA', name: 'Lou' }, 'U');
+  s.wpUpdate({ call: 'KC4REM', home_bbs: 'BB1BBB', name: 'Rem' }, 'WU');
+  const extra = ['EE1EEE-2', 'FF1FFF', 'FF1FFF-6'].map(call => ({ ...partners[0], call }));
+  partners.push(...extra);
+  try {
+    sendWpUpdates(A.bbs);
+    const sent = s.listMessages({ type: 'P' }).filter(m => m.to_call === 'WP' && m.from_call === 'AA1AAA');
+    assert.deepEqual(sent.map(m => m.at_bbs).sort(), ['BB1BBB', 'EE1EEE', 'FF1FFF', 'FF1FFF-6']);
+    const body = s.getMessage(sent[0].num)!.body;
+    assert.match(body, /KC4LOC\/U @ AA1AAA zip \? Lou \?/);
+    assert.doesNotMatch(body, /KC4REM/);
+    // nothing new: nothing sent
+    sendWpUpdates(A.bbs);
+    assert.equal(s.listMessages({ type: 'P' }).filter(m => m.to_call === 'WP' && m.from_call === 'AA1AAA').length, 4);
+    for (const m of sent) s.setStatus(m.num, 'K');
+  } finally { partners.splice(-extra.length); }
 });
 
 test('reading, listing and killing mail as the user', async () => {

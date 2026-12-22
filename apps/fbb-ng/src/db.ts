@@ -338,6 +338,11 @@ export class Store {
     return this.db.prepare(`SELECT * FROM wp WHERE call = ?`).get(call.toUpperCase()) as WpEntry | undefined;
   }
 
+  /**
+   * Sources: U = entered by the user here, WU = entered by the user at another BBS (/U in a WP message),
+   * WP = gathered by another BBS (/G, /I), R = gathered here from R: lines.
+   * The newest wins, but something gathered never replaces what a user entered.
+   */
   wpUpdate(e: Partial<WpEntry> & { call: string }, source: string) {
     const cur = this.wpGet(e.call);
     const merged = {
@@ -349,7 +354,9 @@ export class Store {
       updated: e.updated ?? now(),
       source,
     };
-    if (cur && cur.updated > merged.updated) return false;
+    const entered = (s: string) => s === 'U' || s === 'WU';
+    if (cur && entered(cur.source) && !entered(source)) return false;
+    if (cur && cur.updated > merged.updated && entered(cur.source) === entered(source)) return false;
     this.db.prepare(`INSERT OR REPLACE INTO wp (call, home_bbs, name, zip, qth, updated, source) VALUES (?,?,?,?,?,?,?)`)
       .run(merged.call, merged.home_bbs, merged.name, merged.zip, merged.qth, merged.updated, merged.source);
     return true;

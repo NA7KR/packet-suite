@@ -13,7 +13,7 @@ It speaks the same protocols as FBB, so it forwards with FBB, LinFBB, BPQ/LinBPQ
 | Message types | P private, B bulletin, T NTS; status N Y F $ K H |
 | Forwarding | FBB protocol with **B1F compressed** (LZHUF + CRC16, resume offsets), B0 compressed, ascii FBB, and MBL/RLI fallback. Proposals in blocks of up to 5, `FS +-=RH!offset`, `FF`/`FQ`. |
 | Routing | hierarchical addresses (`CALL.#AREA.ST.CTRY.CONT`), wildcard routes per partner, bulletin flooding by area, R: line loop protection, BID/MID duplicate check |
-| White pages | from users' N commands, WP update messages (`On yymmdd CALL/U @ BBS zip …`) and R: lines; daily WP updates to partners |
+| White pages | from users' N commands, WP update messages and bulletins (`On yymmdd CALL/U @ BBS zip …`) and R: lines, where what a user entered is never replaced by a guess; daily WP updates to partners |
 | File server | `F`, `W`/`DIR`, `CD`, `D` text download, `U` text upload, **YAPP** `YD`/`YU` (YAPP-C checksums) |
 | Mail servers | **REQDIR** (file list by mail), **REQFIL** (file by mail; binary files are sent as 7PLUS), **7PLSRV**/7PSERV (any file as 7PLUS, error report in, correction file out) |
 | 7PLUS (7pfbb) | every 7PLUS part, correction file and error report in incoming mail is collected; files are decoded into `/public/7plus`; missing or damaged lines are requested from the sender with an error report after 24 h |

@@ -709,7 +709,7 @@ VIEWS.wp = async view => {
     out.replaceChildren(table([
       { t: 'Call', cls: 'call', f: e => e.call }, { t: 'Name', f: e => e.name }, { t: 'Home BBS', f: e => h('span', { class: 'mono' }, e.home_bbs) },
       { t: 'Zip', f: e => e.zip }, { t: 'QTH', f: e => e.qth }, { t: 'Updated', f: e => fdate(e.updated) },
-      { t: 'Source', f: e => h('span', { class: 'pill', title: { U: 'user update here', WP: 'WP message', R: 'guessed from R: lines' }[e.source] || '' }, e.source) },
+      { t: 'Source', f: e => h('span', { class: 'pill', title: { U: 'user update here', WU: 'entered by the user at another BBS', WP: 'gathered by another BBS', R: 'guessed from R: lines' }[e.source] || '' }, e.source) },
     ], rows));
   });
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });

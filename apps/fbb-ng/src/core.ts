@@ -228,7 +228,8 @@ export class Bbs {
     if (this.cfg.wp.enabled) {
       const origin = originBbs(headers.split('\n').slice(1).join('\n'));
       if (origin && inp.source) this.store.wpUpdate({ call: from, home_bbs: origin, updated: msg.created - 86400000 * 365 }, 'R');
-      if (type === 'P' && to === 'WP' && this.isLocal(at)) this.processWpMessage(msg);
+      // private WP mail to us is used up here; WP bulletins (@ WW) are read too, but stay to be forwarded
+      if (to === 'WP' && (type === 'P' ? this.isLocal(at) : type === 'B' && msg.status === '$')) this.processWpMessage(msg);
     }
     // a local user waiting for this mail?
     if (type !== 'B' && this.isLocal(at)) {
@@ -258,21 +259,26 @@ export class Bbs {
     return queued;
   }
 
-  /** "On yymmdd CALL/U @ BBS zip ZIP name qth" lines from WP update messages. */
+  /**
+   * "On yymmdd CALL/U @ BBS zip ZIP name qth" lines from WP update messages. /U was entered by the user;
+   * /G and /I were gathered from message headers and R: lines.
+   */
   processWpMessage(msg: Message) {
     let n = 0;
     for (const line of msg.body.split('\n')) {
       const m = /^On\s+(\d{6})\s+([A-Z0-9]+)\/(\w)\s+@\s+(\S+)(?:\s+zip\s+(\S+))?(?:\s+(\S+))?\s*(.*)$/i.exec(line.trim());
       if (!m) continue;
-      const [, date, call, , bbs, zip, name, qth] = m;
+      const [, date, call, kind, bbs, zip, name, qth] = m;
+      if (badAt(bbs)) continue;
       const y = 2000 + Number(date.slice(0, 2)), mo = Number(date.slice(2, 4)) - 1, d = Number(date.slice(4, 6));
-      const updated = Date.UTC(y > 2070 ? y - 100 : y, mo, d);
+      // a date in the future would keep every later update out
+      const updated = Math.min(Date.UTC(y > 2070 ? y - 100 : y, mo, d), Date.now());
       if (this.store.wpUpdate({
         call, home_bbs: bbs.toUpperCase(), zip: zip === '?' ? '' : zip ?? '',
         name: name === '?' ? '' : name ?? '', qth: qth === '?' ? '' : qth ?? '', updated,
-      }, 'WP')) n++;
+      }, kind.toUpperCase() === 'U' ? 'WU' : 'WP')) n++;
     }
-    this.store.setStatus(msg.num, 'K');
+    if (msg.type === 'P') this.store.setStatus(msg.num, 'K');
     bus.info('wp', `#${msg.num}: ${n} white pages updates from ${msg.from_call}`);
   }
 
