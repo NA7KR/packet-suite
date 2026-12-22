@@ -331,6 +331,7 @@ ipcMain.handle('freedv:stop', () => core.freedvStop());
 ipcMain.handle('freedv:set', (_e, p) => core.freedvSet(p));
 ipcMain.handle('rig:tune', (_e, p) => core.rigTune(p ?? {}));
 ipcMain.handle('tune', (_e, on: boolean) => core.tuneCarrier(!!on));
+ipcMain.handle('tx:gain', (_e, level: number) => core.setTxGain(Number(level)));
 ipcMain.handle('remote:cmd', (_e, c: RemoteCommand) => remote.command(c ?? { a: 'status' }));
 ipcMain.handle('rig:share', () => core.catShareStatus());
 ipcMain.handle('alarm:test', (_e, a: SwrAlarmSettings) => core.alarmTest(a ?? {}));

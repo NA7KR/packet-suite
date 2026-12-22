@@ -192,21 +192,9 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   hrdText();
   void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
-  // transmit level, live, and the radio's ALC while transmitting (with radio sharing)
-  const txLevel = h('input', { type: 'range', min: 1, max: 100, title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
-  const txLevelNum = h('span', { class: 'tx-level-num' });
+  // the radio's ALC while transmitting (with radio sharing); the transmit level is set in the Tune window
   const alcLine = h('div', { class: 'tx-alc', hidden: true });
   let alcHigh = 0;
-  void api.getSettings().then(s => { txLevel.value = String(Math.round((s.ft8?.txLevel ?? 0.3) * 100)); txLevelNum.textContent = txLevel.value + '%'; });
-  txLevel.addEventListener('input', () => {
-    txLevelNum.textContent = txLevel.value + '%';
-    void api.ft8Tx({ a: 'level', level: Number(txLevel.value) / 100 }); // heard at once, also during Tune
-  });
-  txLevel.addEventListener('change', async () => {
-    const cur = await api.getSettings();
-    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
-    await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
-  });
   const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
@@ -372,8 +360,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     hrdLine,
     txBanner,
-    // what is needed while on the air comes first, in sight without scrolling
-    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    // the radio's ALC while on the air; set the transmit level with the Tune button
     alcLine,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),

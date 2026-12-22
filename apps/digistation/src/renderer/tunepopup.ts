@@ -39,6 +39,17 @@ function build(api: PacketApi): { open(): void } {
   const swrEl = h('span', { class: 'tune-val tune-swr' }, '—');
   const alcEl = h('span', { class: 'tune-val tune-alc' }, '—');
   const warn = h('div', { class: 'tune-warn err-note', hidden: true });
+  // transmit level, set it here while the carrier is keyed and ALC/SWR show above
+  const lvl = h('input', { type: 'range', min: 1, max: 100, class: 'tune-level-range', title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
+  const lvlNum = h('span', { class: 'tune-level-num' }, '—');
+  lvl.addEventListener('input', () => { lvlNum.textContent = lvl.value + '%'; void api.setTxGain(Number(lvl.value) / 100); });
+  lvl.addEventListener('change', async () => {
+    try {
+      const cur = await api.getSettings();
+      cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(lvl.value) / 100 };
+      await api.saveSettings(cur);
+    } catch { /* the live level still applies even if saving fails */ }
+  });
 
   const paint = () => {
     goBtn.textContent = tuning ? 'Stop tune' : 'Start tune';
@@ -73,6 +84,7 @@ function build(api: PacketApi): { open(): void } {
             h('span', { class: 'note' }, 'ALC'), alcEl),
           goBtn,
           warn,
+          h('label', { class: 'tune-level full' }, h('span', { class: 'note' }, 'TX level'), lvl, lvlNum),
           h('div', { class: 'full note' }, 'Keys a steady carrier to set drive or tune an ATU. It stops on its own after 30 seconds. High SWR warns but keeps transmitting so you can adjust; the radio still unkeys normal transmit on dangerous SWR.')),
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => dlg!.close() }, 'Close')));
       // closing the window always stops the carrier, so it can never be left keyed
@@ -80,6 +92,7 @@ function build(api: PacketApi): { open(): void } {
       dlg.replaceChildren(form);
     }
     swr = null; alc = null; high = false; paint();
+    void api.getSettings().then(s => { const v = Math.round((s.ft8?.txLevel ?? 0.3) * 100); lvl.value = String(v); lvlNum.textContent = v + '%'; });
     dlg.showModal();
   };
   return { open };

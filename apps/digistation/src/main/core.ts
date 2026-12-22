@@ -607,6 +607,9 @@ export class Core extends EventEmitter {
    * A steady carrier for setting drive or tuning an ATU, from any mode (not just FT8). Keyed until stop or 30 s.
    * While it runs the SWR meter warns but does not cut, so an ATU can be adjusted; normal transmit keeps the hard stop.
    */
+  setTxGain(level: number): void {
+    this.audio?.setGain?.(Math.min(1, Math.max(0, Number(level) || 0)));
+  }
   async tuneCarrier(on: boolean): Promise<void> {
     if (!on) { this.stopTuneFn?.(); return; }
     if (this.tuning) return;

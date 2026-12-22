@@ -173,6 +173,7 @@ const api: PacketApi = {
   freedvSet: p => call('freedvSet', p),
   rigTune: p => call('rigTune', p),
   tune: on => call('tune', on),
+  setTxGain: level => call('setTxGain', level),
   catShareStatus: () => call('catShareStatus'),
   alarmTest: a => call('alarmTest', a),
   alarmSilence: () => call('alarmSilence'),
