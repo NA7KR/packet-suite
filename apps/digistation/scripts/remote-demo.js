@@ -89,6 +89,27 @@ app.whenReady().then(() => {
     endPlay = () => { clearTimeout(t); endPlay = null; done(); };
   });
   core.audio.stopPlay = () => endPlay?.();
+  // the keyboard modes: the real modems, not played; what they make is counted. Voice: a codec that gives back what it gets.
+  let made = 0, loud = false;
+  core.audio.stream = s => { if (!loud && s.some(x => Math.abs(x) > 0.01)) { loud = true; console.log('RADIO AUDIO'); } made += s.length; };
+  core.audio.streamStop = () => { if (made) console.log('RADIO AUDIO ENDS ' + made); made = 0; loud = false; };
+  core.rtty.on('tx-end', () => core.audio.streamStop());
+  Object.assign(core.audio, { start: () => undefined, stop: () => undefined, speak: () => undefined, speakStop: () => undefined, micStart: () => console.log('STATION MICROPHONE'), micStop: () => undefined });
+  // DEMO_VOICE: the real programs in this folder (.voice/voice), and a real 700D signal to receive
+  const real = process.env.DEMO_VOICE && path.resolve(process.env.DEMO_VOICE);
+  let signal = Int16Array.from({ length: 2400 }, (_, i) => 8000 * Math.sin(i * 2 * Math.PI * 440 / 12000)), at = 0;
+  if (real) {
+    const { findTools, Resampler } = require('../dist/main/freedv.js'), tools = findTools({}, undefined, undefined, real);
+    core.freedv.tools = () => tools;
+    const voice = Int16Array.from({ length: 8000 * 8 }, (_, i) => 6000 * Math.sin(i * 0.12) * Math.sin(i * 0.002));
+    const s = require('child_process').spawnSync(tools.freedv_tx, ['700D', '-', '-'], { input: Buffer.from(voice.buffer), maxBuffer: 1e8 }).stdout;
+    signal = new Resampler(8000, 12000).push(new Int16Array(s.buffer.slice(s.byteOffset, s.byteOffset + (s.length & ~1))));
+    signal = Int16Array.from(signal, x => Math.max(-32768, Math.min(32767, x)));
+  } else {
+  core.freedv.tools = () => new Proxy({}, { get: () => 'made up' });
+  core.freedv.d.spawn = (_c, _a, o) => require('child_process').spawn(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { ...o, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  }
+  setInterval(() => { if (core.freedv.isRunning) { if (at + 2400 > signal.length) at = 0; core.freedv.radioAudio(signal.slice(at, at + 2400), 12000); at += 2400; } }, 200);
   core.tx.start();
   /** what the station we sent to says next */
   const reply = () => {

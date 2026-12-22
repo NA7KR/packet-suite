@@ -29,8 +29,8 @@
  * at a time, after Control was tapped on it, and only when Settings allows it. Nothing can be changed while the station is
  * transmitting or ready to.
  *
- * Transmitting is a second setting, off too, and only for the FT8 screen: Enable TX, Call CQ and answering. Tune, Auto, Fox and
- * Hound, the keyboard modes and voice stay at the station. It lasts only while the phone is there: its page says so a few times
+ * Transmitting is a second setting, off too: Enable TX, Call CQ and answering on the FT8 screen, typing and macros in the keyboard
+ * modes, SSTV pictures, and talking with the phone's microphone. Tune, Auto and Fox and Hound stay at the station. It lasts only while the phone is there: its page says so a few times
  * a second, and after TX_LOST_MS without that the radio is unkeyed and the phone loses control (lost() below). The same when it
  * gives control back, leaves, is removed, or the setting is turned off. After such a stop nothing starts by itself (Ft8Tx.hold).
  */
@@ -47,6 +47,7 @@ import { deviceName, Gate, proofOk } from './remoteauth';
 import type { Ft8TxCommand, RemoteCommand, RemoteStatus } from '../shared/types';
 import { themedCss } from '../shared/theme';
 import { MODES } from '../shared/modes';
+import { fromMulaw, toMulaw } from '../shared/mulaw';
 
 /** What a phone may ask for now: reading only. A name that is not here is refused, so new API calls stay shut until added. */
 export const LOOK_ONLY: ReadonlySet<string> = new Set([
@@ -61,10 +62,10 @@ export const ON_AIR = 'The station is transmitting, or ready to: nothing is chan
 
 const isHz = (v: unknown) => typeof v === 'number' && v >= 100_000 && v <= 1_300_000_000;
 const plain = (v: unknown) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 40);
-/** The keyboard modes' receive settings (not the macros, RSID on transmit, the pilot tone or what the scanner does). */
+/** The keyboard modes' settings on their screens (not the macros, the pilot tone or what the scanner does). */
 const KEYBOARD_KEYS = new Set(['mode', 'centerHz', 'shift', 'baud', 'reverse', 'squelch', 'usos', 'rttyBits', 'rttyParity', 'rttyStop', 'pskHz', 'cwHz', 'jttyHz',
   'oliviaPreset', 'oliviaHz', 'contestiaPreset', 'contestiaHz', 'thorSpeed', 'thorHz', 'dominoSpeed', 'dominoHz', 'mt63Speed', 'mt63Hz', 'throbSpeed', 'throbHz',
-  'fsqSpeed', 'fsqHz', 'ifkpSpeed', 'ifkpHz', 'navtexMode', 'navtexHz', 'wefaxMode', 'wefaxLpm', 'wefaxHz', 'sstvMode', 'mfskSpeed', 'mfskHz', 'hellMode', 'hellHz', 'scanRx']);
+  'fsqSpeed', 'fsqHz', 'ifkpSpeed', 'ifkpHz', 'navtexMode', 'navtexHz', 'wefaxMode', 'wefaxLpm', 'wefaxHz', 'sstvMode', 'mfskSpeed', 'mfskHz', 'hellMode', 'hellHz', 'scanRx', 'cwWpm', 'rsidTx', 'sstvText']);
 const only = (p: unknown, ok: (k: string, v: unknown) => boolean) => {
   const e = p && typeof p === 'object' && !Array.isArray(p) ? Object.entries(p) : [];
   return e.length > 0 && e.every(([k, v]) => ok(k, v));
@@ -85,7 +86,7 @@ const STOP: Readonly<Record<string, (a: unknown[]) => boolean>> = {
 };
 const isCall = (v: unknown, max = 15) => typeof v === 'string' && v.length <= max && /^[A-Za-z0-9/]*$/.test(v);
 const whole = (v: unknown, from: number, to: number) => Number.isInteger(v) && (v as number) >= from && (v as number) <= to;
-/** What the phone in control may do to transmit (FT8 screen), when Settings allows that too. */
+/** What the phone in control may do on the FT8 screen to transmit, when Settings allows that too. */
 const TRANSMIT: Readonly<Record<string, (c: Record<string, unknown>) => boolean>> = {
   enable: c => typeof c.on === 'boolean', cq: () => true, log: () => true, dismissLog: () => true,
   call: c => { const d = c.decode as Record<string, unknown> | undefined; return !!d && typeof d === 'object' && typeof d.msg === 'string' && d.msg.length <= 60 && [d.slot, d.snr, d.freq].every(Number.isFinite); },
@@ -93,7 +94,27 @@ const TRANSMIT: Readonly<Record<string, (c: Record<string, unknown>) => boolean>
   set: c => only(c.p, (k, v) => (k === 'parity' ? v === 0 || v === 1 : k === 'txFreq' ? whole(v, 0, 5000) : k === 'report' ? whole(v, -50, 50) : k === 'next' ? whole(v, 0, 5)
     : k === 'dxCall' ? isCall(v) : k === 'dxGrid' ? isCall(v, 6) : k === 'freeText' && typeof v === 'string' && v.length <= 37 && /^([A-Z0-9+./?][A-Z0-9+./? -]*)?$/.test(v))),
 };
-const transmits = (m: string, a: unknown[]) => { const c = first(a); return m === 'ft8Tx' && !!c && typeof c === 'object' && Object.hasOwn(TRANSMIT, String(c.a)) && TRANSMIT[String(c.a)](c); };
+const text = (v: unknown, max: number) => v === undefined || (typeof v === 'string' && v.length <= max);
+const isPicture = (v: unknown) => typeof v === 'string' && /^[\w-]{1,20}$/.test(v);
+/** a picture comes in parts of this many base64 characters at most, and no more parts than the largest SSTV mode needs */
+const PART_MAX = 48_000, PARTS_MAX = 60;
+/** The same in the other modes. A picture comes in parts first (sstvPart, only for phones), then rttySendPicture sends it. */
+const TRANSMIT_OTHER: Readonly<Record<string, (a: unknown[]) => boolean>> = {
+  rttySend: a => a.length === 1 && typeof a[0] === 'string' && a[0].length <= 4000,
+  rttyRx: a => !a.length,
+  sstvPart: a => a.length === 2 && whole(a[0], 0, PARTS_MAX - 1) && typeof a[1] === 'string' && a[1].length <= PART_MAX && /^[A-Za-z0-9+/=]+$/.test(a[1]),
+  rttySendPicture: a => a.length === 2 && a[0] === '' && isPicture(a[1]),
+  freedvTalk: a => a.length === 1 && a[0] === true,
+  rttyLog: a => { const q = first(a); return isCall(q?.call) && Number.isFinite(q?.timeOn) && only(q, (k, v) => ['call', 'timeOn'].includes(k) || (['rstSent', 'rstRcvd', 'name', 'qth', 'grid', 'notes'].includes(k) && text(v, 200))); },
+};
+/** these start nothing by themselves, so they are never too late: ending an over, and the parts of a picture */
+const NEVER_LATE = new Set(['rttyRx', 'sstvPart', 'rttyLog']);
+const transmits = (m: string, a: unknown[]) => {
+  if (Object.hasOwn(TRANSMIT_OTHER, m)) return TRANSMIT_OTHER[m](a);
+  const c = first(a);
+  return m === 'ft8Tx' && !!c && typeof c === 'object' && Object.hasOwn(TRANSMIT, String(c.a)) && TRANSMIT[String(c.a)](c);
+};
+export const NO_SOUND = 'Tap Sound at the top first, and allow the microphone.';
 export const TX_OFF = 'Transmitting from the phone is turned off at the station (Settings → Remote access).';
 export const TOO_LATE = 'That took too long to arrive, so nothing was sent. Try again.';
 /** Transmitting stops after this long without a sign of life from the phone. */
@@ -127,7 +148,7 @@ export function refusal(m: string, a: unknown[], s: Standing): string {
   if (!stop && !change && !tx) return NOT_YET;
   if (!s.mine) return TAKE_CONTROL;
   if (stop) return '';
-  if (tx) return !s.transmit ? TX_OFF : s.late ? TOO_LATE : s.busy?.() ?? s.onAir() ? ON_AIR : '';
+  if (tx) return !s.transmit ? TX_OFF : s.late && !NEVER_LATE.has(m) ? TOO_LATE : s.busy?.() ?? s.onAir() ? ON_AIR : '';
   return !CONTROL[m](a) ? NOT_YET : s.onAir() ? ON_AIR : '';
 }
 
@@ -199,8 +220,12 @@ export class Remote {
   private controller = 0;
   private was = '';
   private pulses = new Map<number, Pulse>();
-  /** the phone in control started transmitting, or chose what to send: what goes on the air is its doing */
-  private sending = false;
+  /** The phone in control started transmitting, or chose what to send: what goes on the air is its doing. 'over': one transmission
+   * in a keyboard mode or voice, which is no longer its doing once it has ended; FT8 can go on by itself. */
+  private sending: '' | 'ft8' | 'over' = '';
+  /** phones with Sound on; true: with a microphone */
+  private sound = new Map<number, boolean>();
+  private picture: string[] = [];
   private watch: NodeJS.Timeout | null = null;
   private air = '';
 
@@ -216,7 +241,13 @@ export class Remote {
         for (const id of this.linked) this.push(id, s, type === 'spectrum' || type === 'level');
       });
     }
-    core.on('ft8', (d: { type?: string }) => { if (d?.type === 'tx' && this.linked.size && this.airNow() !== this.air) this.tellControl(); });
+    core.on('ft8', (d: { type?: string }) => { if (d?.type === 'tx' && this.linked.size && this.airNow() + this.voice() !== this.air) this.tellControl(); });
+    for (const ev of ['rtty', 'freedv']) core.on(ev, (d: { type?: string }) => { if (d?.type === 'status' && this.linked.size && this.airNow() + this.voice() !== this.air) this.tellControl(); });
+    core.on('speech', (s: Float32Array, rate: number) => {
+      if (!this.sound.size) return;
+      const text = JSON.stringify({ c: 'speech', r: rate, s: Buffer.from(toMulaw(Int16Array.from(s, x => Math.max(-32768, Math.min(32767, Math.round(x * 32767)))))).toString('base64') });
+      for (const id of this.sound.keys()) if (this.linked.has(id)) this.push(id, text, true);
+    });
     core.on('settings', () => this.apply());
     const ours = (e: Electron.IpcMainEvent) => !!this.win && !this.win.isDestroyed() && e.sender === this.win.webContents;
     ipcMain.on('remote:intro', (e, m: { to?: number }) => { if (ours(e)) this.tell(m); });
@@ -300,7 +331,7 @@ export class Remote {
     this.win = null;
     if (w && !w.isDestroyed()) w.destroy();
     for (const l of this.logins.values()) clearTimeout(l.timer);
-    this.logins.clear(); this.let.clear(); this.linked.clear(); this.pulses.clear();
+    this.logins.clear(); this.let.clear(); this.linked.clear(); this.pulses.clear(); this.sound.clear();
     this.controller = 0;
     this.showCode = false;
     this.gate.endCode();
@@ -460,6 +491,7 @@ export class Remote {
     if (s !== 'closed') return;
     this.linked.delete(id);
     this.pulses.delete(id);
+    this.sound.delete(id);
     if (this.controller === id) this.control(id, false);
     this.let.delete(id);
     this.changed(this.status());
@@ -467,7 +499,7 @@ export class Remote {
 
   private heard(id: number, text: string) {
     if (!this.let.has(id)) return;
-    let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown; w?: unknown } = {};
+    let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown; w?: unknown; mic?: unknown; r?: unknown; s?: unknown } = {};
     try { m = JSON.parse(text); } catch { return; }
     if (m?.c === 'hello') {
       this.linked.add(id);
@@ -482,10 +514,17 @@ export class Remote {
     const late = this.pulses.get(id)?.heard(m?.w, performance.now()) ?? Infinity;
     if (m?.c === 'beat') return;
     if (m?.c === 'stop') { if (this.controller === id) { this.log(`${id}: Stop TX`); this.halt(); } return; }
+    if (m?.c === 'sound') { if (m.on === true) this.sound.set(id, m.mic === true); else this.sound.delete(id); return; }
+    if (m?.c === 'mic') {
+      // the phone's voice: only while its own Talk is on, and nothing that was held up on the way
+      if (this.controller === id && this.sending === 'over' && this.core.freedvStatus().talking && late <= TX_LOST_MS && whole(m.r, 8000, 48000) && typeof m.s === 'string' && m.s.length <= 20_000)
+        this.core.micIn(fromMulaw(Buffer.from(m.s, 'base64')), m.r as number);
+      return;
+    }
     if (m?.c === 'control') { this.control(id, m.on === true); return; }
     if (m?.c === 'answer') { if (this.let.get(id) && (m.ok === 'no' || m.ok === 'once' || m.ok === 'always')) this.decide(Number(m.id), m.ok, this.nameOf(id)); return; }
     const c = this.cfg(), standing = { allowed: c.control, mine: this.controller === id, onAir: () => this.onAir(), transmit: c.transmit, late: late > TX_LOST_MS, busy: () => this.onAir() && !this.sending };
-    void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return n === 'ft8Tx' ? Promise.resolve(this.transmit(a)) : this.web.call(n, a); }, this.rendererDir, standing,
+    void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return this.transmit(id, n, a); }, this.rendererDir, standing,
       () => this.log(`${id}: refused ${text.slice(0, 80)}`)).then(r => { if (r) this.push(id, r); });
   }
   private nameOf(id: number) { const d = this.let.get(id); return this.gate.list().find(x => x.id === d)?.name ?? 'a device'; }
@@ -496,23 +535,51 @@ export class Remote {
     const t = this.core.ft8TxState(), k = this.core.rttyStatus();
     return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall || k.transmitting || k.queued > 0 || this.core.freedvStatus().talking;
   }
-  private airNow() { const t = this.core.ft8TxState(); return t.transmitting || t.tuning ? 'on' : t.enabled || t.autoCq || t.autoCall ? 'ready' : ''; }
+  private airNow() {
+    const t = this.core.ft8TxState(), k = this.core.rttyStatus();
+    return t.transmitting || t.tuning || k.transmitting || this.core.freedvStatus().talking ? 'on' : t.enabled || t.autoCq || t.autoCall || k.queued > 0 ? 'ready' : '';
+  }
+  /** the voice screen receives ('rx') or sends ('talk'): phones offer Sound then */
+  private voice() { const v = this.core.freedvStatus(); return v.talking ? 'talk' : v.running ? 'rx' : ''; }
 
   // ------------------------------------------------------------ transmitting, for as long as the phone is there
 
-  private transmit(a: unknown[]) {
-    const c = a[0] as Ft8TxCommand;
-    if (c.a === 'halt') return this.halt();
-    if (c.a !== 'log' && c.a !== 'dismissLog' && !(c.a === 'enable' && !c.on)) {
-      this.sending = true;
-      this.watch ??= setInterval(() => { if (this.pulses.get(this.controller)?.lost(performance.now()) ?? true) this.lost(); }, 200);
+  private async transmit(id: number, m: string, a: unknown[]): Promise<unknown> {
+    if (m === 'ft8Tx') {
+      const c = a[0] as Ft8TxCommand;
+      if (c.a === 'halt') return this.halt();
+      if (c.a !== 'log' && c.a !== 'dismissLog' && !(c.a === 'enable' && !c.on)) this.mine('ft8');
+      return this.core.ft8Tx(c);
     }
-    return this.core.ft8Tx(c);
+    if (m === 'sstvPart') {
+      if (a[0] === 0) this.picture = [];
+      if (a[0] !== this.picture.length) throw new Error('The picture did not arrive whole. Send it again.');
+      this.picture.push(a[1] as string);
+      return null;
+    }
+    if (m === 'rttySendPicture') { const p = this.picture.join(''); this.picture = []; this.mine('over'); return this.core.rttySendPicture(p, a[1] as string); }
+    if (m === 'freedvTalk' && a[0] === true) {
+      if (!this.sound.get(id)) throw new Error(NO_SOUND);
+      this.mine('over');
+      return this.core.freedvTalk(true, true);
+    }
+    if (m === 'rttySend' || m === 'rttyRx') this.mine('over');
+    return this.web.call(m, a);
   }
-  private halt() {
-    this.sending = false;
+  private mine(what: 'ft8' | 'over') {
+    this.sending = what;
+    this.watch ??= setInterval(() => {
+      if (this.pulses.get(this.controller)?.lost(performance.now()) ?? true) this.lost();
+      else if (this.sending === 'over' && !this.onAir()) this.done();
+    }, 200);
+  }
+  private done() {
+    this.sending = '';
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
+  }
+  private halt() {
+    this.done();
     return this.core.holdTx();
   }
   /** Stop what the phone started, and see to it that nothing goes on without it. */
@@ -531,8 +598,9 @@ export class Remote {
     if (id) this.control(id, false);
   }
   private tellControl() {
-    this.air = this.airNow();
-    for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id, transmit: this.cfg().transmit, air: this.air }));
+    const air = this.airNow(), voice = this.voice();
+    this.air = air + voice;
+    for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id, transmit: this.cfg().transmit, air, voice }));
   }
   private control(id: number, on: boolean) {
     if (on ? this.controller || !this.cfg().control : this.controller !== id) { this.tellControl(); return; }

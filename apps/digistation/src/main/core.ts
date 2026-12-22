@@ -238,9 +238,9 @@ export class Core extends EventEmitter {
       level: () => f().txLevel ?? 0.3,
       radioIn: (on, rate) => this.audioUse('freedv', on, false, rate),
       mycall: () => getSettings().mycall ?? '',
-      speak: (s, rate) => this.audio?.speak?.(s, rate, fd().speakerLabel || undefined),
+      speak: (s, rate) => { this.audio?.speak?.(s, rate, fd().speakerLabel || undefined); this.emit('speech', s, rate); },
       speakStop: () => this.audio?.speakStop?.(),
-      mic: (on, rate) => { if (on) this.audio?.micStart?.(fd().micLabel || undefined, rate); else this.audio?.micStop?.(); },
+      mic: (on, rate) => { if (on && this.phoneTalks) return; if (on) this.audio?.micStart?.(fd().micLabel || undefined, rate); else this.audio?.micStop?.(); },
       radioOut: (s, rate) => this.audio?.stream(s, rate, f().outputLabel),
       radioOutStop: () => this.audio?.streamStop(),
       ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
@@ -343,7 +343,7 @@ export class Core extends EventEmitter {
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
     // SWR over the stop limit: halt FT8 and the rest, and unkey the radio, whoever keyed it
     this.swr.on('stop', () => {
-      this.tx.halt();
+      this.tx.halt(); this.rtty.abort(); this.freedv.cut();
       void this.rig?.ptt(false).catch(() => undefined);
       this.share?.unkey();
     });
@@ -639,8 +639,8 @@ export class Core extends EventEmitter {
 
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
 
-  /** Halt TX, and nothing starts again by itself until someone starts it. */
-  holdTx(): Ft8TxState { this.tx.hold(); return this.ft8TxState(); }
+  /** Halt TX in every mode, and nothing starts again by itself until someone starts it. */
+  holdTx(): Ft8TxState { this.tx.hold(); this.rtty.abort(); this.freedv.cut(); return this.ft8TxState(); }
 
   ft8Tx(c: Ft8TxCommand): Ft8TxState {
     const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
@@ -978,7 +978,10 @@ export class Core extends EventEmitter {
     return this.freedv.start();
   }
   freedvStop(): Promise<FreeDvStatus> { return this.freedv.stop(); }
-  freedvTalk(on: boolean): Promise<FreeDvStatus> {
+  /** a phone talks (remote.ts): its microphone is sent, not this computer's */
+  private phoneTalks = false;
+  freedvTalk(on: boolean, phone = false): Promise<FreeDvStatus> {
+    if (on && !this.freedv.status().talking) this.phoneTalks = phone;
     if (on && !this.freedv.isRunning) this.freedvStart();
     return this.freedv.talk(on);
   }

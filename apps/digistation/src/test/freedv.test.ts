@@ -57,6 +57,12 @@ test('tools: found in the folder or its build folder, .exe on Windows; what a mo
   assert.deepEqual(missingTools('700D', t), []);
   assert.deepEqual(missingTools('RADE', t), ['rade_tx_iq', 'lpcnet_demo']);
   assert.deepEqual(findTools({}, () => true, false), {});
+  // the ones that came with DigiStation: found without settings, but a folder that was set goes first
+  const mine = (p: string) => have.has(p) || p.startsWith(path.join('/app', 'voice') + path.sep);
+  const inc = findTools({ codec2Dir: '/c2', radeDir: '/gone' }, mine, true, path.join('/app', 'voice'));
+  assert.equal(inc.freedv_rx, path.join('/c2', 'build/src', 'freedv_rx.exe'));
+  assert.equal(inc.rade_tx_iq, path.join('/app/voice', 'rade', 'rade_tx_iq.exe'));
+  assert.equal(inc['m17-mod'], path.join('/app/voice', 'm17', 'm17-mod.exe'));
 });
 
 // ---------------------------------------------------------------- stand-in tools
@@ -119,6 +125,24 @@ test('station: receive to the speaker with sync, talk keys the radio and sends t
   await st.stop();
   assert.equal(radioIn, false);
   assert.equal(st.status().running, false);
+});
+
+test('station: cut() ends Talk at once, also while the radio is being keyed', async () => {
+  const { dir, sp } = standIns(), s: FreeDvSettings = { mode: '700D', codec2Dir: dir };
+  let mic = false, sent = 0, keyed: (() => void) | null = null, slow = false; const ptt: boolean[] = [];
+  const st = new FreeDvStation({
+    settings: () => s, level: () => 0.5, radioIn: () => undefined, speak: () => undefined, speakStop: () => undefined, mic: on => { mic = on; }, radioOut: x => { sent += x.length; }, radioOutStop: () => undefined,
+    ptt: on => { ptt.push(on); return on && slow ? new Promise(r => { keyed = r; }) : Promise.resolve(); }, openRig: async () => undefined, spawn: sp,
+  });
+  st.start(); await st.talk(true);
+  for (let i = 0; i < 30; i++) st.micAudio(tone(500, 8000, 800), 8000);
+  await until(() => sent > 0);
+  const over = st.talk(false); st.cut();        // the over is still playing out
+  assert.equal(st.status().talking, false); assert.equal(ptt.at(-1), false);
+  await over; const was = sent; st.micAudio(tone(500, 8000, 800), 8000); await new Promise(r => setTimeout(r, 200)); assert.equal(sent, was);
+  slow = true; const t = st.talk(true); st.cut(); keyed!(); await t;
+  assert.equal(mic, false, 'the microphone stays off'); assert.equal(ptt.at(-1), false); assert.equal(st.status().talking, false);
+  await st.stop();
 });
 
 test('station: M17 needs a callsign, listens at 48 kHz, and names the station heard', async () => {

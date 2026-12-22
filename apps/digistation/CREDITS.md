@@ -26,6 +26,11 @@ any later version (see `LICENSE`). It builds on the work below.
   7x7 font) and the QPSK code in `psk.ts` (`psk.cxx`). Much of this fldigi code was adapted from **gmfsk** by Tomi
   Manninen OH2BNS (GNU GPL). Olivia and Contestia (`olivia.ts`) are our own code; a test checks Contestia against
   fldigi's encoder.
+- **Digital voice programs**, included in the Windows version as programs of their own (folder `resources/voice`, with the
+  licences): **codec2** 1.2.0 by David Rowe VK5DGR and others (GNU LGPL version 2.1); **rade_c** by Peter B Marks, David Rowe
+  and others (BSD 2-Clause), with **Opus** 1.6.1 from Xiph.Org (BSD 3-Clause); **m17-tools** from the M17 Project (GNU GPL
+  version 3), with **Boost**.Program_options (Boost Software License). Their sources and the script that builds them are
+  with each release, as DigiStation-voice-sources.zip.
 - **Hamlib** (the Hamlib project, GNU LGPL version 2.1 or later): the table that turns an FTDX10's SWR meter reading into an SWR
   (`src/main/catshare.ts`) is from `rigs/yaesu/ftdx10.h`.
 - **busylight** by Erik O'Shaughnessy (github.com/JnyJny/busylight): the layout of the Embrava Blynclight's USB report

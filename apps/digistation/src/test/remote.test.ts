@@ -20,6 +20,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fromMulaw, toMulaw } from '../shared/mulaw';
 import { answer, CONTROL, LOOK_ONLY, LOOKING_ONLY, NOT_YET, ON_AIR, Pulse, TAKE_CONTROL, TOO_LATE, TX_OFF, refusal, screens, type Standing } from '../main/remote';
 
 const renderer = path.join(__dirname, '..', 'web', 'renderer');
@@ -59,7 +60,7 @@ test('remote: the phone in control gets the frequency, the mode and the receiver
   assert.deepEqual(Object.keys(CONTROL).sort(), Object.keys(good).sort(), 'a call added to the list needs a check here');
   for (const n of webCalls()) {
     if (LOOK_ONLY.has(n)) continue;
-    if (!good[n]) { for (const a of [[], [{}], [true], ['x']]) if (n !== 'rttyAbort' || a.length) assert.equal(refusal(n, a, IN_CONTROL), NOT_YET, n); continue; }
+    if (!good[n]) { for (const a of [[], [{}], [true], ['x']]) if (n !== 'rttyAbort' || a.length) assert.ok([NOT_YET, TX_OFF].includes(refusal(n, a, IN_CONTROL)), n); continue; }
     assert.deepEqual((await ask(n, good[n], IN_CONTROL)).called, [n]);
     assert.equal((await ask(n, good[n])).r.e, LOOKING_ONLY);
     assert.equal((await ask(n, good[n], { ...IN_CONTROL, mine: false })).r.e, TAKE_CONTROL);
@@ -69,7 +70,7 @@ test('remote: the phone in control gets the frequency, the mode and the receiver
   const no: [string, unknown][] = [
     ['ft8Set', undefined], ['ft8Set', {}], ['ft8Set', []], ['ft8Set', { mode: 'NONE' }], ['ft8Set', { dialHz: 5 }], ['ft8Set', { dialHz: '7074000' }], ['ft8Set', { mode: 'FT8', enabled: true }],
     ['rigTune', {}], ['rigTune', { dialHz: NaN }], ['rigTune', { dialHz: 7e6, ptt: true }], ['rigTune', { dialHz: 7e6, mode: 'TX' }],
-    ['rttySet', { rsidTx: true }], ['rttySet', { macros: [] }], ['rttySet', { scanActions: {} }], ['rttySet', { pskPilot: true }], ['rttySet', { mode: 'PSK31', rsidTx: true }], ['rttySet', { pskHz: { a: 1 } }], ['rttySet', { mode: 'x'.repeat(99) }],
+    ['rttySet', { macros: [] }], ['rttySet', { scanActions: {} }], ['rttySet', { pskPilot: true }], ['rttySet', { mode: 'PSK31', macros: 'x' }], ['rttySet', { pskHz: { a: 1 } }], ['rttySet', { mode: 'x'.repeat(99) }],
     ['freedvSet', { codec2Dir: 'C:\\x' }], ['freedvSet', { mode: 'RADE', micLabel: 'x' }],
   ];
   for (const [m, p] of no) assert.equal(refusal(m, [p], IN_CONTROL), NOT_YET, `${m} ${JSON.stringify(p)}`);
@@ -79,7 +80,7 @@ test('remote: transmitting is off unless Settings allows it; stopping always wor
   const onAir = { ...IN_CONTROL, onAir: () => true };
   for (const s of [IN_CONTROL, onAir]) { assert.equal(refusal('ft8Tx', [{ a: 'halt' }], s), ''); assert.equal(refusal('rttyAbort', [], s), ''); assert.equal(refusal('freedvTalk', [false], s), ''); }
   for (const a of [{ a: 'tune', on: true }, { a: 'auto', cq: true }, { a: 'call' }, { a: 'level', level: 1 }, { a: 'set', p: {} }, {}, null]) assert.equal(refusal('ft8Tx', [a], IN_CONTROL), NOT_YET, JSON.stringify(a));
-  for (const a of [true, 1, 'false', undefined, null]) assert.equal(refusal('freedvTalk', [a], IN_CONTROL), NOT_YET, String(a));
+  for (const a of [1, 'false', undefined, null]) assert.equal(refusal('freedvTalk', [a], IN_CONTROL), NOT_YET, String(a));
   assert.equal(refusal('ft8Tx', [{ a: 'halt' }], { ...IN_CONTROL, mine: false }), TAKE_CONTROL);
 });
 
@@ -103,8 +104,28 @@ test('remote: transmitting, when allowed: these and nothing else, and only from 
     { a: 'call', decode: { ...DECODE, slot: NaN } }, { a: 'call', decode: { ...DECODE, msg: 'x'.repeat(99) } }, { a: 'caller', call: '' }, { a: 'caller', call: '-x' }, { a: 'set', p: {} }, { a: 'set', p: { enabled: true } }, { a: 'set', p: { txFreq: 1500, autoCq: true } },
     { a: 'set', p: { next: 9 } }, { a: 'set', p: { next: 'x' } }, { a: 'set', p: { txFreq: 1e9 } }, { a: 'set', p: { dxCall: 'K1 ABC' } }, { a: 'set', p: { freeText: '-h' } }, { a: 'set', p: { freeText: 'a|b' } }, { a: 'constructor' }, { a: '__proto__' }, {}, null, 'cq', []];
   for (const c of bad) assert.equal(refusal('ft8Tx', [c], SEND), NOT_YET, JSON.stringify(c));
-  for (const [m, a] of [['rttySend', ['x']], ['freedvTalk', [true]], ['saveSettings', [{}]], ['rttySendPicture', []]] as [string, unknown[]][]) assert.equal(refusal(m, a, SEND), NOT_YET, m);
+  for (const [m, a] of [['rttySend', []], ['rttySend', ['x', 1]], ['rttySend', [{}]], ['rttySend', ['x'.repeat(4001)]], ['freedvTalk', [1]], ['freedvTalk', [true, true]], ['saveSettings', [{}]], ['rttySendPicture', []], ['rttySendPicture', ['AAAA', 'M1']],
+    ['rttySendPicture', ['', '../x']], ['sstvPart', [60, 'AAAA']], ['sstvPart', [0, 'A'.repeat(48001)]], ['sstvPart', [0, '<x>']], ['sstvPart', [0]], ['rttyRx', [1]], ['rttyLog', [{}]], ['rttyLog', [{ call: 'K1ABC', timeOn: 1, file: 'x' }]], ['sstvDelete', ['x']], ['scanAsk', ['x']]] as [string, unknown[]][]) assert.equal(refusal(m, a, SEND), NOT_YET, m);
   assert.equal(refusal('ft8Tx', [{ a: 'halt' }], { ...SEND, late: true, busy: () => true }), '', 'stopping is never too late');
+});
+
+test('remote: the keyboard modes, pictures and voice follow the same rules', () => {
+  const good: [string, unknown[]][] = [['rttySend', ['CQ DE N0CALL <RX>']], ['rttySend', ['']], ['rttyRx', []], ['sstvPart', [0, 'AAAA']], ['rttySendPicture', ['', 'PD290']], ['freedvTalk', [true]],
+    ['rttyLog', [{ call: 'K1ABC', rstSent: '599', rstRcvd: '599', name: 'BOB', qth: '', notes: '', timeOn: 1_700_000_000_000 }]]];
+  for (const [m, a] of good) {
+    assert.equal(refusal(m, a, SEND), '', m);
+    assert.equal(refusal(m, a, { ...SEND, busy: () => true }), ON_AIR, m);
+    assert.equal(refusal(m, a, IN_CONTROL), TX_OFF, m);
+    assert.equal(refusal(m, a, { ...SEND, mine: false }), TAKE_CONTROL, m);
+    assert.equal(refusal(m, a, { ...SEND, allowed: false }), LOOKING_ONLY, m);
+    assert.equal(refusal(m, a, { ...SEND, late: true }), ['rttyRx', 'sstvPart', 'rttyLog'].includes(m) ? '' : TOO_LATE, m);
+  }
+});
+
+test('remote: speech as mu-law comes back as it was, to a few per cent', () => {
+  const s = Int16Array.from({ length: 65536 }, (_, i) => i - 32768), b = fromMulaw(toMulaw(s));
+  for (let i = 0; i < s.length; i++) assert.ok(Math.abs(b[i] - s[i]) <= (Math.abs(s[i]) + 132) * 0.035, `${s[i]} -> ${b[i]}`);
+  assert.deepEqual([...toMulaw(Int16Array.of(0, 32767, -32768))], [255, 128, 0], 'as G.711 has it');
 });
 
 test('remote: the sign of life', () => {

@@ -54,8 +54,13 @@ const M17_TOOLS: FreeDvTool[] = ['m17-mod', 'm17-demod'];
 export const toolsFor = (m: FreeDvMode): FreeDvTool[] => (isRade(m) ? RADE_TOOLS : isM17(m) ? M17_TOOLS : CODEC2_TOOLS);
 export type FreeDvTools = Partial<Record<FreeDvTool, string>>;
 
-/** the tools in a folder, its build folder (build/src, build/apps) or src, apps or bin; `.exe` on Windows */
-export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir' | 'm17Dir'>, exists = (p: string) => fs.existsSync(p), win = process.platform === 'win32'): FreeDvTools {
+/** the tools that come with DigiStation (the Windows installer): folders codec2, rade and m17 in here */
+const INCLUDED = process.resourcesPath ? path.join(process.resourcesPath, 'voice') : '';
+/** all of them came along, so there is nothing to build or to set */
+export const toolsIncluded = () => { const t = findTools({}); return [...CODEC2_TOOLS, ...RADE_TOOLS, ...M17_TOOLS].every(x => t[x]); };
+
+/** the tools in a folder, its build folder (build/src, build/apps) or src, apps or bin; `.exe` on Windows. The folders set come first, then the included ones. */
+export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir' | 'm17Dir'>, exists = (p: string) => fs.existsSync(p), win = process.platform === 'win32', included = INCLUDED): FreeDvTools {
   const out: FreeDvTools = {};
   const look = (dir: string | undefined, tools: FreeDvTool[]) => {
     if (!dir) return;
@@ -67,6 +72,7 @@ export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir' | 'm17
   look(s.codec2Dir, CODEC2_TOOLS);
   look(s.radeDir, RADE_TOOLS);
   look(s.m17Dir, M17_TOOLS);
+  if (included) { look(path.join(included, 'codec2'), CODEC2_TOOLS); look(path.join(included, 'rade'), RADE_TOOLS); look(path.join(included, 'm17'), M17_TOOLS); }
   return out;
 }
 export const missingTools = (m: FreeDvMode, t: FreeDvTools) => toolsFor(m).filter(x => !t[x]);
@@ -389,7 +395,7 @@ export class FreeDvStation extends EventEmitter {
 
   status(): FreeDvStatus {
     const miss = missingTools(this.mode, this.tools());
-    return { running: this.running, talking: this.talking, mode: this.mode, sync: this.sync, snr: this.snr, caller: this.caller, error: this.error, missing: miss.length ? miss : undefined };
+    return { running: this.running, talking: this.talking, mode: this.mode, sync: this.sync, snr: this.snr, caller: this.caller, error: this.error, missing: miss.length ? miss : undefined, included: toolsIncluded() || undefined };
   }
   private changed() { this.emit('status', this.status()); }
   /** a problem outside the tools (the microphone) */
@@ -471,6 +477,21 @@ export class FreeDvStation extends EventEmitter {
     this.sentN += m.length;
   }
 
+  /** back to receiving at once: what was not sent yet is dropped */
+  cut() {
+    const tx = this.tx;
+    if (!this.talking || !tx) return;
+    this.tx = null;
+    this.talking = this.keyed = false;
+    this.held = [];
+    this.d.mic(false, speechRate(this.mode));
+    this.d.radioOutStop();
+    void this.d.ptt(false).catch(() => undefined);
+    tx.close();
+    if (this.running) { try { this.openRx(); } catch (e) { this.fail(e as Error); } }
+    this.changed();
+  }
+
   /** talk (key the radio, microphone through the encoder) or go back to receiving */
   async talk(on: boolean): Promise<FreeDvStatus> {
     if (on === this.talking) return this.status();
@@ -491,12 +512,15 @@ export class FreeDvStation extends EventEmitter {
       tx.on('error', (e: Error) => this.fail(e));
       tx.on('modem', (m: Float32Array) => this.sendModem(m));
       try { await this.d.ptt(true); } catch (e) { this.fail(`PTT: ${(e as Error).message}`); }
+      // stopped while the radio was being keyed
+      if (this.tx !== tx) { if (!this.talking) await this.d.ptt(false).catch(() => undefined); return this.status(); }
       this.d.mic(true, speechRate(this.mode));
       return this.status();
     }
     const tx = this.tx!;
     this.d.mic(false, speechRate(this.mode));
     await tx.end();
+    if (this.tx !== tx) return this.status();   // cut off meanwhile
     // nothing came out: say why, as far as we can tell
     const silent = this.sentN === 0 && this.heldN === 0;
     const why = !silent ? '' : this.micN === 0 ? 'No sound came from the microphone (Microphone, on this screen).'
@@ -506,6 +530,7 @@ export class FreeDvStation extends EventEmitter {
     // let what is queued play out (it starts about 0.1 s after the first chunk), then unkey
     const endAt = this.sendStart + 100 + (this.sentN / this.txRate) * 1000 + 200;
     if (this.keyed) { const wait = endAt - this.now(); if (wait > 0) await this.sleep(wait); }
+    if (this.tx !== tx) return this.status();
     this.d.radioOutStop();
     await this.d.ptt(false).catch(() => undefined);
     this.tx = null;

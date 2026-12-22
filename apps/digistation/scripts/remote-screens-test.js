@@ -21,7 +21,7 @@
  * Edge or Chrome at phone size as the phone. The real screens must show, live; nothing may be changed until the station allows it and the phone
  * took control, and then only the frequency, the mode and the receiver; transmitting is a setting of its own, and stops when the phone is lost. A second browser signs in with the password and has to be allowed.
  * Run: npm run build && node scripts/remote-screens-test.js [folder for screenshots]
- * MODES=FT4,JT65: only transmitting from the phone in these modes; INSTANCE=1, 2 … beside another one.
+ * MODES=FT4,JT65: only transmitting from the phone in these modes (KEYS: every keyboard mode, SSTV: pictures, VOICE); INSTANCE=1, 2 … beside another one.
  */
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -108,6 +108,7 @@ async function attach(url) {
     return JSON.parse(r.result.result.value);
   };
   const f = async e => { const v = await inFrame(top, e); if (typeof v === 'string' && v.startsWith('ERR ')) throw new Error(`${v} in ${e.slice(0, 120)}`); return v; };
+  await until('the frame', () => inFrame(top, 'return !!window.packet').catch(() => false), 15000);
   check(await f("return !!window.packet && packet.isWeb && (await packet.getSettings()).mycall") === 'N0CALL', 'DigiStation\'s own screens run, with the station\'s settings');
   await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open');");
   const rows = () => f("return [...document.querySelectorAll('.ft8-view.active .ft8-row')].map(r => r.textContent)");
@@ -153,7 +154,7 @@ async function attach(url) {
   await until('40 m FT4', () => /RADIO 7047500/.test(moved()), 8000); check(true, 'with its own frequency on that band');
   await sleep(500); await shot('control');
   await f('await packet.ft8Stop()'); const off = await s('return (await packet.ft8Status()).running'); await f('await packet.ft8Start()'); check(off === false && await s('return (await packet.ft8Status()).running'), 'Stop and Start work');
-  const still = {}; for (const [m, a] of [['ft8Tx', { a: 'enable', on: true }], ['ft8Tx', { a: 'cq' }], ['ft8Tx', { a: 'tune', on: true }], ['ft8Tx', { a: 'auto', cq: true }], ['freedvTalk', true], ['rttySend', 'x'], ['saveSettings', {}], ['rttySet', { rsidTx: true }]]) still[m + JSON.stringify(a)] = await f(`return packet.${m}(${JSON.stringify(a)}).then(() => 'DONE', e => e.message)`);
+  const still = {}; for (const [m, a] of [['ft8Tx', { a: 'enable', on: true }], ['ft8Tx', { a: 'cq' }], ['ft8Tx', { a: 'tune', on: true }], ['ft8Tx', { a: 'auto', cq: true }], ['freedvTalk', true], ['rttySend', 'x'], ['saveSettings', {}], ['rttySet', { pskPilot: true }]]) still[m + JSON.stringify(a)] = await f(`return packet.${m}(${JSON.stringify(a)}).then(() => 'DONE', e => e.message)`);
   check(Object.values(still).every(v => v === 'Not from the phone yet.' || /turned off at the station/.test(v)), 'transmitting and Settings stay refused, also in control', still);
   // transmit armed at the station: the phone must not move it, but may stop it
   await s("await packet.ft8Tx({ a: 'auto', call: true })");
@@ -181,23 +182,88 @@ async function attach(url) {
   await take();
   await s("await packet.ft8Set({ mode: 'FT8' })");
   await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  let ms, now;
+  if (!ONLY) {
   await onAir(); check(true, 'Call CQ on the phone keys the radio');
   await until('the bar', async () => /^Transmitting/.test(await line()) && await stopShown(), 3000); check(true, 'the bar says so, with Stop TX'); await shot('transmit');
   check(/transmitting, or ready/.test(await f("return packet.ft8Set({ dialHz: 7074000 }).then(() => 'DONE', e => e.message)")), 'the frequency can\'t be changed meanwhile');
-  await top.js("document.querySelector('#halt').click()"); let ms = await offAir(3000); check(ms < 1000 && !(await txState()).enabled, `Stop TX: receiving after ${ms} ms`);
+  await top.js("document.querySelector('#halt').click()"); ms = await offAir(3000); check(ms < 1000 && !(await txState()).enabled, `Stop TX: receiving after ${ms} ms`);
   await onAir(); await sleep(1000);
   await top.js("setTimeout(() => { for (const e = Date.now() + 6000; Date.now() < e;); }, 0)"); ms = await offAir(8000);
   check(ms > 1000 && ms < 3000, `the phone froze (as when it is locked): receiving after ${ms} ms`);
-  await sleep(6000); let now = await txState(); check(!now.enabled && !now.transmitting && /Nothing heard from the phone/.test(read(logFile)), 'and it stays off');
+  await sleep(6000); now = await txState(); check(!now.enabled && !now.transmitting && /Nothing heard from the phone/.test(read(logFile)), 'and it stays off');
   await until('the bar', async () => await button() === 'Control', 10000); check(/tap Control/.test(await f("return packet.ft8Tx({ a: 'enable', on: true }).then(() => 'DONE', e => e.message)")), 'the phone has to take control again first');
   await take(); await onAir(); await top.js("pc.close()"); ms = await offAir(8000); check(ms < 3000, `the connection broke: receiving after ${ms} ms`);
   await until('back by itself', async () => (await top.js("return !document.querySelector('#live').hidden && !!port")) && await button() === 'Control', 40000);
   await take(); await onAir(); await top.js("document.querySelector('#control').click()"); ms = await offAir(3000); check(ms < 1000, `Give back: receiving after ${ms} ms`);
   await take(); await onAir(); await mayTx(false); ms = await offAir(3000); check(!(await txState()).enabled, 'turned off in Settings: receiving at once');
-  await mayTx(true); await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
+  await mayTx(true);
+  }
+  await f("document.querySelector('#open-ft8').click(); document.body.classList.remove('nav-open')");
   if (ONLY) {
+    const freeze = () => top.js("setTimeout(() => { for (const e = Date.now() + 6000; Date.now() < e;); }, 0)"), halt = () => top.js("document.querySelector('#halt').click()");
+    const back = async () => { await until('back', async () => await button() === 'Control', 20000); await take(); };
+    const keyed = async (what, go) => { mark = ds.out.length; await go(); await until(what + ' keyed, with audio', () => /KEYED/.test(moved()) && /RADIO AUDIO\n/.test(moved()), 15000).catch(async e => { console.log(moved(), JSON.stringify(await s('return [await packet.rttyStatus().then(x => x.error), await packet.freedvStatus()]')), await f("return [...document.querySelectorAll('.toast')].map(t => t.textContent)")); throw e; }); mark = ds.out.length; };
+    if (ONLY.includes('KEYS')) {
+      if (await button() === 'Control') await take();
+      const { MODE_FAMILIES } = require('../dist/shared/types.js'), modes = MODE_FAMILIES.flatMap(x => x.modes).filter(m => !['NAVTEX', 'WEFAX', 'SSTV'].includes(m));
+      // as a person does: the screen, a text, TX, more text, RX
+      await f("document.querySelector('#open-rtty').click(); document.body.classList.remove('nav-open'); for (let i = 0; i < 100 && !document.querySelector('.view.active .rtty-tx'); i++) await new Promise(r => setTimeout(r, 50))");
+      await f("await packet.rttySet({ mode: 'PSK125' })");
+      const press = t => f(`[...document.querySelectorAll('.view.active button')].find(b => b.textContent === '${t}' && b.offsetParent).click()`);
+      await keyed('typed text', () => f("const t = document.querySelector('.view.active .rtty-tx'); t.value = 'CQ DE N0CALL '; [...document.querySelectorAll('.view.active button')].find(b => b.textContent === 'TX' && b.offsetParent).click()"));
+      await until('the bar', async () => /^Transmitting/.test(await line()) && await stopShown(), 3000); await shot('keyboard');
+      check(await f("const v = document.querySelector('.view.active'); return [...v.querySelectorAll('.rtty-tx, .rtty-txbtns button')].every(x => { const r = x.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })"), 'typing, TX and RX are in sight on a phone');
+      await f("const t = document.querySelector('.view.active .rtty-tx'); t.value = 'PSE K'; t.dispatchEvent(new Event('input'))"); await sleep(300); await press('RX');
+      await until('the over ended', () => /RECEIVES/.test(moved()), 20000);
+      check(/CQ DE N0CALL PSE K/.test(await f("return document.querySelector('.view.active').textContent")), 'typed on the phone, sent, and back to receiving after RX');
+      await sleep(500); await s("await packet.rttySend('STATION ')"); await sleep(300);
+      check(/transmitting, or ready/.test(await f("return packet.rttySend('x').then(() => 'DONE', e => e.message)")), 'the station itself is sending: the phone can\'t add to it'); await s('await packet.rttyAbort()');
+      check(/not from|Not from/.test(await f("return packet.rttySet({ macros: [] }).then(() => 'DONE', e => e.message)")), 'the macros can\'t be changed from the phone');
+      const slow = [], silent = [];
+      for (const m of modes) {
+        await f(`await packet.rttySet({ mode: '${m}' })`);
+        await keyed(m, () => f("await packet.rttySend('CQ DE N0CALL\\n')")).catch(() => silent.push(m));
+        await halt(); const ms = await offAir(4000).catch(() => 9999); if (ms > 1000) slow.push([m, ms]);
+        const k = await s('return await packet.rttyStatus()'); if (k.transmitting || k.queued) slow.push([m, 'still sending']);
+      }
+      check(!silent.length && !slow.length, `all ${modes.length} keyboard modes key the radio with a signal, and Stop TX ends each within a second`, { silent, slow });
+      await keyed('a last one', () => f("await packet.rttySend('CQ CQ CQ')")); await freeze(); const ms = await offAir(9000); await sleep(4500);
+      check(ms > 1000 && ms < 3500 && !/KEYED/.test(moved()) && !(await s('return await packet.rttyStatus()')).transmitting, `the phone froze: receiving after ${ms} ms, and it stays off`);
+      await back();
+    }
+    if (ONLY.includes('SSTV')) {
+      if (await button() === 'Control') await take();
+      await f("document.querySelector('#open-sstv').click(); document.body.classList.remove('nav-open'); await new Promise(r => setTimeout(r, 500)); await packet.rttyStart()");
+      await keyed('a picture', () => f(`const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d'); g.fillStyle = '#28c'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fc0'; g.fillRect(100, 100, 300, 200);
+        const b = await new Promise(r => c.toBlob(r, 'image/jpeg')), d = new DataTransfer(); d.items.add(new File([b], 'x.jpg', { type: 'image/jpeg' })); const i = document.querySelector('.view.active input[type=file]'); i.files = d.files; i.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 800));
+        [...document.querySelectorAll('.view.active button')].find(b => b.textContent === 'Send picture').click()`));
+      check(true, 'a picture chosen on the phone is sent'); await shot('sstv'); await halt(); let ms = await offAir(3000); check(ms < 1000, `Stop TX: receiving after ${ms} ms`);
+      const { SSTV_KEYBOARD_MODES } = require('../dist/shared/types.js'), [id, , w, h] = SSTV_KEYBOARD_MODES.reduce((a, b) => (a[2] * a[3] > b[2] * b[3] ? a : b)), t0 = Date.now();
+      await keyed('the largest', () => f(`await packet.rttySendPicture(btoa('abc'.repeat(${w * h})), '${id}')`)); check(true, `the largest picture too: ${id}, ${w} x ${h}, on the air after ${Date.now() - t0} ms`);
+      await freeze(); ms = await offAir(9000); check(ms > 1000 && ms < 3500, `the phone froze: receiving after ${ms} ms`);
+      await back();
+      check(/did not arrive whole/.test(await f("return packet.rttySendPicture('', 'M1').then(() => 'DONE', e => e.message)")) || !/KEYED/.test(moved()), 'a picture that did not arrive is not sent');
+    }
+    if (ONLY.includes('VOICE')) {
+      if (await button() === 'Control') await take();
+      const tapSound = () => top.send('Runtime.evaluate', { expression: "document.querySelector('#sound').click()", userGesture: true }), sound = () => top.js("return document.querySelector('#sound').hidden ? '' : document.querySelector('#sound').textContent");
+      check(await sound() === '', 'no Sound button outside voice');
+      await f("document.querySelector('#open-freedv').click(); document.body.classList.remove('nav-open'); await packet.freedvSet({ mode: '700D' }); await packet.freedvStart()"); await until('the Sound button', async () => await sound() === 'Sound', 5000);
+      mark = ds.out.length; check(/Tap Sound/.test(await f("return packet.freedvTalk(true).then(() => 'DONE', e => e.message)")) && !/KEYED/.test(moved()), 'Talk without Sound: told so, and not keyed');
+      await f("[...document.querySelectorAll('.view.active button')].find(b => b.textContent === 'Talk').click(); await new Promise(r => setTimeout(r, 1000))"); await shot('voice-want');
+      check(/Tap Sound/.test(await f("return document.querySelector('.view.active .freedv-problem').textContent")) && await top.js("return document.querySelector('#sound').className.includes('want')"), 'the message stays, and the Sound button stands out');
+      await tapSound(); await until('Sound on', async () => await sound() === 'Sound off' && !await top.js("return document.querySelector('#sound').className.includes('want')"), 8000); await until('speech on the phone', () => top.js('return snd.end > 1'), 8000); check(true, 'the received voice plays on the phone'); await shot('voice');
+      const talk = () => f("[...document.querySelectorAll('.view.active button')].find(b => b.textContent === 'Talk').click()");
+      await keyed('Talk', talk); check(!/STATION MICROPHONE/.test(ds.out), 'Talk keys the radio, with the phone\'s microphone and not the station\'s');
+      await sleep(1500); await f("[...document.querySelectorAll('.view.active button')].find(b => b.textContent === 'Back to receive').click()"); let ms = await offAir(8000);
+      const len = Number(/ENDS (\d+)/.exec(moved())?.[1] ?? 0) / 8000; check(len > 1.2 && len < 5, `Back to receive: ${len.toFixed(1)} s of voice went out, receiving after ${ms} ms`);
+      await keyed('Talk', talk); await halt(); ms = await offAir(3000); check(ms < 1000, `Stop TX: receiving after ${ms} ms`);
+      await keyed('Talk', talk); await freeze(); ms = await offAir(9000); check(ms > 1000 && ms < 3500, `the phone froze: receiving after ${ms} ms`);
+      await back();
+    }
     await s('const x = await packet.getSettings(); await packet.saveSettings({ ...x, ft8: { ...x.ft8, wsprPct: 100 } })');      // WSPR: every second period, not a random share
-    for (const mode of ONLY) {
+    for (const mode of ONLY.filter(m => !['KEYS', 'SSTV', 'VOICE'].includes(m))) {
       if (await button() === 'Control') await take();
       await f(`await packet.ft8Set({ mode: '${mode}' })`); await until(mode, async () => (await s('return (await packet.ft8Status()).mode')) === mode, 5000);
       const start = async () => { mark = ds.out.length; await f(`await packet.ft8Tx(${mode === 'WSPR' ? "{ a: 'enable', on: true }" : "{ a: 'cq' }"})`); await until(mode + ' keyed', () => /KEYED/.test(moved()), mode === 'WSPR' ? 1500000 : 260000); await sleep(1000); mark = ds.out.length; };
