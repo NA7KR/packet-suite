@@ -71,6 +71,12 @@ const say = (c, m) => c.ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   say(lo, { proof: 'P' }); await wait(() => st.got.at(-1).proof); check(st.got.at(-1).proof === 'P' && !st.got.some(m => m.phone === lid && m.sdp), 'and the answer to the station, but no introduction yet');
   say(st, { to: lid, wait: 1, backup: true }); await wait(() => lo.got.length > 1); check(lo.got[1].wait === 1 && lo.got[1].backup === true, 'waiting to be allowed'); say(st, { to: lid, ok: 1 }); await wait(() => lo.got.length > 2); check(lo.got[2].ok === 1, 'allowed'); lo.ws.close();
   const w = phone({ code: '3' }); await wait(() => st.got.at(-1).code === '3'); say(st, { to: st.got.at(-1).phone, no: 'code' }); await wait(() => w.closed); check(w.got[0]?.no === 'code', 'a wrong code is refused');
+  let lets = 0; for (let i = 0; i < 40; i++) { const g = phone({ pass: 'g' + i }); await wait(() => g.got.length || st.got.at(-1).pass === 'g' + i); if (!g.got.length) { say(st, { to: st.got.at(-1).phone, ok: 1 }); await wait(() => g.got.length); } if (g.got[0]?.ok) lets++; g.ws.close(); await wait(() => st.got.at(-1).gone); }
+  check(lets === 40, 'a phone that is let in may come back as often as it likes: ' + lets + ' of 40');
+  // a change of the list is seen also when another station comes just after it (the list is read again for that one)
+  const late = open({ station: KEY2, call: 'K1ABC' }); await wait(() => late.got.length); admin('approve', 'K1ABC'); let other = open({ station: KEY, call: 'K2ABC' });
+  check(await wait(() => late.got.some(m => m.welcome), 4000), 'approved just before another station came: it goes on'); other.ws.close();
+  admin('remove', 'K1ABC'); other = open({ station: KEY, call: 'K2ABC' }); check(await wait(() => late.closed, 4000), 'and removed just before: it is put off'); other.ws.close();
   let last; for (let i = 0; i < 30; i++) { last = phone({ code: 'x' }); await wait(() => last.got.length || st.got.at(-1).code === 'x'); if (last.got.length) break; st.got.push({}); }
   check(last.got[0]?.no === 'tries', 'too many tries from one address are refused');
   last = phone({ code: 'x' }); await wait(() => last.closed); check(last.got[0]?.no === 'tries' && out.match(/^too many tries from 127\.0\.0\.1$/gm)?.length === 1, 'and the address is in the log once, for fail2ban');

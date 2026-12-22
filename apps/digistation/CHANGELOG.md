@@ -1,5 +1,18 @@
 # Release notes
 
+## Not released yet
+
+### Fixed
+- **Remote access: FT8 started at the station is the station's again.** After a phone had used the FT8 transmit panel, it
+  could still send over an Auto CQ started at the station, and that stopped when the phone gave control back.
+- Remote access: after sending text in a keyboard mode, the phone was no longer watched for its FT8. If FT8 then went on by
+  itself to answer a station, losing the phone did not stop it.
+- Remote access: with the station set to Fox or Hound, a phone could turn on TX. Those stay at the station, as Settings says.
+- Remote access: when the station's key can't be read (settings from another computer or user), turning remote access off and
+  on again now makes a new one, as the message says. The server may then need the old one removed first.
+- Introduction server: a phone that is let in no longer uses up its tries, so coming back often on a poor network doesn't
+  lock it out. A station approved or removed just before another one connected is now seen at once.
+
 ## 0.1.41 — 2026-12-21
 
 ### Added

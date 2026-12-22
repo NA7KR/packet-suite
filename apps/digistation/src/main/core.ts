@@ -639,8 +639,12 @@ export class Core extends EventEmitter {
 
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigError: this.rigError, dialFromRig: this.rigDial }; }
 
-  /** Halt TX in every mode, and nothing starts again by itself until someone starts it. */
-  holdTx(): Ft8TxState { this.tx.hold(); this.rtty.abort(); this.freedv.cut(); return this.ft8TxState(); }
+  /** Halt TX in every mode, or only on the FT8 screen or in the others, and nothing starts again by itself until someone starts it. */
+  holdTx(ft8 = true, others = true): Ft8TxState {
+    if (ft8) this.tx.hold();
+    if (others) { this.rtty.abort(); this.freedv.cut(); }
+    return this.ft8TxState();
+  }
 
   ft8Tx(c: Ft8TxCommand): Ft8TxState {
     const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
@@ -656,6 +660,7 @@ export class Core extends EventEmitter {
       this.emit('ft8', { type: 'notice', text: 'Set your grid in Settings before beaconing on WSPR', level: 'error' });
       return this.ft8TxState();
     }
+    const was = this.tx.st.enabled;
     switch (c.a) {
       case 'enable': this.tx.enable(c.on); break;
       case 'halt': this.tx.halt(); break;
@@ -678,6 +683,9 @@ export class Core extends EventEmitter {
       case 'role': this.tx.setRole(c.role); break;
       case 'caller': this.tx.caller(c.call, c.drop); break;
     }
+    // for remote.ts: started by whoever gave this command (a caller only moved to the front starts nothing)
+    const st = this.tx.st;
+    if ((st.enabled || st.autoCq || st.autoCall) && (c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'auto' && (c.cq || c.call)) || (c.a === 'caller' && !was))) this.emit('ft8-by-hand');
     return this.ft8TxState();
   }
 

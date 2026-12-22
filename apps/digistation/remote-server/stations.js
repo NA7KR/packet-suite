@@ -31,15 +31,16 @@ const MAX_WAITING = 200, WAITING_MS = 30 * 86400000;
 const hash = k => crypto.createHash('sha256').update(k).digest('hex');
 
 class Stations {
-  constructor(file) { this.file = file; this.stamp = ''; this.all = {}; this.reload(); }
-  /** Read the file again when it changed; true when it did. */
+  constructor(file) { this.file = file; this.stamp = ''; this.all = {}; this.version = 0; this.reload(); }
+  /** Read the file again when it changed; true when it did. `version` counts the changes, for whoever looks only now and then. */
   reload() {
     let st;
-    try { st = fs.statSync(this.file); } catch { const had = this.stamp !== ''; this.stamp = ''; this.all = {}; return had; }
+    try { st = fs.statSync(this.file); } catch { const had = this.stamp !== ''; this.stamp = ''; this.all = {}; if (had) this.version++; return had; }
     const stamp = `${st.mtimeMs} ${st.size} ${st.ino}`;
     if (stamp === this.stamp) return false;
     this.all = JSON.parse(fs.readFileSync(this.file, 'utf8'));
     this.stamp = stamp;
+    this.version++;
     return true;
   }
   save() {
