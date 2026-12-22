@@ -71,6 +71,7 @@ const api: PacketApi = {
   freedvStop: () => ipcRenderer.invoke('freedv:stop'),
   freedvSet: p => ipcRenderer.invoke('freedv:set', p),
   rigTune: p => ipcRenderer.invoke('rig:tune', p),
+  tune: on => ipcRenderer.invoke('tune', on),
   catShareStatus: () => ipcRenderer.invoke('rig:share'),
   alarmTest: (a: unknown) => ipcRenderer.invoke('alarm:test', a),
   alarmSilence: () => ipcRenderer.invoke('alarm:silence'),

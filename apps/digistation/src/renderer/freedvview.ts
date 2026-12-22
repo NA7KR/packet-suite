@@ -24,6 +24,7 @@ import type { FreeDvEvent, FreeDvSettings, FreeDvStatus, PacketApi, Settings } f
 import { FREEDV_MODES } from '../shared/types.js';
 import { voiceNow } from '../shared/bandplan.js';
 import { createFreqBar } from './freqbar.js';
+import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
 
 export interface FreeDvView { tab: HTMLElement; view: HTMLElement; shown(): void; refresh(): void }
@@ -41,6 +42,8 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const modeSel = h('select', { class: 'band', title: 'FreeDV mode: the other station must use the same one' },
     ...FREEDV_MODES.map(m => h('option', { value: m.id, title: m.note }, m.label))) as HTMLSelectElement;
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
+  const tuneBtn = h('button', { type: 'button', class: 'ghost', title: 'Open the Tune window: a steady carrier to set drive or an ATU, with live SWR' }, 'Tune') as HTMLButtonElement;
+  tuneBtn.onclick = () => tunePopup(api).open();
   const talkBtn = h('button', { class: 'freedv-talk', title: 'Talk: keys the radio and sends your microphone in FreeDV; click again to go back to receiving' }, 'Talk') as HTMLButtonElement;
   const syncBox = h('div', { class: 'freedv-sync' });
   const modeNote = h('div', { class: 'note' });
@@ -131,7 +134,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const view = h('section', { class: 'view freedv-view' },
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, 'FreeDV · M17'), h('span', { class: 'sub' }, 'digital voice')),
-      modeSel, syncBox, startBtn, talkBtn),
+      modeSel, syncBox, startBtn, talkBtn, tuneBtn),
     freq.el,
     h('div', { class: 'freedv-body' },
       modeNote, problem,

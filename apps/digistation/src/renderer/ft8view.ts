@@ -26,6 +26,7 @@ import { MODES, modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes.js';
 import { wsjtNow } from '../shared/bandplan.js';
 import { bandOf } from '../shared/bands.js';
 import { createFreqBar } from './freqbar.js';
+import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
 
 const WF_MAX_HZ = 3200;
@@ -58,6 +59,37 @@ export const PALETTE = (() => {
 
 const fmtMHz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
 const pad = (n: number) => String(n).padStart(2, '0');
+
+/** a short name for an FT8/FT4 message: what step of the QSO it is */
+const describeMsg = (m?: string): string => {
+  if (!m) return '';
+  const u = m.toUpperCase();
+  if (/\bCQ\b/.test(u)) return 'CQ';
+  if (/\bRR73\b/.test(u)) return 'RR73';
+  if (/\bRRR\b/.test(u)) return 'RRR';
+  if (/\b73\b/.test(u)) return '73';
+  if (/\bR[+-]\d\d/.test(u)) return 'R + report';
+  if (/[+-]\d\d/.test(u)) return 'report';
+  if (/\b[A-R]{2}\d\d\b/.test(u)) return 'grid';
+  return '';
+};
+
+/** "Working W1AW · sending report · next 73" — where we are in the current QSO (empty when there is nothing to show) */
+const ft8Step = (t: Ft8TxState): string => {
+  if (t.role === 'fox' || t.role === 'hound') return ''; // the Working / callers panels show these
+  const who = (t.dxCall || '').trim().toUpperCase();
+  const sent = describeMsg(t.lastSent);
+  const next = t.freeText ? 'free text' : describeMsg(t.msgs?.[t.next] ?? '');
+  if (who) {
+    const parts = [`Working ${who}`];
+    if (sent) parts.push(`${t.transmitting ? 'sending' : 'sent'} ${sent}`);
+    if (next) parts.push(`next ${next}`);
+    return parts.join(' · ');
+  }
+  if (sent === 'CQ') return t.transmitting ? 'Calling CQ' : 'CQ ready';
+  if (sent) return `${t.transmitting ? 'sending' : 'sent'} ${sent}`;
+  return '';
+};
 
 export interface Ft8View {
   tab: HTMLElement;
@@ -136,7 +168,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const txMark = h('div', { class: 'wf-tx', title: 'Your transmit frequency' });
   const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
     h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
-  const wf = h('div', { class: 'wf-wrap', title: 'Click to set your transmit frequency' }, canvas, marks, txMark, axis);
+  // where you are in the QSO, in the waterfall's bottom corner (FT8 and FT4)
+  const wfProgress = h('div', { class: 'wf-progress', hidden: true });
+  const wfHint = h('div', { class: 'wf-hint' }, 'Click to set your transmit frequency');
+  const wf = h('div', { class: 'wf-wrap', title: 'Click to set your transmit frequency' }, canvas, marks, txMark, axis, wfHint, wfProgress);
   canvas.addEventListener('click', e => {
     const r = canvas.getBoundingClientRect();
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
@@ -195,7 +230,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('option', { value: 0 }, 'Even (1st)'), h('option', { value: 1 }, 'Odd (2nd)')) as HTMLSelectElement;
   const enableBtn = h('button', { class: 'tx-enable' }, 'Enable TX') as HTMLButtonElement;
   const haltBtn = h('button', { class: 'danger' }, 'Halt TX') as HTMLButtonElement;
-  const tuneBtn = h('button', { title: 'Send a steady tone to adjust drive level' }, 'Tune') as HTMLButtonElement;
+  const tuneBtn = h('button', { title: 'Open the Tune window: a steady carrier to set drive or an ATU, with live SWR' }, 'Tune') as HTMLButtonElement;
   const cqBtn = h('button', {}, 'Call CQ') as HTMLButtonElement;
   // a finished QSO pops up over the screen; not modal, so Halt TX and the rest stay usable
   const logCard = h('dialog', { class: 'tx-log', 'aria-label': 'Log QSO' }) as HTMLDialogElement;
@@ -331,7 +366,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   onChange(parity, () => set({ a: 'set', p: { parity: Number(parity.value) as 0 | 1 } }));
   enableBtn.onclick = () => set({ a: 'enable', on: !tx?.enabled });
   haltBtn.onclick = () => set({ a: 'halt' });
-  tuneBtn.onclick = () => set({ a: 'tune', on: !tx?.tuning });
+  tuneBtn.onclick = () => tunePopup(api).open();
   cqBtn.onclick = () => set({ a: 'cq' });
   const txPanel = h('aside', { class: 'ft8-tx' },
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
@@ -396,10 +431,12 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         h('button', { class: 'ghost', type: 'button', onclick: () => set({ a: 'unignore' }) }, 'Clear')] : []));
     enableBtn.textContent = t.enabled ? 'TX enabled' : 'Enable TX';
     enableBtn.classList.toggle('armed', t.enabled);
-    tuneBtn.classList.toggle('armed', t.tuning);
-    tuneBtn.textContent = t.tuning ? 'Tuning…' : 'Tune';
     txBanner.textContent = t.transmitting ? `TX  ${t.lastSent ?? ''}` : t.tuning ? `TUNE  ${t.txFreq} Hz` : '';
     txBanner.classList.toggle('on', t.transmitting || t.tuning);
+    const step = ft8Step(t);
+    wfProgress.hidden = !step;
+    wfProgress.textContent = step;
+    wfHint.hidden = !!step; // the hint gives way to the live QSO step
     view.classList.toggle('transmitting', t.transmitting || t.tuning);
     rigLine.textContent = t.rigError ? `⚠ ${t.rigError}` : `${t.rig}${t.dialFromRig ? ' · ' + fmtMHz(t.dialFromRig) + ' MHz' : ''}`;
     rigLine.classList.toggle('err-note', !!t.rigError);

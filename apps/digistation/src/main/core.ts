@@ -36,7 +36,7 @@ import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes';
-import { Ft8Tx, findFt8code } from './ft8tx';
+import { Ft8Tx, findFt8code, toneWave } from './ft8tx';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
 import { SwrMeter } from './swr';
@@ -601,6 +601,39 @@ export class Core extends EventEmitter {
   }
 
   /** Put the radio on one of the mode screens' usual frequencies. */
+  private tuning = false;
+  private stopTuneFn: (() => void) | null = null;
+  /**
+   * A steady carrier for setting drive or tuning an ATU, from any mode (not just FT8). Keyed until stop or 30 s.
+   * While it runs the SWR meter warns but does not cut, so an ATU can be adjusted; normal transmit keeps the hard stop.
+   */
+  async tuneCarrier(on: boolean): Promise<void> {
+    if (!on) { this.stopTuneFn?.(); return; }
+    if (this.tuning) return;
+    if (!this.rig) { this.emit('radio', { type: 'notice', text: 'Tune needs radio control (Settings → Radio).', level: 'error' } satisfies RadioEvent); return; }
+    if (!this.audio) { this.emit('radio', { type: 'notice', text: 'Tune needs a transmit audio device (Settings → Digital modes).', level: 'error' } satisfies RadioEvent); return; }
+    if (this.tx.state().transmitting || this.tx.state().tuning) { this.emit('radio', { type: 'notice', text: 'Already transmitting — wait until it ends.', level: 'error' } satisfies RadioEvent); return; }
+    const fs8 = getSettings().ft8;
+    const freq = 1500; // a mid-passband audio tone; the RF carrier sits this far from the dial
+    this.tuning = true;
+    this.swr.setTuning(true);
+    this.emit('radio', { type: 'tune', on: true } satisfies RadioEvent);
+    let stopped = false;
+    this.stopTuneFn = () => { stopped = true; this.audio?.stopPlay(); };
+    try {
+      await this.rig.ptt(true);
+      if (!stopped) await this.audio?.play(toneWave(freq, 30, 48000, 1), 48000, Date.now() + 150, fs8?.outputLabel, fs8?.txLevel ?? 0.3);
+    } catch (e) {
+      this.emit('radio', { type: 'notice', text: `Tune: ${(e as Error).message}`, level: 'error' } satisfies RadioEvent);
+    } finally {
+      await this.rig.ptt(false).catch(() => undefined);
+      this.stopTuneFn = null;
+      this.tuning = false;
+      this.swr.setTuning(false);
+      this.emit('radio', { type: 'tune', on: false } satisfies RadioEvent);
+    }
+  }
+
   async rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }> {
     try {
       const hz = Math.round(Number(p.dialHz));
