@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.30 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **URONode-NG: mail from BPQ partners could stop halfway until the 5-minute timeout.** The node answered a group of
