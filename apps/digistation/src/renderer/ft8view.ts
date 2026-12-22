@@ -172,10 +172,16 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
     await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
   });
-  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
+  let hrdOptional = false;
+  let lastShare: { on?: boolean; hrd?: boolean } | undefined;
+  const applyShare = () => { hrdLine.hidden = hrdOptional || !lastShare?.on || !!lastShare.hrd; };
+  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { lastShare = st; applyShare(); };
+  // "I don't always run HRD" in Settings → Radio sharing silences the HRD note entirely; re-read it on each share change so it never goes stale
+  const loadHrdOpt = () => void api.getSettings().then(s => { hrdOptional = !!s.catShare?.hrdOptional; applyShare(); }).catch(() => undefined);
+  loadHrdOpt();
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
-    if (e.type === 'share') shareState(e.status);
+    if (e.type === 'share') { shareState(e.status); loadHrdOpt(); }
     if (e.type !== 'alc') return;
     alcLine.hidden = !e.tx || e.alc === null;
     if (alcLine.hidden) { alcHigh = 0; return; }

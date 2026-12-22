@@ -1177,6 +1177,7 @@ async function editSettings() {
   const csBaud = h('input', { type: 'number', placeholder: '38400', value: cs.baud ?? '' }) as HTMLInputElement;
   const csPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '2001', value: cs.port ?? '' }) as HTMLInputElement;
   const csLan = h('input', { type: 'checkbox', checked: !!cs.lan }) as HTMLInputElement;
+  const csNoHrd = h('input', { type: 'checkbox', checked: !!cs.hrdOptional }) as HTMLInputElement;
   const csList = h('datalist', { id: 'share-ports' });
   serialPorts.then(ports => csList.replaceChildren(...ports.map(p => h('option', { value: p.path }, p.friendlyName || p.manufacturer || ''))));
   const csState = h('div', { class: 'full note' });
@@ -1186,8 +1187,9 @@ async function editSettings() {
   }).catch(() => undefined);
   const csBox = h('div', { class: 'full rig-box' },
     field('CAT port', csDevice, '', 'The Enhanced port; the Standard one is refused, RTS there can key the radio'), field('Baud', csBaud, '', 'As the radio\'s CAT RATE'),
-    field('Port for HRD', csPort, '', 'In HRD: connect to tcp://127.0.0.1:2001 instead of the COM port'),
-    h('label', { class: 'check' }, csLan, 'Let other computers connect (no password: whoever connects can key the radio)'), csList, csState);
+    field('Port for HRD', csPort, '', 'In HRD: connect to tcp://127.0.0.1:2001 instead of the COM port. Leave blank for 2001.'),
+    h('label', { class: 'check' }, csLan, 'Let other computers connect (no password: whoever connects can key the radio)'),
+    h('label', { class: 'check' }, csNoHrd, 'I don\'t always run HRD — don\'t warn on the transmit screen when it isn\'t connected'), csList, csState);
   const drawShare = () => { csBox.hidden = !csOn.checked; csBox.style.display = csOn.checked ? '' : 'none'; };
   csOn.onchange = () => { if (csOn.checked && swrSet.source === 'off') { swrSet.source = 'share'; drawSwr(); } drawShare(); };
   drawShare();
@@ -1573,7 +1575,7 @@ async function editSettings() {
     if (alSound.checked || alLight.checked || s.swrAlarm) s.swrAlarm = readAlarm();
     if (csOn.checked || s.catShare) {
       s.catShare = { enabled: csOn.checked, device: csDevice.value.trim() || undefined, baud: Number(csBaud.value) || undefined,
-        port: Number(csPort.value) || undefined, lan: csLan.checked };
+        port: Number(csPort.value) || undefined, lan: csLan.checked, hrdOptional: csNoHrd.checked };
     }
     if (csOn.checked) {
       const taken = rs.kind === 'hamlib' && rs.hamlibStart && rs.device?.toUpperCase() === csDevice.value.trim().toUpperCase();

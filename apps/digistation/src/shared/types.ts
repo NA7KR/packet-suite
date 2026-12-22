@@ -839,6 +839,8 @@ export interface CatShareSettings {
   port?: number;
   /** let other computers connect; default this one only */
   lan?: boolean;
+  /** HRD is optional: don't warn on the transmit screen when HRD hasn't connected */
+  hrdOptional?: boolean;
 }
 
 export interface CatShareStatus {
