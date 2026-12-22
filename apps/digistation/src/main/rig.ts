@@ -163,7 +163,15 @@ export class HrdRig extends EventEmitter implements Rig {
   private cmd(text: string, withContext = true): Promise<string> {
     return this.q.run(() => new Promise<string>((resolve, reject) => {
       if (!this.sock) { reject(new Error('HRD not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new Error(`HRD did not answer "${text}"`)); }, 3000);
+      const t = setTimeout(() => {
+        this.waiting = null;
+        // The reply never came, but it may still arrive and would then be matched to the NEXT command (a stale
+        // frequency taken as the OK for PTT on). The protocol has no request ids, so the only safe cure is to drop
+        // the desynchronised link; core clears the rig on 'close', halts TX, and reconnects on next use.
+        const s = this.sock; this.sock = null; this.rx = Buffer.alloc(0);
+        try { s?.destroy(); } catch { /* already gone */ }
+        reject(new Error(`HRD did not answer "${text}" — reconnecting`));
+      }, 3000);
       this.waiting = r => { clearTimeout(t); resolve(r); };
       this.sock.write(hrdFrame(withContext ? this.ctx + text : text));
     }));
@@ -253,7 +261,13 @@ export class HamlibRig extends EventEmitter implements Rig {
   private cmd(text: string): Promise<string[]> {
     return this.q.run(() => new Promise<string[]>((resolve, reject) => {
       if (!this.sock) { reject(new Error('rigctld not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new Error(`rigctld did not answer "${text}"`)); }, 3000);
+      const t = setTimeout(() => {
+        this.waiting = null;
+        // see the HRD cmd(): a late reply would be matched to the next command, so drop the desynchronised link
+        const s = this.sock; this.sock = null; this.rx = '';
+        try { s?.destroy(); } catch { /* already gone */ }
+        reject(new Error(`rigctld did not answer "${text}" — reconnecting`));
+      }, 3000);
       this.waiting = lines => { clearTimeout(t); resolve(lines); };
       this.sock.write(text + '\n');
     }));
