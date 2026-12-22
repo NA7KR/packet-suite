@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
 import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
-import { dirs } from './settings';
+import { dirs, takeSettingsWarning } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
@@ -378,6 +378,8 @@ app.whenReady().then(async () => {
   core.files.start();
   core.clock.start();
   createWindow();
+  const settingsWarning = takeSettingsWarning();
+  if (settingsWarning) dialog.showErrorBox('DigiStation settings', settingsWarning);
   remote.apply();
   void core.applyCatShare();
   await web.apply().catch(() => { /* reported in appInfo */ });
