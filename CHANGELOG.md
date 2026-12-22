@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.32 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **FBB-NG: White Pages bulletins (WP @ WW) are read.** Only updates sent as private mail were; the bulletins were
@@ -10,6 +10,16 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **FBB-NG: a guess no longer replaces what a user entered** in the white pages. Only `/U` lines were entered by the
   user; `/G` and `/I` lines were gathered from message headers.
 - **FBB-NG: the daily WP update is addressed to the partner's call without the SSID**, the name a BBS knows itself by.
+
+### Tested with
+- All suite tests: FBB-NG 81, URONode-NG 104, DXCluster-NG 32, Chat-NG 16, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running, a WP bulletin and
+  the timed daily WP update sent from one and read by the other.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.31.
+
+### Known issues
+- WP bulletins that were on the BBS before this update are not read afterwards, only new ones.
+- As in 0.1.28: ROSE has not been tried with an FPAC node.
 
 ## 0.1.31 — pre-release beta — 2026-12-22
 
