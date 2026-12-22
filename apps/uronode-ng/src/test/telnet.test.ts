@@ -86,3 +86,11 @@ test('a program on a trusted host logs in by callsign, never as sysop; others st
   const out2 = await session(['N0BODY'], /Password required/);
   assert.match(out2, /Password required/);
 });
+
+test('ping takes a host name, never an option', async () => {
+  const bad = await session(['USER-1', 'user-pass', 'PING -t'], /four pings|usage|option|required/i);
+  assert.match(bad, /Ping <host>/, 'the help text');
+  assert.doesNotMatch(bad, /TTL=|bytes of data|Bad option|invalid|must be supplied|required argument/i);
+  const good = await session(['USER-1', 'user-pass', 'PING 127.0.0.1'], /127\.0\.0\.1[\s\S]*(ttl|TTL)=/);
+  assert.match(good, /ttl=/i);
+});
