@@ -339,7 +339,13 @@ export class Core extends EventEmitter {
     this.applyReporting();
 
     const radio = (e: RadioEvent) => this.emit('radio', e);
-    this.swr.on('swr', (swr: SwrState) => { this.alarm.update(swr); radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } }); });
+    this.swr.on('swr', (swr: SwrState) => {
+      this.alarm.update(swr);
+      radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } });
+      // in Hamlib/net mode the ALC meter comes from rigctld here (radio sharing has its own 'alc' from the 'meter' event)
+      const src = this.swrSettings().source;
+      if (src === 'rig' || src === 'net') radio({ type: 'alc', tx: swr.tx, alc: swr.alc ?? null });
+    });
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
     // SWR over the stop limit: halt FT8 and the rest, and unkey the radio, whoever keyed it
     this.swr.on('stop', () => {

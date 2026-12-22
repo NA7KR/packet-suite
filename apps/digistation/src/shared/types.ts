@@ -853,7 +853,7 @@ export interface CatShareStatus {
 
 /** swr null: transmitting, but no reading (yet) */
 /** alarm: the SWR alarm is sounding */
-export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean }
+export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean; alc?: number | null }
 
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }
