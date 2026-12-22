@@ -2,17 +2,21 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **URONode-NG: mail from BPQ partners could stop halfway until the 5-minute timeout.** The node answered a group of
+  packets with several acknowledgements within a millisecond. When the internet swapped two of them, BPQ lost its place
+  and sent nothing more on that link. A group now gets one NET/ROM acknowledgement, and on AXUDP links a new
+  acknowledgement number keeps 50 ms away from the previous one. Tested with LinBPQ 6.0.26.1 and packets swapped on
+  purpose. It does not help when packets arrive more than 50 ms out of order.
+
 ## 0.1.29 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **URONode-NG: a link could stop sending and still look connected.** When an acknowledgement came late and the answer
   to the node's "did you get that?" was then lost, the node never asked again: it still received on that link but sent
   nothing until one end closed it. It now keeps asking until it is answered, and closes the link if the other end is gone.
-- **URONode-NG: mail from BPQ partners could stop halfway until the 5-minute timeout.** The node answered a group of
-  packets with several acknowledgements within a millisecond. When the internet swapped two of them, BPQ lost its place
-  and sent nothing more on that link. A group now gets one NET/ROM acknowledgement, and on AXUDP links a new
-  acknowledgement number keeps 50 ms away from the previous one. Tested with LinBPQ 6.0.26.1 and packets swapped on
-  purpose. It does not help when packets arrive more than 50 ms out of order.
 
 ### Tested with
 - All suite tests: FBB-NG 70, URONode-NG 95, DXCluster-NG 26, Chat-NG 10, setup 22. The new one loses the answer on
