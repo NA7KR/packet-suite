@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.29 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **URONode-NG: a link could stop sending and still look connected.** When an acknowledgement came late and the answer
