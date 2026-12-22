@@ -486,6 +486,7 @@ export class Core extends EventEmitter {
   /** counts the changes of frequency sent to the radio, so that an answer from before one is not taken as news */
   private dialSets = 0;
   private rigPoll: NodeJS.Timeout | null = null;
+  private rigOpening: Promise<void> | null = null;
 
   private hrdRelink: NodeJS.Timeout | null = null;
   /**
@@ -504,7 +505,18 @@ export class Core extends EventEmitter {
     }, 4000);
   }
 
-  private async openRig(dataMode = true) {
+  /**
+   * Open the radio, never two at once. openRig() awaits rig.open() (seconds for rigctld), and several callers can
+   * fire during that window (settings saved, a periodic check, reconnect). Run them one after another, so each
+   * starts with a clean closeRig(); otherwise a second open would leave the first rig and its poll timer behind.
+   */
+  private openRig(dataMode = true): Promise<void> {
+    const run = (this.rigOpening ?? Promise.resolve()).catch(() => undefined).then(() => this.openRigInner(dataMode));
+    this.rigOpening = run.finally(() => { if (this.rigOpening === run) this.rigOpening = null; });
+    return this.rigOpening;
+  }
+
+  private async openRigInner(dataMode = true) {
     this.closeRig();
     const rs = getSettings().rig ?? { kind: 'vox' as const };
     const rig = rs.kind === 'share' ? new ShareRig(() => this.share) : makeRig(rs);
