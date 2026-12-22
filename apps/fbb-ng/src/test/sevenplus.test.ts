@@ -105,6 +105,32 @@ test('error report round trip and damaged lines', () => {
   assert.ok(fixed.data.equals(data));
 });
 
+/** One data-less part as another station could send it, with a valid header check. */
+function falsePart(length: string, parts = '001', block = '200') {
+  const { DIGIT_CHARS, crcOf, tailCheck, RADIX } = c7.internals;
+  const marker = (text: string, x: string) => {
+    const head = text + '\xb0\xb1\xb2' + x, all = head + DIGIT_CHARS[crcOf(head) % RADIX];
+    return all + tailCheck(all.slice(0, 67));
+  };
+  return marker(` go_7+. 001 of ${parts} FALSE.BIN ${length} 0040 ${block} (7PLUS v2.2) `, '*') + '\n' + marker(' stop_7+. (FALSE.7PL) [0]', '\xdb') + '\n';
+}
+
+test('sizes 7PLUS could not have made are refused, the largest real one is taken', () => {
+  assert.equal(c7.parsePart(falsePart('0031744'))!.length, 31744, '512 lines in one part');
+  assert.equal(c7.parsePart(falsePart('8094720', '255'))!.parts, 255, 'the largest 7PLUS file');
+  for (const bad of [falsePart('0031745'), falsePart('8094721', '255'), falsePart('4000000000'), falsePart('9'.repeat(400)), falsePart('0031744', '256'), falsePart('0031744', '001', 'FFF')]) {
+    assert.equal(c7.parsePart(bad), null, bad.slice(0, 60));
+    assert.equal(c7.scanMessage(bad).length, 0);
+  }
+  const cor = (size: string, block = '200') => c7.parseCor(`7PLUS correction: A.BIN ${size} ${block}\n P00:\n`);
+  const err = (size: string, block = '200') => c7.parseErr(`7PLUS error report: A.BIN ${block} ${size}\n01\n000 FFF\n[0]\n00\n`);
+  for (const f of [cor, err]) {
+    assert.equal(f('8094720')!.length, 8094720);
+    for (const [size, block] of [['8094721'], ['999999999999', '001'], ['9'.repeat(400)], ['100', '201'], ['100', '000']]) assert.equal(f(size, block), null, `${size} ${block}`);
+  }
+  assert.equal(c7.assemble([{ part: 1, parts: 1, hdrName: 'a', fullName: 'a', length: 4e9, blockLines: 512, timestamp: 0, lines: new Map(), damaged: 0 }]), null);
+});
+
 // ------------------------------------------------------------------ the BBS side
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbng-7p-'));
@@ -204,4 +230,20 @@ test('REQDIR, REQFIL (text and binary) and 7PLSRV', async () => {
   req('REQFIL', '../fbb.json');
   await tick();
   assert.ok(all().find(m => m.to_call === 'KB7ZZZ' && /not found/.test(m.subject)));
+});
+
+test('a message with a false 7PLUS size is only a message, and one bad file does not stop the others', () => {
+  const t0 = Date.now();
+  const num = incoming('FALSE.7PL', falsePart('4000000000')).num;
+  assert.ok(S.bbs.store.getMessage(num), 'kept as mail');
+  assert.equal(sp.get('false'), undefined, 'not collected');
+  assert.ok(Date.now() - t0 < 1000);
+
+  const parts = c7.encode(crypto.randomBytes(9000), 'second.bin', { linesPerPart: 50 });
+  incoming('SECOND.P01', parts[0].text);
+  incoming('AFIRST.P01', c7.encode(crypto.randomBytes(9000), 'afirst.bin', { linesPerPart: 50 })[0].text);
+  const real = sp.request.bind(sp), asked: string[] = [];
+  sp.request = (key, ...a) => { asked.push(key); if (asked.length === 1) throw new Error('cannot handle this one'); return real(key, ...a); };
+  try { sp.tick(Date.now() + 25 * 3600_000); } finally { sp.request = real; }
+  assert.deepEqual([...asked].sort(), ['afirst', 'second']);
 });
