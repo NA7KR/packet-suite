@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.32 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **FBB-NG: White Pages bulletins (WP @ WW) are read.** Only updates sent as private mail were; the bulletins were
