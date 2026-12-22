@@ -1,0 +1,66 @@
+/**
+ * File Name channel.ts
+ * NA7KR Packet Suite - FBB-NG
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+/* Damaged cookies and suite keys, which anyone can send without signing in, are refused without an error. */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { boot } from '../main';
+import { defaultConfig } from '../config';
+
+process.env.FBB_QUIET = '1';
+const WEB = 19100 + Math.floor(Math.random() * 90);
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fbb-ng-bad-'));
+const dir = path.join(root, 'fbb-ng');
+fs.mkdirSync(dir);
+fs.mkdirSync(path.join(root, 'packet-suite'));
+fs.writeFileSync(path.join(root, 'packet-suite', 'suite.key'), 'k'.repeat(32));
+const cfg: any = defaultConfig();
+cfg.bbs.call = 'AA7WB'; cfg.bbs.sysopCall = 'AA7WB'; cfg.forwarding.enabled = false;
+cfg.telnet.enabled = false;
+cfg.web = { ...cfg.web, enabled: true, bind: '127.0.0.1', port: WEB };
+fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg));
+const S: any = boot(dir);
+after(() => { setTimeout(() => process.exit(), 200).unref(); void S.stop?.(); });
+
+/** One raw request (fetch would not send these headers): the answer, '' when the socket is only closed. */
+const send = (url: string, ...headers: string[]) => new Promise<string>(resolve => {
+  const s = net.connect(WEB, '127.0.0.1');
+  let out = '';
+  s.setTimeout(3000, () => { out += '(left open)'; s.destroy(); });
+  s.on('data', d => { out += d.toString('latin1'); });
+  s.on('error', () => { /* closed on us */ });
+  s.on('close', () => resolve(out));
+  const up = url === '/ws' ? ['Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA=='] : ['Connection: close'];
+  s.write(Buffer.from([`GET ${url} HTTP/1.1`, `Host: 127.0.0.1:${WEB}`, ...up, ...headers, '', ''].join('\r\n'), 'latin1'));
+});
+
+test('a damaged cookie or suite key is refused without an error', async () => {
+  const errors: string[] = [];
+  process.on('uncaughtException', e => errors.push(e.message));
+  await new Promise(r => setTimeout(r, 300));
+  for (const h of [['Cookie: fbbsess=%'], [`x-packet-suite-key: ${'\xe9'.repeat(32)}`, 'x-packet-suite-user: K7ABC']]) {
+    assert.equal(await send('/ws', ...h), '', h[0]);
+    assert.match(await send('/api/me', ...h), /^HTTP\/1\.1 [24]/, h[0]);
+  }
+  assert.deepEqual(errors, []);
+});

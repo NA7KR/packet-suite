@@ -206,7 +206,7 @@ export class WebConsole {
 
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
-    return m ? decodeURIComponent(m[1]) : '';
+    try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
   }
 
   /** Another app's Settings screen on this computer, for a sysop of this BBS (packet-suite/suite.key). */
