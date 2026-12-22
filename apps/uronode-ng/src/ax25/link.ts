@@ -39,6 +39,8 @@ export interface LinkSink {
 interface Sent { pid: number; data: Buffer }
 
 const T3_MS = 180_000;
+/** AXUDP: least time between a frame with one N(R) and a frame with a newer one (see out()). */
+const NR_GAP_MS = 50;
 
 export class Ax25Link extends EventEmitter {
   state: LinkState = 'connecting';
@@ -65,6 +67,11 @@ export class Ax25Link extends EventEmitter {
   private t2: NodeJS.Timeout | null = null;
   private t3: NodeJS.Timeout | null = null;
   private closeWhenDrained = false;
+  /** the N(R) last sent and when, and the frames waiting because it changed (AXUDP only) */
+  private sentNr = -1;
+  private sentNrAt = 0;
+  private held: Frame[] = [];
+  private gap: NodeJS.Timeout | null = null;
 
   constructor(
     private sink: LinkSink,
@@ -98,10 +105,49 @@ export class Ax25Link extends EventEmitter {
     };
   }
 
+  /**
+   * Every frame leaves here. Over the internet two packets sent right after each other can swap places. BPQ takes an
+   * older N(R) that arrives after a newer one as valid: it drops frames it has not sent yet and never sends again on
+   * the link, or resets it. So on AXUDP a frame with a new N(R) keeps NR_GAP_MS away from the last frame with the old
+   * one; what is waiting then goes out together, all with the N(R) of that moment.
+   */
   private out(f: Frame) {
+    if (this.port.cfg.kind === 'axudp') {
+      if (f.type === 'I' || f.type === 'RR' || f.type === 'RNR' || f.type === 'REJ') {
+        const wait = this.vr === this.sentNr ? 0 : this.sentNrAt + NR_GAP_MS - Date.now();
+        if (this.held.length || wait > 0) {
+          this.held.push(f);
+          this.gap ??= setTimeout(() => this.releaseHeld(), Math.min(NR_GAP_MS, Math.max(1, wait)));
+          return;
+        }
+        this.sentNr = this.vr;
+        this.sentNrAt = Date.now();
+      } else if (f.type === 'SABM' || f.type === 'UA') {
+        this.dropHeld(); // the numbering starts again (or the link ends)
+        this.sentNr = -1;
+      } else {
+        this.releaseHeld(); // DISC, DM: what was before it goes first
+      }
+    }
+    this.put(f);
+  }
+
+  private put(f: Frame) {
     this.framesOut++;
     this.sink.sendFrame(this.port, f);
   }
+
+  private releaseHeld() {
+    const held = this.held;
+    this.dropHeld();
+    if (!held.length) return;
+    this.sentNr = this.vr;
+    this.sentNrAt = Date.now();
+    // the frame a REJ asked for may have come while it waited
+    for (const f of held) this.put({ ...f, type: f.type === 'REJ' && !this.rejSent ? 'RR' : f.type, nr: this.vr });
+  }
+
+  private dropHeld() { if (this.gap) clearTimeout(this.gap); this.gap = null; this.held = []; }
 
   /** Start an outgoing connection. */
   connect() {
@@ -422,7 +468,7 @@ export class Ax25Link extends EventEmitter {
   private close(reason: string) {
     if (this.state === 'closed') return;
     this.state = 'closed';
-    this.stopT1(); this.stopT3(); this.cancelT2();
+    this.stopT1(); this.stopT3(); this.cancelT2(); this.dropHeld();
     this.txq = [];
     this.bytesQueued = 0;
     this.sink.linkClosed(this);

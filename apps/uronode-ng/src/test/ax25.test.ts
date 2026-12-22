@@ -203,7 +203,50 @@ test('frames that come twice are not asked for again, frames that are missing ar
   rx('I', 3); rx('I', 3);
   assert.deepEqual(answers(), ['REJ2'], '2 is missing');
   rx('I', 2); rx('I', 3, true);
+  await new Promise(r => setTimeout(r, 80)); // a new N(R) waits a little after the REJ's
   assert.deepEqual(answers(), ['RR4 F']);
   assert.equal(got, '0123');
   rx('DISC', 0, true);
+});
+
+test('on AXUDP a new N(R) never leaves right behind an older one (BPQ stops sending when they arrive swapped)', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const us = parseCall('A1A-2')!, them = parseCall('B1B-1')!;
+  const make = (kind: PortConfig['kind']) => {
+    const cfg: PortConfig = { ...defaultConfig().ports[0], name: 'p', kind, frack: 5, retries: 5, maxframe: 4 };
+    const out: { f: Frame; at: number }[] = [];
+    const link = new Ax25Link({ sendFrame: (_p, f) => { out.push({ f, at: Date.now() }); }, linkClosed: () => {} }, { name: 'p', cfg } as Port, us, them, [], true);
+    const rx = (o: Partial<Frame>) => link.handle({ dest: us, src: them, digis: [], cmd: true, type: 'I', pf: false, ns: 0, nr: 0, pid: PID_NONE, info: Buffer.from('x'), ...o });
+    link.on('data', () => link.send(Buffer.from('reply'))); // like a NET/ROM ack for every packet
+    link.connect();
+    rx({ type: 'UA', cmd: false, pf: true });
+    out.length = 0;
+    return { link, out, rx };
+  };
+
+  const { link, out, rx } = make('axudp');
+  for (let i = 0; i < 4; i++) rx({ ns: i, pf: i === 3 });
+  t.mock.timers.tick(200);
+  assert.deepEqual(out.filter(o => o.f.type === 'I').map(o => o.f.ns), [0, 1, 2, 3], 'all replies go out, in order');
+  assert.equal(out.filter(o => o.f.type === 'RR' && o.f.pf).length, 1, 'the poll is answered');
+  for (let i = 1; i < out.length; i++) {
+    if (out[i].f.nr !== out[i - 1].f.nr) assert.ok(out[i].at - out[i - 1].at >= 50, `N(R) ${out[i - 1].f.nr} then ${out[i].f.nr} after ${out[i].at - out[i - 1].at} ms`);
+  }
+  assert.equal(out[out.length - 1].f.nr, 4, 'the last one says we have everything');
+
+  // a frame that waits when the other end resets the link is not sent with the old numbering
+  out.length = 0;
+  rx({ ns: 4, nr: 4 }); rx({ ns: 5, nr: 4 });
+  rx({ type: 'SABM', pf: true });
+  t.mock.timers.tick(200);
+  const afterUa = out.slice(out.findIndex(o => o.f.type === 'UA') + 1);
+  assert.deepEqual(afterUa.filter(o => o.f.type === 'I').map(o => o.f.ns), [0, 1], 'sent again from 0 after the reset');
+  assert.ok(afterUa.every(o => o.f.nr === 0));
+  link.abort();
+
+  // on a radio port frames can't overtake each other: nothing waits
+  const radio = make('kiss-tcp');
+  radio.rx({ ns: 0 }); radio.rx({ ns: 1 });
+  assert.deepEqual(radio.out.map(o => o.f.nr), [1, 2]);
+  radio.link.abort();
 });

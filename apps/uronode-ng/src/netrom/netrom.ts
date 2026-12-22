@@ -41,6 +41,14 @@ import type { Port } from '../transports/port';
 import type { Config } from '../config';
 import { bus } from '../bus';
 
+/**
+ * How long an acknowledgement waits for the rest of a burst. Packets sent together arrive within a
+ * millisecond or two of each other; one ack for all of them goes out after this. With an ack for each
+ * packet, every ack is an I frame with a newer N(R). When the network swapped two of those, BPQ took the
+ * older N(R) for a new one, dropped frames it had not sent yet and never sent again on that link.
+ */
+const ACK_DELAY_MS = 30;
+
 const OP_CONREQ = 1, OP_CONACK = 2, OP_DISREQ = 3, OP_DISACK = 4, OP_INFO = 5, OP_INFOACK = 6;
 const CHOKE = 0x80, NAK = 0x40, MORE = 0x20;
 const MAX_DATA = 236;
@@ -148,6 +156,7 @@ export class NrCircuit extends EventEmitter {
   private sent = new Map<number, Buffer>();
   private txq: Buffer[] = [];
   private timer: NodeJS.Timeout | null = null;
+  private ackTimer: NodeJS.Timeout | null = null;
   private closeWhenDrained = false;
 
   constructor(
@@ -207,7 +216,15 @@ export class NrCircuit extends EventEmitter {
     if (this.closeWhenDrained && this.state === 'connected' && !this.txq.length && this.outstanding === 0) this.sendDisc();
   }
 
+  private sendAck() {
+    this.cancelAck();
+    this.l3(this.hdr(OP_INFOACK, this.yourIdx, this.yourId, 0, this.vr));
+  }
+
+  private cancelAck() { if (this.ackTimer) clearTimeout(this.ackTimer); this.ackTimer = null; }
+
   private sendDisc() {
+    if (this.ackTimer) this.sendAck();
     this.state = 'disconnecting';
     this.retries = 0;
     this.l3(this.hdr(OP_DISREQ, this.yourIdx, this.yourId, 0, 0));
@@ -284,8 +301,8 @@ export class NrCircuit extends EventEmitter {
           this.vr = (this.vr + 1) % 256;
           this.emit('data', data);
         }
-        // acknowledge (an in-order packet, or tell them where we are)
-        this.l3(this.hdr(OP_INFOACK, this.yourIdx, this.yourId, 0, this.vr));
+        // acknowledge (an in-order packet, or tell them where we are), once for the whole burst
+        this.ackTimer ??= setTimeout(() => this.sendAck(), ACK_DELAY_MS);
         this.pump();
         this.maybeClose();
         return;
@@ -306,6 +323,7 @@ export class NrCircuit extends EventEmitter {
     if (this.state === 'closed') return;
     this.state = 'closed';
     this.disarm();
+    this.cancelAck();
     this.txq = []; this.sent.clear(); this.bytesQueued = 0;
     this.nr.circuitClosed(this);
     this.emit('closed', reason);
