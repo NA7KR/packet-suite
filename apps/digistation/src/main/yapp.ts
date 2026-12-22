@@ -92,7 +92,7 @@ export class YappReceiver {
   private timer: NodeJS.Timeout | null = null;
   private lastProgress = 0;
 
-  constructor(private dir: string, private cb: ReceiveCallbacks, private timeoutMs = 120_000) {
+  constructor(private dir: string, private cb: ReceiveCallbacks, private timeoutMs = 120_000, private maxBytes = 100 * 1024 * 1024) {
     this.cb.write(Buffer.from([ACK, 0x01]));   // RR
     this.arm();
   }
@@ -144,6 +144,8 @@ export class YappReceiver {
         this.size = parseInt(f[1], 10) || 0;
         this.date = fromYappDate(f[2] ?? '');
         this.checksums = this.date !== null;    // only a YAPP-C sender sends the date
+        // auto-receive is on, so cap the size: a sender must not be able to fill the disk.
+        if (this.maxBytes && this.size > this.maxBytes) return this.fail(`the file is too large (${this.size} bytes, limit ${this.maxBytes})`, true);
         try {
           fs.mkdirSync(this.dir, { recursive: true });
           this.final = path.join(this.dir, freeName(this.dir, this.name));
@@ -165,6 +167,8 @@ export class YappReceiver {
           for (const b of blk) s = (s + b) & 0xff;
           if (s !== this.buf[2 + len]) return this.fail('checksum error', true);
         }
+        // a sender can lie about (or omit) the header size, so cap the running total too.
+        if (this.maxBytes && this.got + len > this.maxBytes) return this.fail(`the file is too large (over ${this.maxBytes} bytes)`, true);
         fs.writeSync(this.fd!, blk);
         this.got += len;
         this.buf = this.buf.subarray(need);
