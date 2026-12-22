@@ -157,21 +157,26 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   hrdText();
   void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
-  // transmit level, live, and the radio's ALC while transmitting (with radio sharing)
-  const txLevel = h('input', { type: 'range', min: 1, max: 100, title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
-  const txLevelNum = h('span', { class: 'tx-level-num' });
+  // transmit level, live, and the radio's ALC while transmitting; the slider is curved (square law) so the low drive end — where data modes run — gets most of the travel and fine control
+  const txLevel = h('input', { type: 'range', min: 0, max: 100, step: 0.1, title: 'Transmit audio level — fine at the low end; set it so ALC barely moves' }) as HTMLInputElement;
+  const txLevelNum = h('input', { type: 'number', min: 0, max: 100, step: 0.1, class: 'tx-level-num', title: 'Type an exact level %' }) as HTMLInputElement;
   const alcLine = h('div', { class: 'tx-alc', hidden: true });
   let alcHigh = 0;
-  void api.getSettings().then(s => { txLevel.value = String(Math.round((s.ft8?.txLevel ?? 0.3) * 100)); txLevelNum.textContent = txLevel.value + '%'; });
-  txLevel.addEventListener('input', () => {
-    txLevelNum.textContent = txLevel.value + '%';
-    void api.ft8Tx({ a: 'level', level: Number(txLevel.value) / 100 }); // heard at once, also during Tune
-  });
-  txLevel.addEventListener('change', async () => {
+  const posToGain = (p: number) => (Math.max(0, Math.min(100, p)) / 100) ** 2;        // slider position 0-100 -> gain 0-1
+  const gainToPos = (g: number) => Math.round(Math.sqrt(Math.max(0, Math.min(1, g))) * 1000) / 10;
+  const pctOf = (g: number) => Math.round(g * 1000) / 10;                             // gain -> % with one decimal
+  let txGain = 0.3;
+  const sendGain = (g: number) => void api.ft8Tx({ a: 'level', level: g });          // heard at once, also during Tune
+  const saveGain = async (g: number) => {
     const cur = await api.getSettings();
-    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: Number(txLevel.value) / 100 };
+    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: g };
     await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
-  });
+  };
+  void api.getSettings().then(s => { txGain = s.ft8?.txLevel ?? 0.3; txLevel.value = String(gainToPos(txGain)); txLevelNum.value = String(pctOf(txGain)); });
+  txLevel.addEventListener('input', () => { txGain = posToGain(Number(txLevel.value)); txLevelNum.value = String(pctOf(txGain)); sendGain(txGain); });
+  txLevel.addEventListener('change', () => void saveGain(txGain));
+  txLevelNum.addEventListener('input', () => { txGain = Math.max(0, Math.min(1, (Number(txLevelNum.value) || 0) / 100)); txLevel.value = String(gainToPos(txGain)); sendGain(txGain); });
+  txLevelNum.addEventListener('change', () => void saveGain(txGain));
   const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
@@ -338,7 +343,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     hrdLine,
     txBanner,
     // what is needed while on the air comes first, in sight without scrolling
-    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum, h('span', { class: 'tx-pct' }, '%')),
     alcLine,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
