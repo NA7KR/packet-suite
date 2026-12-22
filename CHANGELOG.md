@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.30 — pre-release beta — 2026-12-22
 
 ### Fixed
 - **URONode-NG: mail from BPQ partners could stop halfway until the 5-minute timeout.** The node answered a group of
@@ -10,6 +10,16 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   and sent nothing more on that link. A group now gets one NET/ROM acknowledgement, and on AXUDP links a new
   acknowledgement number keeps 50 ms away from the previous one. Tested with LinBPQ 6.0.26.1 and packets swapped on
   purpose. It does not help when packets arrive more than 50 ms out of order.
+
+### Tested with
+- All suite tests: FBB-NG 70, URONode-NG 97, DXCluster-NG 26, Chat-NG 10, setup 22.
+- LinBPQ 6.0.26.1 with packets swapped on purpose: 0.1.29 stalled, 0.1.30 finished every transfer.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running, and 10 bulletins
+  forwarded each way over the node link.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.29.
+
+### Known issues
+- As in 0.1.28: ROSE has not been tried with an FPAC node.
 
 ## 0.1.29 — pre-release beta — 2026-12-22
 
