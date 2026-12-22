@@ -29,8 +29,6 @@ import { countyNamed } from './county';
 export type B4Source = 'own' | 'lotw' | 'hrd';
 type Index = Map<string, 1 | 2>;
 
-/** rows per slice before letting other work run */
-const SLICE = 1000;
 const breathe = () => new Promise<void>(r => setImmediate(r));
 
 export class B4Index {
@@ -78,10 +76,17 @@ export class B4Index {
     const n = ++this.builds[source];
     const list = typeof qsos === 'function' ? await qsos() : qsos;
     const map: Index = new Map();
-    for (let i = 0; i < list.length; i += SLICE) {
-      for (const q of list.slice(i, i + SLICE)) this.put(map, q);
-      await breathe();
-      if (n !== this.builds[source]) return;
+    // Yield by time, not by a fixed row count: each put resolves the country/US place, which is slow, so a
+    // count-based slice could still block for ~0.2 s on a slower PC. Breathing whenever a slice has run past ~12 ms
+    // keeps the rest of DigiStation responsive whatever the machine or log size.
+    let since = Date.now();
+    for (let i = 0; i < list.length; i++) {
+      this.put(map, list[i]);
+      if (Date.now() - since > 12) {
+        await breathe();
+        if (n !== this.builds[source]) return;
+        since = Date.now();
+      }
     }
     this.maps[source] = map;
   }
