@@ -145,6 +145,7 @@ export class AgwTransport extends EventEmitter implements Transport {
   private queuedBytes = 0;
   private outstanding = 0;
   private pollTimer: NodeJS.Timeout | null = null;
+  private endTimer: NodeJS.Timeout | null = null;
   private readonly paclen = 236;
   private readonly window = 4;
 
@@ -292,9 +293,12 @@ export class AgwTransport extends EventEmitter implements Transport {
 
   close() {
     const { mycall, target, radioPort } = this.o;
+    if (this.endTimer) clearTimeout(this.endTimer);
     if (this.connected) {
       this.send(agwFrame('d', { port: radioPort, from: mycall, to: target }));
-      setTimeout(() => this.sock?.end(), 3000);
+      // let the disconnect go out, then end the socket; unref so this never keeps the process alive
+      this.endTimer = setTimeout(() => this.sock?.end(), 3000);
+      this.endTimer.unref?.();
     } else {
       if (!this.o.monitor) this.send(agwFrame('x', { from: mycall }));
       this.sock?.end();
