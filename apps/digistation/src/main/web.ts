@@ -216,7 +216,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       // The sign-in page needs its stylesheet and icon before login; an installed app its manifest, icons and service worker.
       if (p === '/styles.css') return this.styles(res);
       if (PUBLIC_FILES.has(p)) return this.static(res, p.slice(1));
-      if (p === '/login') return req.method === 'POST' ? this.login(req, res) : this.loginPage(res);
+      if (p === '/login') return req.method === 'POST' ? await this.login(req, res) : this.loginPage(res);
       if (p === '/logout') {
         const t = this.cookie(req, 'pt_session');
         if (t) this.tokens.delete(t);
@@ -229,7 +229,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
         res.writeHead(401); res.end(); return;
       }
       if (p === '/' || p === '/index.html') return this.index(req, res);
-      if (p === '/upload' && req.method === 'POST') return this.upload(req, res, url.searchParams.get('name') ?? 'upload.bin');
+      if (p === '/upload' && req.method === 'POST') return await this.upload(req, res, url.searchParams.get('name') ?? 'upload.bin');
       if (p === '/download') return this.download(res, url.searchParams.get('path') ?? '');
       if (p.startsWith('/files/')) return this.listing(res, p.slice(7));
       if (/^\/[\w.-]+\.(js|css|png|svg|map)$/.test(p)) return this.static(res, p.slice(1));
@@ -312,9 +312,12 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
   // ------------------------------------------------------------ WebSocket API
 
   private client(ws: WebSocket) {
+    // a socket-level error (a bad frame, a reset) is emitted as 'error'; with no listener ws throws it uncaught
+    ws.on('error', () => { try { ws.terminate(); } catch { /* already gone */ } });
     ws.on('message', async raw => {
       let msg: { id: number; m: string; a: unknown[] };
       try { msg = JSON.parse(raw.toString()); } catch { return; }
+      if (!msg || typeof msg !== 'object') return; // JSON.parse('null') etc.: no id/method to answer
       try {
         const r = await this.call(msg.m, msg.a ?? []);
         ws.send(JSON.stringify({ id: msg.id, r: r ?? null }));
