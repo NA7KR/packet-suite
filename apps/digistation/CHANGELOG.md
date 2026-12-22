@@ -1,5 +1,33 @@
 # Release notes
 
+## 0.1.43 — 2026-12-22
+
+### Fixed
+A pass over the code for things that could go wrong and were not handled. Nothing here changes how DigiStation is used; it
+just fails less and holds together better.
+
+- **Only one copy of DigiStation runs.** Starting it again when it is already open now brings the open window to the front
+  instead of running a second copy.
+- **Web/remote access is sturdier.** A malformed request or web-socket message can no longer bring the web server down; a
+  dropped connection is cleaned up; and signing out now closes the open connection instead of leaving it running. Saving
+  settings from the browser can no longer change the data folder, the paths to helper programs, or the certificate — those
+  stay as set on the station.
+- **A damaged settings file is no longer overwritten.** If `settings.json` can't be read, DigiStation keeps the bad file
+  aside (`.bad-…`), starts from defaults, and says so, so nothing is lost silently. The settings file is now written so only
+  its owner can read it.
+- **The radio connection recovers better.** A late reply from the radio is no longer mistaken for the answer to the next
+  command (the link resynchronises instead), opening the radio twice at once no longer leaves a stray connection, and a
+  wrong `rigctld` path now gives a clear message instead of an error.
+- **Packet links are steadier.** An AX.25 link whose polls are being answered is no longer dropped as "too many retries",
+  and switching the connection (AGW/KISS) while reconnecting is no longer disturbed by the old one closing.
+- **File transfer (YAPP) is safer.** A repeated end-of-file is handled cleanly, and a received file now has a size limit so
+  automatic receive can't fill the disk.
+- **Large logbooks stay smooth.** Building the "worked before" index for a very large logbook no longer makes the rest of
+  DigiStation pause on a slower PC.
+- **Introduction server:** it survives a damaged `stations.json` (it keeps the last good list and recovers when the file is
+  fixed) instead of stopping, and the overall sign-in try limit is now adjustable so a few bad callers can't lock everyone
+  out.
+
 ## 0.1.42 — 2026-12-22
 
 ### Fixed
