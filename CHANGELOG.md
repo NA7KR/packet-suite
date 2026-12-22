@@ -2,6 +2,15 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **FBB-NG: White Pages bulletins (WP @ WW) are read.** Only updates sent as private mail were; the bulletins were
+  stored and forwarded without being used.
+- **FBB-NG: a guess no longer replaces what a user entered** in the white pages. Only `/U` lines were entered by the
+  user; `/G` and `/I` lines were gathered from message headers.
+- **FBB-NG: the daily WP update is addressed to the partner's call without the SSID**, the name a BBS knows itself by.
+
 ## 0.1.31 — pre-release beta — 2026-12-22
 
 Security and stability fixes from a code review. Updating is recommended.
