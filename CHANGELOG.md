@@ -18,6 +18,16 @@ Security and stability fixes from a code review. Updating is recommended.
 - **mysql2 updated to 3.27.0**, for a known security fault in the old version. It is used only when the MySQL archive
   is turned on.
 
+### Tested with
+- All suite tests: FBB-NG 79, URONode-NG 104, DXCluster-NG 32, Chat-NG 16, setup 22.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running, a line without an
+  end closed only its own link, and mail and 7PLUS files forwarded each way over the node link.
+- The MySQL archive with MariaDB 11.8.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.30.
+
+### Known issues
+- As in 0.1.28: ROSE has not been tried with an FPAC node.
+
 ## 0.1.30 — pre-release beta — 2026-12-22
 
 ### Fixed
