@@ -224,6 +224,9 @@ export class HamlibRig extends EventEmitter implements Rig {
       this.daemon = d;
       let err = '';
       d.stderr?.on('data', c => { err += c.toString(); });
+      // a wrong rigctld path makes spawn emit 'error' (ENOENT) with no listener = an uncaught exception; record it
+      // and clear the daemon so the wait loop below throws a useful message instead
+      d.on('error', e => { err += (err ? ' ' : '') + e.message; if (this.daemon === d) this.daemon = null; });
       d.on('exit', code => { if (this.daemon === d) { this.daemon = null; this.emit('close', `rigctld exited (${code}) ${err.trim().slice(-200)}`); } });
       // rigctld needs a moment to open the radio
       for (let i = 0; i < 25 && !this.sock; i++) {
