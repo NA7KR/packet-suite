@@ -44,7 +44,7 @@ import type { Core } from './core';
 import type { WebServer } from './web';
 import { dirs, getSettings, remoteSecret } from './settings';
 import { deviceName, Gate, proofOk } from './remoteauth';
-import type { Ft8TxCommand, RemoteCommand, RemoteStatus } from '../shared/types';
+import type { Ft8Role, Ft8TxCommand, RemoteCommand, RemoteStatus } from '../shared/types';
 import { themedCss } from '../shared/theme';
 import { MODES } from '../shared/modes';
 import { fromMulaw, toMulaw } from '../shared/mulaw';
@@ -116,6 +116,7 @@ const transmits = (m: string, a: unknown[]) => {
 };
 export const NO_SOUND = 'Tap Sound at the top first, and allow the microphone.';
 export const TX_OFF = 'Transmitting from the phone is turned off at the station (Settings → Remote access).';
+export const NOT_AS_FOX = 'The station is set to Fox or Hound: that is worked at the station. Set Operating as to Normal there first.';
 export const TOO_LATE = 'That took too long to arrive, so nothing was sent. Try again.';
 /** Transmitting stops after this long without a sign of life from the phone. */
 export const TX_LOST_MS = 2000;
@@ -138,8 +139,10 @@ export class Pulse {
   lost(at: number) { return at - this.seen > TX_LOST_MS; }
 }
 
-/** transmit: Settings allows it; late: this request was too long on the way; busy: the station itself is transmitting, or ready to */
-export interface Standing { allowed: boolean; mine: boolean; onAir: () => boolean; transmit?: boolean; late?: boolean; busy?: () => boolean }
+/** transmit: Settings allows it; late: this request was too long on the way; busy: the station itself is transmitting, or ready to; role: as what it works in FT8 */
+export interface Standing { allowed: boolean; mine: boolean; onAir: () => boolean; transmit?: boolean; late?: boolean; busy?: () => boolean; role?: Ft8Role }
+/** on the FT8 screen: this starts nothing */
+const startsNothing = (c: Record<string, unknown> | undefined) => c?.a === 'log' || c?.a === 'dismissLog' || (c?.a === 'enable' && !c.on);
 /** Why this call is refused; '' when it may go on. */
 export function refusal(m: string, a: unknown[], s: Standing): string {
   if (LOOK_ONLY.has(m)) return '';
@@ -148,7 +151,7 @@ export function refusal(m: string, a: unknown[], s: Standing): string {
   if (!stop && !change && !tx) return NOT_YET;
   if (!s.mine) return TAKE_CONTROL;
   if (stop) return '';
-  if (tx) return !s.transmit ? TX_OFF : s.late && !NEVER_LATE.has(m) ? TOO_LATE : s.busy?.() ?? s.onAir() ? ON_AIR : '';
+  if (tx) return !s.transmit ? TX_OFF : m === 'ft8Tx' && (s.role ?? 'normal') !== 'normal' && !startsNothing(first(a)) ? NOT_AS_FOX : s.late && !NEVER_LATE.has(m) ? TOO_LATE : s.busy?.() ?? s.onAir() ? ON_AIR : '';
   return !CONTROL[m](a) ? NOT_YET : s.onAir() ? ON_AIR : '';
 }
 
@@ -220,9 +223,12 @@ export class Remote {
   private controller = 0;
   private was = '';
   private pulses = new Map<number, Pulse>();
-  /** The phone in control started transmitting, or chose what to send: what goes on the air is its doing. 'over': one transmission
-   * in a keyboard mode or voice, which is no longer its doing once it has ended; FT8 can go on by itself. */
-  private sending: '' | 'ft8' | 'over' = '';
+  /** The phone in control started transmitting, or chose what to send: what goes on the air is its doing. ft8: that can go on by
+   * itself, so until the station halts it or somebody starts FT8 there. over: one transmission in a keyboard mode or voice, which is
+   * no longer its doing once it has ended. */
+  private sending = { ft8: false, over: false };
+  /** a command of the phone is on its way to the core: what it starts is not the station's */
+  private asked = false;
   /** phones with Sound on; true: with a microphone */
   private sound = new Map<number, boolean>();
   private picture: string[] = [];
@@ -241,6 +247,7 @@ export class Remote {
         for (const id of this.linked) this.push(id, s, type === 'spectrum' || type === 'level');
       });
     }
+    core.on('ft8-by-hand', () => { if (!this.asked) this.release('ft8'); });   // somebody at the station took over
     core.on('ft8', (d: { type?: string }) => { if (d?.type === 'tx' && this.linked.size && this.airNow() + this.voice() !== this.air) this.tellControl(); });
     for (const ev of ['rtty', 'freedv']) core.on(ev, (d: { type?: string }) => { if (d?.type === 'status' && this.linked.size && this.airNow() + this.voice() !== this.air) this.tellControl(); });
     core.on('speech', (s: Float32Array, rate: number) => {
@@ -517,13 +524,13 @@ export class Remote {
     if (m?.c === 'sound') { if (m.on === true) this.sound.set(id, m.mic === true); else this.sound.delete(id); return; }
     if (m?.c === 'mic') {
       // the phone's voice: only while its own Talk is on, and nothing that was held up on the way
-      if (this.controller === id && this.sending === 'over' && this.core.freedvStatus().talking && late <= TX_LOST_MS && whole(m.r, 8000, 48000) && typeof m.s === 'string' && m.s.length <= 20_000)
+      if (this.controller === id && this.sending.over && this.core.freedvStatus().talking && late <= TX_LOST_MS && whole(m.r, 8000, 48000) && typeof m.s === 'string' && m.s.length <= 20_000)
         this.core.micIn(fromMulaw(Buffer.from(m.s, 'base64')), m.r as number);
       return;
     }
     if (m?.c === 'control') { this.control(id, m.on === true); return; }
     if (m?.c === 'answer') { if (this.let.get(id) && (m.ok === 'no' || m.ok === 'once' || m.ok === 'always')) this.decide(Number(m.id), m.ok, this.nameOf(id)); return; }
-    const c = this.cfg(), standing = { allowed: c.control, mine: this.controller === id, onAir: () => this.onAir(), transmit: c.transmit, late: late > TX_LOST_MS, busy: () => this.onAir() && !this.sending };
+    const c = this.cfg(), standing = { allowed: c.control, mine: this.controller === id, onAir: () => this.onAir(), transmit: c.transmit, late: late > TX_LOST_MS, busy: () => this.busy(), role: this.core.ft8TxState().role };
     void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return this.transmit(id, n, a); }, this.rendererDir, standing,
       () => this.log(`${id}: refused ${text.slice(0, 80)}`)).then(r => { if (r) this.push(id, r); });
   }
@@ -531,10 +538,11 @@ export class Remote {
 
   // ------------------------------------------------------------ one device in control
 
-  private onAir() {
-    const t = this.core.ft8TxState(), k = this.core.rttyStatus();
-    return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall || k.transmitting || k.queued > 0 || this.core.freedvStatus().talking;
-  }
+  private ft8Air() { const t = this.core.ft8TxState(); return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall; }
+  private overAir() { const k = this.core.rttyStatus(); return k.transmitting || k.queued > 0 || this.core.freedvStatus().talking; }
+  private onAir() { return this.ft8Air() || this.overAir(); }
+  /** on the air, or ready to, by the station's own doing (Tune always is) */
+  private busy() { return (this.ft8Air() && !this.sending.ft8) || (this.overAir() && !this.sending.over) || this.core.ft8TxState().tuning; }
   private airNow() {
     const t = this.core.ft8TxState(), k = this.core.rttyStatus();
     return t.transmitting || t.tuning || k.transmitting || this.core.freedvStatus().talking ? 'on' : t.enabled || t.autoCq || t.autoCall || k.queued > 0 ? 'ready' : '';
@@ -548,8 +556,9 @@ export class Remote {
     if (m === 'ft8Tx') {
       const c = a[0] as Ft8TxCommand;
       if (c.a === 'halt') return this.halt();
-      if (c.a !== 'log' && c.a !== 'dismissLog' && !(c.a === 'enable' && !c.on)) this.mine('ft8');
-      return this.core.ft8Tx(c);
+      if (!startsNothing(c as unknown as Record<string, unknown>)) this.mine('ft8');
+      this.asked = true;
+      try { return this.core.ft8Tx(c); } finally { this.asked = false; }
     }
     if (m === 'sstvPart') {
       if (a[0] === 0) this.picture = [];
@@ -567,14 +576,18 @@ export class Remote {
     return this.web.call(m, a);
   }
   private mine(what: 'ft8' | 'over') {
-    this.sending = what;
+    this.sending[what] = true;
     this.watch ??= setInterval(() => {
       if (this.pulses.get(this.controller)?.lost(performance.now()) ?? true) this.lost();
-      else if (this.sending === 'over' && !this.onAir()) this.done();
+      else if (this.sending.over && !this.overAir()) this.release('over');
     }, 200);
   }
+  private release(what: 'ft8' | 'over') {
+    this.sending[what] = false;
+    if (!this.sending.ft8 && !this.sending.over) this.done();
+  }
   private done() {
-    this.sending = '';
+    this.sending = { ft8: false, over: false };
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
   }
@@ -582,11 +595,13 @@ export class Remote {
     this.done();
     return this.core.holdTx();
   }
-  /** Stop what the phone started, and see to it that nothing goes on without it. */
+  /** Stop what the phone started (not what the station does itself), and see to it that nothing goes on without it. */
   private quiet(why: string) {
-    if (!this.sending) return;
-    const on = this.airNow();
-    this.halt();
+    const { ft8, over } = this.sending;
+    if (!ft8 && !over) return;
+    const on = (ft8 && this.ft8Air()) || (over && this.overAir());
+    this.done();
+    this.core.holdTx(ft8, over);
     if (!on) return;
     this.log(why);
     this.core.emit('ft8', { type: 'notice', text: why, level: 'error' });

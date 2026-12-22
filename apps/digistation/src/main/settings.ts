@@ -216,6 +216,8 @@ export function saveSettings(next: Settings): Settings {
   if (next.remote) {
     const { newPassword: pw, hasPassword: _h, ...r } = next.remote, was = old.remote as StoredRemote | undefined;
     remote = { ...r, password: pw ? makePassword(pw) : was?.password, keyEnc: was?.keyEnc, keyPlain: was?.keyPlain };
+    // turned off and on again: a key that can't be read here (settings from another computer or user) gives way to a new one
+    if (remote.enabled && !was?.enabled && remote.keyEnc && !remoteSecret().key) remote.keyEnc = undefined;
     if (remote.enabled && !remote.keyEnc && !remote.keyPlain) {
       const key = randomBytes(32).toString('hex');
       if (safeStorage.isEncryptionAvailable()) remote.keyEnc = safeStorage.encryptString(key).toString('base64'); else remote.keyPlain = key;

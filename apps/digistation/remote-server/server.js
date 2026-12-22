@@ -132,7 +132,9 @@ function first(ws, ip, browser) {
     if (n === TRIES + 1) { tries.set(ip, n); log(`too many tries from ${ip}`); }          // once in TRIES_MS; fail2ban reads this line
     if (n > TRIES || ++triesAll > TRIES_ALL) { send(ws, { no: 'tries' }); ws.close(); return; }
     tries.set(ip, n);
-    if (st === null) { if (m.station) ws.close(); else asPhone(ws, call, m); return; }
+    // a phone that is let in was no guess: one that comes back often on a poor network must not run out of tries
+    const mine = tries, back = () => { if (mine !== tries) return; tries.set(ip, tries.get(ip) - 1); triesAll--; };
+    if (st === null) { if (m.station) ws.close(); else asPhone(ws, call, m, back); return; }
     if (st === 'other') { send(ws, { no: 'taken' }); ws.close(); return; }
     if (st === 'new' && !COPY && !list.add(call, m.station)) { send(ws, { no: 'full' }); ws.close(); return; }
     if (st === 'new' && !COPY) log(`${call} asks to be added`);
@@ -145,8 +147,11 @@ function first(ws, ip, browser) {
 function parse(raw) { try { const m = JSON.parse(raw.toString()); return m && typeof m === 'object' ? m : null; } catch { return null; } }
 
 // The list is also changed from outside (admin.js): approved stations go on at once, removed ones off.
+let seen = list.version;
 setInterval(() => {
-  if (!list.reload()) return;
+  list.reload();
+  if (list.version === seen) return;          // also when it was read again meanwhile, for a station that came
+  seen = list.version;
   for (const [call, ws] of [...waiting]) { const s = list.check(call, ws.key); if (s === 'ok') { waiting.delete(call); asStation(ws, call); } else if (s === 'other' || (s === 'new' && !COPY)) ws.close(); }
   for (const [call, ws] of [...online]) if (list.check(call, ws.key) !== 'ok') ws.close();
 }, LOCAL ? 200 : 3000).unref();
@@ -160,7 +165,7 @@ function asStation(ws, call) {
     const m = parse(raw), p = m && phones.get(m.to);
     if (!p || p.station !== ws) return;
     if (m.no) { send(p.ws, { no: /^[a-z]{1,12}$/.test(m.no) ? m.no : 'code' }); p.ws.close(); return; }
-    if (m.ok) { p.ok = true; p.until(PHONE_MS); send(p.ws, { ok: 1, pass: text(m.pass, 64) }); return; }
+    if (m.ok) { if (!p.ok) p.back(); p.ok = true; p.until(PHONE_MS); send(p.ws, { ok: 1, pass: text(m.pass, 64) }); return; }
     if (m.ask && !p.ok) { p.login = true; send(p.ws, { ask: { salt: text(m.ask.salt, 64), iterations: +m.ask.iterations || 0, nonce: text(m.ask.nonce, 64) } }); return; }
     if (m.wait && p.login && !p.ok) { p.until(WAIT_MS); send(p.ws, { wait: 1, backup: !!m.backup }); return; }
     const t = p.ok && intro(m);
@@ -169,11 +174,11 @@ function asStation(ws, call) {
   ws.on('close', () => { for (const p of [...phones.values()]) if (p.station === ws && !p.ok) p.ws.close(); if (online.get(call) === ws) { online.delete(call); log(`${call} gone`); } });
 }
 
-function asPhone(ws, call, m) {
+function asPhone(ws, call, m, back) {
   const station = online.get(call);
   if (!station) { send(ws, { no: 'station' }); ws.close(); return; }
   if (phones.size >= MAX_PHONES) { send(ws, { no: 'busy' }); ws.close(); return; }
-  const id = nextPhone++, p = { ws, station, ok: false, login: false, count: 0, until: ms => { clearTimeout(p.timer); p.timer = setTimeout(() => ws.close(), ms); } };
+  const id = nextPhone++, p = { ws, station, back, ok: false, login: false, count: 0, until: ms => { clearTimeout(p.timer); p.timer = setTimeout(() => ws.close(), ms); } };
   phones.set(id, p);
   p.until(PHONE_MS);
   send(station, { phone: id, name: text(m.name, 40), ...(m.pass ? { pass: text(m.pass, 64) } : m.code ? { code: text(m.code, 16) } : { login: 1 }) });
