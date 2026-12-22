@@ -39,6 +39,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
+import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
 import { parseCookie } from './http-cookie';
@@ -342,7 +343,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     const str = (i: number) => String(a[i] ?? '');
     switch (m) {
       case 'getSettings': return c.getSettings();
-      case 'saveSettings': return c.saveSettings(a[0] as Parameters<Core['saveSettings']>[0]);
+      case 'saveSettings': return c.saveSettings(guardWebSettings(a[0] as Parameters<Core['saveSettings']>[0], c.getSettings()));
       case 'listSerialPorts': return c.listSerialPorts();
       case 'openSession': return c.openSession(str(0));
       case 'closeSession': return c.closeSession(str(0));
