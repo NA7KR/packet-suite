@@ -41,6 +41,7 @@ import type { Core } from './core';
 import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
 import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
+import { parseCookie } from './http-cookie';
 
 const SESSION_MS = 12 * 3600_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -111,8 +112,13 @@ export class WebServer {
     }
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 3 * 1024 * 1024 });   // an SSTV picture to send: up to 800 × 616 RGB, base64
     this.server.on('upgrade', (req, sock, head) => {
-      if (req.url !== '/ws' || !this.authed(req) || !this.sameOrigin(req)) { sock.destroy(); return; }
-      this.wss!.handleUpgrade(req, sock, head, ws => this.client(ws));
+      try {
+        if (req.url !== '/ws' || !this.authed(req) || !this.sameOrigin(req)) { sock.destroy(); return; }
+        this.wss!.handleUpgrade(req, sock, head, ws => this.client(ws));
+      } catch {
+        // a malformed request (e.g. a bad cookie) must not crash the process
+        sock.destroy();
+      }
     });
     const host = w.bindAll ? '0.0.0.0' : '127.0.0.1';
     await new Promise<void>(resolve => {
@@ -144,11 +150,7 @@ export class WebServer {
   // ------------------------------------------------------------ auth
 
   private cookie(req: http.IncomingMessage, name: string) {
-    for (const part of (req.headers.cookie ?? '').split(';')) {
-      const [k, ...v] = part.trim().split('=');
-      if (k === name) return decodeURIComponent(v.join('='));
-    }
-    return undefined;
+    return parseCookie(req.headers.cookie, name);
   }
 
   private authed(req: http.IncomingMessage) {
