@@ -375,7 +375,8 @@ function doMsg(s: Session, args: string[], raw: string) {
 
 async function doPing(s: Session, args: string[]) {
   const host = args[0];
-  if (!host || !/^[A-Za-z0-9.\-:]+$/.test(host)) { s.say(helpFor('ping')!); return; }
+  // not starting with '-': ping would take it as an option
+  if (!host || !/^[A-Za-z0-9:][A-Za-z0-9.\-:]*$/.test(host)) { s.say(helpFor('ping')!); return; }
   const win = process.platform === 'win32';
   s.setState(`ping ${host}`);
   await new Promise<void>(resolve => {

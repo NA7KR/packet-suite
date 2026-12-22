@@ -39,8 +39,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
+import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
+import { parseCookie } from './http-cookie';
 
 const SESSION_MS = 12 * 3600_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -111,8 +113,13 @@ export class WebServer {
     }
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 3 * 1024 * 1024 });   // an SSTV picture to send: up to 800 × 616 RGB, base64
     this.server.on('upgrade', (req, sock, head) => {
-      if (req.url !== '/ws' || !this.authed(req) || !this.sameOrigin(req)) { sock.destroy(); return; }
-      this.wss!.handleUpgrade(req, sock, head, ws => this.client(ws));
+      try {
+        if (req.url !== '/ws' || !this.authed(req) || !this.sameOrigin(req)) { sock.destroy(); return; }
+        this.wss!.handleUpgrade(req, sock, head, ws => this.client(ws));
+      } catch {
+        // a malformed request (e.g. a bad cookie) must not crash the process
+        sock.destroy();
+      }
     });
     const host = w.bindAll ? '0.0.0.0' : '127.0.0.1';
     await new Promise<void>(resolve => {
@@ -144,11 +151,7 @@ export class WebServer {
   // ------------------------------------------------------------ auth
 
   private cookie(req: http.IncomingMessage, name: string) {
-    for (const part of (req.headers.cookie ?? '').split(';')) {
-      const [k, ...v] = part.trim().split('=');
-      if (k === name) return decodeURIComponent(v.join('='));
-    }
-    return undefined;
+    return parseCookie(req.headers.cookie, name);
   }
 
   private authed(req: http.IncomingMessage) {
@@ -214,10 +217,13 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       // The sign-in page needs its stylesheet and icon before login; an installed app its manifest, icons and service worker.
       if (p === '/styles.css') return this.styles(res);
       if (PUBLIC_FILES.has(p)) return this.static(res, p.slice(1));
-      if (p === '/login') return req.method === 'POST' ? this.login(req, res) : this.loginPage(res);
+      if (p === '/login') return req.method === 'POST' ? await this.login(req, res) : this.loginPage(res);
       if (p === '/logout') {
         const t = this.cookie(req, 'pt_session');
         if (t) this.tokens.delete(t);
+        // close the open WebSocket(s) too: otherwise a terminal/audio stream kept running after sign-out, since the
+        // token is only checked at the upgrade. DigiStation is single-user, so signing out signs out everywhere.
+        for (const c of this.wss?.clients ?? []) { try { c.close(1000, 'signed out'); } catch { /* already closing */ } }
         res.writeHead(303, { Location: '/login', 'Set-Cookie': 'pt_session=; Path=/; Max-Age=0' });
         res.end();
         return;
@@ -227,7 +233,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
         res.writeHead(401); res.end(); return;
       }
       if (p === '/' || p === '/index.html') return this.index(req, res);
-      if (p === '/upload' && req.method === 'POST') return this.upload(req, res, url.searchParams.get('name') ?? 'upload.bin');
+      if (p === '/upload' && req.method === 'POST') return await this.upload(req, res, url.searchParams.get('name') ?? 'upload.bin');
       if (p === '/download') return this.download(res, url.searchParams.get('path') ?? '');
       if (p.startsWith('/files/')) return this.listing(res, p.slice(7));
       if (/^\/[\w.-]+\.(js|css|png|svg|map)$/.test(p)) return this.static(res, p.slice(1));
@@ -310,9 +316,12 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
   // ------------------------------------------------------------ WebSocket API
 
   private client(ws: WebSocket) {
+    // a socket-level error (a bad frame, a reset) is emitted as 'error'; with no listener ws throws it uncaught
+    ws.on('error', () => { try { ws.terminate(); } catch { /* already gone */ } });
     ws.on('message', async raw => {
       let msg: { id: number; m: string; a: unknown[] };
       try { msg = JSON.parse(raw.toString()); } catch { return; }
+      if (!msg || typeof msg !== 'object') return; // JSON.parse('null') etc.: no id/method to answer
       try {
         const r = await this.call(msg.m, msg.a ?? []);
         ws.send(JSON.stringify({ id: msg.id, r: r ?? null }));
@@ -334,7 +343,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     const str = (i: number) => String(a[i] ?? '');
     switch (m) {
       case 'getSettings': return c.getSettings();
-      case 'saveSettings': return c.saveSettings(a[0] as Parameters<Core['saveSettings']>[0]);
+      case 'saveSettings': return c.saveSettings(guardWebSettings(a[0] as Parameters<Core['saveSettings']>[0], c.getSettings()));
       case 'listSerialPorts': return c.listSerialPorts();
       case 'openSession': return c.openSession(str(0));
       case 'closeSession': return c.closeSession(str(0));

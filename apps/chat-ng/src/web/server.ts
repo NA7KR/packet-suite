@@ -125,6 +125,7 @@ export class WebConsole {
 
   private onWs(ws: WebSocket, sess: Sess, ip: string) {
     this.wsSess.set(ws, sess);
+    ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, sysop: sess.sysop, build: BUILD, status: sess.mustChange ? null : this.chatView(sess) } }));
     let member: WebMember | null = null;
     let term: WebChannel | null = null;
@@ -206,7 +207,7 @@ export class WebConsole {
 
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
-    return m ? decodeURIComponent(m[1]) : '';
+    try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
   }
 
   /** Another app's Settings screen on this computer, for a sysop of this chat (packet-suite/suite.key). */

@@ -22,6 +22,7 @@ import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { AiSettings, LogSettings, Profile, RemoteSettings, Settings, WebSettings, WindowBounds } from '../shared/types';
 import { makePassword, type StoredPassword } from './remoteauth';
+import { parseSettings } from './settings-load';
 
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
@@ -73,13 +74,31 @@ export function defaults(): StoredSettings {
 }
 
 let cache: StoredSettings | null = null;
+let loadWarning: string | null = null;
+
+/** A one-time message if the settings file was corrupt and had to be set aside (the UI shows it at startup). */
+export function takeSettingsWarning(): string | null {
+  const w = loadWarning;
+  loadWarning = null;
+  return w;
+}
 
 function load(): StoredSettings {
   if (cache) return cache;
-  try {
-    cache = { ...defaults(), ...JSON.parse(fs.readFileSync(file(), 'utf8').replace(/^﻿/, '')) } as StoredSettings;
-  } catch {
-    cache = defaults();
+  let raw = '';
+  try { raw = fs.readFileSync(file(), 'utf8'); } catch { /* no file yet: use defaults quietly */ }
+  const { settings, corrupt } = parseSettings(raw, defaults());
+  cache = settings as StoredSettings;
+  if (corrupt) {
+    // Do not overwrite the unreadable file on the next save: keep it so the user can recover their settings.
+    const bad = `${file()}.bad-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.renameSync(file(), bad);
+      loadWarning = `Your settings file could not be read and was set aside as\n${bad}\nDigiStation started with default settings.`;
+    } catch (e) {
+      loadWarning = `Your settings file could not be read (${(e as Error).message}). DigiStation started with default settings.`;
+    }
+    console.error(`settings: ${loadWarning.replace(/\n/g, ' ')}`);
   }
   return cache!;
 }
@@ -87,8 +106,11 @@ function load(): StoredSettings {
 function persist(s: StoredSettings) {
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   const tmp = file() + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  // owner read/write only: the file holds the web password hash (and, where safeStorage is absent, in clear).
+  // mode on writeFileSync only applies when the file is created, so chmod the result too. No-op on Windows.
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file());
+  try { fs.chmodSync(file(), 0o600); } catch { /* not POSIX, or already right */ }
   cache = s;
 }
 

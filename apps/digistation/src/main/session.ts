@@ -242,9 +242,12 @@ export class Session {
     }
     this.transport = t;
     this.emit({ id: this.id, type: 'state', state: 'connecting' });
-    t.on('system', (m: string) => this.sys(m));
-    t.on('open', () => { this.connected = true; this.emit({ id: this.id, type: 'state', state: 'connected' }); });
+    // A replaced transport (reconnect) can still fire events — its socket ends a few seconds after close(). Ignore
+    // anything from a transport that is no longer the current one, so a stale 'close' can't tear down the new link.
+    t.on('system', (m: string) => { if (this.transport === t) this.sys(m); });
+    t.on('open', () => { if (this.transport !== t) return; this.connected = true; this.emit({ id: this.id, type: 'state', state: 'connected' }); });
     t.on('data', (d: Buffer) => {
+      if (this.transport !== t) return;
       this.lastRx = Date.now();
       if (this.tap) { this.tap(d); return; }
       if (this.yappAllowed()) {
@@ -264,6 +267,7 @@ export class Session {
       this.idle = setTimeout(() => this.stream.flush(), 400);
     });
     t.on('close', () => {
+      if (this.transport !== t) return;
       this.yappRx?.cancel('link lost', false);
       this.yappTx?.cancel('link lost');
       this.stream.flush();

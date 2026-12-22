@@ -165,6 +165,7 @@ export class WebConsole {
 
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
+    ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     const sysop = sess.priv >= SYSOP;
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, priv: sess.priv, build: BUILD, status: sysop ? this.status() : this.publicStatus() } }));
     let console: WebChannel | null = null;
@@ -250,7 +251,7 @@ export class WebConsole {
 
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
-    return m ? decodeURIComponent(m[1]) : '';
+    try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
   }
 
   /** Another app's Settings screen on this computer, for a sysop of this cluster (packet-suite/suite.key). */

@@ -31,6 +31,11 @@ type Waiter =
   | { kind: 'expect'; pat: string; resolve: (ok: boolean | null) => void; timer?: NodeJS.Timeout }
   | { kind: 'some'; resolve: (b: Buffer | null) => void; timer?: NodeJS.Timeout };
 
+/** the longest line taken from a station; no program or person sends one like this */
+export const MAX_LINE = 64 * 1024;
+/** the most kept while the session is busy with something else */
+export const MAX_WAITING = 4 * 1024 * 1024;
+
 export type ChannelKind = 'telnet' | 'ax25' | 'netrom' | 'rose' | 'vara' | 'ardop' | 'pactor' | 'local';
 
 export interface ChannelInfo {
@@ -55,6 +60,8 @@ export abstract class Channel extends EventEmitter {
   private buf: Buffer = Buffer.alloc(0);
   private waiter: Waiter | null = null;
   private skipLF = false;
+  /** sent more than we keep: nothing more is read, and the link is being closed */
+  private dropped = false;
 
   constructor(
     public call: string,
@@ -66,11 +73,27 @@ export abstract class Channel extends EventEmitter {
 
   /** transport → channel */
   protected feed(d: Buffer) {
-    if (!d.length) return;
+    if (!d.length || this.dropped) return;
     this.bytesIn += d.length;
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
     this.record('rx', d);
     this.pump();
+    this.checkSize();
+  }
+
+  /** Text without an end of line, or a flood nobody reads, would fill the memory: close the link instead. */
+  private checkSize() {
+    // waiting for a prompt: only the end of what came before it matters
+    if (this.waiter?.kind === 'expect' && this.buf.length > MAX_LINE) this.buf = Buffer.from(this.buf.subarray(-MAX_LINE));
+    const line = this.talk || this.waiter?.kind === 'line';
+    if (this.buf.length <= (line ? MAX_LINE : MAX_WAITING)) return;
+    bus.warn(this.kind, `${this.call || this.port}: ${line ? `a line over ${MAX_LINE / 1024} KB` : `over ${MAX_WAITING / 1048576} MB waiting`}, disconnected`);
+    this.dropped = true;
+    this.flushInput();
+    const w = this.waiter;
+    this.waiter = null;
+    if (w) { if (w.timer) clearTimeout(w.timer); (w.resolve as (v: null) => void)(null); }
+    this.disconnect();
   }
 
   /** transport → channel when the link is gone */
@@ -160,7 +183,7 @@ export abstract class Channel extends EventEmitter {
 
   /** Next line, or null on disconnect / timeout. */
   readLine(timeoutMs = 0): Promise<string | null> {
-    if (this.closed && !this.buf.length) return Promise.resolve(null);
+    if ((this.closed || this.dropped) && !this.buf.length) return Promise.resolve(null);
     return new Promise(resolve => {
       const w: Waiter = { kind: 'line', resolve };
       if (timeoutMs > 0) w.timer = setTimeout(() => { if (this.waiter === w) { this.waiter = null; resolve(null); } }, timeoutMs);
@@ -171,7 +194,7 @@ export abstract class Channel extends EventEmitter {
   }
 
   readBytes(n: number, timeoutMs = 0): Promise<Buffer | null> {
-    if (this.closed && this.buf.length < n) return Promise.resolve(null);
+    if ((this.closed || this.dropped) && this.buf.length < n) return Promise.resolve(null);
     return new Promise(resolve => {
       const w: Waiter = { kind: 'bytes', n, resolve };
       if (timeoutMs > 0) w.timer = setTimeout(() => { if (this.waiter === w) { this.waiter = null; resolve(null); } }, timeoutMs);
@@ -182,7 +205,7 @@ export abstract class Channel extends EventEmitter {
 
   /** Whatever has arrived (at least one byte), or null on disconnect / timeout. Used by gateway bridges. */
   readSome(timeoutMs = 0): Promise<Buffer | null> {
-    if (this.closed && !this.buf.length) return Promise.resolve(null);
+    if ((this.closed || this.dropped) && !this.buf.length) return Promise.resolve(null);
     return new Promise(resolve => {
       const w: Waiter = { kind: 'some', resolve };
       if (timeoutMs > 0) w.timer = setTimeout(() => { if (this.waiter === w) { this.waiter = null; resolve(null); } }, timeoutMs);
@@ -194,7 +217,7 @@ export abstract class Channel extends EventEmitter {
 
   /** Wait for `text` anywhere in the input (prompts without end of line, e.g. "Callsign :"). */
   expect(text: string, timeoutMs = 60000): Promise<boolean> {
-    if (this.closed) return Promise.resolve(false);
+    if (this.closed || this.dropped) return Promise.resolve(false);
     return new Promise(resolve => {
       const w: Waiter = { kind: 'expect', pat: text.toUpperCase(), resolve: v => resolve(!!v) };
       if (timeoutMs > 0) w.timer = setTimeout(() => { if (this.waiter === w) { this.waiter = null; resolve(false); } }, timeoutMs);

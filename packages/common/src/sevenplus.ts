@@ -117,6 +117,15 @@ const MAX_BLOCK_LINES = 512;
 const MAX_PARTS = 255;
 const MARKER = '\xb0\xb1\xb2';
 
+/**
+ * Can a file have these sizes? They come from another station's text and decide how much memory is set aside, so
+ * anything 7PLUS itself could not have made (over 255 parts of 512 lines) is refused.
+ */
+function sizesOk(length: number, blockLines: number, parts = MAX_PARTS): boolean {
+  return blockLines > 0 && blockLines <= MAX_BLOCK_LINES && parts > 0 && parts <= MAX_PARTS
+    && length >= 0 && Math.ceil(length / BYTES_PER_LINE) <= parts * blockLines;
+}
+
 const hex = (n: number, width: number) => n.toString(16).toUpperCase().padStart(width, '0');
 const splitLines = (text: string) => text.split(/\r\n|\r|\n/);
 const joinLines = (lines: string[]) => lines.join('\n') + '\n';
@@ -270,7 +279,7 @@ export function parsePart(text: string): ParsedPart | null {
   if (fields.length < 10) return null;
   const part = parseInt(fields[0], 10), parts = parseInt(fields[2], 10);
   const length = parseInt(fields[4], 10), blockLines = parseInt(fields[6], 16);
-  if (!(part > 0) || !(parts > 0) || !(length > 0) || !(blockLines > 0)) return null;
+  if (!(part > 0) || !(length > 0) || !sizesOk(length, blockLines, parts) || part > parts) return null;
 
   const hdrName = fields[3].toLowerCase();
   let fullName = hdrName;
@@ -343,7 +352,7 @@ export function parseErr(text: string): ErrReport | null {
   const blockLines = parseInt(m[2], 16);
   const fullName = m[3] || hdrName;
   const length = parseInt(m[4], 10);
-  if (!(blockLines > 0)) return null;
+  if (!sizesOk(length, blockLines)) return null;
 
   // optional CRC check: the "00" line must be followed by "CRC xxxx"
   const end = lines.findIndex((l, k) => k > start && l === '00');
@@ -411,7 +420,7 @@ export function parseCor(text: string): ParsedCor | null {
   const length = parseInt(m[2], 10);
   const blockLines = parseInt(m[3], 16);
   const timestamp = m[4] ? parseInt(m[4], 16) : 0;
-  if (!(blockLines > 0)) return null;
+  if (!(length > 0) || !sizesOk(length, blockLines)) return null;
 
   const kept = new Map<number, Buffer>();
   let part = 0;
@@ -445,6 +454,7 @@ export function assemble(parts: ParsedPart[], cors: ParsedCor[] = []): AssembleR
   if (!parts.length) return null;
   const ref = parts.find(p => p.part === 1) ?? parts[0];
   const { length, blockLines } = ref;
+  if (!sizesOk(length, blockLines, ref.parts)) return null;
   const totalLines = Math.ceil(length / BYTES_PER_LINE);
   const have = new Map<number, Buffer>();
   const seen = new Set<number>();

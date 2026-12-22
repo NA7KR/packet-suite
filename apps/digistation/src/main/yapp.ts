@@ -169,7 +169,7 @@ export class YappReceiver {
         }
         // a sender can lie about (or omit) the header size, so cap the running total too.
         if (this.maxBytes && this.got + len > this.maxBytes) return this.fail(`the file is too large (over ${this.maxBytes} bytes)`, true);
-        fs.writeSync(this.fd!, blk);
+        try { fs.writeSync(this.fd!, blk); } catch (e) { return this.fail(`cannot write the file: ${(e as Error).message}`, true); }
         this.got += len;
         this.buf = this.buf.subarray(need);
         const now = Date.now();
@@ -179,13 +179,17 @@ export class YappReceiver {
       if ((this.state === 'data' || this.state === 'end') && t === ETX) {
         this.buf = this.buf.subarray(2);
         this.cb.write(Buffer.from([ACK, 0x03]));   // AF
-        this.state = 'end';
-        fs.closeSync(this.fd!);
-        this.fd = null;
-        if (this.size && this.got !== this.size) return this.fail(`got ${this.got} of ${this.size} bytes`, true);
-        fs.renameSync(this.tmp, this.final);
-        this.tmp = '';
-        if (this.date) { try { fs.utimesSync(this.final, this.date, this.date); } catch { /* */ } }
+        // Finalise once: a repeated ETX (its AF was lost, so the sender sent EOF again) must only re-ACK, not
+        // close an already-closed fd (closeSync(null) threw) or rename an empty tmp path.
+        if (this.state === 'data') {
+          this.state = 'end';
+          try {
+            if (this.fd !== null) { fs.closeSync(this.fd); this.fd = null; }
+            if (this.size && this.got !== this.size) return this.fail(`got ${this.got} of ${this.size} bytes`, true);
+            if (this.tmp) { fs.renameSync(this.tmp, this.final); this.tmp = ''; }
+            if (this.date) { try { fs.utimesSync(this.final, this.date, this.date); } catch { /* keep the file even if the timestamp won't set */ } }
+          } catch (e) { return this.fail(`cannot save the file: ${(e as Error).message}`, true); }
+        }
         continue;
       }
       if (this.state === 'end' && t === EOT) {

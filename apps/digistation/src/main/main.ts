@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
 import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
-import { dirs } from './settings';
+import { dirs, takeSettingsWarning } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
@@ -33,9 +33,17 @@ import { setupClusterWindows } from './clusterwin';
 import { openLink, closeInAppWindows } from './links';
 import { setupNativeClusters } from './nativecluster';
 
+// Only one DigiStation at a time: a second copy would fight over the radio, the ports and the settings file (two
+// copies writing settings.json was in the review). Bail out before any migration or state is touched; the copy that
+// already holds the lock is brought to the front by the 'second-instance' handler below.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
 migrateFromPacketTerminal();
 
 let win: BrowserWindow | null = null;
+app.on('second-instance', () => {
+  if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+});
 const core = new Core();
 const rendererDir = path.join(__dirname, '..', 'web', 'renderer');
 const web = new WebServer(core, rendererDir);
@@ -370,6 +378,8 @@ app.whenReady().then(async () => {
   core.files.start();
   core.clock.start();
   createWindow();
+  const settingsWarning = takeSettingsWarning();
+  if (settingsWarning) dialog.showErrorBox('DigiStation settings', settingsWarning);
   remote.apply();
   void core.applyCatShare();
   await web.apply().catch(() => { /* reported in appInfo */ });

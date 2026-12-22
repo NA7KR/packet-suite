@@ -221,16 +221,21 @@ export class SevenPlus {
   tick(now = Date.now()) {
     if (!this.cfg.enabled) return;
     for (const row of this.list()) {
-      if (row.status !== 'collecting') continue;
-      if (this.cfg.giveUpDays > 0 && now - row.first_seen > this.cfg.giveUpDays * DAY) {
-        row.status = 'failed'; row.updated = now; this.save(row); this.removeParts(row.key);
-        bus.warn('7plus', `gave up on ${row.full_name}: still ${row.missing} lines missing after ${this.cfg.giveUpDays} days`);
-        continue;
-      }
-      const wait = this.cfg.requestAfterHours * HOUR;
-      if (wait > 0 && row.requests < this.cfg.maxRequests && now - row.updated >= wait && now - row.last_request >= wait) {
-        if (!this.tryDecode(row.key)) this.request(row.key, false, now);
-      }
+      // one file that can't be handled must not stop the others from being asked for
+      try { this.tickRow(row, now); } catch (e) { bus.warn('7plus', `${row.full_name}: ${(e as Error).message}`); }
+    }
+  }
+
+  private tickRow(row: SpRow, now: number) {
+    if (row.status !== 'collecting') return;
+    if (this.cfg.giveUpDays > 0 && now - row.first_seen > this.cfg.giveUpDays * DAY) {
+      row.status = 'failed'; row.updated = now; this.save(row); this.removeParts(row.key);
+      bus.warn('7plus', `gave up on ${row.full_name}: still ${row.missing} lines missing after ${this.cfg.giveUpDays} days`);
+      return;
+    }
+    const wait = this.cfg.requestAfterHours * HOUR;
+    if (wait > 0 && row.requests < this.cfg.maxRequests && now - row.updated >= wait && now - row.last_request >= wait) {
+      if (!this.tryDecode(row.key)) this.request(row.key, false, now);
     }
   }
 
