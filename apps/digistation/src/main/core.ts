@@ -185,6 +185,7 @@ export class Core extends EventEmitter {
       myGrid: () => f().myGrid,
       ft8code: () => findFt8code(findJt9(f().jt9Path)),
       rig: () => this.rig,
+      split: () => getSettings().rig?.split ?? 'none',
       rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
       play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel, f().txLevel ?? 0.3) : Promise.reject(new Error('Audio is not available')),
       stopPlay: () => this.audio?.stopPlay(),
@@ -551,6 +552,7 @@ export class Core extends EventEmitter {
         let missed = 0, asking = false;
         const poll = async () => {
           if (asking) return;
+          if (this.tx.state().transmitting || this.tx.state().tuning) return; // don't read/sync the dial mid-transmit — split may have shifted it
           asking = true;
           const sets = this.dialSets;
           const hz = await rig.getFreq().catch(() => null);

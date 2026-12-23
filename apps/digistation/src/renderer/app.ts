@@ -1044,6 +1044,7 @@ async function editSettings() {
     if (rigIn.rigctldPath) rs.rigctldPath = v('rigctldPath') || undefined;
     if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
     if (rigIn.mode) rs.mode = (rigIn.mode as HTMLSelectElement).value as 'USB' | 'DATA';
+    if (rigIn.split) rs.split = (rigIn.split as HTMLSelectElement).value as 'none' | 'fake' | 'rig';
   };
   let models: { id: number; name: string }[] = [];
   const serialPorts = api.listSerialPorts();
@@ -1090,6 +1091,9 @@ async function editSettings() {
       const mode = h('select', {}, ...(['DATA', 'USB'] as const).map(m => h('option', { value: m, selected: (rs.mode ?? 'DATA') === m }, m === 'DATA' ? 'Data (DATA-U)' : 'USB'))) as HTMLSelectElement;
       rigIn.mode = mode;
       kids.push(field('Transmit mode', mode, '', 'The radio is put in this mode for FT8 / FT4; most data uses DATA-U'));
+      const split = h('select', {}, ...([['none', 'None'], ['fake', 'Fake It'], ['rig', 'Rig']] as const).map(([v, l]) => h('option', { value: v, selected: (rs.split ?? 'none') === v }, l))) as HTMLSelectElement;
+      rigIn.split = split;
+      kids.push(field('Split', split, '', 'Keeps the transmit tone in the flat part of the passband (like WSJT-X). Fake It shifts the VFO on transmit, then puts it back; Rig uses the radio\'s own VFO-B split (Hamlib).'));
       const qsy = h('input', { type: 'checkbox', checked: rs.qsy !== false }) as HTMLInputElement;
       rigIn.qsy = qsy;
       kids.push(h('label', { class: 'check full' }, qsy, 'Change the radio\'s frequency when I pick a band'));

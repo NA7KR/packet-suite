@@ -784,6 +784,9 @@ export interface RigSettings {
   qsy?: boolean;
   /** radio mode set for FT8/FT4 on transmit: 'USB' (phone passband) or 'DATA' (data-U); default DATA */
   mode?: 'USB' | 'DATA';
+  /** split for FT8/FT4, like WSJT-X, to keep the audio tone in the flat part of the passband: 'none' (default),
+   *  'fake' (shift the one VFO on transmit, then put it back), or 'rig' (the radio's own VFO-B split; Hamlib, else fake) */
+  split?: 'none' | 'fake' | 'rig';
 }
 
 export interface SwrSettings {

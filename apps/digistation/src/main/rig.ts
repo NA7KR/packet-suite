@@ -45,6 +45,8 @@ export interface Rig extends EventEmitter {
   /** best match the radio offers; a radio without the mode is left as it is */
   setMode(m: RadioMode): Promise<void>;
   ptt(on: boolean): Promise<void>;
+  /** optional: the radio's own split — put the TX VFO on this frequency, or null to turn split off. Rigs without it fall back to a VFO shift. */
+  setSplit?(txHz: number | null): Promise<void>;
 }
 
 /**
@@ -299,6 +301,12 @@ export class HamlibRig extends EventEmitter implements Rig {
   }
 
   ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
+
+  async setSplit(txHz: number | null) {
+    if (txHz === null) { await this.simple('S 0 VFOA').catch(() => undefined); return; }
+    await this.simple('S 1 VFOB');           // split on, transmit on VFO B
+    await this.simple(`I ${Math.round(txHz)}`); // VFO B frequency
+  }
 
   close() {
     this.sock?.end(); this.sock = null;
