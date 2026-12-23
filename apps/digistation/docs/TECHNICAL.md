@@ -151,6 +151,10 @@ needs its type in `shared/types.ts` and a default in `settings.ts` (or it is opt
 system offers it, and are never sent to a window. `web-settings-guard.ts` keeps the web interface from changing paths and
 certificates.
 
+In the Settings window (`settingsview.ts`) an option is one `row` in a `section` of its page: name, control, short help. Put it
+in `more` if few people need it, in `when` if it only matters with another one on; the search finds it by itself. Read it back in
+the `submit` handler, add it to the list in `scripts/settings-test.js`, and describe it in the README's page of that name.
+
 The data folder (Documents/DigiStation unless changed; `dirs` in `settings.ts`):
 
 | Folder | Holds | Written by |
@@ -208,6 +212,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `remote.ts`, `remoteauth.ts`, `remotelink.ts` | Who may do what from away. `remote-server/phone.html` speaks the same messages, and phones may still have the old page | `remote`, `remoteauth`, `remotetx`, `scripts/remote-*-test.js` |
 | `remote-server/` | Stations of every version that are connected to it | `scripts/remote-server-test.js` and the other `remote-*` ones |
 | A preload file | Its window: `audio.ts` and `cluster.ts` each keep their own copy of the types | start that window |
+| `settingsview.ts`, `setRow` and the others in `ui.ts` | Every option; texts all over the app say "Settings → page" | `scripts/settings-test.js`, `scripts/web-layout-test.js`; a renamed page or option: search `src`, `remote-server`, `scripts` and the README for it |
 | `styles.css` | Light and dark theme are switched by replacing its `@media (prefers-color-scheme: …)` text | `webfixes`, `scripts/web-layout-test.js` |
 | `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js` |
 
@@ -489,6 +494,7 @@ are screens in `src/renderer`.
 | [scripts/freqbar-test.js](../scripts/freqbar-test.js) | The frequency bar. |
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
+| [scripts/settings-test.js](../scripts/settings-test.js) | The Settings window: every option can be reached and is saved. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
