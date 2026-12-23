@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : What the chat server counts for its Stats page.
+ *
  * Stats page: what the chat server records (data/stats.db, optionally copied to MySQL) and what
  * the page shows. The log, the archive and the queries are shared with URONode-NG and FBB-NG
  * (packages/common).
@@ -34,6 +36,7 @@ import { bus } from './bus';
 export { RANGES, StatsArchive, maskMysql, unmaskMysql } from '@na7kr/packet-common/dist/stats';
 export type { Range } from '@na7kr/packet-common/dist/stats';
 
+/** Everything the page shows. */
 export interface ChatStatsResult {
   buckets: { local: number; remote: number; logins: number; users: number; links: number }[];
   totals: { messages: number; local: number; remote: number; talkers: number; logins: number; users: number; links: number; linkNodes: number; linkSecs: number };
@@ -45,6 +48,7 @@ export interface ChatStatsResult {
   links: { k: string; n: number; secs: number }[];
 }
 
+/** Notes logins, lines and links as they happen, and counts them for the page. */
 export class ChatStats {
   readonly log: StatLog;
   readonly archive: StatsArchive;
@@ -52,6 +56,7 @@ export class ChatStats {
   private logins = new WeakMap<Member, number>();
   private links = new WeakMap<object, number>();
 
+  /** Open the log, and say what the page wants to know. */
   constructor(private chat: ChatServer, dataDir: string) {
     this.log = new StatLog(path.join(dataDir, 'stats.db'));
     this.archive = new StatsArchive(this.log, () => chat.cfg.mysql, () => chat.call, bus);
@@ -79,14 +84,22 @@ export class ChatStats {
     });
   }
 
+  /** Begin the copy to MySQL, when it is switched on. */
   start() { this.archive.start(); }
+  /** Write what is still in memory and close. */
   stop() { this.archive.stop(); this.log.close(); }
 
+  /** The counts for a range. Only a sysop gets the list of users. */
   get(range: Range, sysop: boolean) { return this.engine.get(range, sysop); }
 
+  /** A user came on. */
   joined(m: Member, call: string) { this.logins.set(m, this.log.add('login', call, m.kind)); }
+  /** A user left: note how long they were on. */
   left(m: Member) { const id = this.logins.get(m); if (id) { this.logins.delete(m); this.log.end(id); } }
+  /** A line was said. */
   said(call: string, node: string, topic: string) { this.log.add('msg', call, node.toUpperCase(), topic); }
+  /** A link came up. */
   linkUp(c: object, call: string, alias: string, outgoing: boolean) { this.links.set(c, this.log.add('link', call, outgoing ? 'out' : 'in', alias)); }
+  /** A link closed: note how long it was up. */
   linkDown(c: object) { const id = this.links.get(c); if (id) { this.links.delete(c); this.log.end(id); } }
 }

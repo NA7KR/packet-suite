@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Terminal page.
+ *
  * The web page's Terminal: a signed-in user gets the same chat session as telnet in the browser, and is in
  * the chat from either the Terminal or the Chat page, not both.
  */

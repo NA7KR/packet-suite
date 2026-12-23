@@ -1,6 +1,6 @@
 /**
  * File Name suite.test.ts
- * NA7KR Chat-NG - Packet Radio Chat Server
+ * NA7KR Packet Suite - Chat-NG
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Settings screen: one app reaching another with the suite key.
+ *
  * Settings for the whole station, through two real apps on one computer: the chat's console shows and saves the
  * node's settings (forwarded with the suite key), only for a sysop of both, and Save on Station writes the station
  * file and asks for the apply step. (Runs last in the suite's tests, so URONode-NG is already built.)
@@ -72,6 +74,7 @@ const NODE = uro.boot(path.join(root, 'uronode-ng'), () => {});
 after(async () => { await CHAT.stop?.(); await NODE.stop?.(); fs.rmSync(root, { recursive: true, force: true }); });
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Sign in to a web page; gives back the cookie. */
 async function signIn(call: string, pw: string) {
   CHAT.chat.store.ensureUser(call);
   CHAT.chat.store.updateUser(call, { password: Store.hashPassword(pw) });

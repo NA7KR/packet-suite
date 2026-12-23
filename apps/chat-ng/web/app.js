@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Web console
+ * Purpose : The chat's web pages, one function in VIEWS for each.
  */
 'use strict';
 /* Chat-NG web page. Plain JS, no build step. All text goes in
@@ -23,6 +26,10 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 
+/**
+ * Make an element: attributes, "on..." handlers, then its children. Text is always put in as text, so nothing anyone
+ * says can become HTML.
+ */
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -34,6 +41,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked') el.checked = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
+  /** A child: an element, a text, a list of them, or nothing. */
   const add = k => {
     if (k === null || k === undefined || k === false) return;
     if (Array.isArray(k)) k.forEach(add);
@@ -45,6 +53,7 @@ function h(tag, attrs, ...kids) {
 
 // ------------------------------------------------------------------ api
 
+/** One request to the server. A 401 brings back the sign-in; any other error is thrown with the server's own words. */
 async function api(method, url, body) {
   const r = await fetch(url, {
     method,
@@ -59,6 +68,7 @@ async function api(method, url, body) {
 }
 const get = u => api('GET', u);
 
+/** A short message in the corner; an error stays longer. */
 function toast(text, err = false) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, text);
   $('#toasts').append(t);
@@ -71,6 +81,7 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 const pad = n => String(n).padStart(2, '0');
 const utc = t => { const d = new Date(t); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z`; };
 const utcDate = t => { const d = new Date(t); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${utc(t)}`; };
+/** How long ago, in one unit. */
 function ago(t) {
   if (!t) return 'never';
   const s = Math.max(0, (Date.now() - t) / 1000);
@@ -79,6 +90,7 @@ function ago(t) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+/** How long since, in one or two units. */
 function dur(t) {
   const s = Math.floor((Date.now() - t) / 1000);
   if (s < 60) return `${s}s`;
@@ -92,6 +104,7 @@ const pill = (ok, yes, no, warn = true) => h('span', { class: 'pill ' + (ok ? 'o
 
 const S = { me: null, status: null, view: 'chat', live: {}, logs: [], ws: null, termBuf: '', termOpen: false, chat: { joined: false, topic: null, lines: [], unread: 0 } };
 
+/** Back to the sign-in, and stop the live feed. */
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
@@ -110,6 +123,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', guard(async () => { await api('POST', '/api/logout', {}); showLogin(); }));
 
+/** Dark or light, remembered in this browser. */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('chat-theme', t); } catch { /* private mode */ }
@@ -120,6 +134,7 @@ $('#theme-btn').addEventListener('click', () => applyTheme(document.documentElem
 function getPath(o, p) { return p.split('.').reduce((a, k) => (a == null ? a : a[k]), o); }
 function setPath(o, p, v) { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => (a[k] ??= {}), o); t[last] = v; }
 
+/** One form field tied to a value: `path` may go deeper ("connect.host"), `kind` is the type of field. */
 function field(obj, path, label, kind = 'text', options = null, cls = '') {
   const v = getPath(obj, path);
   let input;
@@ -154,6 +169,7 @@ function pasteLines(e, input, sendLine, { skipBlank = false } = {}) {
 
 function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 
+/** The live feed; after a drop it connects again and goes back into the chat. */
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   S.ws = ws;
@@ -190,6 +206,7 @@ function connectWs() {
   };
 }
 
+/** Who is on, in the title and the menu. */
 function setStatus(s) {
   if (!s) return;
   S.status = s;
@@ -202,6 +219,7 @@ function setStatus(s) {
 
 function joinChat() { if (!S.chat.joined) wsSend({ type: 'chat-join' }); }
 
+/** Something happened on the chat: keep it, count it when another page is open, and show it. */
 function chatEvent(e) {
   S.chat.lines.push(e);
   if (S.chat.lines.length > 800) S.chat.lines.splice(0, S.chat.lines.length - 800);
@@ -213,6 +231,7 @@ function chatEvent(e) {
   }
 }
 
+/** What was said before, put in front of what came in live. */
 async function loadHistory() {
   try {
     const hist = await get(`/api/history?topic=${encodeURIComponent(S.chat.topic || '')}`);
@@ -236,6 +255,7 @@ function applyRole() {
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
 }
 
+/** Draw the page named in the address. Whatever the old page had live is dropped first. */
 async function render() {
   const v = (location.hash.replace(/^#\/?/, '') || 'chat').split('?')[0];
   S.view = VIEWS[v] && (isSysop() || USER_VIEWS.has(v)) ? v : 'chat';
@@ -256,6 +276,10 @@ function actions(...btns) { $('#top-actions').replaceChildren(...btns); }
 function card(title, body, extra) {
   return h('div', { class: 'card' }, h('div', { class: 'card-head' }, title, h('span', { class: 'spacer' }), extra), body);
 }
+/**
+ * A table from column definitions (`t` title, `f` cell, `num` right-aligned, `cls` class), or a line of text when it
+ * is empty.
+ */
 function table(cols, rows, onclick, empty = 'Nothing here yet.') {
   if (!rows.length) return h('div', { class: 'empty' }, empty);
   return h('div', { class: 'table-wrap' }, h('table', {},
@@ -268,6 +292,7 @@ function closeDrawer() { $('#drawer').classList.add('hidden'); $('#drawer-panel'
 $('#drawer').addEventListener('click', e => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 const drawerHead = (title, ...extra) => h('div', { class: 'drawer-head' }, h('h2', {}, title), ...extra, h('button', { class: 'btn ghost x', onclick: closeDrawer }, '✕'));
+/** One line of the log, in the browser's own time. */
 function logRow(e) {
   const d = new Date(e.ts);
   return h('div', { class: 'row' }, h('span', { class: 'muted' }, `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`),
@@ -279,6 +304,7 @@ function logRow(e) {
 const hhmm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const sameText = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase();
 
+/** One line of the chat. */
 function chatLine(e) {
   const me = S.me?.call;
   const time = h('span', { class: 'when', title: utcDate(e.ts) }, hhmm(e.ts));
@@ -440,6 +466,7 @@ VIEWS.links = async view => {
   S.live.status = () => { if (pending) return; pending = true; setTimeout(() => { pending = false; if (S.view === 'links') void draw(); }, 1000); };
 };
 
+/** The form of one link; without a call it is a new one. */
 async function editLink(call) {
   const cfg = await get('/api/config');
   const idx = call ? cfg.links.findIndex(l => l.call === call) : -1;
@@ -447,6 +474,7 @@ async function editLink(call) {
     : { call: '', alias: '', enabled: true, outbound: true, connect: { via: 'telnet', host: '', port: 3600, login: [{ expect: 'Callsign', send: '$C' }], script: [] }, password: '' };
   const sec = (title, ...kids) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, title), h('div', { class: 'card-body form-grid' }, ...kids));
   const loginBox = h('div');
+  /** The login steps, drawn again after one is added or removed. */
   const drawLogin = () => loginBox.replaceChildren(
     ...l.connect.login.map((s, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
       field(s, 'expect', `Wait for (step ${i + 1})`), field(s, 'send', 'Then send ($C = our chat call)'),
@@ -497,6 +525,7 @@ VIEWS.users = async view => {
   h('div', { class: 'muted' }, 'Everyone who joins gets a record. Through the node (CHAT) the callsign is enough; over telnet from the internet and on this page a password is needed.'));
 };
 
+/** The form of one user. The password is only sent when one is typed. */
 async function editUser(call) {
   const u = await get(`/api/users/${encodeURIComponent(call)}`);
   const e = { name: u.name, qth: u.qth, sysop: u.sysop, lockout: u.lockout, password: '' };
@@ -560,6 +589,7 @@ VIEWS.stats = view => statsPage(view, (s, per) => {
 
 // ------------------------------------------------------------------ my account
 
+/** Choose a new password; `forced` = the sysop had set a temporary one. */
 function passwordForm(onDone, forced) {
   const f = { old: '', new: '', again: '' };
   const err = h('div', { class: 'error' });
@@ -594,6 +624,7 @@ VIEWS.account = async view => {
     card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
 };
 
+/** Nothing else is shown until a password of their own is chosen. */
 function forcedChange() {
   $('#login').classList.add('hidden');
   $('#app').classList.add('hidden');
@@ -606,6 +637,7 @@ function forcedChange() {
 
 // ------------------------------------------------------------------ boot
 
+/** Signed in: show the pages this user may see. */
 async function start() {
   if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');

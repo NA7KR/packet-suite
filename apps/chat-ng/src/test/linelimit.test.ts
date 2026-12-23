@@ -1,5 +1,5 @@
 /**
- * File Name channel.ts
+ * File Name linelimit.test.ts
  * NA7KR Packet Suite - Chat-NG
  * Copyright (c) 2026 NA7KR
  *
@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : A line that never ends does not fill the memory.
  */
 /* A station that never ends its line, or floods a busy session, is disconnected instead of filling the memory. */
 import { test } from 'node:test';
