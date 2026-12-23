@@ -65,6 +65,9 @@ export interface SpotIn {
   freq: number; call: string; comment: string; spotter: string; origin: string; ip?: string; time?: number;
 }
 
+/** Did this come from another node, with no hop left (`rawLine` null)? Then it ends here. */
+const noHopsLeft = (fromLink: NodeLink | undefined, rawLine: string | null) => !!fromLink && rawLine === null;
+
 /** The one object everything else works with. It also tells the web console what happens, as events. */
 export class Cluster extends EventEmitter {
   readonly startedAt = Date.now();
@@ -114,6 +117,9 @@ export class Cluster extends EventEmitter {
     return true;
   }
 
+  /** As if this key was never seen. */
+  forget(key: string) { this.seen.delete(key); }
+
   /** Every minute: forget what is too old, and every six hours remove old spots. */
   private housekeep() {
     const now = Date.now();
@@ -155,7 +161,10 @@ export class Cluster extends EventEmitter {
 
   /** A link finished its handshake: it now takes part in the traffic. */
   linkUp(link: NodeLink) {
+    const old = this.links.get(link.call);
     this.links.set(link.call, link);
+    // two links with one node: the new one stays. It is in the list already, so the end of the old one takes nothing along.
+    if (old && old !== link) { bus.warn('link', `${link.call} is linked again; closing the old link`); old.close(); }
     const n = this.route.get(link.call) ?? this.newNode(link.call, link.call);
     n.via = link.call;
     n.updated = Date.now();
@@ -286,7 +295,7 @@ export class Cluster extends EventEmitter {
    * A spot from a local user or a link. Returns an error text for a local
    * user when it is refused, otherwise null.
    */
-  spot(s: SpotIn, fromLink?: NodeLink, rawLine?: string): string | null {
+  spot(s: SpotIn, fromLink?: NodeLink, rawLine: string | null = null): string | null {
     const time = s.time ?? Math.floor(Date.now() / 60_000) * 60_000;
     const call = s.call.toUpperCase(), spotter = s.spotter.toUpperCase();
     if (!(s.freq > 0)) return 'Invalid frequency';
@@ -303,8 +312,8 @@ export class Cluster extends EventEmitter {
     const saved = this.store.addSpot({ freq: s.freq, call, time, comment: s.comment ?? '', spotter, origin: s.origin, ip: s.ip ?? '' });
     this.deliverSpot(saved);
     for (const l of this.links.values()) {
-      if (l === fromLink || !l.ready) continue;
-      l.sendSpot(saved, fromLink ? rawLine : undefined);
+      if (l === fromLink || !l.ready || noHopsLeft(fromLink, rawLine)) continue;
+      l.sendSpot(saved, rawLine ?? undefined);
     }
     this.emit('spot', saved);
     return null;
@@ -338,11 +347,12 @@ export class Cluster extends EventEmitter {
   // ------------------------------------------------------------ announce / talk
 
   /**
+   * An announcement from a user or a link. False when it was dropped, because the same was said in the last 3 hours.
    * to: '*' full (all nodes), 'LOCAL' this node only, 'SYSOP' sysops, a node call, or 'WX'.
    */
-  announce(from: string, to: string, text: string, opts: { sysop?: boolean; wx?: boolean; origin?: string } = {}, fromLink?: NodeLink, rawLine?: string) {
+  announce(from: string, to: string, text: string, opts: { sysop?: boolean; wx?: boolean; origin?: string } = {}, fromLink?: NodeLink, rawLine: string | null = null): boolean {
     const origin = opts.origin ?? this.call;
-    if (!this.fresh(`ann|${from}|${to}|${text}`, 3 * 3600_000)) return;
+    if (!this.fresh(`ann|${from}|${to}|${text}`, 3 * 3600_000)) return false;
     this.store.addAnn({ time: Date.now(), from_call: from, to, text, origin, sysop: opts.sysop ? 1 : 0 });
     const target = opts.wx ? 'WX' : to === '*' ? 'ALL' : to;
     const line = `To ${target} de ${from}: ${text}`;
@@ -355,9 +365,10 @@ export class Cluster extends EventEmitter {
       u.deliver(opts.wx ? 'wx' : 'ann', line + (Store.flag(usr, 'beep') ? '\x07' : ''));
     }
     this.emit('announce', { time: Date.now(), from, to, text, origin, wx: !!opts.wx });
-    if (to === 'LOCAL' || to === this.call) return;
+    if (to === 'LOCAL' || to === this.call || noHopsLeft(fromLink, rawLine)) return true;
     const t = pc9xT();
-    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendAnnounce(from, to, text, !!opts.sysop, !!opts.wx, origin, fromLink ? rawLine : undefined, t);
+    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendAnnounce(from, to, text, !!opts.sysop, !!opts.wx, origin, rawLine ?? undefined, t);
+    return true;
   }
 
   /** Talk to a user here or elsewhere. Returns a message for the sender. */
@@ -384,7 +395,7 @@ export class Cluster extends EventEmitter {
   // ------------------------------------------------------------ WWV / WCY
 
   /** A WWV report from a user or a link: keep it, show it, pass it on. */
-  wwv(w: { time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine?: string) {
+  wwv(w: { time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine: string | null = null) {
     if (this.store.isDupeWwv(w.time, w.logger) || !this.fresh(`wwv|${w.time}|${w.logger}`)) return;
     this.store.addWwv(w);
     const line = `WWV de ${w.logger} <${new Date(w.time).getUTCHours().toString().padStart(2, '0')}>:   SFI=${w.sfi}, A=${w.a}, K=${w.k}, ${w.forecast}`;
@@ -394,11 +405,12 @@ export class Cluster extends EventEmitter {
       u.deliver('wwv', line);
     }
     this.emit('wwv', w);
-    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendWwv(w, fromLink ? rawLine : undefined);
+    if (noHopsLeft(fromLink, rawLine)) return;
+    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendWwv(w, rawLine ?? undefined);
   }
 
   /** A WCY report, in the same way. */
-  wcy(w: { time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine?: string) {
+  wcy(w: { time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine: string | null = null) {
     if (this.store.isDupeWcy(w.time) || !this.fresh(`wcy|${w.time}`)) return;
     this.store.addWcy(w);
     const line = `WCY de ${w.logger} <${new Date(w.time).getUTCHours().toString().padStart(2, '0')}> : K=${w.k} expK=${w.expk} A=${w.a} R=${w.r} SFI=${w.sfi} SA=${w.sa} GMF=${w.gmf} Au=${w.aurora}`;
@@ -408,7 +420,8 @@ export class Cluster extends EventEmitter {
       u.deliver('wcy', line);
     }
     this.emit('wcy', w);
-    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendWcy(w, fromLink ? rawLine : undefined);
+    if (noHopsLeft(fromLink, rawLine)) return;
+    for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendWcy(w, rawLine ?? undefined);
   }
 
   // ------------------------------------------------------------ users
@@ -426,8 +439,18 @@ export class Cluster extends EventEmitter {
     return !!u && NODE_SORTS.has(u.sort);
   }
 
+  /** partners' filters, read when they are first needed */
+  private inFilters = new Map<string, FilterSet>();
+  /** The sysop's input filter for a partner ("reject/spots <node> input ..."): may this come in from there? */
+  acceptsFrom(partner: string, kind: string, x: FilterItem): boolean {
+    let f = this.inFilters.get(partner);
+    if (!f) { f = parseFilters(this.store.getUser(partner)?.filters ?? ''); this.inFilters.set(partner, f); }
+    return passes(f, `${kind}_in`, x);
+  }
+
   /** The user's filters were changed: use the new ones at once. */
   reloadFilters(call: string) {
+    this.inFilters.delete(call.toUpperCase());
     const u = this.locals.get(call.toUpperCase());
     if (u) u.filters = parseFilters(u.user().filters);
   }

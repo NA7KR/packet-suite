@@ -416,6 +416,8 @@ export class Ax25Link extends EventEmitter {
         this.state = 'connected';
         this.retries = 0;
         this.peerBusy = false;
+        this.rejSent = false;
+        this.answeredNr = -1;
         this.stopT1();
         this.out(this.frame('UA', false, f.pf));
         this.startT3();

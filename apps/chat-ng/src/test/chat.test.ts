@@ -235,3 +235,61 @@ test('we call a BPQ chat server through a node: script, [BPQChatServer-], *RTL, 
   ua.close();
   srv.close();
 });
+
+/** GB7BPQ-1 calls us and the link comes up. */
+async function bpqLink() {
+  const t = new Term(PA);
+  await t.wait(/Callsign : /);
+  t.send('GB7BPQ-1');
+  await t.wait(/\[BPQChatServer-[^\]]+\]\r/);
+  t.send('*RTL');
+  return t;
+}
+const circuitsOf = (call: string) => [...A.chat.circuits].filter(c => c.link.call === call);
+
+test('a partner that stops answering is polled once and then dropped', async () => {
+  const ua = await login(PA, 'K7EEE', 'Eve');
+  const bpq = await bpqLink();
+  await bpq.wait(/OK\r/);
+  bpq.send('\x01KGB7BPQ-1 AA1AA-4 6.0.25.40');
+  await bpq.wait(/\x01RAA1AA-4 GB7BPQ-1\r/);
+  bpq.send('\x01RGB7BPQ-1 AA1AA-4');
+  await until(() => circuitsOf('GB7BPQ-1')[0]?.pollSent === 0);
+  const chat = A.chat as any;
+  /** The 10-second clock, `sec` seconds from now. */
+  const at = async (sec: number) => { chat.now = () => Date.now() + sec * 1000; chat.tick(); await sleep(60); };
+  try {
+    bpq.buf = '';
+    for (const s of [65, 75, 85]) await at(s);
+    assert.equal((bpq.buf.match(/\x01PAA1AA-4 GB7BPQ-1/g) ?? []).length, 1, 'one poll, not one every 10 seconds');
+    assert.equal(circuitsOf('GB7BPQ-1').length, 1);
+    await at(105);
+    assert.equal(circuitsOf('GB7BPQ-1').length, 0, 'dropped');
+    assert.equal(A.chat.nodes.has('GB7BPQ-1'), false);
+  } finally { delete chat.now; bpq.close(); ua.close(); }
+});
+
+test('a partner that calls again gets its link, and one that is reached another way does not', async () => {
+  const ua = await login(PA, 'K7FFF', 'Finn');
+  const first = await bpqLink();
+  await first.wait(/OK\r/);
+  const old = circuitsOf('GB7BPQ-1')[0];
+  // the link broke at its side only; it calls again
+  const second = await bpqLink();
+  await second.wait(/OK\r/);
+  await second.wait(/\x01JAA1AA-4 K7FFF Finn \?\r/);
+  assert.equal(old.state, 'closed');
+  assert.equal(circuitsOf('GB7BPQ-1').length, 1);
+  assert.equal(A.chat.nodes.get('GB7BPQ-1')!.via, circuitsOf('GB7BPQ-1')[0]);
+  // a node behind it wants a link of its own: that would make a loop
+  A.chat.cfg.links.push({ call: 'GB7THR-1', alias: 'THRCHT', enabled: true, outbound: false, password: '', connect: { via: 'telnet', host: '', port: 23, login: [], script: [] } });
+  second.send('\x01NGB7BPQ-1 GB7THR-1 THRCHT 6.0.24.1');
+  await until(() => A.chat.nodes.has('GB7THR-1'));
+  const third = new Term(PA);
+  await third.wait(/Callsign : /);
+  third.send('GB7THR-1');
+  await third.wait(/\[BPQChatServer-[^\]]+\]\r/);
+  third.send('*RTL');
+  await third.wait(/Refusing link/);
+  for (const t of [first, second, third, ua]) t.close();
+});

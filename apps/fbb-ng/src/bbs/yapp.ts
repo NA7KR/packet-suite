@@ -70,7 +70,12 @@ export async function yappSend(ch: Channel, name: string, data: Buffer, mtime: D
   // header: SOH len name NUL size NUL [yappc date NUL]
   const dosDate = ((mtime.getFullYear() - 1980) << 9) | ((mtime.getMonth() + 1) << 5) | mtime.getDate();
   const dosTime = (mtime.getHours() << 11) | (mtime.getMinutes() << 5) | Math.floor(mtime.getSeconds() / 2);
-  const hdr = Buffer.from(`${name}\0${data.length}\0${((dosDate << 16) | dosTime).toString(16).padStart(8, '0')}\0`, 'latin1');
+  // the length is one byte, so a very long name is cut; its extension stays
+  const rest = `\0${data.length}\0${((dosDate << 16) | dosTime).toString(16).padStart(8, '0')}\0`;
+  const max = 255 - rest.length;
+  const ext = /\.[^.]{1,10}$/.exec(name)?.[0] ?? '';
+  const short = name.length > max ? name.slice(0, max - ext.length) + ext : name;
+  const hdr = Buffer.from(short + rest, 'latin1');
   ch.writeBin(Buffer.concat([Buffer.from([SOH, hdr.length & 0xff]), hdr]));
   r = await reply(ch);
   if (!r) return 'timeout waiting for header ack';
@@ -131,6 +136,10 @@ export async function yappReceive(ch: Channel, maxSize: number): Promise<{ name:
       total += d.length;
       if (total > maxSize) { await cancel(ch, 'too large'); return { error: 'file too large' }; }
     } else if (t[0] === ETX) {
+      if (/^\d+$/.test(sizeStr ?? '') && total !== size) {
+        await cancel(ch, `wrong size: ${total} of ${size} bytes`);
+        return { error: `wrong size: ${total} bytes came, the header said ${size}` };
+      }
       ch.writeBin(Buffer.from([ACK, 0x03]));
     } else if (t[0] === EOT) {
       ch.writeBin(Buffer.from([ACK, 0x04]));

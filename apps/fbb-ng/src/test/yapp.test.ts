@@ -99,3 +99,27 @@ test('YAPP: YU refuses a file over the size limit', async () => {
   assert.match((got as { error: string }).error, /too large/);
   assert.match(err, /refused|unexpected/);
 });
+
+test('YAPP: a file that is shorter or longer than its header says is not accepted', async () => {
+  for (const claimed of [50, 10]) {
+    const [bbs, user] = pair();
+    const got = yappReceive(bbs, 1e6);
+    const rd = () => user.readBytes(2, 2000) as Promise<Buffer>;
+    user.writeBin(Buffer.from([5, 1])); await rd();
+    const hdr = Buffer.from(`x.bin\0${claimed}\0`, 'latin1');
+    user.writeBin(Buffer.concat([Buffer.from([1, hdr.length]), hdr])); await rd();
+    user.writeBin(Buffer.concat([Buffer.from([2, 20]), Buffer.alloc(20)]));
+    user.writeBin(Buffer.from([3, 1]));
+    assert.equal((await rd())[0], 0x18, 'cancelled, not confirmed');
+    assert.match((await got as { error: string }).error, /size/);
+  }
+});
+
+test('YAPP: a very long file name still gives a good header', async () => {
+  const [bbs, user] = pair();
+  const data = Buffer.from('hello');
+  const [err, got] = await Promise.all([yappSend(bbs, `${'n'.repeat(300)}.txt`, data, new Date()), yappReceive(user, 1e6)]);
+  assert.equal(err, '');
+  assert.deepEqual((got as { data: Buffer }).data, data);
+  assert.match((got as { name: string }).name, /^n{100,}\.txt$/);
+});

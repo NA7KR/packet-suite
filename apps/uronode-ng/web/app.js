@@ -476,7 +476,7 @@ VIEWS.aprs = async view => {
 async function aprsSettings() {
   const cfg = await get('/api/config');
   const a = cfg.aprs;
-  const radioPorts = cfg.ports.filter(p => p.kind === 'axudp' || p.kind === 'kiss-tcp').map(p => p.name);
+  const radioPorts = cfg.ports.filter(p => ['axudp', 'kiss-tcp', 'sixpack'].includes(p.kind)).map(p => p.name);
   for (const n of radioPorts) if (!a.ports.some(p => p.name === n)) a.ports.push({ name: n, digi: 'off', maxHops: 2, igate: false, isToRf: false, _new: true });
   const portsBox = h('div'), beaconsBox = h('div');
   const sec = (title, ...kids) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } }, h('b', { class: 'full' }, title), ...kids);

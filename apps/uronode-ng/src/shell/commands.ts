@@ -190,7 +190,8 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
     const h = node.store.heardList().find(x => x.call === call && node.stack.ports.has(x.port));
     if (h) {
       if (!perms.rf) { s.say(`${s.prefix}Sorry, you may not make AX.25 connects from this node.`); return 'ok'; }
-      const via = h.via ? h.via.split(',').map(x => x.replace(/\*$/, '')).filter(Boolean) : [];
+      // only the digipeaters that repeated the frame (marked *) are needed to get back, the last one first
+      const via = h.via ? h.via.split(',').filter(x => x.endsWith('*')).map(x => x.slice(0, -1)).reverse() : [];
       return gatewayAx25(s, h.port, call, via, stay);
     }
   }

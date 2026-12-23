@@ -47,6 +47,9 @@ export class AxudpPort extends Port {
   private sock: dgram.Socket | null = null;
   private peerState = new Map<string, PeerState>();
   private resolveTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  /** how long to wait before the UDP port is tried again */
+  retryMs = 10_000;
   private stopped = true;
 
   constructor(cfg: PortConfig) { super(cfg); }
@@ -57,24 +60,38 @@ export class AxudpPort extends Port {
   /** Listen, and look the peers' host names up now and every 10 minutes. */
   start() {
     this.stopped = false;
+    this.open();
+    void this.resolveAll();
+    this.resolveTimer = setInterval(() => void this.resolveAll(), 10 * 60_000);
+  }
+
+  /** Open the socket. When that fails, or it breaks later, it is tried again after a pause. */
+  private open() {
     const s = dgram.createSocket({ type: 'udp4', reuseAddr: false });
     this.sock = s;
     s.on('message', (msg, rinfo) => this.onMessage(msg, rinfo));
-    s.on('error', e => { bus.error('axudp', `${this.name}: ${e.message}`); this.up = false; });
+    s.on('error', e => {
+      if (this.sock !== s) return;
+      bus.error('axudp', `${this.name}: ${e.message}; trying again in ${Math.round(this.retryMs / 1000)} s`);
+      this.sock = null;
+      this.up = false;
+      try { s.close(); } catch { /* closed */ }
+      bus.emit('ports:changed');
+      this.retryTimer = setTimeout(() => this.open(), this.retryMs);
+    });
     s.bind(this.cfg.udpPort ?? 10093, this.cfg.udpBind || '0.0.0.0', () => {
       this.up = true;
       bus.info('axudp', `${this.name}: listening on udp ${this.cfg.udpBind || '0.0.0.0'}:${this.cfg.udpPort ?? 10093}, ${this.peers().length} peer(s)`);
       bus.emit('ports:changed');
       this.emit('up');
     });
-    void this.resolveAll();
-    this.resolveTimer = setInterval(() => void this.resolveAll(), 10 * 60_000);
   }
 
   /** Close the socket and stop looking names up. */
   stop() {
     this.stopped = true;
     if (this.resolveTimer) clearInterval(this.resolveTimer);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     try { this.sock?.close(); } catch { /* closed */ }
     this.sock = null;
     this.up = false;

@@ -343,7 +343,9 @@ export class WebConsole {
    * password", then what any user may do, then sysop only.
    */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const url = new URL(req.url ?? '/', 'http://x');
+    let url: URL;
+    // an address that cannot be read ("/%", "//") is the visitor's mistake, not an error of ours
+    try { url = new URL(req.url ?? '/', 'http://x'); decodeURIComponent(url.pathname); } catch { return this.json(res, 400, { error: 'bad address' }); }
     const p = url.pathname;
     const m = req.method ?? 'GET';
     if (!p.startsWith('/api/')) return this.serveStatic(p, res);
@@ -607,7 +609,7 @@ export class WebConsole {
     if (p === '/api/announce' && m === 'POST') {
       const b = await this.body(req);
       if (!b.text) return this.json(res, 400, { error: 'text is needed' });
-      n.announce(sess.call, b.full ? '*' : 'LOCAL', String(b.text), {});
+      if (!n.announce(sess.call, b.full ? '*' : 'LOCAL', String(b.text), {})) return this.json(res, 400, { error: 'You said the same less than 3 hours ago; it was not sent again.' });
       return this.json(res, 200, { ok: true });
     }
     if (p === '/api/talk' && m === 'POST') {

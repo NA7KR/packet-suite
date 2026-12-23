@@ -194,6 +194,9 @@ function heading(s: UserSession, to: { lat: number; lon: number }, label: string
 
 // ================================================================ basic
 
+/** The answer to an announcement that was dropped. */
+const REPEATED = 'You said the same less than 3 hours ago; it was not sent again.';
+
 def('announce', 0, (s, a) => {
   let to = 'LOCAL', sysop = false, text = a;
   const w = words(a);
@@ -201,14 +204,14 @@ def('announce', 0, (s, a) => {
   else if (w[0]?.toLowerCase() === 'sysop') { to = 'SYSOP'; sysop = true; text = a.replace(/^\S+\s*/, ''); }
   if (!text) { s.writeLine('Usage: announce [full|sysop] <text>'); return; }
   if (to === '*' && s.priv < 0) return;
-  s.node.announce(s.call, to, text, { sysop });
+  if (!s.node.announce(s.call, to, text, { sysop })) s.writeLine(REPEATED);
 });
 
 def('wx', 0, (s, a) => {
   const full = /^full\b/i.test(a);
   const text = full ? a.replace(/^\S+\s*/, '') : a;
   if (!text) { s.writeLine('Usage: wx [full] <weather report>'); return; }
-  s.node.announce(s.call, full ? '*' : 'LOCAL', text, { wx: true });
+  if (!s.node.announce(s.call, full ? '*' : 'LOCAL', text, { wx: true })) s.writeLine(REPEATED);
 });
 
 def('dx', 0, (s, a) => {
@@ -725,6 +728,10 @@ function filterCmd(mode: 'accept' | 'reject' | 'clear', kindWord: string) {
     const key = input ? `${kind}_in` : kind;
     const u = s.node.store.ensureUser(who);
     const set = parseFilters(u.filters);
+    if (input && mode !== 'clear' && u.sort === 'U' && !s.node.cfg.partners.some(p => p.call === who)) {
+      s.writeLine(`Input filters are for partner nodes: ${mode}/${kindWord} <node call> input <filter> (sysop)`);
+      return;
+    }
     if (mode === 'clear') {
       const what = (w[0] ?? '').toLowerCase();
       if (what === 'all' || !w.length && !/^\d$/.test(words(a).slice(-1)[0] ?? '')) delete set[key];
@@ -803,7 +810,7 @@ def('sysop', 0, async s => {
     s.writeLine(`You are now privilege ${s.priv}.`);
   } finally { s.releaseHeld(); }
 });
-def('announce/sysop', 5, (s, a) => s.node.announce(s.call, 'SYSOP', a, { sysop: true }));
+def('announce/sysop', 5, (s, a) => { if (!s.node.announce(s.call, 'SYSOP', a, { sysop: true })) s.writeLine(REPEATED); });
 def('dbavail', 0, s => s.writeLine('No databases are configured on this node.'));
 def('chat', 0, s => s.writeLine('Chat groups are not available on this node yet.'));
 def('show/files', 0, s => s.writeLine('No file areas on this node.'));

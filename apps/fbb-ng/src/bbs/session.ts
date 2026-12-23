@@ -988,6 +988,8 @@ class Session {
     try {
       const lines: string[] = [];
       let size = 0;
+      // too long: read on to its end all the same, or the rest would be taken for commands
+      let tooLong = false;
       for (;;) {
         const l = await this.ch.readLine(this.idle());
         if (l === null) return;
@@ -1000,10 +1002,16 @@ class Session {
           this.w(`(${quoted.body.split('\n').length} lines quoted)`);
           continue;
         }
+        if (tooLong) continue;
         lines.push(l);
         size += l.length + 1;
-        if (size > this.cfg.limits.maxMessageSize) { this.w('*** Message too long, cancelled.'); return; }
+        if (size > this.cfg.limits.maxMessageSize) {
+          tooLong = true;
+          lines.length = 0;
+          if (!this.isBbs) this.w('*** Message too long. End it with /EX; it will not be saved.');
+        }
       }
+      if (tooLong) { this.w('*** Message too long, cancelled.'); return; }
       const text = lines.join('\n');
       const { headers, body } = this.isBbs ? splitIncoming(text) : { headers: '', body: text };
       // a BBS forwarding in plain MBL without "$BID" (FBB/BPQ without an SID exchange): the BID is still in

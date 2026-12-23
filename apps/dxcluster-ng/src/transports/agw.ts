@@ -30,6 +30,9 @@ import { Channel } from '../channel';
 import { bus } from '../bus';
 import type { AgwConfig } from '../config';
 
+/** How long a disconnect waits for our data to go out, and for the engine to confirm it. */
+export const agwTiming = { drainMs: 120_000, confirmMs: 60_000 };
+
 /** One AGWPE frame, taken apart. `kind` is the protocol's one-letter code: C connect, D data, d disconnect and so on. */
 interface Frame { port: number; kind: string; pid: number; from: string; to: string; data: Buffer }
 
@@ -57,6 +60,8 @@ export class Ax25Channel extends Channel {
   queuedBytes = 0;
   outstanding = 0;
   linkUp = false;
+  /** a disconnect was asked for; the engine has not confirmed it yet */
+  closing = false;
   private poll: NodeJS.Timeout | null = null;
 
   /** `local` is our call and SSID on this link, `remote` the station's. */
@@ -117,19 +122,22 @@ export class Ax25Channel extends Channel {
    * after another minute.
    */
   disconnect() {
-    if (this.closed) return;
+    if (this.closed || this.closing) return;
+    this.closing = true;
+    let sent = false;
     // let queued text go out first, like a TNC's "disconnect after send"
     const go = () => {
-      if (this.closed) return;
+      if (this.closed || sent) return;
+      sent = true;
       this.eng.send(frame('d', { port: this.radioPort, from: this.local, to: this.call }));
-      setTimeout(() => this.gone('disconnect timeout'), 60_000).unref();
+      setTimeout(() => this.gone('disconnect timeout'), agwTiming.confirmMs).unref();
     };
     if (!this.queue.length && !this.outstanding) go();
     else {
       const t = setInterval(() => {
         if (this.closed || (!this.queue.length && !this.outstanding)) { clearInterval(t); go(); }
       }, 500);
-      setTimeout(() => { clearInterval(t); go(); }, 120_000).unref();
+      setTimeout(() => { clearInterval(t); go(); }, agwTiming.drainMs).unref();
     }
   }
 }
@@ -152,6 +160,12 @@ export class AgwEngine extends EventEmitter {
 
   /** The name of a connection: port, our call and theirs. */
   static key(port: number, local: string, remote: string) { return `${port}|${local}|${remote}`.toUpperCase(); }
+
+  /** Put a link in the list; it takes itself out when it closes, whatever the reason. */
+  private keep(k: string, ch: Ax25Channel) {
+    this.chans.set(k, ch);
+    ch.once('closed', () => { if (this.chans.get(k) === ch) this.chans.delete(k); });
+  }
 
   /** `onIncoming` gets every station that connects to one of our calls. */
   constructor(readonly cfg: AgwConfig, private onIncoming: (ch: Ax25Channel) => void) { super(); }
@@ -246,15 +260,18 @@ export class AgwEngine extends EventEmitter {
           this.pendingOut.delete(k);
           clearTimeout(pend.timer);
           pend.ch.linkUp = true;
-          this.chans.set(k, pend.ch);
+          this.keep(k, pend.ch);
           pend.resolve(pend.ch);
           break;
         }
-        if (this.chans.has(k)) break;
+        const old = this.chans.get(k);
+        if (old && !old.closing) break;
+        // it connects again while we still wait for the end of the last link: that one is over
+        old?.gone('connected again');
         const allowed = !this.cfg.radioPorts?.length || this.cfg.radioPorts.map(Number).includes(f.port);
         const ch = new Ax25Channel(this, f.port, local, remote, false);
         ch.linkUp = true;
-        this.chans.set(k, ch);
+        this.keep(k, ch);
         bus.info('agw', `${this.cfg.name}:${f.port} ${remote} connected to ${local}`);
         if (!allowed) { ch.writeLine('Sorry, this port is not open for users.'); ch.disconnect(); break; }
         this.onIncoming(ch);
@@ -313,8 +330,6 @@ export class AgwEngine extends EventEmitter {
         via.forEach((v, i) => data.write(v.toUpperCase().slice(0, 9), 1 + i * 10, 'ascii'));
         this.send(frame('v', { port: radioPort, from: local, to: target, pid: 0xf0, data }));
       }
-      // Ax25Channel deletes itself from the map when it closes
-      ch.once('closed', () => this.chans.delete(k));
     });
   }
 

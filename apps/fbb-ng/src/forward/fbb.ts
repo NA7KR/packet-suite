@@ -55,6 +55,9 @@ export function sidFor(bbs: Bbs, mode: FwdMode | 'auto') {
 /** What one session did. */
 export interface FwdStats { sent: number; received: number; rejected: number; error?: string }
 
+/** After so many refusals (see Bbs.refusedMail) a message is given up for that partner. */
+const MAX_REFUSED = 3;
+
 /** The other side said something we cannot go on with; the session ends. */
 class ProtocolError extends Error {}
 
@@ -107,6 +110,8 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
   /** sent in the last block, committed once the other side carries on */
   let awaitingAck: Message[] = [];
   const offered = new Set<number>();
+  const suspect = bbs.refusedMail.get(pc) ?? new Map<number, number>();
+  bbs.refusedMail.set(pc, suspect);
 
   /** The next line that is not empty; null = the link is gone. */
   const readCmd = async () => {
@@ -122,21 +127,41 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
     for (const m of awaitingAck) {
       bbs.store.setFwd(m.num, pc, 'sent');
       if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      bbs.wpDone(m.num);
+      suspect.delete(m.num);
       stats.sent++;
     }
     awaitingAck = [];
+  };
+  /**
+   * The other side answered our data with an error. It took the messages before the bad one, and says so the next
+   * time, so the first one is to blame sooner or later. From now on it goes after all other mail and alone. It is
+   * only given up when the partner keeps taking other mail; if not, the fault may well be the partner's.
+   */
+  const refusedData = (why: string) => {
+    const m = awaitingAck[0];
+    const n = (suspect.get(m.num) ?? 0) + (suspect.has(m.num) && stats.sent > 0 ? 1 : 0);
+    suspect.set(m.num, n);
+    if (n < MAX_REFUSED) return;
+    suspect.delete(m.num);
+    awaitingAck.shift();
+    bbs.store.setFwd(m.num, pc, 'rejected');
+    stats.rejected++;
+    bus.warn('forward', `${pc} refuses #${m.num} "${m.subject.slice(0, 40)}" every time (${why}); given up for this partner. Queue it again on the Messages page if you want.`);
+    bbs.wpDone(m.num);
   };
 
   try {
     for (let round = 0; round < 10000; round++) {
       if (ch.closed) throw new ProtocolError('link lost');
       if (myTurn) {
-        const pending = sendable(bbs, pc).filter(m => !offered.has(m.num));
+        const pending = sendable(bbs, pc).filter(m => !offered.has(m.num))
+          .sort((a, b) => Number(suspect.has(a.num)) - Number(suspect.has(b.num)));
         const batch: Message[] = [];
         let total = 0;
         for (const m of pending) {
           const sz = Buffer.byteLength(wireText(m), 'latin1');
-          if (batch.length && (batch.length >= 5 || total + sz > blockSize)) break;
+          if (batch.length && (suspect.has(m.num) || batch.length >= 5 || total + sz > blockSize)) break;
           batch.push(m);
           total += sz;
         }
@@ -164,12 +189,15 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
             else sendAscii(ch, m);
             awaitingAck.push(m);
           } else if (a.code === '-') {
+            suspect.delete(m.num);
             bbs.store.setFwd(m.num, pc, 'sent');
             if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+            bbs.wpDone(m.num);
           } else if (a.code === 'R' || a.code === 'E') {
             bbs.store.setFwd(m.num, pc, 'rejected');
             stats.rejected++;
             bus.warn('forward', `${pc} rejected #${m.num} (${a.code})`);
+            bbs.wpDone(m.num);
           }
           // '=' later: stays pending for the next session
         }
@@ -184,7 +212,10 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
         if (up === 'FF' || up === 'FQ' || /^F[AB]\s/.test(up)) commit();
         if (up === 'FF') { theyHadNone = true; myTurn = true; continue; }
         if (up === 'FQ') break;
-        if (up.startsWith('***')) throw new ProtocolError(`remote: ${cmd}`);
+        if (up.startsWith('***')) {
+          if (awaitingAck.length) refusedData(cmd);
+          throw new ProtocolError(`remote: ${cmd}`);
+        }
         if (/^F[AB]\s/.test(up)) {
           const props: string[] = [cmd];
           let end = '';
@@ -389,6 +420,9 @@ async function recvCompressed(ch: Channel, mode: FwdMode): Promise<{ title: stri
 
 // ---------------------------------------------------------------- MBL/RLI (sending side)
 
+/** Does a "NO" mean that the partner has the message already? A bare NO does; with a reason, the reason tells. */
+const isDuplicate = (answer: string) => /^NO[\s.!-]*$/.test(answer) || !/\b(BAD|INVALID)\b/.test(answer) && /\b(BID|MID|DUPE?|DUPLICATE|ALREADY|HAVE)\b/.test(answer);
+
 /**
  * MBL/RLI sending: S commands, OK/NO, text, ^Z, wait for the prompt. reverse: they called us and asked with F>,
  * so we end with "*** DONE" instead of B.
@@ -408,20 +442,37 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
         if (/^(OK|NO)/i.test(l.trim())) { answer = l.trim().toUpperCase(); break; }
       }
       if (answer.startsWith('NO')) {
-        stats.rejected++;
-        bbs.store.setFwd(m.num, pc, 'sent');
+        if (isDuplicate(answer)) {
+          bbs.store.setFwd(m.num, pc, 'sent');
+          if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+        } else {
+          stats.rejected++;
+          bbs.store.setFwd(m.num, pc, 'rejected');
+          bus.warn('forward', `${pc} rejected #${m.num}: ${answer.slice(0, 80)}`);
+        }
+        bbs.wpDone(m.num);
         continue;
       }
       ch.writeLine(m.subject);
       ch.write(wireText(m));
       ch.writeLine('\x1a');
+      let tooLong = false;
       for (;;) {
         const l = await ch.readLine(T);
         if (l === null) throw new ProtocolError('link lost after message');
+        if (/^\*\*\*.*too (long|large|big)/i.test(l.trim())) tooLong = true;
         if (l.trim().endsWith('>')) break;
+      }
+      if (tooLong) {
+        stats.rejected++;
+        bbs.store.setFwd(m.num, pc, 'rejected');
+        bus.warn('forward', `${pc} rejected #${m.num}: too long`);
+        bbs.wpDone(m.num);
+        continue;
       }
       bbs.store.setFwd(m.num, pc, 'sent');
       if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      bbs.wpDone(m.num);
       stats.sent++;
     }
     ch.writeLine(reverse ? '*** DONE' : 'B');

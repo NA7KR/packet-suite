@@ -50,6 +50,11 @@ import { bus } from '../bus';
  * older N(R) for a new one, dropped frames it had not sent yet and never sent again on that link.
  */
 const ACK_DELAY_MS = 30;
+/**
+ * After a "choke" we wait this long for the "go on". It may have been lost, and nobody sends it twice, so after that
+ * we try again; a node that is still busy answers with another choke. (Linux: 3 minutes as well.)
+ */
+export const nrTiming = { chokeMs: 180_000 };
 
 const OP_CONREQ = 1, OP_CONACK = 2, OP_DISREQ = 3, OP_DISACK = 4, OP_INFO = 5, OP_INFOACK = 6;
 const CHOKE = 0x80, NAK = 0x40, MORE = 0x20;
@@ -166,6 +171,7 @@ export class NrCircuit extends EventEmitter {
   private txq: Buffer[] = [];
   private timer: NodeJS.Timeout | null = null;
   private ackTimer: NodeJS.Timeout | null = null;
+  private chokeTimer: NodeJS.Timeout | null = null;
   private closeWhenDrained = false;
 
   /** `myIdx` and `myId` are our name for the circuit; the far node puts them on every packet to us. */
@@ -265,6 +271,13 @@ export class NrCircuit extends EventEmitter {
     }
   }
 
+  /** The far node says whether it can take more. */
+  private setChoked(on: boolean) {
+    this.peerChoked = on;
+    if (this.chokeTimer) clearTimeout(this.chokeTimer);
+    this.chokeTimer = on ? setTimeout(() => { this.chokeTimer = null; this.peerChoked = false; this.pump(); }, nrTiming.chokeMs) : null;
+  }
+
   /** Start the answer timer again. */
   private arm() {
     if (this.timer) clearTimeout(this.timer);
@@ -321,7 +334,7 @@ export class NrCircuit extends EventEmitter {
         return;
       case OP_INFO:
         if (this.state !== 'connected' && this.state !== 'disconnecting') return;
-        this.peerChoked = !!(flags & CHOKE);
+        this.setChoked(!!(flags & CHOKE));
         this.ack(rx);
         if (tx === this.vr) {
           this.vr = (this.vr + 1) % 256;
@@ -333,7 +346,7 @@ export class NrCircuit extends EventEmitter {
         this.maybeClose();
         return;
       case OP_INFOACK:
-        this.peerChoked = !!(flags & CHOKE);
+        this.setChoked(!!(flags & CHOKE));
         this.ack(rx);
         if (flags & NAK) {
           // resend from what they asked for
@@ -351,6 +364,7 @@ export class NrCircuit extends EventEmitter {
     this.state = 'closed';
     this.disarm();
     this.cancelAck();
+    this.setChoked(false);
     this.txq = []; this.sent.clear(); this.bytesQueued = 0;
     this.nr.circuitClosed(this);
     this.emit('closed', reason);
@@ -581,9 +595,8 @@ export class NetRom extends EventEmitter {
       if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
       this.lastPortBroadcast.set(port.name, Date.now());
       // every route goes out on every port; a neighbour that is itself the best way to a node drops that entry (see the check of 'best' in the receiving part)
-      const mine = entries.filter((_, i) => i >= 0);
       const chunks: Buffer[][] = [];
-      for (let i = 0; i < mine.length; i += 11) chunks.push(mine.slice(i, i + 11));
+      for (let i = 0; i < entries.length; i += 11) chunks.push(entries.slice(i, i + 11));
       if (!chunks.length) chunks.push([]);
       for (const c of chunks) this.stack.sendUI(port, this.myCall, 'NODES', PID_NETROM, Buffer.concat([head, ...c]));
       sent.push(port.name);

@@ -69,6 +69,12 @@ export function decHops(pc: Pc): string | null {
   return f.join('^') + '^' + (pc.line.trimEnd().endsWith('~') ? '~' : '');
 }
 
+/** A line we make out of one that came from another node: it gets no more hops than that one has left. */
+export function keepHops(line: string, from?: string): string {
+  const h = from ? hops(parsePc(from)!) : null;
+  return h ? line.replace(/\^H(\d+)(\^~?)$/, (_, n: string, end: string) => `^H${Math.min(Number(n), h.n)}${end}`) : line;
+}
+
 /** Dupe key: the line without its hop count. */
 export function dupeKey(pc: Pc): string {
   const h = hops(pc);

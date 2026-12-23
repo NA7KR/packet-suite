@@ -402,3 +402,15 @@ test('a burst of NET/ROM packets gets one acknowledgement, not one each (swapped
   await later();
   assert.deepEqual(sent, [], 'nothing after the circuit is closed');
 });
+
+test('C <call> goes back only through digipeaters that repeated the frame, not those that were asked for', async () => {
+  A.node.store.hear('udp', 'FAR-1', 'APRS', 'WIDE1-1,WIDE2-1');
+  const ch = new TestChannel('USER-6');
+  const sess = A.node.runSession(ch, 'web', 'test', 'USER-6');
+  await until(() => /AAA:TEST-1/.test(ch.out), 5000, 'prompt');
+  ch.type('C FAR-1');
+  await until(() => /Trying FAR-1/.test(ch.out), 5000, 'the call');
+  assert.match(ch.out, /Trying FAR-1 on udp\.\.\./);
+  ch.disconnect();
+  await sess;
+});
