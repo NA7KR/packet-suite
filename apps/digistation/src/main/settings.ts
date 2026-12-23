@@ -27,6 +27,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { AiSettings, LogSettings, Profile, RemoteSettings, Settings, WebSettings, WindowBounds } from '../shared/types';
 import { makePassword, type StoredPassword } from './remoteauth';
 import { parseSettings } from './settings-load';
+import { saveFile } from './safefile';
 
 /** A connection as stored: the password encrypted, or plain where the system offers no encryption. */
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
@@ -117,12 +118,9 @@ function load(): StoredSettings {
 
 /** Writes settings.json in one step. */
 function persist(s: StoredSettings) {
-  fs.mkdirSync(path.dirname(file()), { recursive: true });
-  const tmp = file() + '.tmp';
   // owner read/write only: the file holds the web password hash (and, where safeStorage is absent, in clear).
   // mode on writeFileSync only applies when the file is created, so chmod the result too. No-op on Windows.
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file());
+  saveFile(file(), JSON.stringify(s, null, 2), 0o600);
   try { fs.chmodSync(file(), 0o600); } catch { /* not POSIX, or already right */ }
   cache = s;
 }
