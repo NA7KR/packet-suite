@@ -35,6 +35,7 @@ import type { AutoSettings, DigiMode, FoxSettings, Ft8Decode, Ft8Qso, Ft8Role, F
 import { DEFAULT_AUTO, DEFAULT_FOX, gridKm } from '../shared/modes';
 import { baseCall, Fox, FOX_MAX, FOX_STEP, foxMessage, foxTooClose, HOUND_MIN, sortCallers, toMe, type Caller, type FoxPlan } from './foxhound';
 import { makeTxAudio } from './txmodes';
+import { PASS_HIGH, PASS_LOW, pickSpot, signalShape, WSPR_HIGH, WSPR_LOW, type Heard, type SignalShape, type SpotAnswer } from './clearspot';
 import type { Rig } from './rig';
 
 // ---------------------------------------------------------------- messages
@@ -328,6 +329,8 @@ export interface TxDeps {
   /** WSPR beacon: power to report, and share of periods to transmit in */
   wspr?(): { dbm: number; pct: number };
   now?: () => number;
+  /** the periods heard lately on this dial frequency and in this mode, to find a clear spot in */
+  heard?(): Heard[];
   /** FT8 tones for a message; WSJT-X's ft8code if not given */
   encode?(msg: string): Promise<Encoded>;
 }
@@ -360,7 +363,7 @@ interface Audio { wave: Float32Array; rate: number; startMs: number; decoded: st
 /** JT65, JT9 and JT4 end with RRR (their 72-bit messages have no RR73). */
 const JT_STYLE = new Set<DigiMode>(['JT65', 'JT9', 'JT4']);
 
-/** Events: 'state' (Ft8TxState), 'logged' ({qso, where}), 'error' (text). */
+/** Events: 'state' (Ft8TxState), 'logged' ({qso, where}), 'error' and 'info' (text). */
 export class Ft8Tx extends EventEmitter {
   st: Ft8TxState = {
     enabled: false, transmitting: false, tuning: false, parity: 0, txFreq: 1500,
@@ -536,12 +539,61 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** Why the transmit frequency must stay where it is now, in words for the user, or null. */
+  private cannotMove(): string | null {
+    if (this.st.role === 'hound') return 'A Hound moves by itself: no clear spot to look for';
+    if (this.st.transmitting || this.st.tuning) return 'Transmitting now: look for a clear spot afterwards';
+    // `listen`: our RR73 is out, but they may not have got it
+    if (this.inQso() || this.listen || (this.st.role === 'fox' && this.fox.working().length)) return 'In a QSO: the transmit frequency stays until it is done';
+    return null;
+  }
+
+  /** The room our signal takes in this mode; the Fox's signals lie side by side. Null: no transmit frequency to choose. */
+  private shape(): SignalShape | null {
+    const s = signalShape(this.mode(), this.d.period?.() ?? 15, this.d.submode?.());
+    return s && this.st.role === 'fox' ? { ...s, width: s.width + (this.foxSet().slots - 1) * FOX_STEP } : s;
+  }
+
+  /** Looks for a clear spot for a signal of this shape in what was heard lately. */
+  private findSpot(shape: SignalShape, calm: boolean): SpotAnswer {
+    const wspr = this.isWspr(), fox = this.st.role === 'fox'; // the Fox's first signal goes up to FOX_MAX
+    return pickSpot(this.d.heard?.() ?? [], {
+      ...shape, freq: this.st.txFreq, now: this.now(), periodMs: this.periodMs(), calm,
+      low: wspr ? WSPR_LOW : PASS_LOW, high: wspr ? WSPR_HIGH : fox ? FOX_MAX + shape.width : PASS_HIGH,
+      parity: wspr ? null : this.st.parity,
+    });
+  }
+
+  /**
+   * Moves the transmit frequency to a clear spot and says so. `auto`: before a CQ, with the option on. Then it stays
+   * more readily, and says something only when it moves.
+   */
+  clearSpot(auto = false) {
+    const no = this.cannotMove();
+    if (no) { if (!auto) this.emit('error', no); return; }
+    const shape = this.shape();
+    if (!shape) { if (!auto) this.emit('info', `${this.mode()} has no transmit frequency to choose`); return; }
+    const a = this.findSpot(shape, auto);
+    if (a.kind === 'move' || a.kind === 'stay') {
+      if (a.kind === 'move') this.set({ txFreq: a.freq });
+      this.st.clearSpot = { freq: this.st.txFreq, from: this.st.txFreq + shape.offset, to: this.st.txFreq + shape.offset + shape.width, at: this.now() };
+      this.changed();
+    }
+    if (a.kind === 'move') this.emit('info', `Clear spot found: TX is now on ${a.freq} Hz (${a.gap} Hz free)`);
+    else if (auto) return;
+    else if (a.kind === 'stay') this.emit('info', `${a.freq} Hz is already clear: TX stays there`);
+    else if (a.kind === 'full') this.emit('info', `No clear spot found: TX stays on ${this.st.txFreq} Hz`);
+    else this.emit('info', a.ownSlot ? 'The slot you transmit in was not heard lately: stop transmitting for a few periods, then try again'
+      : 'Not enough received yet to find a clear spot: try again after a few periods');
+  }
+
   /** Enable TX on or off; switched on only when nothing prevents transmitting. */
   enable(on: boolean) {
     if (on) {
       const err = this.cannotTransmit();
       if (err) { this.emit('error', err); return; }
       this.held = false;
+      if (!this.st.enabled && this.st.next === 5 && !this.st.freeText && this.st.role === 'normal' && !this.isWspr() && this.auto().clearSpot) this.clearSpot(true);
       this.restart();
       if (this.st.role === 'hound' && this.st.next === 0) this.houndMove();
     }

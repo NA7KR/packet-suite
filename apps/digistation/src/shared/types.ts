@@ -791,6 +791,8 @@ export interface AutoSettings {
   prefixes?: string;
   /** turn Auto CQ / Auto Call off after this many QSOs (0 = no limit) */
   stopAfter?: number;
+  /** look for a clear transmit frequency before calling CQ, by hand too (default off) */
+  clearSpot?: boolean;
   /** several stations calling me: whose turn it is (default distance) */
   callerOrder?: CallerOrder;
 }
@@ -945,6 +947,8 @@ export interface Ft8TxState {
   /** 0 = even (first) slots, 1 = odd (second) */
   parity: 0 | 1;
   txFreq: number;
+  /** the clear spot found last: its TX frequency, the edges of our signal there (Hz), and when */
+  clearSpot?: { freq: number; from: number; to: number; at: number };
   dxCall: string;
   dxGrid: string;
   /** report we send (their SNR at our end) */
@@ -1103,6 +1107,8 @@ export type Ft8TxCommand =
   | { a: 'cq' }
   | { a: 'call'; decode: Ft8Decode }
   | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }
+  /** move the transmit frequency to a clear spot */
+  | { a: 'clearSpot' }
   | { a: 'log' }
   | { a: 'dismissLog' }
   | { a: 'reconnectRig' }

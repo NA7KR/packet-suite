@@ -2,6 +2,16 @@
 
 ## Not released yet
 
+### Added
+- **Find a clear spot to transmit on.** The new **Find clear** button beside TX Hz, in FT8 and the other WSJT-X modes,
+  looks at what was received in the last periods and moves your transmit frequency to the widest gap. Signals that could
+  not be decoded count too, and the periods you transmit in count most, because you never hear those stations while you
+  transmit. If your present spot is clear it stays there. The spot is shown in green on the waterfall for a while.
+  - **⚙ Auto… → Find a clear TX spot before calling CQ** does the same each time you start a CQ, by hand or with Auto CQ.
+    Off unless you turn it on.
+  - It never moves during a QSO or while transmitting. As the Fox it stays in the Fox's part of the band, and in WSPR
+    inside the WSPR window. A Hound, and MSK144, have no such button. It works from the web interface too.
+
 ### Changed
 - **FT8 and the other weak-signal modes have two limits on calling, instead of the 6-minute watchdog.** Both are in
   Settings → Digital modes, and 0 means no limit.

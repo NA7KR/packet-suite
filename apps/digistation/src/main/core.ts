@@ -40,6 +40,7 @@ import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes';
 import { Ft8Tx, findFt8code, toneWave } from './ft8tx';
+import { HeardPeriods } from './clearspot';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
 import { HamlibBridge } from './hamlibbridge';
@@ -215,10 +216,15 @@ export class Core extends EventEmitter {
       submode: () => this.ft8.submode,
       jt9: () => findJt9(f().jt9Path),
       wspr: () => ({ dbm: f().wsprDbm ?? 37, pct: f().wsprPct ?? 20 }),
+      heard: () => this.heard.list(this.heardWhere()),
     });
     this.tx.on('state', (tx: Ft8TxState) => ev({ type: 'tx', tx: { ...tx, rigKind: getSettings().rig?.kind, rigError: this.rigError, dialFromRig: this.rigDial } }));
     this.tx.on('error', (text: string) => ev({ type: 'notice', text, level: 'error' }));
+    this.tx.on('info', (text: string) => ev({ type: 'notice', text, level: 'info' }));
     this.tx.on('logged', ({ qso, where }: { qso: Ft8Qso; where: string }) => ev({ type: 'logged', qso, where }));
+    // before onDecodes: an Auto CQ that starts from these decodes may look for a clear spot
+    this.ft8.on('heard', (slot: number, audio: Int16Array) => this.heard.sound(this.heardWhere(), slot, audio));
+    this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.heard.decoded(decodes));
     this.ft8.on('decodes', (decodes: Ft8Decode[]) => this.tx.onDecodes(decodes));
 
     // RTTY: the same sound card and radio, one screen at a time
@@ -784,6 +790,11 @@ export class Core extends EventEmitter {
     return r ? hamlibModels(r) : [];
   }
 
+  /** the periods heard lately on the FT8 screen, to find a clear spot in */
+  private heard = new HeardPeriods();
+  /** What those periods belong to: another dial, mode or period length makes them worthless. */
+  private heardWhere() { return [this.ft8.dialHz, this.ft8.mode, this.ft8.period, this.ft8.submode].join('|'); }
+
   /** The transmitter's state together with what only the radio control knows. */
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigKind: getSettings().rig?.kind, rigError: this.rigError, dialFromRig: this.rigDial }; }
 
@@ -818,6 +829,7 @@ export class Core extends EventEmitter {
       case 'cq': this.tx.callCq(); break;
       case 'call': this.tx.callStation(c.decode); break;
       case 'set': this.tx.set(c.p); break;
+      case 'clearSpot': this.tx.clearSpot(); break;
       case 'log': void this.tx.logQso().catch(e => this.emit('ft8', { type: 'notice', text: `Log: ${(e as Error).message}`, level: 'error' })); break;
       case 'dismissLog': this.tx.dismissLog(); break;
       case 'reconnectRig': void this.openRig(); break;

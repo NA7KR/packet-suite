@@ -530,6 +530,8 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .tune-level { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 44ch; margin: 2px auto 0; }
 .tune-level-range { flex: 1; }
 .tune-level-num { font-family: var(--mono); min-width: 3.5em; text-align: right; }
+/* the clear spot just found, as wide as our signal */
+.wf-clear { position: absolute; top: 0; bottom: 18px; min-width: 3px; background: rgba(74, 222, 128, .28); border: 1px solid #4ade80; border-top: 0; border-bottom: 0; pointer-events: none; }
 .wf-tx::after { content: 'TX'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: var(--err); }
 .wf { cursor: crosshair; }
 /* RTTY screen */
@@ -592,6 +594,7 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .tx-msg.next { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tx-msg.next b { color: var(--accent); }
 .tx-row { display: flex; gap: 8px; }
+.tx-row .tx-clear { align-self: flex-end; padding: 5px 9px; font-size: 12.5px; white-space: nowrap; }
 .tx-row label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); flex: 1; }
 .tx-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .tx-buttons button { padding: 7px 8px; }

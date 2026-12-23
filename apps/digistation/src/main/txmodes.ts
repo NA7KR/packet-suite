@@ -190,8 +190,8 @@ const JT65_SYNC = [1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0
   1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1,
   1, 1, 1, 1, 1, 1];
 
-const Q65_NSPS: Record<number, number> = { 15: 1800, 30: 3600, 60: 7200, 120: 16000, 300: 41472 };
-const JT4_MULT: Record<string, number> = { A: 1, B: 2, C: 4, D: 9, E: 18, F: 36, G: 72 };
+export const Q65_NSPS: Record<number, number> = { 15: 1800, 30: 3600, 60: 7200, 120: 16000, 300: 41472 };
+export const JT4_MULT: Record<string, number> = { A: 1, B: 2, C: 4, D: 9, E: 18, F: 36, G: 72 };
 
 /** Modes we can transmit (FST4/FST4W need their own LDPC(240,…) encoders; not yet). */
 export const TX_MODES: DigiMode[] = ['FT8', 'FT4', 'JT65', 'JT9', 'JT4', 'Q65', 'MSK144', 'WSPR'];
