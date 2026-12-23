@@ -132,7 +132,7 @@ export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
   readonly mail = new MailStore(dirs.mail);
   readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
-  /** country file and LoTW user list, downloaded monthly (Settings → Digital modes) */
+  /** country file and LoTW user list, downloaded monthly (Settings → Decode list) */
   readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
     k => { if (k !== 'lotw') { this.worked = { mtime: -1, set: new Set() }; this.index.forgetCountries(); this.logStamps = { own: '', lotw: '' }; this.hrdLog.close(); this.hrdLog = new HrdLog(); } }, `DigiStation/${appVersion()}`);
   /** Settings → Clock: NTP check; warns on the FT8 screen when the clock is over a second off */
@@ -708,7 +708,7 @@ export class Core extends EventEmitter {
     if (!on) { this.stopTuneFn?.(); return; }
     if (this.tuning) return;
     if (!this.rig) { this.emit('radio', { type: 'notice', text: 'Tune needs radio control (Settings → Radio).', level: 'error' } satisfies RadioEvent); return; }
-    if (!this.audio) { this.emit('radio', { type: 'notice', text: 'Tune needs a transmit audio device (Settings → Digital modes).', level: 'error' } satisfies RadioEvent); return; }
+    if (!this.audio) { this.emit('radio', { type: 'notice', text: 'Tune needs a transmit audio device (Settings → Radio).', level: 'error' } satisfies RadioEvent); return; }
     if (this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking) { this.emit('radio', { type: 'notice', text: 'Already transmitting — wait until it ends.', level: 'error' } satisfies RadioEvent); return; }
     const fs8 = getSettings().ft8;
     const rig = this.rig; // the one that is keyed is the one to unkey: this.rig is null once it is lost

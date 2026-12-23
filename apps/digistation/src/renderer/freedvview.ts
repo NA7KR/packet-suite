@@ -114,7 +114,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     ...toolRows,
     row('M17 channel', h('span', { class: 'freedv-inline' }, canIn, h('label', { class: 'freedv-check' }, invIn, 'The radio inverts the signal')), 'CAN 0–15 (10 if unsure). Tick "inverts" if you hear stations lock but no voice, or they can\'t decode you.'),
     row('Speaker', speakerSel, 'Received voice. Not the radio\'s sound card, or you will send it back out.'),
-    row('Microphone', micSel, 'Your voice for Talk. The radio\'s own audio input and output stay as set in Settings → Digital modes.'),
+    row('Microphone', micSel, 'Your voice for Talk. The radio\'s own audio input and output stay as set in Settings → Radio.'),
   );
 
   const freq = createFreqBar(api, settings, () => ({ mode: voiceNow(st.mode), dialHz: st.dialHz, busy: st.talking, rigMode: sb => sb }), dialHz => { st = { ...st, dialHz }; render(); });
@@ -147,7 +147,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     freq.el,
     h('div', { class: 'freedv-body' },
       modeNote, problem,
-      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The transmit level is the digital modes\' one (Settings → Digital modes).'),
+      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The transmit level is the TX level of the FT8 screen.'),
       setup));
 
   api.onFreedv((e: FreeDvEvent) => { if (e.type === 'status') { st = e.status; render(); } });

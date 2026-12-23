@@ -1009,7 +1009,7 @@ export interface Ft8Decode {
   dxWhy?: string;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
   dist?: string;
-  /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
+  /** uploads to LoTW (within Settings → Decode list → LoTW days) */
   lotw?: boolean;
   /** US state from the station's grid square, as WSJT-X ("IL"); on a state line the licence's if known, else the main one */
   state?: string;

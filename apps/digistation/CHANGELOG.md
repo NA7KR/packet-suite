@@ -3,8 +3,16 @@
 ## Not released yet
 
 ### Changed
+- **The Settings window is easier to find your way in.** Nothing you set is lost, and every option is still there.
+  - The pages are in groups on the left (a list at the top on a phone), instead of eleven tabs in two to four rows.
+  - Every option looks the same: its name, a short help, and the control beside it. Options few people need are folded
+    away, and what depends on a switch shows once the switch is on.
+  - **Search settings** finds an option by its name or its help, also when it is folded away or switched off.
+  - Moved: the **sound cards** to Radio, **My grid** to General; "Digital modes" is now **FT8 and WSPR**, and all about the
+    decode list, also its highlight style from Reporting, has its own page **Decode list**.
+  - A number out of range is shown when you press Save. Before, Save did nothing if it was on a tab not in sight.
 - **FT8 and the other weak-signal modes have two limits on calling, instead of the 6-minute watchdog.** Both are in
-  Settings → Digital modes, and 0 means no limit.
+  Settings → FT8 and WSPR, and 0 means no limit.
   - **When you call CQ or a station yourself**, calling stops after 10 calls without an answer.
   - **Auto CQ and Auto Call** switch themselves off after 60 minutes without an answer. Only an answer starts the time
     again; before, every new station that Auto Call tried did too, so it could go on without end.

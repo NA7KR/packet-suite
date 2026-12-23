@@ -250,7 +250,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   let lastShare: { on?: boolean; hrd?: boolean } | undefined;
   const applyShare = () => { hrdLine.hidden = hrdOptional || !lastShare?.on || !!lastShare.hrd; };
   const shareState = (st?: { on?: boolean; hrd?: boolean }) => { lastShare = st; applyShare(); };
-  // "I don't always run HRD" in Settings → Radio sharing silences the HRD note entirely; re-read it on each share change so it never goes stale
+  // "I don't always run HRD" in Settings → Radio silences the HRD note entirely; re-read it on each share change so it never goes stale
   const loadHrdOpt = () => void api.getSettings().then(s => { hrdOptional = !!s.catShare?.hrdOptional; applyShare(); }).catch(() => undefined);
   loadHrdOpt();
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
@@ -367,7 +367,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         h('div', { class: 'full section-title' }, 'Both'),
         box(always, 'Always answer stations calling me, even when TX is off', 'check full'),
         lab('Several stations calling me', callOrder, 'full', 'Auto works them all, one after the other, then goes back to CQ. After RR73 it listens for one period: if they repeat their report they get RR73 again'),
-        h('div', { class: 'full note' }, 'Auto also switches itself off after a time without an answer: 60 minutes, unless you change it in Settings → Digital modes.')),
+        h('div', { class: 'full note' }, 'Auto also switches itself off after a time without an answer: 60 minutes, unless you change it in Settings → FT8 and WSPR.')),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
         h('button', { type: 'submit', class: 'primary' }, 'Save')));
@@ -417,7 +417,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
     meters,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
-    h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
+    h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 and WSPR).'),
     roleRow,
     roleNote,
     foxRow,

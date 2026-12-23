@@ -107,6 +107,12 @@ async function run() {
       return [...v.querySelectorAll('.freedv-row, .freedv-row *')].filter(e => e.getBoundingClientRect().right > innerWidth).length;`);
     is(`${n}: the Voice screen fits`, wide, 0);
     await shot(`${n}-voice`);
+    const set = await js(`document.querySelector('#open-settings').click(); const d = document.querySelector('#settings-dialog'); for (let i = 0; i < 100 && !d.open; i++) await w(50); await w(300);
+      const pick = d.querySelector('.set-pick'), bad = []; for (const o of pick.options) { pick.value = o.value; pick.dispatchEvent(new Event('change')); await w(20); if ([...d.querySelectorAll('*')].some(e => e.getBoundingClientRect().right > innerWidth + 1)) bad.push(o.value); }
+      const b = d.querySelector('button[type=submit]').getBoundingClientRect(); if (b.bottom > innerHeight) bad.push('Save'); pick.value = 'radio'; pick.dispatchEvent(new Event('change')); return [pick.options.length, bad];`);
+    is(`${n}: every page of Settings fits, without Remote access`, set, [11, []]);
+    await shot(`${n}-settings`);
+    await js("document.querySelector('#settings-dialog').close()");
   }
   console.log('WEB LAYOUT OK');
   app.exit(0);

@@ -466,7 +466,7 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .ft8-row.flash { animation: ft8-flash .5s steps(1) 12 alternate; }
 @keyframes ft8-flash { from { background: var(--err); color: #fff; } }
 @media (prefers-reduced-motion: reduce) { .ft8-row.flash { animation: none; } }
-/* Settings → Reporting → Decoded text highlight style (default: text colour, above) */
+/* Settings → Decode list → Decoded text highlight style (default: text colour, above) */
 body.hl-background .ft8-row.cq { color: inherit; background: color-mix(in srgb, #4ade80 22%, transparent); }
 body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, var(--err) 30%, transparent); }
 /* sender's country, with its flag */
@@ -475,7 +475,7 @@ body.hl-background .ft8-row.me { color: inherit; background: color-mix(in srgb, 
 .ft8-row .ctry .dist { color: var(--faint); }
 /* colours from the logs, on this band and mode, for the whole row (a call to me keeps its red):
    green = worked and confirmed, yellow = worked, not confirmed, orange = not worked on this band and mode,
-   flashing orange = something hunted (Settings → Digital modes) */
+   flashing orange = something hunted (Settings → Decode list) */
 .ft8-row.dx-done:not(.me), .ft8-row.dx-new.b4b2:not(.me) { color: #4ade80; opacity: .75; }
 .ft8-row.dx-done.b4b1:not(.me), .ft8-row.dx-new.b4b1:not(.me) { color: var(--b4, #eab308); opacity: 1; }
 .ft8-row.dx-new:not(.me) { color: #fb923c; font-weight: 600; }
@@ -762,18 +762,80 @@ body.login-page, body.files-page { overflow: auto; }
 .reader-bar b { flex: 1; }
 .mail-reader pre { margin: 0; white-space: pre-wrap; font: 13px/1.45 var(--mono); }
 
-/* Settings tabs */
-#settings-dialog { width: min(820px, 96vw); }
-.tabs-bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 16px 0; border-bottom: 1px solid var(--border); flex: none; }
-.tab-btn {
-  background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px;
-  color: var(--muted); font-weight: 550; white-space: nowrap; margin-bottom: -1px;
+/* Settings: the pages in groups on the left; each option a row (name and help, control) in a section */
+#settings-dialog { width: min(980px, 96vw); max-height: none; overflow: hidden; }
+.modal .settings-form { height: min(86vh, 760px); }
+.set-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px 12px; border-bottom: 1px solid var(--border); flex: none; }
+.set-head h2 { padding: 0; outline: none; }
+.set-search { max-width: 260px; }
+.modal .set-pick { display: none; }
+.set-main { display: flex; flex: 1; min-height: 0; }
+.tabs-bar { flex: none; width: 190px; overflow-y: auto; padding: 10px; border-right: 1px solid var(--border); background: var(--bg2); }
+.tab-group + .tab-group { margin-top: 8px; }
+.tab-head { padding: 2px 10px 4px; font-size: 11px; font-weight: 650; color: var(--muted); }
+.tab-btn { display: block; width: 100%; padding: 4px 10px; border-color: transparent; background: transparent; color: var(--text); text-align: left; }
+.tab-btn:hover { background: var(--panel-2); border-color: transparent; }
+.tab-btn.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
+.tab-btn:focus-visible, .set-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.set-pages { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 20px 20px; }
+.settings-form .actions { border-top: 1px solid var(--border); padding: 12px 20px; flex: none; }
+.set-page-title { margin: 0 0 10px; font-size: 16px; font-weight: 650; }
+.settings-form .section-title { margin: 18px 0 6px; padding: 0; border: none; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.set-page-title + .set-section > .section-title { margin-top: 0; }
+.set-card { border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.set-row, .set-block, .set-more > summary { padding: 10px 14px; }
+/* a line between two options, whatever they are wrapped in */
+.set-card > * + *, .set-group > * + *, .set-dep > *, .set-more[open] > * + * { border-top: 1px solid var(--border); }
+.set-card > .set-dep, .set-group > .set-dep, .set-dep > .set-dep { border-top: none; }
+.modal .set-row { display: grid; grid-template-columns: minmax(0, 1fr) 210px; align-items: center; gap: 4px 20px; font-size: 13px; font-weight: 400; color: var(--text); }
+.modal .set-row.long { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.modal .set-row.wide { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.modal .set-row.toggle { grid-template-columns: minmax(0, 1fr) auto; cursor: pointer; }
+.set-text { display: grid; gap: 1px; min-width: 0; }
+.set-name { font-size: 13px; font-weight: 550; color: var(--text); }
+.modal .set-row > input[type=color] { justify-self: end; }
+.set-row .row { min-width: 0; }
+.set-row input, .set-row select { min-width: 0; }
+.settings-form .note, .settings-form .hint { padding: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.settings-form .note.err-note { color: var(--err); }
+.set-block { display: grid; gap: 8px; justify-items: start; font-size: 13px; }
+.set-block > div { min-width: 0; max-width: 100%; }
+.set-block:not(:has(> :not(:empty))) { display: none; }
+.set-dep .set-row, .set-dep .set-block, .set-dep .set-more > summary { padding-left: 28px; }
+.set-more > summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.set-row.toggle > input {
+  appearance: none; width: 36px; height: 20px; margin: 0; padding: 0; border-radius: 999px; cursor: pointer; position: relative;
+  background: color-mix(in srgb, var(--muted) 35%, transparent); transition: background .12s;
 }
-.tab-btn:hover { color: var(--text); background: transparent; border-color: transparent; border-bottom-color: var(--border); }
-.tab-btn.sel { color: var(--text); border-bottom-color: var(--accent); }
-.settings-form .pane { height: min(calc(86vh - 150px), 540px); align-content: start; padding-top: 14px; }
-.settings-form .pane[hidden] { display: none; }
-.tabs-bar:focus { outline: none; }
+.set-row.toggle > input::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .4); transition: transform .12s; }
+.set-row.toggle > input:checked { background: var(--accent); border-color: var(--accent); }
+.set-row.toggle > input:checked::after { transform: translateX(16px); }
+.set-row.toggle > input:disabled { opacity: .45; cursor: default; }
+.mode-list { columns: 2; column-gap: 0; padding: 6px 0; }
+.set-mode { display: flex; align-items: center; gap: 12px; padding: 5px 14px; break-inside: avoid; }
+.set-mode label:first-child { flex: 1; }
+.settings-form [hidden], .settings-form .miss { display: none; }
+.settings-form:not(.searching) .off { display: none; }
+.settings-form.searching .pane[hidden]:not(.miss) { display: block; }
+.searching .pane:not(.miss) ~ .pane:not(.miss) { margin-top: 26px; }
+.searching .tab-btn.sel { background: transparent; color: var(--text); font-weight: inherit; }
+@media (max-width: 720px), (max-height: 480px) {
+  .modal .settings-form { height: 94vh; max-height: 94vh; }
+  .modal .set-head { padding: 10px 14px; border-bottom: none; }
+  .settings-form .tabs-bar { display: none; }
+  .modal .set-pick { display: block; width: auto; margin: 0 14px 10px; flex: none; font-weight: 600; }
+  .searching .set-pick { opacity: .6; }
+  .set-main { border-top: 1px solid var(--border); }
+  .set-pages { padding: 12px 14px 16px; }
+  .settings-form:not(.searching) .set-page-title { display: none; }
+  .settings-form .actions { padding: 10px 14px; }
+}
+@media (max-width: 720px) {
+  .modal .set-row:not(.toggle), .modal .set-row.long { grid-template-columns: minmax(0, 1fr); }
+  .modal .set-row > input[type=color] { justify-self: start; }
+  .set-row .kinds.four, .set-row .kinds { grid-template-columns: 1fr 1fr; }
+  .mode-list { columns: 1; }
+}
 
 /* PSK on the keyboard screen */
 .profile .kind.psk { color: #60a5fa; background: color-mix(in srgb, #60a5fa 13%, transparent); }

@@ -575,7 +575,7 @@ async function editProfile(existing?: Profile) {
   const kissFields = (): HTMLElement[] => {
     const link = h('div', { class: 'kinds three' }, ...(['tcp', 'serial', 'soundcard'] as const).map(l => h('button', {
       type: 'button', class: (p.kissLink ?? 'tcp') === l ? 'sel' : '',
-      title: l === 'soundcard' ? 'DigiStation\'s own packet modem: no Direwolf or TNC needed. It uses the sound card and radio set in Settings → Digital modes (PTT from the radio, or VOX).' : '',
+      title: l === 'soundcard' ? 'DigiStation\'s own packet modem: no Direwolf or TNC needed. It uses the sound card and radio set in Settings → Radio (PTT from the radio, or VOX).' : '',
       onclick: () => { collect(); p.kissLink = l; draw(); },
     }, l === 'tcp' ? 'TCP (Direwolf, SoundModem)' : l === 'serial' ? 'Serial KISS TNC' : 'DigiStation\'s sound card')));
     const out: HTMLElement[] = [field('KISS TNC', link, 'full')];
@@ -588,7 +588,7 @@ async function editProfile(existing?: Profile) {
       inputs['packetFec'] = fe;
       out.push(field('Speed', sp, 'full'), field('Send as', fe, 'full', 'Plain AX.25, FX.25 and IL2P are all heard, whichever is chosen here'),
         field('Key-up delay (ms)', inp('txDelayMs', { type: 'number', min: 50, max: 2000, placeholder: '300' }), '', 'Flags sent while the radio switches to transmit'),
-        h('div', { class: 'note full' }, 'Uses the sound card and radio (PTT) set in Settings → Digital modes. One sound card connection at a time.'));
+        h('div', { class: 'note full' }, 'Uses the sound card and radio (PTT) set in Settings → Radio. One sound card connection at a time.'));
       return out;
     }
     if ((p.kissLink ?? 'tcp') === 'tcp') {
