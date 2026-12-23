@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.45 — 2026-12-23
 
 ### Added
 - **Personal mail you delete offline is deleted on the BBS too.** Read a downloaded personal message, press Delete, and
