@@ -9,7 +9,7 @@ DigiStation has [its own guide](../apps/digistation/docs/TECHNICAL.md).
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.33.
+Written for version 0.1.34.
 
 ## Contents
 
