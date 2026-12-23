@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState, AlarmCmd, AlarmResult, SwrAlarmSettings,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, RigSettings, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState, AlarmCmd, AlarmResult, SwrAlarmSettings,
 } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
@@ -39,6 +39,7 @@ import { modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes';
 import { Ft8Tx, findFt8code } from './ft8tx';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
+import { HamlibBridge } from './hamlibbridge';
 import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
@@ -185,6 +186,7 @@ export class Core extends EventEmitter {
       myGrid: () => f().myGrid,
       ft8code: () => findFt8code(findJt9(f().jt9Path)),
       rig: () => this.rig,
+      split: () => getSettings().rig?.split ?? 'none',
       rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
       play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel, f().txLevel ?? 0.3) : Promise.reject(new Error('Audio is not available')),
       stopPlay: () => this.audio?.stopPlay(),
@@ -339,7 +341,13 @@ export class Core extends EventEmitter {
     this.applyReporting();
 
     const radio = (e: RadioEvent) => this.emit('radio', e);
-    this.swr.on('swr', (swr: SwrState) => { this.alarm.update(swr); radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } }); });
+    this.swr.on('swr', (swr: SwrState) => {
+      this.alarm.update(swr);
+      radio({ type: 'swr', swr: { ...swr, alarm: this.alarm.on } });
+      // in Hamlib/net mode the ALC meter comes from rigctld here (radio sharing has its own 'alc' from the 'meter' event)
+      const src = this.swrSettings().source;
+      if (src === 'rig' || src === 'net') radio({ type: 'alc', tx: swr.tx, alc: swr.alc ?? null });
+    });
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
     // SWR over the stop limit: halt FT8 and the rest, and unkey the radio, whoever keyed it
     this.swr.on('stop', () => {
@@ -374,6 +382,7 @@ export class Core extends EventEmitter {
   // ------------------------------------------------------------ radio sharing (HRD and DigiStation on one CAT port)
 
   private share: CatShare | null = null;
+  private hamlibBridge: HamlibBridge | null = null;
   private shareSet: CatShareSettings | undefined;
   private shareBusy: Promise<void> = Promise.resolve();
   /** start, stop or change it, one at a time */
@@ -540,11 +549,13 @@ export class Core extends EventEmitter {
         this.rigError = `Radio connection lost${why ? ': ' + why : ''}`;
         this.tx.halt();
       });
+      if (rs.kind === 'hamlib' && rs.hrdBridge) this.startHamlibBridge(rs);
       if (rs.kind !== 'vox') {
-        if (dataMode) await modeKeepDial(rig, 'DATA').catch(() => undefined);
+        if (dataMode) await modeKeepDial(rig, rs.mode ?? 'DATA').catch(() => undefined);
         let missed = 0, asking = false;
         const poll = async () => {
           if (asking) return;
+          if (this.tx.state().transmitting || this.tx.state().tuning) return; // don't read/sync the dial mid-transmit — split may have shifted it
           asking = true;
           const sets = this.dialSets;
           const hz = await rig.getFreq().catch(() => null);
@@ -579,11 +590,28 @@ export class Core extends EventEmitter {
   }
 
   private closeRig() {
+    this.hamlibBridge?.stop();
+    this.hamlibBridge = null;
     if (this.rigPoll) clearInterval(this.rigPoll);
     this.rigPoll = null;
     if (this.rig) { const r = this.rig; this.rig = null; r.ptt(false).catch(() => undefined).finally(() => r.close()); }
     this.rigDial = undefined;
     this.rigSilent = false;
+  }
+
+  /** Serve HRD on a TCP port, bridged to the radio through the running rigctld (Hamlib mode only). */
+  private startHamlibBridge(rs: RigSettings) {
+    this.hamlibBridge?.stop();
+    const b = this.hamlibBridge = new HamlibBridge({
+      host: rs.host || '127.0.0.1',
+      port: rs.port || 4532,
+      listenPort: rs.hrdBridgePort || 2001,
+      notice: (text, level) => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent),
+    });
+    b.start().catch(e => {
+      if (this.hamlibBridge === b) this.hamlibBridge = null;
+      this.emit('radio', { type: 'notice', text: `HRD bridge: ${(e as Error).message}`, level: 'error' } satisfies RadioEvent);
+    });
   }
 
   /** the radio, opened if need be, to put on another frequency; throws when there is none or it is transmitting */
