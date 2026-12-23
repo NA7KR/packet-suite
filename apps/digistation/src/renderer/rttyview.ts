@@ -32,9 +32,7 @@ import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
 import { SCAN_KINDS, scanAction, scanPlan, tunedOf, type ScanAction } from '../shared/scanactions.js';
-import { PALETTE } from './ft8view.js';
-
-const WF_MAX_HZ = 3200;
+import { createWaterfall } from './waterfall.js';
 
 /** The keyboard screen, as app.ts uses it. */
 export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; setMode(m: KeyboardMode): Promise<void>; refresh(): void }
@@ -279,14 +277,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   };
 
   // ---------------- waterfall
-  const canvas = h('canvas', { width: 640, height: 150, class: 'wf' }) as HTMLCanvasElement;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#080c1c';
-  g.fillRect(0, 0, canvas.width, canvas.height);
   const markLine = h('div', { class: 'wf-tone mark', title: 'Mark' });
   const spaceLine = h('div', { class: 'wf-tone space', title: 'Space' });
-  const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
-    h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
   // the mode scanner: what each signal is, over it on the waterfall and in a list under it (click one to go to it)
   const scanMarks = h('div', { class: 'wf-scan' });
   const scanList = h('div', { class: 'scan-list', hidden: true });
@@ -302,10 +294,9 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       goTo(d, true);
     }
     const list = [...plan.shown].sort((a, b) => a.hz - b.hz);
-    scanMarks.replaceChildren(...list.map(d => h('span', {
+    scanMarks.replaceChildren(...list.map(d => wf.place(h('span', {
       class: `wf-scan-mark${d.sure ? ' sure' : ''}`, title: `${d.label} at ${Math.round(d.hz)} Hz${d.measured ? `: ${d.measured}` : ''}`,
-      style: `left:${(d.hz / WF_MAX_HZ) * 100}%;width:${Math.max(0.4, ((d.width ?? 0) / WF_MAX_HZ) * 100)}%`,
-    }, h('b', {}, d.label.replace(/ \(.*\)$/, '').split(' or ')[0] + (d.label.includes(' or ') ? ' …' : '')))));
+    }, h('b', {}, d.label.replace(/ \(.*\)$/, '').split(' or ')[0] + (d.label.includes(' or ') ? ' …' : ''))), d.hz, d.width ?? 0)));
     scanList.replaceChildren(...list.map(d => {
       const row = h('button', {
         class: `small scan-item${d.sure ? ' sure' : ''}`, disabled: !d.mode,
@@ -323,25 +314,13 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     }));
     scanList.hidden = !list.length;
   };
-  const wf = h('div', { class: 'wf-wrap', title: 'Click the middle of a signal (RTTY: between its two tones; Olivia, THOR and DominoEX: the middle of the signal, within a few Hz; MT63: the middle of the block, within about 10 Hz; Throb: the middle, within a few Hz; CW: on the tone, within about 20 Hz)' }, canvas, scanMarks, markLine, spaceLine, axis);
-  canvas.addEventListener('click', e => {
-    if (isSstv()) return;    // SSTV is read wherever it is: 1200 … 2300 Hz
-    const r = canvas.getBoundingClientRect();
-    const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isWefax() ? { wefaxHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
+  const wf = createWaterfall(api, settings, {
+    kind: 'keyboard', title: 'Click the middle of a signal (RTTY: between its two tones; Olivia, THOR and DominoEX: the middle of the signal, within a few Hz; MT63: the middle of the block, within about 10 Hz; Throb: the middle, within a few Hz; CW: on the tone, within about 20 Hz)', over: [scanMarks, markLine, spaceLine],
+    onClick: hz => {
+      if (isSstv()) return;    // SSTV is read wherever it is: 1200 … 2300 Hz
+      void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isWefax() ? { wefaxHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
+    },
   });
-  /** Adds a line to the waterfall. */
-  const drawRow = (b64: string) => {
-    const bin = atob(b64);
-    const w = canvas.width;
-    g.drawImage(canvas, 0, 0, w, canvas.height - 1, 0, 1, w, canvas.height - 1);
-    const img = g.createImageData(w, 1);
-    for (let x = 0; x < w; x++) {
-      const v = bin.charCodeAt(Math.floor((x * bin.length) / w));
-      img.data[x * 4] = PALETTE[v * 3]; img.data[x * 4 + 1] = PALETTE[v * 3 + 1]; img.data[x * 4 + 2] = PALETTE[v * 3 + 2]; img.data[x * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-  };
 
   // ---------------- Feld Hell: the received picture, each column painted twice one above the other
   // (a station whose clock runs a little off prints sloping; one of the two copies stays readable)
@@ -533,7 +512,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvGalleryBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn, clipsBtn,
       sqlLabel, meter, freqText),
-    freq.el, statusLine, detectBar, wf, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
+    freq.el, statusLine, detectBar, wf.el, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
     h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn, tuneBtn)));
 
   view.addEventListener('keydown', e => {
@@ -803,7 +782,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     view.classList.toggle('mfsk', mfsk);
     if (cw) {
       const hz = s.cwHz ?? 700;
-      markLine.style.left = `${(hz / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, hz);
       markLine.title = 'CW tone';
       spaceLine.hidden = true;
       freqText.textContent = `${Math.round(hz)} Hz${st.cwWpm ? ` · hearing ~${st.cwWpm} WPM` : ''}`;
@@ -811,10 +790,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (jtty) {
       // the four tones: 46.875 Hz below the middle up to 78.125 Hz above it, a 31.25 Hz tone wide
       const mid = s.jttyHz ?? 1500;
-      markLine.style.left = `${((mid - 62.5) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - 62.5);
       markLine.title = 'Lower edge of the JTTY signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + 62.5) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + 62.5);
       spaceLine.title = 'Upper edge of the JTTY signal';
       freqText.textContent = `${Math.round(mid)} Hz${st.jttySnr !== undefined ? ` · last ${st.jttySnr > 0 ? '+' : ''}${st.jttySnr} dB at ${st.jttyHz} Hz` : ''}`;
       freqText.title = 'JTTY: middle of the signal, and the strength and frequency of the last frame decoded';
@@ -822,20 +801,20 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       // the 16 tones: the band edges, half a tone outside the lowest and the highest
       const bw = MFSK_BW_HZ[s.mfskSpeed ?? 'MFSK16'] ?? 250;
       const mid = s.mfskHz ?? 1500;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the MFSK signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the MFSK signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The MFSK signal, Hz (click the waterfall on its middle; the receiver finds the tones within a few tones)';
     } else if (hell) {
       // the carrier (FSK: between the two tones), and the edges of the signal
       const hm = s.hellMode ?? 'FELDHELL', mid = s.hellHz ?? 1000, half = (HELL_WIDTH_HZ[hm] ?? 295) / 2, name = hellName(hm);
-      markLine.style.left = `${((mid - half) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - half);
       markLine.title = `Lower edge of the ${name} signal`;
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + half) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + half);
       spaceLine.title = `Upper edge of the ${name} signal`;
       freqText.textContent = `${Math.round(mid)} Hz`;
       freqText.title = `${name}: the ${/^(FSK|HELL80)/.test(hm) ? 'middle between the two tones' : 'carrier'}, Hz (click the waterfall on the middle of the signal)`;
@@ -843,10 +822,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       // the 18 tones: the band edges, half a tone spacing outside the lowest and the highest
       const bw = THOR_BW_HZ[s.thorSpeed ?? 'THOR16'] ?? 281.3;
       const mid = s.thorHz ?? 1500;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the THOR signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the THOR signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The THOR signal, Hz (click the waterfall on its middle)';
@@ -854,19 +833,19 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       // the 18 tones: the band edges, half a tone spacing outside the lowest and the highest
       const bw = DOMINO_BW_HZ[s.dominoSpeed ?? 'DOM11'] ?? 193.8;
       const mid = s.dominoHz ?? 1500;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the DominoEX signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the DominoEX signal';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = 'The DominoEX signal, Hz (click the waterfall on its middle)';
     } else if (sstv) {
       // black 1500 Hz, white 2300 Hz (sync 1200 Hz)
-      markLine.style.left = `${(2300 / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, 2300);
       markLine.title = 'White (2300 Hz)';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${(1500 / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, 1500);
       spaceLine.title = 'Black (1500 Hz)';
       const what = st.sstvSending ? `sending ${st.sstvSending}, ${st.sstvSent ?? 0} %` : st.sstvReceiving ? `${st.sstvReceiving}, line ${st.sstvLines ?? 0}` : st.running ? 'waiting for a picture (its VIS code)' : '';
       const saved = st.sstvSaved ? ` · ${st.sstvPictures ?? 0} saved, last ${st.sstvSaved.split(/[\\/]/).pop()}` : '';
@@ -875,10 +854,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (wefax) {
       // black and white, 400 Hz either side of the carrier
       const mid = s.wefaxHz ?? 1900;
-      markLine.style.left = `${((mid + 400) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid + 400);
       markLine.title = 'White';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid - 400) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid - 400);
       spaceLine.title = 'Black';
       const what = st.wefaxState === 'IMAGE' ? ` · picture, line ${st.wefaxLines ?? 0}` : st.wefaxState === 'PHASING' ? ' · phasing' : st.wefaxState === 'APT' ? ' · waiting for APT start' : '';
       const saved = st.wefaxSaved ? ` · ${st.wefaxPictures ?? 0} saved, last ${st.wefaxSaved.split(/[\\/]/).pop()}` : '';
@@ -887,10 +866,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (navtex) {
       // the two tones, 170 Hz apart: the upper one is 1
       const mid = s.navtexHz ?? 1000;
-      markLine.style.left = `${((mid + 85) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid + 85);
       markLine.title = 'Upper tone (B, 1)';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid - 85) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid - 85);
       spaceLine.title = 'Lower tone (Y, 0)';
       const info = (st.navtexSnr !== undefined ? ` · s/n ${st.navtexSnr} dB` : '') + (st.navtexLocked !== undefined ? (st.navtexLocked ? ' · reading' : ' · looking for a signal') : '') + (st.navtexHeader ? ` · ${st.navtexInMessage ? 'message' : 'last message'} ${st.navtexHeader}` : '');
       freqText.textContent = `${Math.round(mid - 85)} / ${Math.round(mid + 85)} Hz${info}`;
@@ -898,10 +877,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (ifkp) {
       // the band edges: 33 tones 11.7 Hz apart
       const mid = s.ifkpHz ?? 1500, bw = IFKP_BW_HZ;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the IFKP signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the IFKP signal';
       const heard = (st.ifkpSnr !== undefined ? ` · s/n ${st.ifkpSnr} dB` : '') + (st.ifkpHeard ? ` · heard ${st.ifkpHeard}` : '');
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz${heard}`;
@@ -909,10 +888,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (fsq) {
       // the band edges: 33 tones 8.79 Hz apart
       const mid = s.fsqHz ?? 1500, bw = FSQ_BW_HZ;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the FSQ signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the FSQ signal';
       const heard = (st.fsqSnr !== undefined ? ` · s/n ${st.fsqSnr} dB` : '') + (st.fsqHeard ? ` · heard ${st.fsqHeard}` : '');
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz${heard}`;
@@ -920,10 +899,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else if (throb) {
       // the band edges: the lowest and the highest tone, half a tone spacing outside
       const sp = s.throbSpeed ?? 'THROB2', bw = THROB_BW_HZ[sp] ?? 72, mid = s.throbHz ?? 1500;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the Throb signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the Throb signal';
       const heard = st.throbSnr !== undefined ? ` · s/n ${st.throbSnr} dB · AFC ${st.throbOffsetHz !== undefined && st.throbOffsetHz > 0 ? '+' : ''}${st.throbOffsetHz ?? 0} Hz` : '';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz${heard}`;
@@ -932,10 +911,10 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       // the 64 carriers: the band edges
       const sp = s.mt63Speed ?? 'MT63-1KL', bw = mt63Bw(sp);
       const mid = s.mt63Hz ?? 500 + bw / 2;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = 'Lower edge of the MT63 signal';
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = 'Upper edge of the MT63 signal';
       const heard = st.mt63Snr !== undefined ? ` · s/n ${st.mt63Snr} dB · off ${st.mt63OffsetHz !== undefined && st.mt63OffsetHz > 0 ? '+' : ''}${st.mt63OffsetHz ?? 0} Hz` : '';
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz${heard}`;
@@ -945,16 +924,16 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       const name = contestia ? 'Contestia' : 'Olivia';
       const bw = Number((contestia ? s.contestiaPreset ?? '8/250' : s.oliviaPreset ?? '16/500').split('/')[1]);
       const mid = contestia ? s.contestiaHz ?? 1500 : s.oliviaHz ?? 1500;
-      markLine.style.left = `${((mid - bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mid - bw / 2);
       markLine.title = `Lower edge of the ${name} band`;
       spaceLine.hidden = false;
-      spaceLine.style.left = `${((mid + bw / 2) / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, mid + bw / 2);
       spaceLine.title = `Upper edge of the ${name} band`;
       freqText.textContent = `${Math.round(mid - bw / 2)}–${Math.round(mid + bw / 2)} Hz`;
       freqText.title = `The ${name} band, Hz (click the waterfall on the middle of the signal)`;
     } else if (psk) {
       const hz = (s.pskHz ?? 1500) + (st.afcHz ?? 0);
-      markLine.style.left = `${(hz / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, hz);
       markLine.title = 'Carrier';
       spaceLine.hidden = true;
       spaceLine.title = 'Space';
@@ -963,11 +942,11 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } else {
       const lo = s.centerHz - s.shift / 2, hi = s.centerHz + s.shift / 2;
       const mark = s.reverse ? hi : lo, space = s.reverse ? lo : hi;
-      markLine.style.left = `${(mark / WF_MAX_HZ) * 100}%`;
+      wf.place(markLine, mark);
       markLine.title = 'Mark';
       spaceLine.hidden = false;
       spaceLine.title = 'Space';
-      spaceLine.style.left = `${(space / WF_MAX_HZ) * 100}%`;
+      wf.place(spaceLine, space);
       freqText.textContent = `M ${Math.round(mark)} / S ${Math.round(space)}`;
       freqText.title = 'Tones (mark / space), Hz';
     }
@@ -996,7 +975,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       case 'rx': addText(e.text, 'rx'); break;
       case 'sent': addText(e.text, 'tx'); break;
       case 'tx-end': addText('\n', 'tx'); break;
-      case 'spectrum': drawRow(e.row); break;
+      case 'spectrum': wf.push(e.row); break;
       case 'hell': drawHell(e.cols); break;
       case 'wefax': drawWefax(e.width, e.first, e.rows); break;
       case 'sstv': drawSstv(e); break;

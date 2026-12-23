@@ -48,7 +48,7 @@ import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
 import { AutoAlc } from './autoalc';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
-import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
+import { getSettings, saveSettings, setPalettes, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
 import { downloadLotwLog, qsoMode, readAdifQsos } from './lotwlog';
 import { B4Index } from './b4index';
 import { HrdLog, findHrdSqlite, type HrdLogConfig } from './hrdlog';
@@ -1500,6 +1500,9 @@ export class Core extends EventEmitter {
     this.emit('settings', saved);
     return saved;
   }
+
+  /** Saves the waterfall palettes the user imported and gives what was kept. */
+  setPalettes(p: unknown) { return setPalettes(p); }
 
   // ------------------------------------------------------------ mini BBS (mail list)
 

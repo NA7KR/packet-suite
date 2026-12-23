@@ -27,7 +27,8 @@
  * others hear on top of us. The other periods count for less.
  */
 import type { DigiMode } from '../shared/types';
-import { FFT_N, HANN, RATE, WF_MAX_HZ, fftMag } from './ft8';
+import { WF_MAX_HZ } from '../shared/waterfall';
+import { FFT_N, HANN, RATE, fftMag } from './ft8';
 import { JT4_MULT, Q65_NSPS } from './txmodes';
 
 /** What a radio's usual filter passes, Hz: the whole signal stays inside. */

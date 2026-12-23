@@ -106,6 +106,7 @@ const api: PacketApi = {
   isWeb: true,
   getSettings: () => call('getSettings'),
   saveSettings: s => call('saveSettings', s),
+  setPalettes: p => call('setPalettes', p),
   listSerialPorts: () => call('listSerialPorts'),
   openSession: id => call('openSession', id),
   closeSession: id => call('closeSession', id),

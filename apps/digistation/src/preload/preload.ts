@@ -26,6 +26,7 @@ import type { Ft8Event, MailEvent, PacketApi, SessionEvent, SessionsEvent, Trans
 const api: PacketApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: s => ipcRenderer.invoke('settings:save', s),
+  setPalettes: p => ipcRenderer.invoke('settings:palettes', p),
   listSerialPorts: () => ipcRenderer.invoke('serial:list'),
   openSession: id => ipcRenderer.invoke('session:open', id),
   closeSession: id => ipcRenderer.invoke('session:close', id),

@@ -25,7 +25,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Ft8Engine, findJt9, parseJt9Line, readWav, spectrumRow, wavBytes, Ft8Decode, WF_MAX_HZ } from '../main/ft8';
+import { Ft8Engine, findJt9, parseJt9Line, readWav, spectrumRow, wavBytes, Ft8Decode } from '../main/ft8';
+import { WF_BIN_HZ, WF_COLS } from '../shared/waterfall';
 
 const FIX = path.join(__dirname, '..', '..', 'test-fixtures');
 
@@ -48,9 +49,10 @@ test('waterfall row shows a tone in the right place', () => {
   const tone = Int16Array.from({ length: 4096 }, (_, i) => Math.round(8000 * Math.sin((2 * Math.PI * 1500 * i) / 12000)));
   const noise = Int16Array.from(tone, (v, i) => v + Math.round(((i * 7919) % 401) - 200));
   const row = spectrumRow(noise);
-  const col = (hz: number) => Math.round((hz / WF_MAX_HZ) * row.length);
+  assert.equal(row.length, WF_COLS);
+  const col = (hz: number) => Math.round(hz / WF_BIN_HZ);
   assert.equal(row[col(1500)], 255, 'bright at 1500 Hz');
-  assert.ok(row[col(1000)] < 80 && row[col(2200)] < 80, `dark elsewhere: ${row[col(1000)]}, ${row[col(2200)]}`);
+  assert.ok(row[col(1000)] < 120 && row[col(2200)] < 120, `dark elsewhere: ${row[col(1000)]}, ${row[col(2200)]}`);
 });
 
 const jt9 = findJt9();

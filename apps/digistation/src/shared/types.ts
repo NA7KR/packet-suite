@@ -22,6 +22,7 @@
  *
  * Types shared by the main process, preload and renderer.
  */
+import type { OwnPalette } from './waterfall';
 
 /** The kinds of connection. A new one is also needed in session.ts and in app.ts's dialog. */
 export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8' | 'ardop' | 'vara';
@@ -163,6 +164,8 @@ export interface Settings {
   updateCheck?: boolean;
   /** where each extra window was last (DX cluster windows), by window key */
   windowBounds?: Record<string, WindowBounds>;
+  /** waterfall palettes the user imported (changed with setPalettes only) */
+  palettes?: OwnPalette[];
 }
 
 /** Where a window was. */
@@ -1268,6 +1271,8 @@ export interface SerialPortInfo { path: string; manufacturer?: string; friendlyN
 export interface PacketApi {
   getSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<Settings>;
+  /** the waterfall palettes the user imported: saves the whole list and gives what was kept */
+  setPalettes(p: OwnPalette[]): Promise<OwnPalette[]>;
   listSerialPorts(): Promise<SerialPortInfo[]>;
   openSession(profileId: string): Promise<SessionInfo>;
   closeSession(id: string): Promise<void>;
