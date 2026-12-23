@@ -273,7 +273,8 @@ SUITE_APPS.cluster = (cfg, x) => {
       F(cfg, 'node.motd', 'Message of the day ($C node, $N name, $U call)', 'textarea', null, 'full')),
     suiteRow(
       suiteSec('Telnet (users and nodes)', F(cfg, 'telnet.enabled', 'Enabled', 'check'), F(cfg, 'telnet.bind', 'Listen on (0.0.0.0 = everywhere)'), F(cfg, 'telnet.port', 'Port', 'number'),
-        F(cfg, 'telnet.allowNewUsers', 'Let new users log in', 'check'), F(cfg, 'telnet.requirePassword', 'Users must have a password', 'check')),
+        F(cfg, 'telnet.allowNewUsers', 'Let new users log in', 'check'), F(cfg, 'telnet.requirePassword', 'Users must have a password (telnet; not on the radio)', 'check'),
+        F(cfg, 'telnet.trustedHosts', 'Packet nodes whose users need only their callsign (IPs; 127.0.0.1 = this computer’s node; never sysop)', 'list', null, 'full')),
       suiteWeb(cfg, F, 'cluster')),
     suiteSec('Radio (AGWPE: Direwolf, SoundModem)', F(agw, 'enabled', 'Enabled', 'check'), F(agw, 'host', 'Host'), F(agw, 'port', 'Port', 'number'),
       F(agw, 'calls', 'Callsigns to answer on', 'list')),

@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
 import { ChatServer, ChatEvent, Member, ChatUser, SOFTWARE, VERSION } from '../chat';
 import { Store, User } from '../store';
 import { RANGES, Range, StatsArchive, maskMysql, unmaskMysql } from '../stats';
@@ -50,7 +51,7 @@ const MASK = '••••••••';
 const BUILD = String(Date.now());
 
 /** Who is signed in with a browser. */
-interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean }
+interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean; /** the password it was made with (its hash) */ pw?: string }
 
 /** A web page in the chat. */
 class WebMember implements Member {
@@ -93,12 +94,14 @@ export class WebConsole {
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
   private wsSess = new WeakMap<WebSocket, Sess>();
+  /** the rights each live connection was opened with */
+  private wsRights = new WeakMap<WebSocket, boolean>();
 
   /** Set up the server and the web socket; listen() starts it. */
   constructor(private chat: ChatServer, private dataDir: string, private onRestart: () => void = () => {}) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
-      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+      if (!res.headersSent) this.json(res, e instanceof StaleSettings ? 400 : 500, { error: (e as Error).message });
     }));
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.server.on('upgrade', (req, sock, head) => {
@@ -110,6 +113,7 @@ export class WebConsole {
     bus.on('chat:changed', () => { if (t) return; t = setTimeout(() => { t = null; this.broadcast('status', null); }, 300); });
     bus.on('log', e => this.broadcast('log', e, true));
     this.desktopSession();
+    setInterval(() => this.checkLive(), 5000).unref();
   }
 
   /** A sign-in for the desktop app on this computer, in a file only we and it can read. */
@@ -143,6 +147,7 @@ export class WebConsole {
   /** One browser: the Chat page and the Terminal page. A user is in the chat once, so opening one ends the other. */
   private onWs(ws: WebSocket, sess: Sess, ip: string) {
     this.wsSess.set(ws, sess);
+    this.wsRights.set(ws, sess.sysop);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, sysop: sess.sysop, build: BUILD, status: sess.mustChange ? null : this.chatView(sess) } }));
     let member: WebMember | null = null;
@@ -150,6 +155,7 @@ export class WebConsole {
     ws.on('message', raw => {
       let m: { type: string; text?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (!this.stillGood(sess) || sess.sysop !== this.wsRights.get(ws)) { ws.close(4401, 'sign in again'); return; }
       if (sess.mustChange) return;
       if (m.type === 'chat-join' && !member) {
         member = new WebMember(this.chat, ws, sess.call, `web ${ip}`);
@@ -206,7 +212,7 @@ export class WebConsole {
       telnet: { enabled: c.cfg.telnet.enabled, port: c.cfg.telnet.port },
       members: [...c.members].map(m => ({ call: m.call, kind: m.kind, from: m.from, topic: m.user?.topic ?? '' })),
       circuits: [...c.circuits].map(x => x.info()),
-      linkStates: c.cfg.links.map(l => ({ ...l, password: l.password ? MASK : '', ...c.state(l), circuit: [...c.circuits].find(x => x.link.call.toUpperCase() === l.call.toUpperCase())?.info() ?? null })),
+      linkStates: coverSecrets(c.cfg.links).map(l => ({ ...l, password: l.password ? MASK : '', ...c.state(l), circuit: [...c.circuits].find(x => x.link.call.toUpperCase() === l.call.toUpperCase())?.info() ?? null })),
       history: c.store.history.length,
     };
   }
@@ -221,7 +227,7 @@ export class WebConsole {
   private maskedConfig(): Config {
     const c: Config = JSON.parse(JSON.stringify(this.chat.cfg));
     for (const l of c.links) if (l.password) l.password = MASK;
-    return maskMysql(c);
+    return coverSecrets(maskMysql(c));
   }
 
   // ------------------------------------------------------------ helpers
@@ -237,7 +243,30 @@ export class WebConsole {
     const call = suiteCaller(req, this.dataDir);
     if (!call) return null;
     const u = this.chat.store.getUser(call);
-    return (u?.sysop && !u.lockout) || call === Store.base(this.chat.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+    if (u?.lockout) return null;
+    return u?.sysop || call === Store.base(this.chat.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
+  /**
+   * May this sign-in still be used? Not after its time, a lock-out, or a new password. Its rights become those the user
+   * has now. The desktop program's own sign-in has no password and stays.
+   */
+  private stillGood(s: Sess): boolean {
+    if (s.expires < Date.now()) return false;
+    if (s.pw === undefined) return true;
+    const u = this.chat.store.getUser(s.call);
+    if (!u || u.password !== s.pw || !(!u.lockout)) return false;
+    s.sysop = u.sysop || u.call === Store.base(this.chat.sysop);
+    s.mustChange = !!u.mustChange;
+    return true;
+  }
+
+  /** Close the live connections whose sign-in has ended or has other rights now; the page then connects again. */
+  private checkLive() {
+    for (const c of this.wss.clients) {
+      const s = this.wsSess.get(c);
+      if (s && (!this.stillGood(s) || s.sysop !== this.wsRights.get(c))) c.close(4401, 'sign in again');
+    }
   }
 
   /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
@@ -245,7 +274,7 @@ export class WebConsole {
     const tok = this.cookie(req, COOKIE);
     const s = tok ? this.sessions.get(tok) : undefined;
     if (!s) return null;
-    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    if (!this.stillGood(s)) { this.sessions.delete(tok); return null; }
     s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
     return s;
   }
@@ -293,7 +322,7 @@ export class WebConsole {
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
     const file = path.normalize(path.join(STATIC, rel));
-    if (!file.startsWith(STATIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (!file.startsWith(STATIC + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return;
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
@@ -334,7 +363,7 @@ export class WebConsole {
       this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const sysop = u.sysop || u.call === Store.base(c.sysop);
-      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange });
+      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange, pw: u.password });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sysop ? ' (sysop)' : ''}`);
       return this.json(res, 200, { call: u.call, sysop, mustChange: !!u.mustChange },
         { 'set-cookie': `${COOKIE}=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
@@ -360,7 +389,9 @@ export class WebConsole {
       if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
       st.updateUser(sess.call, { password: Store.hashPassword(pw), mustChange: false });
       st.flush();
-      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      // this browser stays signed in, others have to sign in again
+      if (sess.pw !== undefined) sess.pw = this.chat.store.getUser(sess.call)?.password ?? '';
+      sess.mustChange = false;
       bus.info('web', `${sess.call} changed their password`);
       return this.json(res, 200, { ok: true });
     }
@@ -424,7 +455,7 @@ export class WebConsole {
 
     if (p === '/api/config') {
       if (m === 'POST') {
-        const next = (await this.body(req)) as Config;
+        const next = uncoverSecrets((await this.body(req)) as Config);
         const before = c.cfg;
         unmaskMysql(next, before.mysql);
         // masked link passwords stay as they were

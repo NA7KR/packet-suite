@@ -24,7 +24,8 @@
  * "show/dx" may be shortened ("sh/dx"), and the aliases from cmd/Aliases
  * (a, b, d, l, r, s, t, w, sh/c, set/nobeep …) work too.
  */
-import type { UserSession } from './session';
+import { wrong, type UserSession } from './session';
+import { LoginLimit, LOCKED_OUT } from '@na7kr/packet-common/dist/access';
 import { Store, User, NODE_SORTS, FLAG_DEFAULTS, UserSort } from '../db';
 import { cty } from '../prefix';
 import { bandRanges, BANDS, REGIONS, bandOf } from '../bands';
@@ -792,6 +793,8 @@ def('sysop', 0, async s => {
   const u = s.user();
   if (s.priv >= u.priv && s.priv > 0) { s.writeLine(`You are already privilege ${s.priv}.`); return; }
   if (u.priv <= 0 || !u.password) { s.writeLine('Sorry, you have no sysop privilege here.'); return; }
+  const lock = LoginLimit.key(s.addr, s.call, s.channel.kind === 'telnet');
+  if (wrong.blocked(lock)) { s.writeLine(LOCKED_OUT); return; }
   s.holding = true;
   try {
     s.channel.write('password: ');
@@ -799,12 +802,15 @@ def('sysop', 0, async s => {
     const pw = await s.readLine(120_000);
     s.channel.echo(true);
     s.writeLine();
-    if (pw === null || !Store.checkPassword(u.password, pw.trim())) {
+    if (pw === null) return;
+    if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw.trim())) {
+      wrong.fail(lock);
       bus.warn('login', `wrong SYSOP password for ${s.call} from ${s.addr}`);
       await new Promise(r => setTimeout(r, 1500));
       s.writeLine('Sorry.');
       return;
     }
+    wrong.ok(lock);
     s.priv = u.priv;
     bus.info('sysop', `${s.call} is now privilege ${s.priv}`);
     s.writeLine(`You are now privilege ${s.priv}.`);

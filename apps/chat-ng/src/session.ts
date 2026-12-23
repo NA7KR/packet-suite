@@ -29,6 +29,7 @@ import { Store, User } from './store';
 import { acceptLink } from './link';
 import { runCommand, usersText } from './commands';
 import { bus } from './bus';
+import { LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
 
 const CALL_RE = /^[A-Z0-9]{1,6}(-\d{1,2})?$/;
 const hhmm = (t: number) => { const d = new Date(t); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} `; };
@@ -71,12 +72,15 @@ class TelnetMember implements Member {
   }
 }
 
+/** Wrong passwords on telnet, by address. */
+const wrong = new LoginLimit();
+
 /**
  * Someone connected: ask the call, then it is another chat server or a user. Only a trusted host (the node) needs no
  * password.
  */
 export async function runTelnet(server: ChatServer, ch: Channel, from: string): Promise<void> {
-  const ip = from.replace(/:\d+$/, '').replace(/^::ffff:/, '');
+  const ip = hostOf(from);
   const trusted = (server.cfg.telnet.trustedHosts ?? []).includes(ip);
   ch.setState('login');
   ch.write('Callsign : ');
@@ -85,6 +89,8 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
   const call = first.trim().toUpperCase();
   if (!CALL_RE.test(call) || !/\d/.test(call)) { ch.writeLine('Invalid callsign'); ch.disconnect(); return; }
   ch.call = call;
+  const lock = LoginLimit.key(ip, Store.base(call));
+  if (!trusted && wrong.blocked(lock)) { ch.writeLine(LOCKED_OUT); ch.disconnect(); return; }
 
   // another chat server
   const link = server.linkFor(call);
@@ -94,7 +100,8 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
       ch.write('Password : ');
       const pw = await ch.readLine(60_000);
       // not case-sensitive: BPQ Chat upper-cases its whole connect script, password included
-      if (pw === null || pw.trim().toUpperCase() !== link.password.trim().toUpperCase()) { bus.warn('link', `wrong link password from ${call} at ${ip}`); ch.disconnect(); return; }
+      if (pw === null) { ch.disconnect(); return; }
+      if (wrong.blocked(lock) || pw.trim().toUpperCase() !== link.password.trim().toUpperCase()) { wrong.fail(lock); bus.warn('link', `wrong link password from ${call} at ${ip}`); ch.disconnect(); return; }
     }
     bus.info('link', `incoming chat link from ${call} (${ip})`);
     ch.setState('link');
@@ -117,12 +124,15 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
     const pw = await ch.readLine(120_000);
     ch.echo(true);
     ch.write('\n');
-    if (pw === null || !Store.checkPassword(u.password, pw)) {
+    if (pw === null) { ch.disconnect(); return; }
+    if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw)) {
+      wrong.fail(lock);
       await new Promise(r => setTimeout(r, 1500));
       ch.writeLine('Invalid password');
       bus.warn('login', `wrong password for ${base} from ${ip}`);
       ch.disconnect(); return;
     }
+    wrong.ok(lock);
     if (u.mustChange) ch.writeLine('*** The sysop set a temporary password: choose your own on the web page (My account).');
   }
   await runMember(server, ch, base, `${trusted ? 'node' : 'telnet'} ${ip}`);

@@ -53,7 +53,7 @@ const BUILD = String(Date.now());
 const SYSOP_EVENTS = new Set(['log', 'monitor', 'status']);
 
 /** A browser that is signed in. `viaSuite` = a call from another app's Settings screen. */
-interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean }
+interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean; /** the password it was made with (its hash) */ pw?: string }
 
 /** A node session whose terminal is a browser tab. */
 class WebChannel extends Channel {
@@ -80,6 +80,8 @@ export class WebConsole {
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
   private wsSess = new WeakMap<WebSocket, Sess>();
+  /** the rights each live connection was opened with */
+  private wsRights = new WeakMap<WebSocket, boolean>();
   private monitorSubs = new WeakSet<WebSocket>();
 
   /** Set up the server and the web socket; listen() starts it. */
@@ -96,6 +98,7 @@ export class WebConsole {
     });
     this.wireEvents();
     this.desktopSession();
+    setInterval(() => this.checkLive(), 5000).unref();
   }
 
   /** Sign-in for the desktop app on this computer: a sysop session whose token is in <data>/.desktop-session. */
@@ -140,12 +143,14 @@ export class WebConsole {
   /** One browser: a greeting with the state of now, then its messages (monitor on/off, the terminal). */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
+    this.wsRights.set(ws, sess.sysop);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, sysop: sess.sysop, build: BUILD, status: sess.sysop ? this.status() : this.publicStatus() } }));
     let term: WebChannel | null = null;
     ws.on('message', raw => {
       let m: { type: string; text?: string; on?: boolean };
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (!this.stillGood(sess) || sess.sysop !== this.wsRights.get(ws)) { ws.close(4401, 'sign in again'); return; }
       if (sess.mustChange) return;
       if (m.type === 'monitor' && sess.sysop) { if (m.on) this.monitorSubs.add(ws); else this.monitorSubs.delete(ws); }
       else if (m.type === 'term-open' && !term) {
@@ -219,7 +224,30 @@ export class WebConsole {
     const call = suiteCaller(req, this.dataDir);
     if (!call) return null;
     const u = this.node.store.getUser(call);
-    return (u?.sysop && !u.lockout) || call === Store.base(this.node.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+    if (u?.lockout) return null;
+    return u?.sysop || call === Store.base(this.node.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
+  /**
+   * May this sign-in still be used? Not after its time, a lock-out, or a new password. Its rights become those the user
+   * has now. The desktop program's own sign-in has no password and stays.
+   */
+  private stillGood(s: Sess): boolean {
+    if (s.expires < Date.now()) return false;
+    if (s.pw === undefined) return true;
+    const u = this.node.store.getUser(s.call);
+    if (!u || u.password !== s.pw || !(!u.lockout)) return false;
+    s.sysop = u.sysop || u.call === Store.base(this.node.sysop);
+    s.mustChange = !!u.mustChange;
+    return true;
+  }
+
+  /** Close the live connections whose sign-in has ended or has other rights now; the page then connects again. */
+  private checkLive() {
+    for (const c of this.wss.clients) {
+      const s = this.wsSess.get(c);
+      if (s && (!this.stillGood(s) || s.sysop !== this.wsRights.get(c))) c.close(4401, 'sign in again');
+    }
   }
 
   /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
@@ -227,7 +255,7 @@ export class WebConsole {
     const tok = this.cookie(req, COOKIE);
     const s = tok ? this.sessions.get(tok) : undefined;
     if (!s) return null;
-    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    if (!this.stillGood(s)) { this.sessions.delete(tok); return null; }
     s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
     return s;
   }
@@ -275,7 +303,7 @@ export class WebConsole {
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
     const file = path.normalize(path.join(STATIC, rel));
-    if (!file.startsWith(STATIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (!file.startsWith(STATIC + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return;
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
@@ -316,7 +344,7 @@ export class WebConsole {
       this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const sysop = u.sysop || u.call === Store.base(n.sysop);
-      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange });
+      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange, pw: u.password });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sysop ? ' (sysop)' : ''}`);
       n.stats?.login(u.call, 'web', ip);
       return this.json(res, 200, { call: u.call, sysop, mustChange: !!u.mustChange },
@@ -343,7 +371,9 @@ export class WebConsole {
       if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
       st.updateUser(sess.call, { password: Store.hashPassword(pw), mustChange: false });
       st.flush();
-      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      // this browser stays signed in, others have to sign in again
+      if (sess.pw !== undefined) sess.pw = this.node.store.getUser(sess.call)?.password ?? '';
+      sess.mustChange = false;
       bus.info('web', `${sess.call} changed their password`);
       return this.json(res, 200, { ok: true });
     }

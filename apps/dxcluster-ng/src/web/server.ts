@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
 import type { Cluster } from '../node';
 import { SharedAccounts } from '../accounts';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
@@ -57,7 +58,7 @@ const MIME: Record<string, string> = {
 };
 
 /** priv >= 5 is a sysop session; mustChange: signed in with a temporary password */
-interface Sess { call: string; priv: number; expires: number; mustChange?: boolean; viaSuite?: boolean }
+interface Sess { call: string; priv: number; expires: number; mustChange?: boolean; viaSuite?: boolean; /** the password it was made with (its hash) */ pw?: string }
 const SYSOP = 5;
 const MASK = '••••••••';
 /** Watch-list files (export / import, DigiStation sync). */
@@ -96,7 +97,7 @@ export class WebConsole {
   constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; archive: MysqlArchive; stats: Stats; ctyUpd: CtyUpdater; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
-      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+      if (!res.headersSent) this.json(res, e instanceof StaleSettings ? 400 : 500, { error: (e as Error).message });
     }));
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
     this.server.on('upgrade', (req, sock, head) => {
@@ -106,6 +107,7 @@ export class WebConsole {
     });
     this.wireEvents();
     this.desktopSession();
+    setInterval(() => this.checkLive(), 5000).unref();
   }
 
   /** Sign-in for the desktop app on this computer: a sysop session whose token is in <data>/.desktop-session. */
@@ -128,6 +130,8 @@ export class WebConsole {
   // ------------------------------------------------------------ live feed
 
   private wsSess = new WeakMap<WebSocket, Sess>();
+  /** the rights each live connection was opened with */
+  private wsRights = new WeakMap<WebSocket, number>();
 
   /** Send an event to every open page that may see it. */
   private broadcast(type: string, data: unknown) {
@@ -180,6 +184,7 @@ export class WebConsole {
   /** One browser: a greeting with the state of now, then the Terminal page's messages. */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
+    this.wsRights.set(ws, sess.priv);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     const sysop = sess.priv >= SYSOP;
     ws.send(JSON.stringify({ type: 'hello', data: { me: sess.call, priv: sess.priv, build: BUILD, status: sysop ? this.status() : this.publicStatus() } }));
@@ -187,6 +192,7 @@ export class WebConsole {
     ws.on('message', raw => {
       let m: { type: string; text?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (!this.stillGood(sess) || sess.priv !== this.wsRights.get(ws)) { ws.close(4401, 'sign in again'); return; }
       if (sess.mustChange) return;
       if (m.type === 'console-open' && !console) {
         // the sysop's console logs in as CALL-15 so it does not bump their own telnet login;
@@ -256,7 +262,7 @@ export class WebConsole {
       nodes: n.route.size, localUsers: n.locals.size, totalUsers: total,
       users: [...n.locals.values()].map(u => ({ call: u.call, name: u.user().name, kind: u.channel.kind, since: u.channel.started, here: u.here })),
       links: [...n.links.values()].map(l => ({ call: l.call, outbound: l.outbound, pc9x: l.pc9x, state: l.state, software: l.software, rtt: l.rtt, started: l.started, kind: l.ch.kind, linesIn: l.linesIn, linesOut: l.linesOut })),
-      partners: n.cfg.partners.map(p => ({ ...p, up: n.links.has(p.call) })),
+      partners: coverSecrets(n.cfg.partners).map(p => ({ ...p, up: n.links.has(p.call) })),
       telnet: n.cfg.telnet, rbn: { enabled: n.cfg.rbn.enabled, count: this.extra.rbn.count },
       spotsToday: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots WHERE time > ?').get(Date.now() - 86400_000) as any).c,
       spotsTotal: (n.store.db.prepare('SELECT COUNT(*) AS c FROM spots').get() as any).c,
@@ -275,8 +281,32 @@ export class WebConsole {
   private suiteSess(req: http.IncomingMessage): Sess | null {
     const call = suiteCaller(req, this.extra.dataDir);
     if (!call) return null;
-    const priv = call === this.node.sysop ? 9 : this.node.store.getUser(call)?.priv ?? 0;
+    const u = this.node.store.getUser(call);
+    if (u?.lockout) return null;
+    const priv = call === this.node.sysop ? 9 : u?.priv ?? 0;
     return priv >= SYSOP ? { call, priv, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
+  /**
+   * May this sign-in still be used? Not after its time, a lock-out, or a new password. Its rights become those the user
+   * has now. The desktop program's own sign-in has no password and stays.
+   */
+  private stillGood(s: Sess): boolean {
+    if (s.expires < Date.now()) return false;
+    if (s.pw === undefined) return true;
+    const u = this.node.store.getUser(s.call);
+    if (!u || u.password !== s.pw || !(!u.lockout && !NODE_SORTS.has(u.sort))) return false;
+    s.priv = u.priv;
+    s.mustChange = !!u.must_change;
+    return true;
+  }
+
+  /** Close the live connections whose sign-in has ended or has other rights now; the page then connects again. */
+  private checkLive() {
+    for (const c of this.wss.clients) {
+      const s = this.wsSess.get(c);
+      if (s && (!this.stillGood(s) || s.priv !== this.wsRights.get(c))) c.close(4401, 'sign in again');
+    }
   }
 
   /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
@@ -284,7 +314,7 @@ export class WebConsole {
     const tok = this.cookie(req, 'dxcsess');
     const s = tok ? this.sessions.get(tok) : undefined;
     if (!s) return null;
-    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    if (!this.stillGood(s)) { this.sessions.delete(tok); return null; }
     s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
     return s;
   }
@@ -372,7 +402,7 @@ export class WebConsole {
       this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const mustChange = !!u.must_change;
-      this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange });
+      this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange, pw: u.password });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${u.priv >= SYSOP ? ' (sysop)' : ''}`);
       st.logDisconnect(st.logConnect(u.call, 'web', ip));
       return this.json(res, 200, { call: u.call, priv: u.priv, mustChange }, { 'set-cookie': `dxcsess=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${this.viaProxy(req) && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
@@ -398,7 +428,9 @@ export class WebConsole {
       if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
       if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
       st.updateUser(sess.call, { password: Store.hashPassword(pw), must_change: 0 });
-      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      // this browser stays signed in, others have to sign in again
+      if (sess.pw !== undefined) sess.pw = this.node.store.getUser(sess.call)?.password ?? '';
+      sess.mustChange = false;
       bus.info('web', `${sess.call} changed their password`);
       return this.json(res, 200, { ok: true });
     }
@@ -708,11 +740,11 @@ export class WebConsole {
 
     // ---------------- config
     if (p === '/api/config') {
-      // the MySQL password never goes back to the browser; the mask means "keep it"
-      if (m === 'GET') return this.json(res, 200, { ...n.cfg, mysql: { ...n.cfg.mysql, password: n.cfg.mysql.password ? MASK : '' } });
+      // passwords never go back to the browser; the mask means "keep it"
+      if (m === 'GET') return this.json(res, 200, coverSecrets({ ...n.cfg, mysql: { ...n.cfg.mysql, password: n.cfg.mysql.password ? MASK : '' } }));
       if (m === 'PUT') {
         if (sess.priv < 9) return this.json(res, 403, { error: 'needs privilege 9' });
-        const next = await this.body(req) as Config;
+        const next = uncoverSecrets(await this.body(req) as Config);
         if (next.mysql && (next.mysql.password === MASK || next.mysql.password === undefined)) next.mysql.password = n.cfg.mysql.password;
         const key = (c: Config) => JSON.stringify({ t: c.telnet, w: c.web, a: c.agw, r: c.rbn, c: c.node.call });
         const before = key(n.cfg);

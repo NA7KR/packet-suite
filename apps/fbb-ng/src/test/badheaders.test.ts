@@ -31,7 +31,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 
 process.env.FBB_QUIET = '1';
-const WEB = 19100 + Math.floor(Math.random() * 90);
+const WEB = 19300 + Math.floor(Math.random() * 90);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fbb-ng-bad-'));
 const dir = path.join(root, 'fbb-ng');
 fs.mkdirSync(dir);

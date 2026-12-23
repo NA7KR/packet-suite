@@ -27,6 +27,7 @@ import type { Channel } from '../channel';
 import type { Cluster, LocalUser } from '../node';
 import { Store, User, NODE_SORTS } from '../db';
 import { bus } from '../bus';
+import { LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
 import { parseFilters, FilterSet } from '../filter';
 import { NodeLink } from '../links';
 import { SOFTWARE, VERSION } from '../protocol';
@@ -83,6 +84,9 @@ export class UserSession implements LocalUser {
   readLine(timeoutMs = 0) { return this.channel.readLine(timeoutMs); }
 }
 
+/** Wrong passwords at the login and after SYSOP, by address. */
+export const wrong = new LoginLimit();
+
 /**
  * Run one inbound connection to completion.
  * authed: the privilege of a web console sign-in (no password asked), or false
@@ -133,27 +137,35 @@ export async function runInbound(node: Cluster, ch: Channel, addr: string, prese
   }
   if (node.locals.size >= cfg.limits.maxUsers) { ch.writeLine('Sorry, the node is full. Try again later.'); ch.disconnect(); return; }
 
+  // the callsign is enough on the radio (a password could be heard there) and through a packet node we trust
+  const needPassword = cfg.telnet.requirePassword && authed === false && ch.kind === 'telnet' && !(cfg.telnet.trustedHosts ?? []).includes(hostOf(addr));
+  const lock = LoginLimit.key(addr, call, ch.kind === 'telnet');
+
   // ---- password. Like DXSpider: logging programs only send the call, so by default nobody is asked for one.
   // Privileged users then start at privilege 0 and type SYSOP (password) to get their privilege.
-  // With "users must have a password" on, everyone who has one is asked at login.
+  // With "users must have a password" on, everyone on telnet is asked at login.
   let priv = existing?.priv ?? 0;
   if (authed !== false) {
     priv = authed; // signed in to the web console already
-  } else if (existing?.password && cfg.telnet.requirePassword) {
+  } else if (existing?.password && needPassword) {
+    if (wrong.blocked(lock)) { ch.writeLine(LOCKED_OUT); ch.disconnect(); return; }
     ch.write('password: ');
     ch.echo(false);
     const pw = await ch.readLine(120_000);
     ch.echo(true);
     ch.writeLine();
-    if (pw === null || !Store.checkPassword(existing.password, pw.trim())) {
+    if (pw === null) { ch.disconnect(); return; }
+    if (wrong.blocked(lock) || !Store.checkPassword(existing.password, pw.trim())) {
+      wrong.fail(lock);
       bus.warn('login', `wrong password for ${call} from ${addr}`);
       await new Promise(r => setTimeout(r, 1500));
       ch.writeLine('Sorry, wrong password.');
       ch.disconnect();
       return;
     }
+    wrong.ok(lock);
   } else {
-    if (cfg.telnet.requirePassword && existing) { ch.writeLine('Ask the sysop to set a password for you.'); ch.disconnect(); return; }
+    if (needPassword) { ch.writeLine('Ask the sysop to set a password for you.'); ch.disconnect(); return; }
     if (priv > 0) priv = 0; // SYSOP raises it again with the password
   }
 
