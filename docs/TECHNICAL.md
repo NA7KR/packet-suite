@@ -151,6 +151,11 @@ connection, also through a BPQ or packet node.
 - **Radio and NET/ROM:** the callsign only, as usual in packet radio.
 - **Shared accounts** (`packages/common/src/accounts.ts`): one small database with one password per callsign for all apps.
   The menu at the top left gives a one-time pass for another app, valid for one minute.
+- **Wrong passwords and secrets** (`packages/common/src/access.ts`): `LoginLimit` locks an address out for 10 minutes after five
+  wrong passwords on telnet. `coverSecrets()` covers passwords in the settings before they go to a browser, and
+  `uncoverSecrets()` puts them back when the page saves. A new secret in the settings must be covered there.
+- **A web sign-in** is checked against the user at each request (`stillGood()` in every `web/server.ts`), and live
+  connections every 5 seconds: a lock-out, a new password or a lost sysop right works at once.
 
 ### Statistics
 
@@ -222,6 +227,7 @@ The names in the last column are test files; run the whole `npm test` before a p
 |---|---|---|
 | `packages/common/src/*` | All four apps; `lzhuf.ts` and `sevenplus.ts` DigiStation too | the whole `npm test`, and `npm run digistation:test` |
 | `packages/common/src/accounts.ts` | Signing in, everywhere | URONode-NG `accounts`, FBB-NG `lockout`, Chat-NG `suite` |
+| `packages/common/src/access.ts` | Telnet logins of all apps; saving the settings | `signin` in all apps |
 | `packages/common/src/suite.ts`, `suitehub.ts`, `packages/setup` | Settings, upgrades of stations that already run | setup `setup` and `suite`, Chat-NG `suite`; then an update on a test computer |
 | `packages/common/src/stats.ts` | Three Stats pages, the MySQL tables, Grafana | `stats` in all apps, then look at the dashboard |
 | `packages/common/web/*` | The same page in all four apps | open it in each app, in light and dark |
@@ -295,6 +301,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/addons.test.ts](../apps/fbb-ng/src/test/addons.test.ts) | Tests | Connection filter, message filter and satellites. | – | – |
 | [src/test/age.test.ts](../apps/fbb-ng/src/test/age.test.ts) | Tests | How old a message is, for the filter and the clean-up. | – | – |
 | [src/test/badheaders.test.ts](../apps/fbb-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/signin.test.ts](../apps/fbb-ng/src/test/signin.test.ts) | Tests | Who gets in, how long, and what the settings page may show. | – | – |
 | [src/test/faults.test.ts](../apps/fbb-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/email.test.ts](../apps/fbb-ng/src/test/email.test.ts) | Tests | The email gateway against a stand-in mail server. | – | – |
 | [src/test/forward.test.ts](../apps/fbb-ng/src/test/forward.test.ts) | Tests | Two whole BBSs that forward to each other, and a telnet user. | – | – |
@@ -350,6 +357,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/ardop.test.ts](../apps/uronode-ng/src/test/ardop.test.ts) | Tests | The ARDOP port against a stand-in ardopcf. | – | – |
 | [src/test/ax25.test.ts](../apps/uronode-ng/src/test/ax25.test.ts) | Tests | AX.25 frames, and links that lose frames. | – | – |
 | [src/test/badheaders.test.ts](../apps/uronode-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/signin.test.ts](../apps/uronode-ng/src/test/signin.test.ts) | Tests | Who gets in, how long, and what the settings page may show. | – | – |
 | [src/test/faults.test.ts](../apps/uronode-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/freedata.test.ts](../apps/uronode-ng/src/test/freedata.test.ts) | Tests | The FreeDATA port against a stand-in modem. | – | – |
 | [src/test/inp3.test.ts](../apps/uronode-ng/src/test/inp3.test.ts) | Tests | INP3: link times and routes by time. | – | – |
@@ -416,6 +424,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/stats.ts](../apps/dxcluster-ng/src/stats.ts) | Web console | Counts spots and logins for the Stats page. | `main`, `server` | `stats` |
 | [src/test/alerts.test.ts](../apps/dxcluster-ng/src/test/alerts.test.ts) | Tests | Watch lists and the alerts they send. | – | – |
 | [src/test/badheaders.test.ts](../apps/dxcluster-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/signin.test.ts](../apps/dxcluster-ng/src/test/signin.test.ts) | Tests | Who gets in, how long, and what the settings page may show. | – | – |
 | [src/test/faults.test.ts](../apps/dxcluster-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/countries.test.ts](../apps/dxcluster-ng/src/test/countries.test.ts) | Tests | The country filters. | – | – |
 | [src/test/ctyupdate.test.ts](../apps/dxcluster-ng/src/test/ctyupdate.test.ts) | Tests | Updating the country file. | – | – |
@@ -457,6 +466,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/stats.ts](../apps/chat-ng/src/stats.ts) | Program core | What the chat server counts for its Stats page. | `chat`, `main`, `server` | – |
 | [src/store.ts](../apps/chat-ng/src/store.ts) | Program core | The users and the last hours of chat, in two JSON files. | `chat`, `main`, `session`, `server` | `stats`, `suite`, `terminal` |
 | [src/test/badheaders.test.ts](../apps/chat-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/signin.test.ts](../apps/chat-ng/src/test/signin.test.ts) | Tests | Who gets in, how long, and what the settings page may show. | – | – |
 | [src/test/chat.test.ts](../apps/chat-ng/src/test/chat.test.ts) | Tests | Two whole chat servers that are linked, and a stand-in BPQ chat server. | – | – |
 | [src/test/linelimit.test.ts](../apps/chat-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
 | [src/test/stats.test.ts](../apps/chat-ng/src/test/stats.test.ts) | Tests | The Stats page. | – | – |

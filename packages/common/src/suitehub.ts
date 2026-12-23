@@ -37,8 +37,8 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { APPS, AppKey, Answers, PORT_KEYS, check, deriveAnswers, differences, normalize, OWNED, readStation, suiteDirFor, suiteKey, callOf, aliasOf } from './suite';
 
-const KEY_HEADER = 'x-packet-suite-key';
-const USER_HEADER = 'x-packet-suite-user';
+export const KEY_HEADER = 'x-packet-suite-key';
+export const USER_HEADER = 'x-packet-suite-user';
 /** each app's page-only header (its check against other sites' forms); the key already proves where this comes from */
 const CSRF = { 'x-fbb': '1', 'x-uro': '1', 'x-dxc': '1', 'x-chat': '1' };
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;

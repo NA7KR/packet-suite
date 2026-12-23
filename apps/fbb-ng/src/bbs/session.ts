@@ -30,6 +30,7 @@ import { Bbs, badAt, baseCall, isCallsign, originBbs, SOFTWARE, VERSION, wireTex
 import type { Channel } from '../channel';
 import { Store, User, Message, MsgType } from '../db';
 import { bus } from '../bus';
+import { LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
 import { LIST_HEADER, listLine, readHeader, fmtAge, fullDate } from './format';
 import { yappReceive, yappSend } from './yapp';
 import { HELP, helpFor } from './help';
@@ -38,6 +39,9 @@ import { verdict, makeChallenge, checkAnswer, runProgram } from './access';
 import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 
 const CTRL_Z = '\x1a';
+
+/** Wrong passwords on telnet, by address. */
+const wrong = new LoginLimit();
 
 /** Every connection starts here, whichever way it came in. The channel is always closed at the end. */
 export async function runInbound(bbs: Bbs, ch: Channel) {
@@ -216,7 +220,7 @@ class Session {
       const partner = this.bbs.partner(c);
       // a packet node we trust (its users came in on RF / NET/ROM): callsign only, like an RF login, never sysop.
       // Partner BBSs too (a BBS forwarding to us through the node), unless their partner entry has a password.
-      const from = String((ch as any).remote ?? '').replace(/:\d+$/, '').replace(/^::ffff:/, '');
+      const from = hostOf((ch as any).remote ?? '');
       if (!partner?.password && (this.cfg.telnet.trustedHosts ?? []).includes(from)) {
         ch.call = c;
         // they are on AX.25 / NET/ROM behind the node, which passes bytes straight through: CR ends lines
@@ -234,18 +238,23 @@ class Session {
         return false;
       }
       if (stored || partner?.password) {
+        const lock = LoginLimit.key(from, call);
+        if (wrong.blocked(lock)) { this.w(LOCKED_OUT); return false; }
         ch.echo(false);
         const pw = await this.ask('Password : ', 60_000);
         ch.echo(true);
         this.w('');
         if (pw === null) return false;
-        const ok = (stored && Store.checkPassword(stored, pw.trim())) || (partner?.password && pw.trim() === partner.password);
+        // asked again: others may have tried from there in the meantime
+        const ok = !wrong.blocked(lock) && ((stored && Store.checkPassword(stored, pw.trim())) || (partner?.password && pw.trim() === partner.password));
         if (!ok) {
+          wrong.fail(lock);
           bus.warn('telnet', `bad password for ${call} from ${(ch as any).remote ?? ''}`);
           await new Promise(r => setTimeout(r, 2000));
           this.w('Invalid password.');
           continue;
         }
+        wrong.ok(lock);
         ch.call = c;
         this.user = this.store.ensureUser(call).user;
         this.sysop = !!this.user.is_sysop;
@@ -272,6 +281,12 @@ class Session {
       }
       if (!this.cfg.telnet.allowNewUsers) {
         this.w('Telnet access needs a password set by the sysop. Please connect on RF or ask the sysop.');
+        return false;
+      }
+      // known from the radio, or with mail waiting: whoever types this callsign here first must not get that mail
+      if (existing || partner || this.store.listMessages({ mineFor: call, limit: 1 }).length) {
+        this.w(`${call} is known here but has no password yet. Please ask the sysop for one, or connect on the radio.`);
+        bus.warn('telnet', `${call} has no password yet; telnet login from ${from} refused (Users: set one)`);
         return false;
       }
       this.w(`Welcome ${call}. Telnet logins need a password; please choose one now.`);

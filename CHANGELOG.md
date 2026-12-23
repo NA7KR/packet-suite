@@ -10,6 +10,19 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **DXCluster-NG: `input` filters work now.** `reject/spots <node> input on 20m` (sysop) refuses what that partner node sends;
   another partner may still bring it. They were kept and listed before, but never used.
 
+- **A web sign-in ends at once** when the user is locked out or gets a new password, and a sysop who is no longer sysop loses
+  those pages at once. It took up to 12 hours before, or longer. After you change your password, your other browsers have to
+  sign in again.
+- **Five wrong passwords on telnet** lock the address out for 10 minutes, as on the web pages. On the radio and through the
+  node on this computer it is the callsign that is locked out. The same goes for the DX cluster's `SYSOP` command.
+- **The settings pages no longer get your stored passwords.** They show `••••••••` and some letters; leave that as it is to
+  keep the password, or type a new one. This includes passwords in the login steps of partners and links.
+- **FBB-NG:** a callsign that was here on the radio, or that has mail waiting, can no longer get its first password by
+  choosing one on telnet. Give it one under Users.
+- **DXCluster-NG, "users must have a password":** callsigns the cluster does not know are refused on telnet too. Nobody is asked
+  for a password on the radio, or through a packet node in the new list `telnet.trustedHosts` (at first: the node on this
+  computer).
+
 ### Fixed
 **FBB-NG**
 - A message that a partner refuses every time no longer holds up the mail behind it. It goes last and alone, and is given

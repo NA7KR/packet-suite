@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
 import { Bbs, badAt, baseCall, SOFTWARE, VERSION, wireText } from '../core';
 import { SharedAccounts } from '../accounts';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
@@ -57,7 +58,7 @@ const MIME: Record<string, string> = {
 };
 
 /** sysop: may use the sysop console; mustChange: signed in with a temporary password */
-interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boolean; viaSuite?: boolean }
+interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boolean; viaSuite?: boolean; /** the password it was made with (its hash) */ pw?: string }
 
 /** A BBS session whose terminal is a browser tab (the Terminal page). */
 class WebChannel extends Channel {
@@ -89,7 +90,7 @@ export class WebConsole {
   constructor(private bbs: Bbs, private fwd: Forwarder) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
-      if (!res.headersSent) this.json(res, 500, { error: (e as Error).message });
+      if (!res.headersSent) this.json(res, e instanceof StaleSettings ? 400 : 500, { error: (e as Error).message });
     }));
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.server.on('upgrade', (req, sock, head) => {
@@ -100,6 +101,7 @@ export class WebConsole {
     this.wireBus();
     this.ensureSysop();
     this.desktopSession();
+    setInterval(() => this.checkLive(), 5000).unref();
   }
 
   /** Sign-in for the desktop app on this computer: a sysop session whose token is in <data>/.desktop-session. */
@@ -140,6 +142,8 @@ export class WebConsole {
   // ------------------------------------------------------------ live feed
 
   private wsSess = new WeakMap<WebSocket, Sess>();
+  /** the rights each live connection was opened with */
+  private wsRights = new WeakMap<WebSocket, boolean>();
 
   /** The live feed (channels, traffic, mail, logs) is for the sysop only. */
   private broadcast(type: string, data: unknown) {
@@ -176,6 +180,7 @@ export class WebConsole {
   /** One browser: a greeting with the state of now, then the Terminal page's messages. */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
+    this.wsRights.set(ws, sess.sysop);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
     ws.send(JSON.stringify({ type: 'hello', data: sess.sysop ? { channels: this.channels(), pages: this.pages, me: sess.call } : { channels: [], pages: [], me: sess.call } }));
     // Terminal page: a BBS session as the signed-in user, in the browser
@@ -183,6 +188,7 @@ export class WebConsole {
     ws.on('message', raw => {
       let m: { type: string; text?: string };
       try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (!this.stillGood(sess) || sess.sysop !== this.wsRights.get(ws)) { ws.close(4401, 'sign in again'); return; }
       if (sess.mustChange) return;
       if (m.type === 'term-open' && !term) {
         term = new WebChannel(sess.call, text => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'term', data: text })); });
@@ -235,7 +241,30 @@ export class WebConsole {
   private suiteSess(req: http.IncomingMessage): Sess | null {
     const call = suiteCaller(req, this.bbs.conf.dataDir);
     if (!call) return null;
-    return this.bbs.store.getUser(call)?.is_sysop ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+    const u = this.bbs.store.getUser(call);
+    return u?.is_sysop && !u.excluded ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
+  }
+
+  /**
+   * May this sign-in still be used? Not after its time, a lock-out, or a new password. Its rights become those the user
+   * has now. The desktop program's own sign-in has no password and stays.
+   */
+  private stillGood(s: Sess): boolean {
+    if (s.expires < Date.now()) return false;
+    if (s.pw === undefined) return true;
+    const u = this.bbs.store.getUser(s.call);
+    if (!u || u.password !== s.pw || !(!u.excluded && (!u.is_bbs || !!u.is_sysop))) return false;
+    s.sysop = !!u.is_sysop;
+    s.mustChange = !!u.must_change;
+    return true;
+  }
+
+  /** Close the live connections whose sign-in has ended or has other rights now; the page then connects again. */
+  private checkLive() {
+    for (const c of this.wss.clients) {
+      const s = this.wsSess.get(c);
+      if (s && (!this.stillGood(s) || s.sysop !== this.wsRights.get(c))) c.close(4401, 'sign in again');
+    }
   }
 
   /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
@@ -243,7 +272,7 @@ export class WebConsole {
     const tok = this.cookie(req, 'fbbsess');
     const s = tok ? this.sessions.get(tok) : undefined;
     if (!s) return null;
-    if (s.expires < Date.now()) { this.sessions.delete(tok); return null; }
+    if (!this.stillGood(s)) { this.sessions.delete(tok); return null; }
     s.expires = Math.max(s.expires, Date.now() + 12 * 3600_000);
     return s;
   }
@@ -316,7 +345,7 @@ export class WebConsole {
       }
       this.fails.delete(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
-      const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change };
+      const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change, pw: u.password };
       this.sessions.set(tok, sess);
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sess.sysop ? ' (sysop)' : ''}`);
       this.bbs.stats?.login(u.call, 'web');
@@ -337,7 +366,9 @@ export class WebConsole {
       if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
       if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
       this.bbs.store.updateUser(sess.call, { password: Store.hashPassword(pw), must_change: 0 });
-      for (const s of this.sessions.values()) if (s.call === sess.call) s.mustChange = false;
+      // this browser stays signed in, others have to sign in again
+      if (sess.pw !== undefined) sess.pw = this.bbs.store.getUser(sess.call)?.password ?? '';
+      sess.mustChange = false;
       bus.info('web', `${sess.call} changed their password`);
       return this.json(res, 200, { ok: true });
     }
@@ -654,10 +685,10 @@ export class WebConsole {
       if (m === 'GET') {
         const c = JSON.parse(JSON.stringify(this.bbs.cfg)) as Config;
         if (c.email?.imap) c.email.imap.pass = c.email.imap.pass ? KEEP_SECRET : '';
-        return this.json(res, 200, maskMysql(c));
+        return this.json(res, 200, coverSecrets(maskMysql(c), ['password', 'sysPassword']));
       }
       if (m === 'PUT') {
-        const next = await this.body(req) as Config;
+        const next = uncoverSecrets(await this.body(req) as Config);
         if (next.email?.imap && (next.email.imap.pass === KEEP_SECRET || next.email.imap.pass === undefined)) next.email.imap.pass = this.bbs.cfg.email.imap.pass;
         unmaskMysql(next, this.bbs.cfg.mysql);
         const before = JSON.stringify({ t: this.bbs.cfg.telnet, w: this.bbs.cfg.web, a: this.bbs.cfg.agw });
@@ -720,7 +751,7 @@ export class WebConsole {
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
     const full = path.resolve(STATIC, rel);
-    if (!full.startsWith(path.resolve(STATIC)) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    if (!full.startsWith(path.resolve(STATIC) + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
       const idx = path.join(STATIC, 'index.html');
       res.writeHead(200, { 'content-type': MIME['.html'] });
       fs.createReadStream(idx).pipe(res);

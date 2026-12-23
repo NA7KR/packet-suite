@@ -28,6 +28,7 @@ import { Store, User, Perms, LastLog } from '../store';
 import { expand } from '../config';
 import { parseCall, normCall } from '../ax25/frame';
 import { bus } from '../bus';
+import { LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
 import { runCommand } from './commands';
 import { SOFTWARE, VERSION } from '../node';
 import type { Node } from '../node';
@@ -77,6 +78,9 @@ export class Session {
   }
 }
 
+/** Wrong passwords on telnet, by address. */
+const wrong = new LoginLimit();
+
 /**
  * Who is it, and may they come in? `presetCall` = the call is known from the radio, the circuit or the web sign-in.
  * False = hang up.
@@ -98,7 +102,7 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
   let authed = false;
   if (u?.lockout) { s.say(`${s.prefix}Sorry, ${s.call} is not allowed on this node.`); bus.warn('login', `${s.call} is locked out (${s.via} ${s.from})`); return false; }
   // a program on a trusted host (the BBS on this machine calling a partner through the node): callsign only, never sysop
-  const ip = s.via === 'telnet' ? s.from.replace(/:\d+$/, '').replace(/^::ffff:/, '') : '';
+  const ip = s.via === 'telnet' ? hostOf(s.from) : '';
   if (s.via === 'telnet' && (cfg.telnet.trustedHosts ?? []).includes(ip)) {
     bus.info('login', `${s.call} logged in from trusted host ${ip} (no password, no sysop rights)`);
     s.program = true;
@@ -112,17 +116,22 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
         bus.warn('login', `${s.call} has no password (telnet ${s.from})`);
         return false;
       }
+      const lock = LoginLimit.key(ip, Store.base(s.call));
+      if (wrong.blocked(lock)) { s.say(LOCKED_OUT); return false; }
       ch.write('Password: ');
       ch.echo(false);
       const pw = await ch.readLine(120_000);
       ch.echo(true);
       ch.write('\n');
-      if (pw === null || !Store.checkPassword(u.password, pw)) {
+      if (pw === null) return false;
+      if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw)) {
+        wrong.fail(lock);
         await new Promise(r => setTimeout(r, 1500));
         s.say('Invalid or incorrect password...');
         bus.warn('login', `wrong password for ${s.call} from ${s.from}`);
         return false;
       }
+      wrong.ok(lock);
       authed = true;
       if (u.mustChange) s.say('*** The sysop set a temporary password: choose your own in the web console (My account).');
     } else if (!cfg.telnet.allowNewUsers && !u) {
