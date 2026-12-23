@@ -848,6 +848,8 @@ export interface CatShareSettings {
   port?: number;
   /** let other computers connect; default this one only */
   lan?: boolean;
+  /** HRD is optional: don't warn on the transmit screen when HRD hasn't connected */
+  hrdOptional?: boolean;
 }
 
 export interface CatShareStatus {
@@ -921,6 +923,8 @@ export interface Ft8TxState {
   /** stations auto-ignored after the watchdog */
   autoIgnored?: string[];
   rig: string;
+  /** the radio-control kind in force (vox | share | hrd | hamlib): the transmit panel warns only when 'hrd' and HRD is absent */
+  rigKind?: string;
   rigError?: string;
   dialFromRig?: number;
   /** waiting for the user to log this QSO */

@@ -149,7 +149,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const hrdLine = h('div', { class: 'tx-hrd note', hidden: true });
   // what the note says depends on who works the radio: through HRD nothing reaches it until HRD connects
   const hrdText = (kind?: string) => {
-    const self = kind === 'share';
+    const self = kind !== 'hrd'; // only Ham Radio Deluxe control depends on HRD; share/hamlib/vox work the radio themselves
     hrdLine.classList.toggle('down', !self);
     hrdLine.textContent = self
       ? '⚠ HRD is not connected to radio sharing (port 2001). DigiStation still works the radio; HRD follows once it connects.'
@@ -200,10 +200,16 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     alcFill.className = 'meter-fill' + (high ? ' high' : alc > ALC_HIGH ? ' warn' : '');
     alcVal.textContent = alc + '%';
   };
-  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
+  let hrdOptional = false;
+  let lastShare: { on?: boolean; hrd?: boolean } | undefined;
+  const applyShare = () => { hrdLine.hidden = hrdOptional || !lastShare?.on || !!lastShare.hrd; };
+  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { lastShare = st; applyShare(); };
+  // "I don't always run HRD" in Settings → Radio sharing silences the HRD note entirely; re-read it on each share change so it never goes stale
+  const loadHrdOpt = () => void api.getSettings().then(s => { hrdOptional = !!s.catShare?.hrdOptional; applyShare(); }).catch(() => undefined);
+  loadHrdOpt();
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
-    if (e.type === 'share') shareState(e.status);
+    if (e.type === 'share') { shareState(e.status); loadHrdOpt(); }
     else if (e.type === 'swr') showSwr(e.swr);
     else if (e.type === 'alc') showAlc(e.tx, e.alc);
   });
@@ -427,6 +433,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     rigLine.textContent = t.rigError ? `⚠ ${t.rigError}` : `${t.rig}${t.dialFromRig ? ' · ' + fmtMHz(t.dialFromRig) + ' MHz' : ''}`;
     rigLine.classList.toggle('err-note', !!t.rigError);
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
+    hrdText(t.rigKind); // keep the sharing note in step with the radio-control mode, so it never goes stale
     txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
     const q = t.pendingLog;
     const shown = q ? JSON.stringify(q) : '';
