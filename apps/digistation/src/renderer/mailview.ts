@@ -100,7 +100,12 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
       }));
   }
 
+  /** Deleted here, and waiting to be killed on the BBS. `kills` is missing in lists from before 0.1.45. */
+  const killing = (n: number) => !!view.kills?.includes(n);
+  /** The last column: deleting (with Keep), downloaded, gone from the BBS, or why it will be downloaded. */
   const badge = (r: MailRow) => {
+    if (killing(r.num)) return h('span', {}, h('span', { class: 'badge', title: 'Will be deleted on the BBS the next time you connect' }, 'deleting'), ' ',
+      h('button', { type: 'button', title: 'Do not delete it on the BBS; download it again', onclick: async () => { view = await api.mailPick(profile.id, [r.num], true); draw(); } }, 'Keep'));
     if (view.got[r.num]) return h('span', { class: `badge got ${view.got[r.num].read ? '' : 'unread'}`, title: view.got[r.num].compressed ? 'Downloaded compressed' : 'Downloaded' }, view.got[r.num].read ? '✔' : '● new');
     if (/K/.test(r.ts.slice(1))) return h('span', { class: 'badge gone' }, 'gone');
     const w = view.want[r.num];
@@ -113,7 +118,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     return view.rows.filter(r => {
       if (q && !`${r.num} ${r.to} ${r.at} ${r.from} ${r.subject}`.toLowerCase().includes(q)) return false;
       switch (filter) {
-        case 'wanted': return !!view.want[r.num] && !view.got[r.num];
+        case 'wanted': return !!view.want[r.num] && !view.got[r.num] && !killing(r.num);
         case 'got': return !!view.got[r.num];
         case 'unread': return !!view.got[r.num] && !view.got[r.num].read;
         case 'bulletins': return r.ts[0] === 'B';
@@ -127,7 +132,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   function drawTable() {
     const rows = rowsShown().slice(0, 500);
     const pick = (r: MailRow) => {
-      if (view.got[r.num] || /K/.test(r.ts.slice(1))) return h('span');
+      if (view.got[r.num] || killing(r.num) || /K/.test(r.ts.slice(1))) return h('span');
       const forced = view.want[r.num] && view.want[r.num] !== 'pick';
       const cb = h('input', { type: 'checkbox', checked: !!view.want[r.num], disabled: !!forced, title: forced ? 'Downloads by your rules' : 'Download this one',
         onchange: async () => { view = await api.mailPick(profile.id, [r.num], cb.checked); draw(); } }) as HTMLInputElement;
@@ -152,8 +157,8 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
         return tr;
       }))));
     const n = Object.keys(view.got).length;
-    const waiting = view.rows.filter(r => view.want[r.num] && !view.got[r.num]).length;
-    countNote.textContent = `${view.rows.length} in the list · ${n} downloaded · ${waiting} to download${view.compressed ? ' · this BBS sends compressed' : ''}`;
+    const waiting = view.rows.filter(r => view.want[r.num] && !view.got[r.num] && !killing(r.num)).length;
+    countNote.textContent = `${view.rows.length} in the list · ${n} downloaded · ${waiting} to download${view.kills?.length ? ` · ${view.kills.length} to delete on the BBS` : ''}${view.compressed ? ' · this BBS sends compressed' : ''}`;
   }
 
   let order: number[] = [];
@@ -164,6 +169,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     reading = num;
     const r = view.rows.find(x => x.num === num);
     const i = order.indexOf(num);
+    const onBbs = r?.ts[0] === 'P' && view.want[num] === 'mine' && !/K/.test(r.ts.slice(1));
     const step = (d: number) => { const n = order[i + d]; if (n !== undefined) void read(n); };
     reader.replaceChildren(
       h('div', { class: 'reader-bar' },
@@ -173,7 +179,8 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
           h('button', { type: 'button', title: 'Previous message (←)', disabled: i <= 0, onclick: () => step(-1) }, '‹ Prev'),
           h('span', { class: 'muted' }, i >= 0 ? `${i + 1} of ${order.length}` : ''),
           h('button', { type: 'button', title: 'Next message (→)', disabled: i < 0 || i >= order.length - 1, onclick: () => step(1) }, 'Next ›')),
-        h('button', { type: 'button', class: 'danger', onclick: async () => { view = await api.mailForget(profile.id, [num]); reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); draw(); } }, 'Delete copy')),
+        h('button', { type: 'button', class: 'danger', title: onBbs ? 'Deletes it here now, and on the BBS the next time you connect' : 'Deletes the copy on this computer only',
+          onclick: async () => { view = await api.mailForget(profile.id, [num]); if (killing(num)) toast('Deleted here. It will be deleted on the BBS the next time you connect.'); reading = null; reader.classList.add('hidden'); tableBox.classList.remove('hidden'); draw(); } }, onBbs ? 'Delete' : 'Delete copy')),
       h('pre', {}, text));
     tableBox.classList.add('hidden');
     reader.classList.remove('hidden');

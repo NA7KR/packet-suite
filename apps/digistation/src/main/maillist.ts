@@ -73,13 +73,21 @@ export function parseListing(text: string): MailRow[] {
 
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
-/** Messages to fetch: personal mail for me always, rule matches, and picks — not yet downloaded, not killed. */
+/** What the BBS answered to "K n". '' = not understood (a node prompt, another language, a read-only port). */
+export function killAnswer(text: string): 'killed' | 'missing' | 'refused' | '' {
+  if (/only kill your own|not your (message|msg)/i.test(text)) return 'refused';
+  if (/\b(message|msg)\b[^\r\n]*(does not exist|doesn't exist|not found)|no such (message|msg)/i.test(text)) return 'missing';
+  if (/\b(killed|deleted|erased)\b/i.test(text) && !/\bnot (killed|deleted|erased)\b/i.test(text)) return 'killed';
+  return '';
+}
+
+/** Messages to fetch: personal mail for me always, rule matches, and picks — not yet downloaded, not killed or about to be. */
 export function toDownload(st: MailState, mycall: string): number[] {
   const me = base(mycall || '');
   const subj = st.rules.subjects.map(s => s.toLowerCase()).filter(Boolean);
   const tos = new Set(st.rules.to.map(t => t.toUpperCase()));
   return st.rows
-    .filter(r => !st.got[r.num] && !/K/.test(r.ts.slice(1)))
+    .filter(r => !st.got[r.num] && !st.kills?.includes(r.num) && !/K/.test(r.ts.slice(1)))
     .filter(r =>
       (r.ts[0] === 'P' && me && base(r.to) === me) ||
       tos.has(r.to) ||
@@ -159,6 +167,7 @@ export class MailStore {
     const s = this.get(profileId);
     const set = new Set(s.picks);
     for (const n of nums) on ? set.add(n) : set.delete(n);
+    if (on) s.kills = (s.kills ?? []).filter(n => !nums.includes(n));   // wanted after all: don't kill it
     s.picks = [...set].filter(n => s.rows.some(r => r.num === n) && !s.got[n]).sort((a, b) => a - b);
     this.save(s);
     return s;
@@ -186,10 +195,13 @@ export class MailStore {
     } catch { return null; }
   }
 
-  forget(profileId: string, nums: number[]) {
+  /** Delete the copies here. Personal mail to me that was read is also queued to be killed on the BBS. */
+  forget(profileId: string, nums: number[], mycall: string) {
     const s = this.get(profileId);
     for (const n of nums) {
       const g = s.got[n];
+      const r = s.rows.find(x => x.num === n);
+      if (g?.read && r?.ts[0] === 'P' && !/K/.test(r.ts.slice(1)) && mycall && base(r.to) === base(mycall)) s.kills = [...new Set([...(s.kills ?? []), n])];
       if (g) { try { fs.unlinkSync(g.file); } catch { /* gone */ } delete s.got[n]; }
     }
     this.save(s);

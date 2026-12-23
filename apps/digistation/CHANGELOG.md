@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Personal mail you delete offline is deleted on the BBS too.** Read a downloaded personal message, press Delete, and
+  DigiStation kills it on the BBS the next time you connect, whether or not "On connect" is ticked. Until then the list
+  shows it as "deleting", with a Keep button if you change your mind. A message stays waiting until the BBS confirms.
+  Bulletins and mail to other calls are only deleted on this computer, as before.
+
 ## 0.1.44 — 2026-12-23
 
 ### Added

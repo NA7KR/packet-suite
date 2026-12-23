@@ -103,6 +103,8 @@ export interface MailState {
   /** single messages the user ticked (removed once downloaded) */
   picks: number[];
   got: Record<number, MailGot>;
+  /** personal mail read and deleted here: killed on the BBS at the next connect */
+  kills?: number[];
   lastRefresh: number;
   /** the BBS answered RC (FBB-NG): downloads are compressed */
   compressed: boolean;
