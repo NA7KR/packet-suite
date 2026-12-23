@@ -39,6 +39,7 @@ import { bus } from './bus';
 import { startTelnetServer } from './transports/telnet';
 import { runTelnet } from './session';
 import { WebConsole } from './web/server';
+import { onStopRequest } from '@na7kr/packet-common/dist/stopfile';
 
 /** The value after an option on the command line. */
 function arg(name: string): string | undefined {
@@ -121,6 +122,7 @@ if (require.main === module) {
   const { shutdown } = boot(dataDir);
   process.on('SIGINT', () => shutdown());
   process.on('SIGTERM', () => shutdown());
+  onStopRequest(() => shutdown());
   process.on('uncaughtException', e => bus.error('main', `uncaught: ${e.stack || e}`));
   process.on('unhandledRejection', e => bus.error('main', `unhandled: ${(e as Error)?.stack || e}`));
 }

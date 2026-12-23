@@ -20,81 +20,17 @@
  * Part of : Tests
  * Purpose : The radio goes back to receive when HRD or rigctld is lost while it transmits.
  *
- * The stand-ins can drop the connection, stay silent or answer with an error, which is what a crash, a restart or a
- * hanging program looks like from here.
+ * The stand-ins (rigs.ts) can drop the connection, stay silent or answer with an error, which is what a crash, a restart
+ * or a hanging program looks like from here.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
 import { boot } from '../main';
-import { defaultConfig } from '../config';
-import { HrdPtt, RigctldPtt, hrdFrame, hrdUnframe, radiosReleased } from '../transports/ptt';
+import { HrdPtt, RigctldPtt, radiosReleased } from '../transports/ptt';
+import { FakeRig, FakeVara, sleep, until, varaNode } from './rigs';
 
 process.env.URO_QUIET = '1';
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-/** Wait until something is true; fail with `what` when it takes too long. */
-const until = async (cond: () => boolean, what: string, ms = 6000) => {
-  const end = Date.now() + ms;
-  while (!cond()) { if (Date.now() > end) throw new Error(`timeout: ${what}`); await sleep(20); }
-};
-
-/**
- * A rig control program with a radio behind it. `got` has the commands of each connection, `tx` is what the radio does.
- * A command in `mute` works but is not answered; one in `refuse` is answered with an error and does nothing.
- */
-class FakeRig {
-  got: string[][] = [];
-  tx = false;
-  mute: string[] = [];
-  refuse: string[] = [];
-  port = 0;
-  private srv: net.Server | null = null;
-  private socks = new Set<net.Socket>();
-
-  constructor(private hrd = false) {}
-
-  /** Listen; the second time on the same port again. */
-  async up() {
-    this.srv = net.createServer(s => this.accept(s));
-    await new Promise<void>(r => this.srv!.listen(this.port, '127.0.0.1', () => r()));
-    this.port = (this.srv.address() as net.AddressInfo).port;
-  }
-  /** Every connection breaks. */
-  drop() { for (const s of this.socks) s.destroy(); }
-  /** The program is gone. */
-  async down() { const c = new Promise(r => this.srv?.close(r)); this.drop(); await c; }
-
-  /** One client. */
-  private accept(s: net.Socket) {
-    this.socks.add(s);
-    s.on('close', () => this.socks.delete(s));
-    s.on('error', () => undefined);
-    const mine: string[] = [];
-    this.got.push(mine);
-    let buf: Buffer = Buffer.alloc(0);
-    s.on('data', d => {
-      buf = Buffer.concat([buf, d]);
-      if (this.hrd) {
-        for (let m = hrdUnframe(buf); m; m = hrdUnframe(buf)) { buf = m.rest; this.answer(s, mine, m.text.replace(/^\[\d+\] /, '')); }
-      } else {
-        for (let i = buf.indexOf(10); i >= 0; i = buf.indexOf(10)) { const l = buf.subarray(0, i).toString(); buf = buf.subarray(i + 1); this.answer(s, mine, l); }
-      }
-    });
-  }
-  /** Do one command and answer it. */
-  private answer(s: net.Socket, mine: string[], t: string) {
-    mine.push(t);
-    const bad = this.refuse.includes(t);
-    const key = /^(?:T|set button-select TX) ([01])$/.exec(t);
-    if (key && !bad) this.tx = key[1] === '1';
-    if (this.mute.includes(t)) return;
-    if (!this.hrd) { s.write(bad ? 'RPRT -5\n' : t === 't' ? '0\n' : 'RPRT 0\n'); return; }
-    s.write(hrdFrame(bad ? 'ERROR' : ({ 'get context': '1', 'get radio': 'FTDX10', 'get buttons': 'MOX,TX,TUNE' } as Record<string, string>)[t] ?? 'OK'));
-  }
-}
 
 test('rigctld lost while the radio transmits: T 0 is the first command when it is back', async () => {
   const R = new FakeRig(); await R.up();
@@ -218,28 +154,16 @@ test('a radio that is not keyed gets no extra commands, and stopping does not wa
 
 test('the whole node: rigctld goes away while VARA transmits, and the node is shut down', async () => {
   const R = new FakeRig(); await R.up();
-  // VARA: a command port and the data port after it
-  let cmd: net.Socket | null = null;
-  const vport = 41500 + Math.floor(Math.random() * 50) * 2;
-  const c = net.createServer(s => { cmd = s; s.on('data', () => s.write('OK\r')); s.on('error', () => undefined); }).listen(vport, '127.0.0.1');
-  const socks: net.Socket[] = [];
-  const d = net.createServer(s => { socks.push(s); s.on('error', () => undefined); }).listen(vport + 1, '127.0.0.1');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-ptt-'));
-  const cfg = defaultConfig();
-  cfg.node.call = 'N0CALL-3'; cfg.node.alias = 'TSTND'; cfg.node.sysopCall = 'N0CALL';
-  cfg.telnet.enabled = false; cfg.web.enabled = false; cfg.applications = [];
-  cfg.ports = [{ name: 'hf', enabled: true, kind: 'vara', description: 'HF', host: '127.0.0.1', tcpPort: vport, varaMode: 'hf',
-    pttKind: 'rigctld', pttHost: '127.0.0.1', pttPort: R.port,
-    paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: true, digipeat: false, beacon: '', beaconMin: 0 }];
-  fs.writeFileSync(path.join(dir, 'uronode.json'), JSON.stringify(cfg));
+  const V = new FakeVara(); await V.up();
+  const dir = varaNode(V.port, R.port);
   const N = boot(dir, () => {});
   try {
     const port = N.node.vara.get('hf')!;
     await until(() => port.up && !!port.ptt?.up, 'VARA and rigctld up');
-    cmd!.write('PTT ON\r');
+    V.say('PTT ON');
     await until(() => R.tx, 'keyed');
     await R.down();
-    cmd!.write('PTT OFF\r');
+    V.say('PTT OFF');
     await until(() => /may still be transmitting/.test(port.detail()), 'shown on the Ports page');
     let stopped = false;
     const stop = N.stop().then(() => { stopped = true; });
@@ -249,7 +173,7 @@ test('the whole node: rigctld goes away while VARA transmits, and the node is sh
     await stop;
     assert.equal(R.tx, false, 'unkeyed before the end');
   } finally {
-    await N.stop(); (cmd as net.Socket | null)?.destroy(); for (const s of socks) s.destroy(); c.close(); d.close(); await R.down();
+    await N.stop(); V.down(); await R.down();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
