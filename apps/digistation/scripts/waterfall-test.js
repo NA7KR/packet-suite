@@ -255,9 +255,9 @@ async function run() {
   await shot(web, 'web');
   await wjs(`window.confirm = () => true; [...box('${KEY}').querySelectorAll('button')].find(b => b.textContent === 'Delete').click(); await w(500);`);
   ok('web: delete', saved().length === 1 && await wjs(`return input('${KEY}', 'Palette').value`) === 'digistation');
-  web.webContents.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: 375, height: 812 }, viewSize: { width: 375, height: 812 }, deviceScaleFactor: 2, viewPosition: { x: 0, y: 0 }, scale: 1 });
+  web.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width: 375, height: 812 }, viewSize: { width: 375, height: 812 }, deviceScaleFactor: 2, viewPosition: { x: 0, y: 0 }, scale: 1 });
   await sleep(700);
   await shot(web, 'web-phone');
   const wide = await wjs(`return [innerWidth, ...[...box('${KEY}').querySelectorAll('.wf-set, .wf-set *')].filter(e => e.offsetWidth && e.tagName !== 'OPTION' && e.getBoundingClientRect().right > innerWidth).map(e => e.tagName + ' ' + e.textContent.slice(0, 20) + ' ' + Math.round(e.getBoundingClientRect().right))]`);
-  ok('phone: the controls fit the width', wide.length === 1, wide);
+  ok('phone: the controls fit the width', wide.length === 1 && wide[0] === 375, wide);
 }
