@@ -76,11 +76,11 @@ c.web.enabled = false; c.agw = []; c.forwarding.partners = []; c.satellites.cele
 fs.writeFileSync(path.join(bbsDir, 'fbb.json'), JSON.stringify(c));
 const fbb = require(path.join(fbbDist, 'main.js')).boot(bbsDir);
 const P = (type, from, to, at, subject, body) => fbb.bbs.post({ type, from, to, at, subject, body });
-P('P', 'K7EK', 'N0CALL', '', 'Sked tonight on 20m', 'Can you make 14.105 at 0300Z?\n\n73 Gary');
-P('P', 'W7JD', 'N0CALL', '', 'AXUDP link details', 'Here are the settings for the link:\n\nHost  w7jd.example.net\nPort  10093\nCall  W7JD-7\n\n73 John');
-P('B', 'W7JD', 'WW', 'WW', 'AX25 over AXUDP: how to link', 'Long text about linking nodes. '.repeat(40));
+P('P', 'K1ABC', 'N0CALL', '', 'Sked tonight on 20m', 'Can you make 14.105 at 0300Z?\n\n73');
+P('P', 'W1AW', 'N0CALL', '', 'AXUDP link details', 'Here are the settings for the link:\n\nHost  node.example.net\nPort  10093\nCall  W1AW-7\n\n73');
+P('B', 'W1AW', 'WW', 'WW', 'AX25 over AXUDP: how to link', 'Long text about linking nodes. '.repeat(40));
 P('B', 'G0ABC', 'KEPS', 'WW', 'Weekly keps 2026-47', 'ISS\n1 25544U ...\n2 25544 ...');
-P('B', 'K7EK', 'WX', 'OR', 'Salem forecast', 'Rain, then more rain.');
+P('B', 'K1ABC', 'WX', 'OR', 'Salem forecast', 'Rain, then more rain.');
 P('B', 'N7XYZ', 'SALE', 'USA', 'FT-991A for sale', 'Like new.');
 P('B', 'W1AW', 'ALL', 'WW', 'ARRL bulletin 47', 'Propagation forecast.');
 P('B', 'PA0ABC', 'WW', 'WW', 'Dutch packet news', 'PI1ZTM is linked to the USA.');
@@ -136,6 +136,12 @@ async function run() {
   await js(`document.querySelectorAll('.mail-dialog .reader-bar .nav button')[1].click()`);
   await sleep(500);
   await shot('g04-mail-reader.png');
+  // deleted here, and on the BBS at the next connection: the list shows it as deleting, with Keep
+  await js(`[...document.querySelectorAll('.mail-dialog .reader-bar button')].find(b => b.textContent === 'Delete').click()`);
+  await sleep(600);
+  await js(`[...document.querySelectorAll('.mail-dialog .seg button')].find(b => b.textContent === 'All').click()`);
+  if (!(await waitFor(() => js(`[...document.querySelectorAll('.mail-dialog tbody button')].some(b => b.textContent === 'Keep')`), 5000))) throw new Error('nothing is deleting');
+  await shot('g04-mail-deleting.png');
 
   // About: version, the new-version notice, links, data folder, licence
   await js(`document.querySelector('.mail-dialog[open]')?.close()`);

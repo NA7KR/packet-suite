@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MailRow, MailRules, MailState } from '../shared/types';
+import { saveFile } from './safefile';
 
 const TS = /^[PBTE][$NYFKHAD]?[A-Z$]?$/;
 const DATE = /^(\d{1,2}-[A-Za-z]{3}(-\d{2})?|\d{4}\/\d{4}|\d{1,2}\/\d{1,2}(\/\d{2,4})?|\d{6}|\d{4}Z?)$/;
@@ -133,10 +134,7 @@ export class MailStore {
 
   /** Writes the list in one step (written beside it, then renamed). */
   save(s: MailState) {
-    fs.mkdirSync(this.dir(), { recursive: true });
-    const f = this.file(s.profileId);
-    fs.writeFileSync(f + '.tmp', JSON.stringify(s));
-    fs.renameSync(f + '.tmp', f);
+    saveFile(this.file(s.profileId), JSON.stringify(s));
   }
 
   /** New rows from a listing; keeps the newest 2000. */

@@ -541,13 +541,14 @@ The key is stored encrypted on this computer. The service may charge for each qu
 
 ## Usual frequencies and your country
 
-Each mode screen has a bar with the mode's usual frequencies. Pick one and press **Tune radio**: the radio goes there,
-in the mode the screen uses. This needs radio control (Settings → Radio, HRD or Hamlib); without it, set the dial
-shown yourself. It does nothing while you are transmitting. The frequency shown is the radio's dial, worked out from
-the audio frequency you use.
+Each mode screen has a bar with the mode's usual frequencies. Pick one and the radio goes there at once, in the mode the
+screen uses. You can also type a dial frequency in MHz and press Enter, or turn the knob (scroll, drag or arrow keys) by
+the step beside it: 10 Hz, 100 Hz or 1 kHz, changed with a click. This needs radio control (Settings → Radio: HRD, Hamlib
+or radio sharing); without it, set the dial shown yourself. The bar is locked while you are transmitting. The frequency
+shown is the radio's dial, worked out from the audio frequency you use.
 
 Set your country in Settings → General: USA, Canada, Mexico, United Kingdom, Germany or France. The list then has only
-what that country allows, and next to the button you see whether the radio is in range now. What is checked is the
+what that country allows, and in the bar you see whether the radio is in range now. What is checked is the
 signal on the air, all of its width, not the dial: FT8 on 5.357 MHz is fine in the USA, but at 1500 Hz it falls outside the UK's
 segment. In the USA, where data, pictures and voice may go also counts.
 
@@ -661,6 +662,10 @@ order, over different sessions, or across restarts; two files with the same 7PLU
 - Still missing lines? The transfer card offers **Send report…**, which sends the 7PLUS error report (`.err`) to the
   sender. Their correction file (`.cor`) is applied automatically when it arrives.
 - Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
+- **Deleting mail.** In the downloaded mail (✉ next to a connection), a personal message to you that you have read has a
+  **Delete** button: it is deleted here now, and on the BBS the next time you connect, whether or not *On connect* is
+  ticked. Until the BBS has confirmed it, the list shows it as *deleting*, with **Keep** to change your mind. Bulletins and
+  mail to other calls have **Delete copy**: only the copy on this computer goes.
 - **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP W1AW`), title, part size,
   with recent destinations one click away.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
