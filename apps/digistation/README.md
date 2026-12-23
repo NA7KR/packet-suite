@@ -485,6 +485,29 @@ what you are sending. It is off by default, as in fldigi. Some speeds have no RS
 and X9, MFSK4, and RTTY other than 45.45 and 50 Bd at
 170 Hz, 75 Bd at 850 Hz, and fldigi's two ASCII settings); FSQ, JTTY, NAVTEX, WEFAX and SSTV have none.
 
+## Waterfall
+
+The **⚙** button in the waterfall's corner shows its controls, on the FT8 screen, in the keyboard modes and in the web interface:
+
+![The waterfall with its controls](docs/waterfall.png)
+
+- **Palette**: the colours. DigiStation's own is the usual one; the 29 of WSJT-X are there too.
+- **Import…**: a WSJT-X palette file (`.pal`), such as one you made in WSJT-X with Wide Graph → Adjust → Export. It is kept under the
+  file's name on the station, for all your devices; **Delete** removes it. Or choose `WSJT-X.ini` (on Windows in
+  `%LOCALAPPDATA%\WSJT-X`, on Linux `~/.config/WSJT-X.ini`) to take over palette, gain, zero, averaging, flatten and range from
+  WSJT-X's Wide Graph. Nothing else in that file is used.
+- **Gain** is the contrast and **Zero** the brightness, −50 to 50, 0 at first.
+- **Average**: how many rows make one line, 1 (at first) to 10. More is slower and smoother, shows weak steady signals better and a longer time.
+- **Flatten** takes out the slope of the receiver's noise. It is on for FT8 and off for the keyboard modes, because it also thins out
+  very wide signals such as MT63.
+- **Show**: the range, 0 to 3200 Hz at first and at least 200 Hz wide. **All** shows everything again. A click still sets the frequency
+  under the mouse, which is easier to hit in a narrow range. Markers and names outside the range are not shown.
+- **Height**, and **Reset** for all of these. Imported palettes stay.
+
+FT8 and the keyboard modes each have their own settings, and every device (the app, a browser, a phone) keeps its own. The lines
+across the waterfall are times in UTC; on the FT8 screen they are at the start of a period. From a phone over
+remote access, palettes cannot be imported or deleted; everything else works.
+
 ## Mode scanner
 
 **Scan** in the keyboard screen's toolbar (off by default) names every signal on the waterfall from its shape,

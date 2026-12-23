@@ -434,7 +434,26 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .slot-bar > i { display: block; height: 100%; background: var(--accent); }
 .ft8-status { padding: 4px 14px; min-height: 22px; border-bottom: 1px solid var(--border); }
 .wf-wrap { position: relative; flex: none; background: #080c1c; border-bottom: 1px solid var(--border); }
-.wf { display: block; width: 100%; height: 170px; image-rendering: pixelated; }
+.wf-box { flex: none; }
+.wf { display: block; width: 100%; height: 170px; max-height: 60vh; }
+.wf-time { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+.wf-off { display: none; }
+.wf-gear { position: absolute; right: 4px; top: 4px; z-index: 1; padding: 1px 7px; font-size: 14px; line-height: 20px; color: #dce7ff; background: rgba(8, 12, 28, .7); }
+.wf-gear:hover, .wf-gear[aria-expanded=true] { background: rgba(40, 60, 110, .9); }
+/* the waterfall's controls, under it so that the picture stays in sight */
+.wf-set { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.wf-set[hidden] { display: none; }
+.rtty-view .ft8-status { flex: none; }
+.rtty-view:has(.wf-set:not([hidden])) { overflow-y: auto; }
+.rtty-view:has(.wf-set:not([hidden])) .rtty-rx { min-height: 60px; }
+.wf-set label, .wf-set .wf-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.wf-set .wf-group { flex-wrap: wrap; }
+.wf-set input[type=range] { width: 90px; padding: 0; }
+.wf-set input[type=number] { width: 62px; padding: 2px 5px; font-size: 12.5px; }
+.wf-set input[type=checkbox] { width: auto; }
+.wf-set button { padding: 2px 8px; font-size: 12px; }
+.wf-set select { width: auto; max-width: 170px; padding: 2px 6px; font-size: 12.5px; }
+.wf-set output { min-width: 2.2em; font: 11.5px var(--mono); color: var(--muted); }
 .wf-marks { position: absolute; inset: 0 0 18px 0; pointer-events: none; }
 .wf-mark {
   position: absolute; top: 4px; transform: translateX(-50%); padding: 0 4px; border-radius: 4px;
@@ -443,7 +462,11 @@ select.band { width: auto; padding: 5px 8px; font: 12.5px var(--mono); }
 .wf-mark.cq { color: #4ade80; }
 .wf-axis { position: relative; height: 18px; background: var(--panel); border-top: 1px solid var(--border); font: 10px var(--mono); color: var(--muted); }
 .wf-axis span { position: absolute; top: 3px; transform: translateX(-50%); }
-.wf-axis span:first-child { transform: none; padding-left: 4px; }
+.wf-axis span::before { content: ''; position: absolute; left: 50%; top: -4px; height: 5px; border-left: 1px solid var(--muted); }
+.wf-axis span.left, .wf-axis span.right { transform: none; padding: 0 3px; }
+.wf-axis span.left::before { left: 0; }
+.wf-axis span.right { left: auto !important; right: 0; }
+.wf-axis span.right::before { left: 100%; margin-left: -1px; }
 .ft8-head, .ft8-row {
   display: grid; grid-template-columns: 64px 40px 40px 48px minmax(185px, 1fr) repeat(3, 18px) 26px 18px minmax(0, 220px); gap: 6px; padding: 2px 14px;
   font: var(--term-size)/1.45 var(--mono);

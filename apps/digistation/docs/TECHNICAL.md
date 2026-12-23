@@ -102,6 +102,16 @@ voice stop each other, because they share one sound card and radio.
 message, has `txmodes.ts` make the audio, keys the radio and plays it at the right moment. `foxhound.ts` holds the
 DXpedition rules. What modes exist, their periods and frequencies is one table in `shared/modes.ts`.
 
+### The waterfall
+
+`spectrumRow()` in `ft8.ts` makes a row for both engines: 1093 FFT bins of 2.93 Hz, a byte each, (dB over the row's noise floor
++ 20) × 4. It goes to the screens as a `spectrum` event in base64, about 5 a second; remote access may leave rows out. The scale is
+in `shared/waterfall.ts`, with all the sums: which frequency is where, gain and zero, flattening, palettes, and reading WSJT-X's
+files. `renderer/waterfall.ts` draws, for the FT8 and the keyboard screen. It keeps the rows, not only the picture, so that any
+change (palette, range, size, another screen) draws the past again in the screen's own pixels. **Everything over the waterfall
+goes through its `place(element, hz, width)`**, which moves or hides it when the range changes; do not work out a `left` yourself.
+The decoders do not use these rows.
+
 ### Keyboard modes
 
 `rttyengine.ts` runs all of them. Each modem file has a modulator (text to audio) and a demodulator (audio to text), and
@@ -148,7 +158,9 @@ talk directly. `remoteauth.ts` checks password, device pass or code at the stati
 
 `settings.json` is in Electron's user-data folder. `settings.ts` is the only file that reads or writes it. A new setting
 needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). Secrets are stored encrypted where the
-system offers it, and are never sent to a window. `web-settings-guard.ts` keeps the web interface from changing paths and
+system offers it, and are never sent to a window. Window places and imported palettes are written by their own calls
+(`setWindowBounds`, `setPalettes`); `saveSettings` keeps the stored ones, because a screen's copy may be old. How the waterfall is
+shown is not in this file: each device keeps it (`localStorage`, `digistation-waterfall-ft8` and `-keyboard`). `web-settings-guard.ts` keeps the web interface from changing paths and
 certificates.
 
 The data folder (Documents/DigiStation unless changed; `dirs` in `settings.ts`):
@@ -209,6 +221,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `remote-server/` | Stations of every version that are connected to it | `scripts/remote-server-test.js` and the other `remote-*` ones |
 | A preload file | Its window: `audio.ts` and `cluster.ts` each keep their own copy of the types | start that window |
 | `styles.css` | Light and dark theme are switched by replacing its `@media (prefers-color-scheme: …)` text | `webfixes`, `scripts/web-layout-test.js` |
+| `shared/waterfall.ts`, `renderer/waterfall.ts`, `spectrumRow()` | Both waterfalls: clicks, markers, station and scanner names must agree on the frequency | `waterfall`, `ft8`, `scripts/waterfall-test.js` |
 | `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js` |
 
 ## Tests
@@ -385,7 +398,7 @@ are screens in `src/renderer`.
 | [renderer/index.html](../src/renderer/index.html) | The main window's page, also used by the web interface. | – | – |
 | [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
 | [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals, dialogs and Settings. | – | – |
-| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `tunepopup` | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `tunepopup`, `waterfall` | – |
 | [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
 | [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
 
@@ -393,8 +406,9 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [renderer/ft8view.ts](../src/renderer/ft8view.ts) | The FT8 screen, for all WSJT-X modes. | `app`, `rttyview` | – |
+| [renderer/ft8view.ts](../src/renderer/ft8view.ts) | The FT8 screen, for all WSJT-X modes. | `app` | – |
 | [renderer/rttyview.ts](../src/renderer/rttyview.ts) | The keyboard screen, for all keyboard modes. | `app` | – |
+| [renderer/waterfall.ts](../src/renderer/waterfall.ts) | The waterfall, for the FT8 and the keyboard screens. | `ft8view`, `rttyview` | – |
 | [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
 | [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
 | [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
@@ -439,6 +453,8 @@ are screens in `src/renderer`.
 | [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |
 | [shared/countryfilter.ts](../src/shared/countryfilter.ts) | The country filters of the cluster window. | `cluster` | `countryfilter.test` |
 | [shared/scanactions.ts](../src/shared/scanactions.ts) | What to do with a signal the scanner names. | `core`, `rttyview` | `scanactions.test` |
+| [shared/waterfall.ts](../src/shared/waterfall.ts) | The waterfall's sums: rows, range, palettes. | `ft8`, `settings`, `waterfall` | `ft8.test`, `waterfall.test` |
+| [shared/wsjtxpalettes.ts](../src/shared/wsjtxpalettes.ts) | WSJT-X's waterfall palettes. | `shared/waterfall` | `waterfall.test` |
 | [shared/theme.ts](../src/shared/theme.ts) | Light and dark theme. | `remote`, `web` | `webfixes.test` |
 | [shared/mulaw.ts](../src/shared/mulaw.ts) | Packs speech for a phone. | `remote` | `remote.test` |
 | [shared/qr.ts](../src/shared/qr.ts) | Makes a QR code. | `remoteview` | `remoteauth.test` |
@@ -489,6 +505,7 @@ are screens in `src/renderer`.
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
+| [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
 | [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |

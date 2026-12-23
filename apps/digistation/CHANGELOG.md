@@ -2,7 +2,19 @@
 
 ## Not released yet
 
+### Added
+- **The waterfall can be set as you like it, as in WSJT-X's Wide Graph.** The ⚙ button in its corner opens the controls, on the
+  FT8 screen, in the keyboard modes and in the web interface: palette, gain (contrast), zero (brightness), averaging (speed),
+  flatten, the range shown, height, and Reset. Changes show at once, also on what was already received. FT8 and the keyboard
+  modes each keep their own settings, on each device.
+- **30 palettes:** DigiStation's own, still the usual one, and the 29 that come with WSJT-X.
+- **Import of WSJT-X palettes** (`.pal` files, also your own from WSJT-X's Adjust → Export). They are kept by name on the station
+  for all your devices, and can be deleted. Choose `WSJT-X.ini` instead, and the settings of its Wide Graph are taken over.
+
 ### Changed
+- **A better waterfall:** nearly twice the detail, sharp on high-resolution screens, times (UTC) at the start of the periods, a
+  closer frequency scale, and FT8's noise is evened out over the band (Flatten). A window that changes size no longer smears
+  the picture or loses the past.
 - **FT8 and the other weak-signal modes have two limits on calling, instead of the 6-minute watchdog.** Both are in
   Settings → Digital modes, and 0 means no limit.
   - **When you call CQ or a station yourself**, calling stops after 10 calls without an answer.

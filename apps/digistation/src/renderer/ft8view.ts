@@ -31,8 +31,8 @@ import { bandOf } from '../shared/bands.js';
 import { createFreqBar } from './freqbar.js';
 import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
+import { createWaterfall } from './waterfall.js';
 
-const WF_MAX_HZ = 3200;
 /** what the decode list's colours mean (from the log), shown on hover */
 /** ALC above this share of the meter, for a few readings in a row, is too much drive for a digital mode */
 const ALC_HIGH = 30;
@@ -47,19 +47,6 @@ const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
   return h('span', { class: `b4 col-${k} ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
 };
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
-
-/** dark blue → cyan → yellow → red */
-export const PALETTE = (() => {
-  const stops: [number, number, number, number][] = [[0, 8, 12, 28], [70, 20, 50, 130], [140, 6, 182, 212], [200, 253, 224, 71], [255, 239, 68, 68]];
-  const out = new Uint8ClampedArray(256 * 3);
-  for (let i = 0; i < 256; i++) {
-    const k = stops.findIndex(s => s[0] >= i);
-    const [p0, r0, g0, b0] = stops[Math.max(0, k - 1)], [p1, r1, g1, b1] = stops[k];
-    const t = p1 === p0 ? 0 : (i - p0) / (p1 - p0);
-    out[i * 3] = r0 + (r1 - r0) * t; out[i * 3 + 1] = g0 + (g1 - g0) * t; out[i * 3 + 2] = b0 + (b1 - b0) * t;
-  }
-  return out;
-})();
 
 const fmtMHz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -168,22 +155,14 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const statusLine = h('div', { class: 'ft8-status note' });
 
   // ---------------- waterfall
-  const canvas = h('canvas', { width: 640, height: 200, class: 'wf' }) as HTMLCanvasElement;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#080c1c';
-  g.fillRect(0, 0, canvas.width, canvas.height);
   const marks = h('div', { class: 'wf-marks' });
   const txMark = h('div', { class: 'wf-tx', title: 'Your transmit frequency' });
-  const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
-    h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
   // where you are in the QSO, in the waterfall's bottom corner (FT8 and FT4)
   const wfProgress = h('div', { class: 'wf-progress', hidden: true });
   const wfHint = h('div', { class: 'wf-hint' }, 'Click to set your transmit frequency');
-  const wf = h('div', { class: 'wf-wrap', title: 'Click to set your transmit frequency' }, canvas, marks, txMark, axis, wfHint, wfProgress);
-  canvas.addEventListener('click', e => {
-    const r = canvas.getBoundingClientRect();
-    const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    api.ft8Tx({ a: 'set', p: { txFreq: hz } });
+  const wf = createWaterfall(api, settings, {
+    kind: 'ft8', title: 'Click to set your transmit frequency', over: [marks, txMark, wfHint, wfProgress],
+    period: () => status.period || 15, onClick: hz => { void api.ft8Tx({ a: 'set', p: { txFreq: hz } }); },
   });
 
   // ---------------- transmit panel
@@ -484,7 +463,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     rigLine.classList.toggle('err-note', !!t.rigError);
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
     hrdText(t.rigKind); // keep the sharing note in step with the radio-control mode, so it never goes stale
-    txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
+    wf.place(txMark, t.txFreq);
     const q = t.pendingLog;
     const shown = q ? JSON.stringify(q) : '';
     if (shown !== logShown) {
@@ -528,7 +507,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     freq.el,
     statusLine,
     listLine,
-    wf,
+    wf.el,
     logCard,   // a pop-up: placed over the screen, whatever the window's size
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
@@ -638,29 +617,13 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     if (stick) list.scrollTop = list.scrollHeight;
     if (live) {
       // label the stations on the waterfall
-      marks.replaceChildren(...decodes.slice(0, 40).map(d => h('span', {
-        class: `wf-mark${d.msg.startsWith('CQ ') ? ' cq' : ''}`, style: `left:${(d.freq / WF_MAX_HZ) * 100}%`,
-      }, callOf(d.msg, d.mode))));
+      marks.replaceChildren(...decodes.slice(0, 40).map(d => wf.place(h('span', { class: `wf-mark${d.msg.startsWith('CQ ') ? ' cq' : ''}` }, callOf(d.msg, d.mode)), d.freq)));
     }
-  };
-
-  /** Adds a line to the waterfall. */
-  const drawRow = (b64: string) => {
-    const bin = atob(b64);
-    const w = canvas.width;
-    g.drawImage(canvas, 0, 0, w, canvas.height - 1, 0, 1, w, canvas.height - 1);
-    const img = g.createImageData(w, 1);
-    const n = bin.length;
-    for (let x = 0; x < w; x++) {
-      const v = bin.charCodeAt(Math.floor((x * n) / w));
-      img.data[x * 4] = PALETTE[v * 3]; img.data[x * 4 + 1] = PALETTE[v * 3 + 1]; img.data[x * 4 + 2] = PALETTE[v * 3 + 2]; img.data[x * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
   };
 
   api.onFt8((e: Ft8Event) => {
     if (e.type === 'decodes') addDecodes(e.decodes, true);
-    else if (e.type === 'spectrum') drawRow(e.row);
+    else if (e.type === 'spectrum') wf.push(e.row);
     else if (e.type === 'status') { status = { ...e.status, recent: undefined }; renderStatus(); }
     else if (e.type === 'tx') { tx = e.tx; renderTx(); freq.update(); }
     else if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');

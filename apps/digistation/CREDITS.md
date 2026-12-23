@@ -9,6 +9,8 @@ any later version (see `LICENSE`). It builds on the work below.
   from `lib/wsprd/wsprsim_utils.c`), the FT4 tone and waveform generators (`src/main/txmodes.ts`, from `genft4` and
   `gen_ft4wave`), the LDPC(174,91) generator table (`src/main/ldpc174.ts`) and the CRC-14 follow WSJT-X's sources.
   Decoding runs WSJT-X's own `jt9`, `wsprd` and `ft8code`/`jt65code` programs, which are not included.
+  The waterfall palettes (`src/shared/wsjtxpalettes.ts`) are WSJT-X's palette files, unchanged; how a palette file is read and
+  the waterfall's gain and zero (`src/shared/waterfall.ts`) follow its `WFPalette.cpp` and `plotter.cpp`.
 - **LZHUF compression** (`src/main/lzhuf.ts`, for FBB compressed mail) is adapted from FBB's `lzhuf.c`,
   Copyright (C) 1986-2000 F6FBB - Jean-Paul Roubelat, GNU GPL version 3 or later. `lzhuf.c` was written by
   Haruyasu Yoshizaki (1988), with comments translated by Haruhiko Okumura (1989), and adapted for FBB by
