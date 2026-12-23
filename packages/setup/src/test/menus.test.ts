@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The side menus of the four web consoles.
+ *
  * The four web consoles look alike: the same side menu layout, each with a Terminal, the home page first,
  * My account last, and everything in between A–Z.
  */
@@ -29,6 +31,7 @@ import path from 'node:path';
 const ROOT = path.join(__dirname, '..', '..', '..', '..');
 const APPS = { 'fbb-ng': 'dashboard', 'uronode-ng': 'dashboard', 'dxcluster-ng': 'dashboard', 'chat-ng': 'chat' } as const;
 
+/** The side menu of an app, from its index.html. */
 function menu(app: string) {
   const html = fs.readFileSync(path.join(ROOT, 'apps', app, 'web', 'index.html'), 'utf8');
   const nav = /<nav id="nav">([\s\S]*?)<\/nav>/.exec(html)![1];

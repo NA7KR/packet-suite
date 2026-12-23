@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Dates, callsigns, locators, distances and the sun.
+ *
  * Small helpers shared by the node, the commands and the web console:
  * DXSpider date/time formats, callsign checks, Maidenhead locators,
  * great-circle distance and bearing, sunrise/sunset.
@@ -56,6 +58,7 @@ export function secondsOfDay(ms = Date.now()) {
 }
 
 const CALL_RE = /^(?:[A-Z0-9]{1,4}\/)?[A-Z0-9]{0,3}[0-9][A-Z0-9]{0,3}[A-Z](?:\/[A-Z0-9]{1,4})?(?:-\d{1,2})?$/;
+/** Does this look like a callsign, with or without SSID or a prefix like DL/? */
 export function isCallsign(s: string) {
   const c = s.toUpperCase();
   return c.length >= 3 && c.length <= 20 && CALL_RE.test(c) && /[A-Z]/.test(c);
@@ -95,6 +98,7 @@ export function locatorToLatLon(loc: string): [number, number] | null {
   return [lat, lon];
 }
 
+/** The locator (6 characters) of a position. */
 export function latLonToLocator(lat: number, lon: number): string {
   const x = lon + 180, y = lat + 90;
   const a = String.fromCharCode(65 + Math.floor(x / 20)), b = String.fromCharCode(65 + Math.floor(y / 10));
@@ -105,6 +109,7 @@ export function latLonToLocator(lat: number, lon: number): string {
 
 /** "52 2 N 0 30 W" style, as SH/STATION and SH/HEADING print. */
 export function fmtLatLon(lat: number, lon: number) {
+  /** Degrees and minutes of one coordinate. */
   const part = (v: number, p: string, n: string) => {
     const a = Math.abs(v);
     return `${Math.floor(a)} ${Math.round((a % 1) * 60)} ${v >= 0 ? p : n}`;
@@ -148,6 +153,7 @@ export function sunTimes(dayMs: number, lat: number, lon: number): { rise: numbe
   return { rise: toMs(jTransit - w / 360), set: toMs(jTransit + w / 360) };
 }
 
+/** "1234", or dashes when there is no time. */
 export function hhmm(ms: number | null) {
   if (ms === null || !Number.isFinite(ms)) return '----';
   const d = new Date(ms);
@@ -157,6 +163,7 @@ export function hhmm(ms: number | null) {
 export function pad(s: string | number, n: number) { return String(s).padEnd(n).slice(0, Math.max(n, String(s).length)); }
 export function lpad(s: string | number, n: number) { return String(s).padStart(n); }
 
+/** "3d 04h 05m" from milliseconds. */
 export function uptime(ms: number) {
   const s = Math.floor(ms / 1000);
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);

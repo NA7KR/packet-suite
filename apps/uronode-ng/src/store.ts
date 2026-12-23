@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Data
+ * Purpose : Users, last logins and stations heard, in small JSON files.
+ *
  * Small JSON stores in the data folder: users.json (accounts and
  * permissions), lastlog.json (WHO), heard.json (JHEARD). A node has few
  * users and little state, so no database is needed.
@@ -27,8 +29,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { SharedAccounts } from './accounts';
 
+/** Where a user may connect to from the node. */
 export interface Perms { rf: boolean; netrom: boolean; telnetLocal: boolean; telnetInternet: boolean }
 
+/** One account. There is one per base call. */
 export interface User {
   call: string;
   name: string;
@@ -44,8 +48,10 @@ export interface User {
   lastIn: number;
 }
 
+/** One login; `out` is 0 while they are on. */
 export interface LastLog { call: string; via: string; from: string; in: number; out: number }
 
+/** One station on one port. */
 export interface Heard {
   port: string;
   call: string;
@@ -59,16 +65,19 @@ export interface Heard {
   kind: string;
 }
 
+/** A JSON file, or the fallback when it is missing or damaged. */
 function readJson<T>(file: string, fallback: T): T {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return fallback; }
 }
 
+/** Write to a second file and rename it, so that a power cut cannot leave half a file. */
 function writeJson(file: string, v: unknown) {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(v, null, 1));
   fs.renameSync(tmp, file);
 }
 
+/** All of it in memory; what changed is written every 15 s and at the end. */
 export class Store {
   users = new Map<string, User>();
   /** shared accounts (Settings → accounts.file): passwords live there, not in users.json */
@@ -80,6 +89,7 @@ export class Store {
   private dirty = new Set<string>();
   private timer: NodeJS.Timeout;
 
+  /** Read the files; a missing one is an empty list. */
   constructor(readonly dir: string) {
     for (const u of readJson<User[]>(this.f('users'), [])) this.users.set(u.call, u);
     this.lastlog = readJson<LastLog[]>(this.f('lastlog'), []);
@@ -88,8 +98,10 @@ export class Store {
     this.timer.unref();
   }
 
+  /** The path of one of the files. */
   private f(n: string) { return path.join(this.dir, `${n}.json`); }
 
+  /** Write what changed. The console calls this after changes that must not be lost. */
   flush() {
     try {
       if (this.dirty.has('users')) writeJson(this.f('users'), [...this.users.values()]);
@@ -99,10 +111,12 @@ export class Store {
     this.dirty.clear();
   }
 
+  /** Write everything and stop. */
   close() { clearInterval(this.timer); this.flush(); this.shared?.close(); }
 
   // ---------------------------------------------------------------- users
 
+  /** The callsign without SSID. */
   static base(call: string) { return call.toUpperCase().replace(/-\d+$/, ''); }
 
   /** Accounts are per base call: N0CALL-7 signs in as N0CALL. */
@@ -119,6 +133,7 @@ export class Store {
   /** All users, with passwords from the shared accounts when those are on. */
   listUsers(): User[] { return [...this.users.keys()].map(k => this.getUser(k)!); }
 
+  /** The user, made now if there is none. A new user has no password. */
   ensureUser(call: string): User {
     const k = Store.base(call);
     let u = this.users.get(k);
@@ -130,6 +145,7 @@ export class Store {
     return u;
   }
 
+  /** Change some fields. With shared accounts the password goes there as well; the call never changes. */
   updateUser(call: string, f: Partial<User>) {
     if (this.shared && ('password' in f || 'mustChange' in f)) {
       if ('password' in f) this.shared.setPassword(call, String(f.password ?? ''), !!f.mustChange, 'node');
@@ -141,13 +157,16 @@ export class Store {
     return u;
   }
 
+  /** Forget the user. A shared account stays. */
   deleteUser(call: string) { this.users.delete(Store.base(call)); this.dirty.add('users'); }
 
+  /** What is stored of a password: scrypt with a new salt. */
   static hashPassword(pw: string): string {
     const salt = crypto.randomBytes(16);
     return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
   }
 
+  /** Is it the right one? No password stored means no. */
   static checkPassword(stored: string, pw: string): boolean {
     const [kind, salt, hash] = stored.split('$');
     if (kind !== 'scrypt' || !salt || !hash) return false;
@@ -158,6 +177,7 @@ export class Store {
 
   // ---------------------------------------------------------------- last logins
 
+  /** Note a login; the last 200 are kept. */
   logIn(call: string, via: string, from: string): LastLog {
     const e: LastLog = { call, via, from, in: Date.now(), out: 0 };
     this.lastlog.unshift(e);
@@ -169,10 +189,12 @@ export class Store {
     return e;
   }
 
+  /** Note when they left. */
   logOut(e: LastLog) { e.out = Date.now(); this.dirty.add('lastlog'); }
 
   // ---------------------------------------------------------------- heard
 
+  /** Count a frame. With more than 2000 stations the 200 heard longest ago are dropped. */
   hear(port: string, call: string, dest: string, via: string, kind?: string) {
     const k = `${port}|${call}`;
     const now = Date.now();
@@ -191,6 +213,7 @@ export class Store {
     }
   }
 
+  /** Newest first, of all ports or one. */
   heardList(port?: string): Heard[] {
     return [...this.heard.values()].filter(h => !port || h.port === port).sort((a, b) => b.last - a.last);
   }

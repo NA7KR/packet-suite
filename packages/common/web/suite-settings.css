@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Shared web pages
+ * Purpose : The look of the Settings screen.
+ */
 /* Settings for the whole station (suite-settings.js), the same in every console. Copied from packages/common at build time. */
 .suite-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line); }
 .suite-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600;

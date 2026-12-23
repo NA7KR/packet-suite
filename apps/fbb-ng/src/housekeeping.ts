@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The daily clean-up, and the daily white pages update.
+ *
  * Daily maintenance, FBB's EPURMESS + WP update generation.
  */
 import { Bbs, baseCall, partnerKey } from './core';
@@ -31,6 +33,7 @@ export function ageFrom(m: { received: number; headers: string }, mode: 'receive
   return mode === 'origin' ? originDate(m.headers) ?? m.received : m.received;
 }
 
+/** Kill what is too old, remove what was killed long ago, and send the WP updates. The web console and PURGE run it too. */
 export function runHousekeeping(bbs: Bbs) {
   const h = bbs.cfg.housekeeping;
   const st = bbs.store;
@@ -86,6 +89,7 @@ export function sendWpUpdates(bbs: Bbs) {
   bbs.store.kvSet('wp.lastSent', String(Date.now()));
 }
 
+/** Once a day in the hour that is set, by this computer's own time. */
 export function scheduleHousekeeping(bbs: Bbs) {
   bus.on('housekeeping:run', () => { try { runHousekeeping(bbs); } catch (e) { bus.error('housekeeping', (e as Error).message); } });
   setInterval(() => {

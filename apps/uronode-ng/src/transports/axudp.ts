@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Ports
+ * Purpose : AX.25 over the internet: AXUDP to other nodes.
+ *
  * AXUDP: each UDP datagram is one AX.25 frame followed by its 2-byte FCS
  * (the same as BPQ32/LinBPQ, JNOS, Xrouter and ax25ipd in UDP mode).
  * Frames go to the peer whose callsign is the frame's next hop; broadcasts
@@ -34,8 +36,13 @@ import { withFcs, checkFcs, decodeAddr, callStr } from '../ax25/frame';
 import { bus } from '../bus';
 import type { PortConfig, AxudpPeer } from '../config';
 
+/** Where a peer is now. `learned`: taken from its own packets, not from settings. */
 interface PeerState { ip: string; port: number; resolved: number; learned: boolean; lastRx: number }
 
+/**
+ * One UDP socket for all peers. Only peers in the settings are listened to: by their address, or for one without a
+ * host name by its call.
+ */
 export class AxudpPort extends Port {
   private sock: dgram.Socket | null = null;
   private peerState = new Map<string, PeerState>();
@@ -44,8 +51,10 @@ export class AxudpPort extends Port {
 
   constructor(cfg: PortConfig) { super(cfg); }
 
+  /** The partners from the settings that are switched on. */
   private peers(): AxudpPeer[] { return (this.cfg.peers ?? []).filter(p => p.enabled); }
 
+  /** Listen, and look the peers' host names up now and every 10 minutes. */
   start() {
     this.stopped = false;
     const s = dgram.createSocket({ type: 'udp4', reuseAddr: false });
@@ -62,6 +71,7 @@ export class AxudpPort extends Port {
     this.resolveTimer = setInterval(() => void this.resolveAll(), 10 * 60_000);
   }
 
+  /** Close the socket and stop looking names up. */
   stop() {
     this.stopped = true;
     if (this.resolveTimer) clearInterval(this.resolveTimer);
@@ -85,12 +95,17 @@ export class AxudpPort extends Port {
     }
   }
 
+  /** The peer for a call: the exact SSID first, else any SSID of that call. */
   private peerFor(call: string): AxudpPeer | undefined {
     const ps = this.peers();
     const base = call.replace(/-\d+$/, '');
     return ps.find(p => p.call === call) ?? ps.find(p => p.call.replace(/-\d+$/, '') === base);
   }
 
+  /**
+   * One packet. A wrong FCS or an unknown sender is counted and dropped. Where each call came from is kept (1000 at
+   * most) so that answers find their way back.
+   */
   private onMessage(msg: Buffer, rinfo: dgram.RemoteInfo) {
     const body = checkFcs(msg);
     if (!body || body.length < 15) { this.rxErrors++; return; }
@@ -119,6 +134,7 @@ export class AxudpPort extends Port {
 
   private learned = new Map<string, PeerState>();
 
+  /** Send to the peer that is the next hop, or on a broadcast to every peer marked for it. */
   send(frame: Buffer, nextHop: string, broadcast: boolean) {
     if (!this.sock || !this.up) return;
     const pkt = withFcs(frame);
@@ -136,12 +152,14 @@ export class AxudpPort extends Port {
     }
   }
 
+  /** The UDP port and how many peers were heard in the last hour. */
   detail() {
     const ps = this.peers();
     const up = ps.filter(p => { const s = this.peerState.get(p.call); return s && s.lastRx > Date.now() - 3600_000; }).length;
     return `udp ${this.cfg.udpPort ?? 10093}, ${ps.length} peer(s), ${up} heard in the last hour`;
   }
 
+  /** Every peer with its address and when it was last heard, for the Ports page. */
   peerInfo() {
     return (this.cfg.peers ?? []).map(p => {
       const s = this.peerState.get(p.call);

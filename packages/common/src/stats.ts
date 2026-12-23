@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : Notes what happens, copies it to MySQL, and counts it for the Stats pages.
+ *
  * The Stats page of URONode-NG, FBB-NG and Chat-NG, modelled on DXCluster-NG's.
  *
  *  - StatLog: what happened, one row per event (a login, a message, a NET/ROM circuit, frames
@@ -37,6 +39,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import mysql from 'mysql2/promise';
 
+/** The time a Stats page shows. */
 export type Range = 'day' | 'week' | 'month' | 'year' | 'years';
 export const RANGES: Range[] = ['day', 'week', 'month', 'year', 'years'];
 /** how long SQLite keeps events; the MySQL archive keeps everything */
@@ -47,6 +50,7 @@ const TTL: Record<Range, number> = { day: 60_000, week: 300_000, month: 600_000,
 const TALLY_MS = 15 * 60_000;
 
 const pad = (n: number) => String(n).padStart(2, '0');
+/** The name of the bucket a time is in. It must be the same as what the database makes with FMT. */
 const label = (d: Date, r: Range) => {
   const y = d.getUTCFullYear(), m = pad(d.getUTCMonth() + 1), day = pad(d.getUTCDate()), hr = pad(d.getUTCHours());
   return r === 'day' ? `${y}-${m}-${day} ${hr}` : r === 'week' || r === 'month' ? `${y}-${m}-${day}` : r === 'year' ? `${y}-${m}` : String(y);
@@ -81,8 +85,10 @@ const cut = (v: unknown, n: number) => String(v ?? '').slice(0, n);
 
 // ------------------------------------------------------------------ the event log (SQLite)
 
+/** One event as it is stored. What a, b, c and d mean is up to the app. */
 export interface StatRow { id: number; t: number; type: string; call: string; a: string; b: string; c: string; d: string; n: number; m: number; secs: number | null; changed: number }
 
+/** The events in SQLite. */
 export class StatLog {
   readonly db: DatabaseSync;
   private own: boolean;
@@ -138,6 +144,7 @@ export class StatLog {
     if (x) { x.n += n; x.m += m; } else this.tallies.set(k, { type, call, a, b, n, m });
   }
 
+  /** Write the counters that were added up in memory. */
   flush() {
     try { this.beforeFlush?.(); } catch { /* counters only */ }
     if (!this.tallies.size) return;
@@ -151,6 +158,7 @@ export class StatLog {
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
 
+  /** Remove old events, but none that MySQL does not have yet. */
   purge(keepDays = KEEP_DAYS) {
     const upTo = this.keepFrom?.() ?? null;
     const before = Date.now() - keepDays * 86400_000;
@@ -158,9 +166,12 @@ export class StatLog {
     else this.db.prepare('DELETE FROM stat_events WHERE t < ? AND id <= ?').run(before, upTo);
   }
 
+  /** A remembered value. */
   kvGet(k: string): string | undefined { return (this.db.prepare('SELECT v FROM stat_kv WHERE k = ?').get(k) as { v: string } | undefined)?.v; }
+  /** Remember a value. */
   kvSet(k: string, v: string) { this.db.prepare('INSERT OR REPLACE INTO stat_kv (k, v) VALUES (?, ?)').run(k, v); }
 
+  /** Write what is still in memory and stop. */
   close() {
     clearInterval(this.timer);
     try { this.flush(); } catch { /* closing */ }
@@ -170,9 +181,11 @@ export class StatLog {
 
 // ------------------------------------------------------------------ the MySQL archive
 
+/** How to reach the MySQL server. */
 export interface MysqlCfg { enabled: boolean; host: string; port: number; user: string; password: string; database: string }
 export const defaultMysql = (database: string): MysqlCfg => ({ enabled: false, host: '', port: 3306, user: '', password: '', database });
 
+/** How the archive is doing, for the web console. */
 export interface ArchiveStatus {
   enabled: boolean;
   connected: boolean;
@@ -215,6 +228,7 @@ async function ensureSchema(pool: { query(sql: string, p?: unknown[]): Promise<a
 const BATCH = 1000;
 const TICK_MS = 15_000;
 
+/** The connections to the server. */
 function makePool(c: MysqlCfg) {
   const pool = mysql.createPool({
     host: c.host, port: c.port || 3306, user: c.user, password: c.password, database: c.database,
@@ -225,8 +239,10 @@ function makePool(c: MysqlCfg) {
   return pool;
 }
 
+/** The part of the app's log that is used here. */
 export interface Logger { info(cat: string, text: string): void; warn(cat: string, text: string): void }
 
+/** The copy to MySQL. Rows go across by their number, so nothing is lost while the server is away. */
 export class StatsArchive {
   private pool: mysql.Pool | null = null;
   private poolKey = '';
@@ -240,21 +256,26 @@ export class StatsArchive {
     log.keepFrom = () => (this.cfg.enabled ? Number(log.kvGet('mysql.id') ?? 0) : null);
   }
 
+  /** The settings as they are now. */
   private get cfg(): MysqlCfg { return this.cfgOf(); }
+  /** The name our rows have in a database that others use too. */
   get node() { return cut(this.nodeOf().toUpperCase(), 16); }
 
+  /** Begin copying. */
   start() {
     this.timer = setInterval(() => { void this.tick(); }, TICK_MS);
     this.timer.unref();
     setTimeout(() => { void this.tick(); }, 2000).unref();
   }
 
+  /** Stop copying and hang up. */
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     void this.closePool();
   }
 
+  /** Hang up. The next round connects again when the archive is still switched on. */
   private async closePool() {
     const p = this.pool;
     this.pool = null; this.poolKey = ''; this.schemaOk = false;
@@ -265,12 +286,14 @@ export class StatsArchive {
   /** Usable for the Stats page: switched on, and it answered recently. */
   get ready() { return !!this.pool && this.cfg.enabled && this.st.connected; }
 
+  /** One question to the server; fails when we are not connected. */
   async query<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
     if (!this.pool) throw new Error('MySQL archive is not connected');
     const [rows] = await this.pool.query(sql, params);
     return rows as T[];
   }
 
+  /** The state for the web console. The row count is only asked for once a minute. */
   async status(): Promise<ArchiveStatus> {
     const s: ArchiveStatus = { ...this.st, enabled: this.cfg.enabled, behind: this.behind() };
     if (this.ready) {
@@ -285,6 +308,7 @@ export class StatsArchive {
     return s;
   }
 
+  /** How many rows still have to go across. */
   private behind() {
     const last = Number(this.log.kvGet('mysql.id') ?? 0);
     return Number((this.log.db.prepare('SELECT COUNT(*) n FROM stat_events WHERE id > ?').get(last) as { n: number }).n);
@@ -359,10 +383,12 @@ export class StatsArchive {
 
 // ------------------------------------------------------------------ queries
 
+/** A column that can be searched and counted. */
 export type Col = 'call' | 'a' | 'b' | 'c' | 'd';
 /** rows of one event type, optionally only some values of a, b or call (a list = any of them; '!x' = not x) */
 export interface Filter { call?: string | string[]; a?: string | string[]; b?: string | string[]; c?: string | string[]; d?: string | string[] }
 
+/** What is different between MySQL and SQLite, so that each query is written once. */
 interface Dialect {
   name: 'mysql' | 'sqlite';
   run(sql: string, params: unknown[]): Promise<any[]>;
@@ -374,13 +400,16 @@ interface Dialect {
   mineParams: unknown[];
 }
 
+/** Counts: events, the sums of n and m, different calls, and seconds. */
 export interface Agg { rows: number; n: number; m: number; calls: number; secs: number }
+/** Counts for one value of a column. */
 export interface Top extends Agg { k: string }
 
 /** What an app's compute() gets: the range, its buckets, and queries on the chosen source. */
 export class Query {
   constructor(private d: Dialect, readonly range: Range, readonly from: number, readonly keys: string[]) {}
 
+  /** The WHERE part. Values go in as parameters; column names only come from our own list. */
   private where(type: string, f: Filter = {}): [string, unknown[]] {
     let w = `${this.d.mine} AND type = ? AND ${this.d.t} >= ?`;
     const p: unknown[] = [...this.d.mineParams, type, this.d.tv(this.from)];
@@ -396,6 +425,7 @@ export class Query {
     return [w, p];
   }
 
+  /** A database row as numbers. */
   private static agg(r: any): Agg {
     const num = (v: unknown) => Number(v ?? 0);
     return { rows: num(r?.cnt), n: num(r?.n), m: num(r?.m), calls: num(r?.calls), secs: num(r?.secs) };
@@ -411,6 +441,7 @@ export class Query {
     return this.keys.map(k => Query.agg(m.get(k)));
   }
 
+  /** The counts over the whole range. */
   async totals(type: string, f?: Filter): Promise<Agg> {
     const [w, p] = this.where(type, f);
     return Query.agg((await this.d.run(`SELECT ${Query.SEL} FROM ${this.d.table} WHERE ${w}`, p))[0]);
@@ -432,6 +463,7 @@ export class Query {
   }
 }
 
+/** What every Stats page gets, whatever the app adds. */
 export interface StatsBase {
   range: Range;
   source: 'mysql' | 'sqlite';
@@ -446,11 +478,13 @@ export interface StatsBase {
   users?: { k: string; n: number; secs: number }[];
 }
 
+/** The counts of one app, remembered for a while because they take time. */
 export class StatsEngine<R extends object> {
   private cache = new Map<string, { at: number; v: Promise<StatsBase & R> }>();
 
   constructor(private log: StatLog, private archive: StatsArchive, private compute: (q: Query) => Promise<R & { users?: StatsBase['users'] }>) {}
 
+  /** Which database to ask now: MySQL when it answers. */
   private dialect(): Dialect {
     if (this.archive.ready) {
       return {
@@ -468,6 +502,7 @@ export class StatsEngine<R extends object> {
   /** forget cached results (tests, or after recording something the sysop wants to see now) */
   clear() { this.cache.clear(); }
 
+  /** The counts for a range. Only a sysop gets the list of users. */
   get(range: Range, sysop: boolean): Promise<StatsBase & R> {
     const d = this.dialect();
     const key = `${range}|${d.name}`;
@@ -480,6 +515,7 @@ export class StatsEngine<R extends object> {
     return v.then(strip);
   }
 
+  /** Ask the app's own questions for this range. */
   private async run(range: Range, d: Dialect): Promise<StatsBase & R> {
     const now = Date.now();
     try { this.log.flush(); } catch { /* best effort */ }
@@ -494,10 +530,12 @@ export class StatsEngine<R extends object> {
 
 /** Settings: never send the MySQL password to the browser; saving the mask keeps the old one. */
 export const MYSQL_MASK = '••••••••';
+/** The settings for the browser, with the MySQL password covered. */
 export function maskMysql<T extends { mysql?: MysqlCfg }>(cfg: T): T {
   if (!cfg.mysql) return cfg;
   return { ...cfg, mysql: { ...cfg.mysql, password: cfg.mysql.password ? MYSQL_MASK : '' } };
 }
+/** The settings from the browser: the cover means "keep the old password". */
 export function unmaskMysql(next: { mysql?: Partial<MysqlCfg> }, old: MysqlCfg) {
   if (next.mysql && (next.mysql.password === MYSQL_MASK || next.mysql.password === undefined)) next.mysql.password = old.password;
 }

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : YAPP file transfer, also over a slow link.
+ *
  * YAPP (file server YD / YU) between two channels joined back to back, one of them
  * a link that is slower than the reply timeout.
  */
@@ -32,16 +34,21 @@ class Pipe extends Channel {
   peer: Pipe | null = null;
   private inFlight = 0;
   constructor(name: string, private delayMs = 0) { super(name, 'test', 'local', '\r'); }
+  /** To the other end, after the delay. */
   protected sendRaw(b: Buffer) {
     this.inFlight += b.length;
     const go = () => { this.inFlight -= b.length; this.peer?.take(b); };
     if (this.delayMs) setTimeout(go, this.delayMs); else setImmediate(go);
   }
+  /** What the other end sent. */
   take(b: Buffer) { this.feed(Buffer.from(b)); }
+  /** Bytes still on their way. */
   queued() { return this.inFlight; }
+  /** This end is gone. */
   disconnect() { this.ended('bye'); }
 }
 
+/** Two joined channels. */
 function pair(delayAtoB = 0) {
   const a = new Pipe('BBS', delayAtoB), b = new Pipe('USER');
   a.peer = b; b.peer = a;

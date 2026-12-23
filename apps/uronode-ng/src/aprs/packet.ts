@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : APRS
+ * Purpose : Reads and builds APRS packets.
+ *
  * APRS packets: positions out of the info field (plain, compressed, Mic-E, objects and items,
  * third-party), position and object beacons, the WIDEn-N digipeater path rules, and the
  * APRS-IS text form of a frame ("SRC>DEST,PATH,qAR,IGATE:info"). Written from the APRS 1.0.1
@@ -28,6 +30,7 @@ import { Addr, Frame, callStr, parseCall } from '../ax25/frame';
 /** The APRS destination ("tocall") of everything the node sends: APZ = experimental software. */
 export const TOCALL = 'APZURN';
 
+/** A place found in a packet. */
 export interface Position {
   lat: number;
   lon: number;
@@ -49,6 +52,7 @@ function lat(s: string): number | null {
   const v = Number(m[1]) + Number((m[2] + '.' + m[3]).replace(/ /g, '0')) / 60;
   return v > 90 ? null : m[4] === 'S' ? -v : v;
 }
+/** "07201.75W" → -72.0292; null if it is not an APRS longitude. */
 function lon(s: string): number | null {
   const m = /^(\d{3})([\d ]{2})\.([\d ]{2})([EW])$/.exec(s);
   if (!m) return null;
@@ -153,6 +157,7 @@ export function fmtLon(v: number): string {
   return `${String(d).padStart(3, '0')}${m.toFixed(2).padStart(5, '0')}${v < 0 ? 'W' : 'E'}`;
 }
 
+/** Symbol table and code; "/#" (digipeater) when none is set. */
 function symbolOf(s: string): [string, string] {
   const t = s.length >= 2 ? s : '/#';
   return [t[0], t[1]];
@@ -173,6 +178,7 @@ export function objectInfo(name: string, la: number, lo: number, symbol: string,
 
 // ---------------------------------------------------------------- digipeating (New-N paradigm)
 
+/** How far a digipeater goes: nothing, WIDE1-1 only, or all WIDEn-N. */
 export type DigiMode = 'off' | 'fillin' | 'wide';
 
 /**
@@ -215,6 +221,7 @@ export function tnc2Header(f: Frame): string {
   return [`${callStr(f.src)}>${callStr(f.dest)}`, ...path].join(',');
 }
 
+/** A packet in its APRS-IS text form, taken apart. */
 export interface Tnc2 { src: string; dest: string; path: string[]; info: string }
 
 /** "SRC>DEST,PATH:info" → its parts; null if it is not one. */

@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : User commands
+ * Purpose : The help texts.
  */
 /* Help texts for the node commands (H <command>). */
 
@@ -82,6 +85,7 @@ Connect <call> <ROSE address> [s|d]               over ROSE, when it is on
   mheard: `MHeard - see Jheard`,
 };
 
+/** The help for a command, also by its first letters. */
 export function helpFor(word: string): string | undefined {
   const w = word.toLowerCase();
   if (HELP[w]) return HELP[w];

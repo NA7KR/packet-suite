@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : AX.25
+ * Purpose : Takes frames from every port and gives them to the right link, digipeater or service.
+ *
  * The AX.25 stack: takes frames from every port, keeps the heard list,
  * digipeats, hands UI frames (NODES broadcasts) up, and runs the connected
  * links for our own callsigns.
@@ -29,14 +31,17 @@ import type { Port } from '../transports/port';
 import type { Store } from '../store';
 import { bus } from '../bus';
 
+/** One monitored frame, for the web console. */
 export interface MonitorEvent { ts: number; port: string; dir: 'rx' | 'tx'; text: string; info: string }
 
+/** A station that has just connected. */
 export interface IncomingCall {
   link: Ax25Link;
   /** which of our calls they connected to */
   to: string;
 }
 
+/** Layer 2 of the node. Emits 'ui' (port, frame) for UI frames and 'incoming' (IncomingCall) for new connections. */
 export class Ax25Stack extends EventEmitter implements LinkSink {
   ports = new Map<string, Port>();
   links = new Map<string, Ax25Link>();
@@ -49,15 +54,20 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
 
   constructor(private store: Store) { super(); }
 
+  /** Answer connects to this callsign from now on. */
   listen(call: string) { const c = parseCall(call); if (c) this.mine.add(callStr(c)); }
+  /** Stop answering for this callsign. */
   unlisten(call: string) { this.mine.delete(call); }
+  /** Is this one of the callsigns we answer to? */
   isMine(call: string) { return this.mine.has(call); }
 
+  /** Take a port in. Its owner starts it. */
   addPort(p: Port) {
     this.ports.set(p.name, p);
     p.on('frame', (b: Buffer) => this.receive(p, b));
   }
 
+  /** Stop a port and drop every link on it. */
   removePort(name: string) {
     const p = this.ports.get(name);
     if (!p) return;
@@ -80,6 +90,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
     this.monitor(port, 'tx', f);
   }
 
+  /** Send one unconnected frame. A bad callsign sends nothing; digipeaters that are none are left out. */
   sendUI(port: Port, from: string, to: string, pid: number, info: Buffer, digis: string[] = [], broadcast?: boolean) {
     const s = parseCall(from), d = parseCall(to);
     if (!s || !d) return;
@@ -111,6 +122,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
     });
   }
 
+  /** LinkSink: a link has ended, forget it. */
   linkClosed(l: Ax25Link) {
     if (this.links.get(l.key) === l) this.links.delete(l.key);
     bus.emit('links:changed');
@@ -118,6 +130,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
 
   // ---------------------------------------------------------------- in
 
+  /** Show a frame on the console's monitor, and in the log for the calls in URO_TRACE. Costs nothing when nobody watches. */
   private monitor(port: Port, dir: 'rx' | 'tx', f: Frame) {
     if (TRACE.size && traced(f)) bus.info('trace', `${port.name} ${dir} ${describe(f)}${traceInfo(f)}`);
     if (!bus.listenerCount('monitor')) return;
@@ -127,6 +140,10 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
     bus.emit('monitor', { ts: Date.now(), port: port.name, dir, text: describe(f), info } as MonitorEvent);
   }
 
+  /**
+   * Every received frame comes here. In this order: heard list, APRS, digipeating, UI frames, links that are up, and
+   * last a new connection to one of our calls. A frame for somebody else is not answered.
+   */
   receive(port: Port, raw: Buffer) {
     const f = decode(raw);
     if (!f) { port.rxErrors++; return; }
@@ -189,6 +206,7 @@ export class Ax25Stack extends EventEmitter implements LinkSink {
 
 const TRACE = new Set((process.env.URO_TRACE ?? '').toUpperCase().split(/[,\s]+/).filter(Boolean));
 const baseOf = (c: string) => c.replace(/-\d+$/, '');
+/** Is this frame from or to a call named in URO_TRACE? NODES broadcasts are left out. */
 function traced(f: Frame): boolean {
   if (f.type === 'UI' && f.dest.call === 'NODES') return false;
   return [callStr(f.src), callStr(f.dest)].some(c => TRACE.has(c) || TRACE.has(baseOf(c)));

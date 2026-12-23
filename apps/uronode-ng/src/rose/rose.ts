@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : ROSE
+ * Purpose : The ROSE network layer: neighbours, routes and calls.
+ *
  * ROSE (RATS Open Systems Environment), the network layer of FPAC nodes and RATS switches: links to neighbours
  * with restart, calls to a callsign at a 10-digit address, flow control, reset and clearing. Written from F6BVP's
  * specification (see packet.ts); section numbers in the comments are that document's.
@@ -46,8 +48,10 @@ const ACK_AFTER = 3;
 const MAX_LCI = 50;
 const MAX_DATA = 250;
 
+/** 'resetting' and 'clearing' wait for the other end's confirmation. */
 export type RoseCallState = 'calling' | 'data' | 'resetting' | 'clearing' | 'closed';
 
+/** A neighbour from the settings and all that goes on with it now. */
 export interface RoseNeighbour {
   call: string;
   port: string;
@@ -69,6 +73,10 @@ export interface RoseNeighbour {
   detach: () => void;
 }
 
+/**
+ * One call. `vs` is the next number to send, `va` the oldest not acknowledged, `vr` the next we expect. Emits
+ * 'connected', 'data', 'failed' and 'closed' (reason).
+ */
 export class RoseCall extends EventEmitter {
   private static seq = 0;
   readonly id = ++RoseCall.seq;
@@ -95,18 +103,24 @@ export class RoseCall extends EventEmitter {
 
   /** the callsign and address at the other end */
   get remoteCall() { return this.outgoing ? this.request.called.call : this.request.calling.call; }
+  /** The ROSE address of the other end. */
   get remoteAddress() { return this.outgoing ? this.request.called.address : this.request.calling.address; }
   /** the callsign on this node */
   get localCall() { return this.outgoing ? this.request.calling.call : this.request.called.call; }
+  /** Bytes not acknowledged yet, sent or waiting. */
   get queued() { return [...this.txq, ...this.unacked].reduce((n, b) => n + b.length, 0); }
 
+  /** Is the call in one of these states? */
   private is(...s: RoseCallState[]) { return s.includes(this.state); }
+  /** A packet to the neighbour this call goes through. */
   private out(b: Buffer) { if (this.nb) this.rose.transmit(this.nb, b); }
+  /** The one timer of a call; what it waits for depends on the state. */
   private startTimer(ms: number, fn: () => void) {
     this.stopTimer();
     this.timer = setTimeout(() => { this.timer = null; fn(); }, ms);
     this.timer.unref();
   }
+  /** What we waited for has come. */
   private stopTimer() { if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
   /** the link is ready: send the Call Request on this channel */
@@ -125,6 +139,7 @@ export class RoseCall extends EventEmitter {
     this.out(packet(lci, T.CALL_ACCEPTED, 0, 0));
   }
 
+  /** Queue data; it is cut to what fits one AX.25 frame. After disconnect() nothing more is taken. */
   send(d: Buffer) {
     if (this.is('closed', 'clearing') || this.closeWhenDrained) return;
     const max = this.nb ? this.rose.maxData(this.nb) : 128;
@@ -132,6 +147,7 @@ export class RoseCall extends EventEmitter {
     this.pump();
   }
 
+  /** Send as far as the window allows, and finish a disconnect that waited for the last acknowledgement. */
   private pump() {
     if (!this.is('data')) return;
     while (this.txq.length && !this.peerBusy && this.unacked.length < WINDOW) {
@@ -147,6 +163,7 @@ export class RoseCall extends EventEmitter {
 
   /** our P(R) went out */
   private acked() { this.toAck = 0; if (this.ackTimer) clearTimeout(this.ackTimer); this.ackTimer = null; }
+  /** Acknowledge without data. */
   private sendRR() { this.acked(); this.out(packet(this.lci, (this.vr << 5) | T.RR)); }
 
   /** P(R) from the other end; false = it acknowledges something we didn't send */
@@ -158,6 +175,10 @@ export class RoseCall extends EventEmitter {
     return true;
   }
 
+  /**
+   * Every packet of this call. The order counts: clearing first, then the states that wait for one answer, then data
+   * and flow control.
+   */
   handle(b: Buffer, type: number, q: boolean) {
     if (this.is('closed')) return;
     if (type === T.CLEAR_REQUEST) {
@@ -230,6 +251,7 @@ export class RoseCall extends EventEmitter {
     this.acked();
   }
 
+  /** The numbers do not fit any more: ask the other end to begin again at 0. Nothing is lost, but data may arrive twice. */
   private reset() {
     bus.warn('rose', `call with ${this.remoteCall} got out of step: reset`);
     this.resetCounters();
@@ -247,6 +269,7 @@ export class RoseCall extends EventEmitter {
     this.pump();
   }
 
+  /** End the call now. The channel stays ours until the other end confirms, or T3 runs out. */
   clear(cause: number, diag: number, why: string) {
     if (this.is('closed', 'clearing')) return;
     if (!this.nb) { this.end(why); return; }
@@ -270,6 +293,7 @@ export class RoseCall extends EventEmitter {
     this.rose.changed();
   }
 
+  /** The call for the web console. */
   info() {
     return {
       id: this.id, outgoing: this.outgoing, localCall: this.localCall, remoteCall: this.remoteCall, remoteAddress: this.remoteAddress,
@@ -278,6 +302,7 @@ export class RoseCall extends EventEmitter {
   }
 }
 
+/** Layer 3 for ROSE. Emits 'incoming' (RoseCall) for calls to this node. */
 export class Rose extends EventEmitter {
   neighbours = new Map<string, RoseNeighbour>();
   /** what is wrong with the settings, if ROSE can't run */
@@ -292,10 +317,12 @@ export class Rose extends EventEmitter {
 
   /** the callsign of our ROSE links, while ROSE runs */
   get call() { return this.listening; }
+  /** Our ROSE address, or '' when ROSE does not run. */
   get address() { return this.running ? this.cfg().rose.address : ''; }
 
   // ---------------------------------------------------------------- start / stop
 
+  /** What is wrong with the settings; '' = nothing. */
   private check(): string {
     const c = this.cfg().rose;
     if (!normCall(c.call)) return 'give the ROSE call, with an SSID of its own (e.g. N0CALL-9)';
@@ -304,6 +331,7 @@ export class Rose extends EventEmitter {
     return '';
   }
 
+  /** Start with the settings of now. Links are opened when the first call needs them. */
   start() {
     this.stop();
     const c = this.cfg().rose;
@@ -318,6 +346,7 @@ export class Rose extends EventEmitter {
     this.changed();
   }
 
+  /** End all calls and links. */
   stop() {
     this.problem = '';
     this.running = false;
@@ -331,8 +360,10 @@ export class Rose extends EventEmitter {
     this.listening = '';
   }
 
+  /** Let the web console know. */
   changed() { bus.emit('circuits:changed'); }
 
+  /** A neighbour with nothing going on yet. */
   private newNeighbour(n: RoseNeighbourConfig): RoseNeighbour {
     return {
       call: normCall(n.call), port: n.port, digis: n.digis ?? [], link: null, opening: false, restarted: false, ascending: false,
@@ -345,6 +376,7 @@ export class Rose extends EventEmitter {
   /** only the neighbours in the settings may open a ROSE link to us */
   isNeighbour(port: string, call: string) { return this.running && this.neighbours.get(call)?.port === port; }
 
+  /** A neighbour has connected to us. If calls wait for it we restart the link, else we leave that to them. */
   adoptLink(link: Ax25Link) {
     const nb = this.neighbours.get(link.remoteCall);
     if (!nb || !this.running) { link.disconnect(); return; }
@@ -352,6 +384,7 @@ export class Rose extends EventEmitter {
     if (nb.waiting.length) this.restart(nb);
   }
 
+  /** Take over a link's data. PID 0x01 is a whole packet, PID 0x08 a part of one. */
   private attach(nb: RoseNeighbour, link: Ax25Link) {
     if (nb.link === link) return;
     if (nb.link) this.lost(nb, 'the neighbour connected again');
@@ -389,8 +422,10 @@ export class Rose extends EventEmitter {
     this.changed();
   }
 
+  /** End every call through this neighbour. */
   private dropCalls(nb: RoseNeighbour, why: string) { for (const c of [...nb.calls.values()]) c.end(why); }
 
+  /** Connect to a neighbour, then restart. The settings may have changed while we were connecting. */
   private async open(nb: RoseNeighbour) {
     if (nb.opening || nb.link) return;
     nb.opening = true;
@@ -407,8 +442,10 @@ export class Rose extends EventEmitter {
     }
   }
 
+  /** The restart was answered. */
   private stopT0(nb: RoseNeighbour) { if (nb.t0) clearTimeout(nb.t0); nb.t0 = null; }
 
+  /** Send a Restart Request, and again each T0 until it is answered. No call may be set up before that. */
   private restart(nb: RoseNeighbour) {
     if (nb.restarted || nb.t0) return;
     const send = () => {
@@ -419,6 +456,7 @@ export class Rose extends EventEmitter {
     send();
   }
 
+  /** The restart is done: the calls that waited can go. */
   private ready(nb: RoseNeighbour) {
     this.stopT0(nb);
     nb.restarted = true;
@@ -428,6 +466,7 @@ export class Rose extends EventEmitter {
     this.changed();
   }
 
+  /** A packet over the neighbour's link. Without a link it is lost; lost() has then already ended the calls. */
   transmit(nb: RoseNeighbour, b: Buffer) { nb.link?.send(b, PID_ROSE); }
 
   /** user data per packet: one packet has to fit one AX.25 frame */
@@ -465,6 +504,7 @@ export class Rose extends EventEmitter {
     });
   }
 
+  /** Try the next neighbour of the route; `why` is what the user reads when there is none left. */
   private tryNext(c: RoseCall, why: string) {
     if (c.state !== 'calling') return;
     const nb = this.running ? c.candidates.shift() : undefined;
@@ -474,6 +514,7 @@ export class Rose extends EventEmitter {
     if (nb.link) this.restart(nb); else void this.open(nb);
   }
 
+  /** Put a call on a free channel of a neighbour that is ready. */
   private place(nb: RoseNeighbour, c: RoseCall) {
     if (c.state !== 'calling') return;
     const lci = this.freeChannel(nb);
@@ -483,6 +524,10 @@ export class Rose extends EventEmitter {
     this.changed();
   }
 
+  /**
+   * A channel number not in use, or 0. We search from one end and the neighbour from the other, so that calls do not
+   * collide.
+   */
   private freeChannel(nb: RoseNeighbour): number {
     for (let i = 1; i <= MAX_LCI; i++) {
       const lci = nb.ascending ? i : MAX_LCI + 1 - i;
@@ -493,6 +538,7 @@ export class Rose extends EventEmitter {
 
   // ---------------------------------------------------------------- in
 
+  /** Every packet from a neighbour. Channel 0 is about the link itself, the others belong to calls. */
   private receive(nb: RoseNeighbour, b: Buffer) {
     const h = readHeader(b);
     if (!h) return;
@@ -517,11 +563,13 @@ export class Rose extends EventEmitter {
     if (!nb.clearing.has(h.lci)) this.refuse(nb, h.lci, CAUSE.LOCAL_ERROR, 36);
   }
 
+  /** The other end confirmed our clear: the channel can be used again. */
   private freed(nb: RoseNeighbour, lci: number) {
     clearTimeout(nb.clearing.get(lci));
     nb.clearing.delete(lci);
   }
 
+  /** Clear a call we have no object for; the channel is kept back until that is confirmed. */
   private refuse(nb: RoseNeighbour, lci: number, cause: number, diag: number) {
     this.freed(nb, lci);
     this.transmit(nb, packet(lci, T.CLEAR_REQUEST, cause, diag));
@@ -530,6 +578,7 @@ export class Rose extends EventEmitter {
     nb.clearing.set(lci, t);
   }
 
+  /** Somebody calls. Only calls to our own address and to a callsign that answers here are taken. */
   private onCallRequest(nb: RoseNeighbour, lci: number, b: Buffer) {
     const r = readCallRequest(b);
     if (r === 'bad') return;
@@ -549,8 +598,10 @@ export class Rose extends EventEmitter {
 
   // ---------------------------------------------------------------- for the console
 
+  /** The calls going on, also those that still wait for a link. */
   calls(): RoseCall[] { return [...this.neighbours.values()].flatMap(n => [...n.calls.values(), ...n.waiting]).filter(c => c.state !== 'closed'); }
 
+  /** Everything for the web console. */
   status() {
     const c = this.cfg().rose;
     return {

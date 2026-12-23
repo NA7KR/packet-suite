@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : NET/ROM
+ * Purpose : Routing between nodes: NODES and INP3, packets passed on, and circuits.
+ *
  * NET/ROM: NODES broadcasts and the routing table (layer 3), packets
  * forwarded between neighbours over AX.25 links with PID 0xCF, and
  * layer-4 circuits for users connecting node to node. Compatible with
@@ -106,6 +108,7 @@ export function parseRif(b: Buffer): Rip[] {
   return out;
 }
 
+/** A node we reach directly over one AX.25 link. `key` is "port|call"; `queue` waits while the link is being made. */
 export interface Neighbour {
   key: string;
   port: string;
@@ -135,12 +138,18 @@ export interface Neighbour {
 
 /** tt / hops: an INP3 route (transport time in 10 ms units, hops from us) */
 export interface Route { nb: string; quality: number; obs: number; locked: boolean; tt?: number; hops?: number }
+/** A node we know of, with up to three routes to it, the best first. */
 export interface Dest { call: string; alias: string; routes: Route[]; heard: number }
 
 // ---------------------------------------------------------------- layer 4 circuit
 
+/** The life of a circuit; it never comes back from 'closed'. */
 export type CircuitState = 'connecting' | 'connected' | 'disconnecting' | 'closed';
 
+/**
+ * A layer-4 connection to another node, for one user. Numbered from 0 to 255 and acknowledged end to end. Emits
+ * 'connected', 'data' (bytes) and 'closed' (reason).
+ */
 export class NrCircuit extends EventEmitter {
   state: CircuitState = 'connecting';
   yourIdx = 0;
@@ -159,6 +168,7 @@ export class NrCircuit extends EventEmitter {
   private ackTimer: NodeJS.Timeout | null = null;
   private closeWhenDrained = false;
 
+  /** `myIdx` and `myId` are our name for the circuit; the far node puts them on every packet to us. */
   constructor(
     private nr: NetRom,
     readonly myIdx: number,
@@ -176,12 +186,16 @@ export class NrCircuit extends EventEmitter {
     this.window = nr.cfg.netrom.window;
   }
 
+  /** Packets sent and not acknowledged (modulo 256). */
   private get outstanding() { return (this.vs - this.va + 256) % 256; }
 
+  /** The 5-byte layer-4 header. What a, b, c and d mean depends on `op`. */
   private hdr(op: number, a: number, b: number, c: number, d: number): Buffer { return Buffer.from([a, b, c, d, op]); }
 
+  /** Send a layer-4 packet to the far node. */
   private l3(l4: Buffer, data?: Buffer) { this.nr.sendL3(this.remoteNode, data ? Buffer.concat([l4, data]) : l4, undefined, this.localCall); }
 
+  /** Ask for the connection: our window, the user, and the node the user is on. Repeated by the timer. */
   startConnect() {
     const data = Buffer.concat([Buffer.from([this.window]), encodeAddr(parseCall(this.user)!, false, false), encodeAddr(parseCall(this.userNode)!, false, false)]);
     this.l3(this.hdr(OP_CONREQ, this.myIdx, this.myId, 0, 0), data);
@@ -196,14 +210,17 @@ export class NrCircuit extends EventEmitter {
     this.l3(this.hdr(OP_CONACK, yourIdx, yourId, this.myIdx, this.myId), Buffer.from([this.window]));
   }
 
+  /** Queue data, cut to the 236 bytes one packet can hold. */
   send(data: Buffer) {
     if (this.state === 'closed' || this.state === 'disconnecting') return;
     for (let i = 0; i < data.length; i += MAX_DATA) { const c = Buffer.from(data.subarray(i, i + MAX_DATA)); this.txq.push(c); this.bytesQueued += c.length; }
     this.pump();
   }
 
+  /** Bytes not acknowledged yet, sent or waiting. */
   get queued() { return this.bytesQueued; }
 
+  /** Disconnect after everything has arrived there, or after 2 minutes at most. */
   disconnect() {
     if (this.state === 'closed' || this.state === 'disconnecting') return;
     if (this.state === 'connecting') { this.close('cancelled'); return; }
@@ -212,17 +229,21 @@ export class NrCircuit extends EventEmitter {
     setTimeout(() => { if (this.state === 'connected') this.sendDisc(); }, 120_000).unref();
   }
 
+  /** Send the disconnect if it was asked for and nothing is left to be acknowledged. */
   private maybeClose() {
     if (this.closeWhenDrained && this.state === 'connected' && !this.txq.length && this.outstanding === 0) this.sendDisc();
   }
 
+  /** Acknowledge everything up to `vr` now. */
   private sendAck() {
     this.cancelAck();
     this.l3(this.hdr(OP_INFOACK, this.yourIdx, this.yourId, 0, this.vr));
   }
 
+  /** The acknowledgement has gone out with something else. */
   private cancelAck() { if (this.ackTimer) clearTimeout(this.ackTimer); this.ackTimer = null; }
 
+  /** Send a waiting acknowledgement, then the disconnect request. */
   private sendDisc() {
     if (this.ackTimer) this.sendAck();
     this.state = 'disconnecting';
@@ -231,6 +252,7 @@ export class NrCircuit extends EventEmitter {
     this.arm();
   }
 
+  /** Send queued data as far as the window allows, but nothing while the far node says "choke". */
   private pump() {
     if (this.state !== 'connected' || this.peerChoked) return;
     while (this.txq.length && this.outstanding < this.window) {
@@ -243,13 +265,16 @@ export class NrCircuit extends EventEmitter {
     }
   }
 
+  /** Start the answer timer again. */
   private arm() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; this.onTimeout(); }, this.nr.cfg.netrom.timeoutSec * 1000);
   }
 
+  /** Stop the timer that waits for an answer. */
   private disarm() { if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
+  /** No answer in time: send the request or all unacknowledged data again, and give up after the set number of tries. */
   private onTimeout() {
     if (++this.retries > this.nr.cfg.netrom.retries) {
       this.close(this.state === 'connecting' ? `no answer from ${this.remoteNode}` : `circuit to ${this.remoteNode} timed out`);
@@ -265,6 +290,7 @@ export class NrCircuit extends EventEmitter {
     if (this.outstanding) this.arm();
   }
 
+  /** Everything before `nr` has arrived there. A number we have not sent is ignored. */
   private ack(nr: number) {
     const n = (nr - this.va + 256) % 256;
     if (n > this.outstanding) return;
@@ -319,6 +345,7 @@ export class NrCircuit extends EventEmitter {
     }
   }
 
+  /** The end of the circuit, once: stop the timers, forget the data and tell the node and the session. */
   close(reason: string) {
     if (this.state === 'closed') return;
     this.state = 'closed';
@@ -329,6 +356,7 @@ export class NrCircuit extends EventEmitter {
     this.emit('closed', reason);
   }
 
+  /** The circuit's state for the web console. */
   info() {
     return { idx: this.myIdx, remoteNode: this.remoteNode, user: this.user, userNode: this.userNode, state: this.state, outgoing: this.outgoing, started: this.started, window: this.window, outstanding: this.outstanding, queued: this.bytesQueued };
   }
@@ -336,6 +364,7 @@ export class NrCircuit extends EventEmitter {
 
 // ---------------------------------------------------------------- routing + layer 3
 
+/** Layers 3 and 4 of the node. Emits 'incoming' and 'circuit' (NrCircuit). */
 export class NetRom extends EventEmitter {
   neighbours = new Map<string, Neighbour>();
   dests = new Map<string, Dest>();
@@ -348,6 +377,7 @@ export class NetRom extends EventEmitter {
   /** where the routing table is kept across restarts (set by the node); '' = not kept */
   stateFile = '';
 
+  /** `cfg` is the live configuration: a changed setting counts from the next use. */
   constructor(public cfg: Config, private stack: Ax25Stack) { super(); }
 
   /** Save neighbours and routes, so a restart doesn't wait for every neighbour's next NODES broadcast. */
@@ -384,8 +414,13 @@ export class NetRom extends EventEmitter {
     } catch (e) { bus.warn('netrom', `loading routes: ${(e as Error).message}`); }
   }
 
+  /** The node's own NET/ROM call. */
   get myCall() { return this.cfg.node.call; }
 
+  /**
+   * Listen for NODES, load the saved table and start the timers (broadcast and ageing, idle links, L3RTT). Does
+   * nothing when NET/ROM is off.
+   */
   start() {
     if (!this.cfg.netrom.enabled) return;
     this.stack.on('ui', (port: Port, f: Frame) => { if (f.pid === PID_NETROM && callStr(f.dest) === 'NODES') this.onNodes(port, f); });
@@ -398,6 +433,7 @@ export class NetRom extends EventEmitter {
     this.timers.push(setInterval(() => this.rttTick(), Math.max(1, this.cfg.netrom.l3rttSec || 60) * 1000));
   }
 
+  /** Stop the timers, save the table and close circuits and links. */
   stop() {
     for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
     this.timers = [];
@@ -420,6 +456,7 @@ export class NetRom extends EventEmitter {
     }
   }
 
+  /** The entry for a neighbour; made when it is new, with its port's quality. */
   private neighbour(port: string, call: string, digis: string[]): Neighbour {
     const key = `${port}|${call}`;
     let nb = this.neighbours.get(key);
@@ -433,6 +470,10 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- NODES
 
+  /**
+   * A NODES broadcast: the sender itself and every node it lists. A route's quality is the listed one times our
+   * quality for that neighbour, over 256. Routes that lead back through us are left out.
+   */
   private onNodes(port: Port, f: Frame) {
     const info = f.info ?? Buffer.alloc(0);
     if (!info.length || info[0] !== 0xff) return;
@@ -464,6 +505,7 @@ export class NetRom extends EventEmitter {
     void n;
   }
 
+  /** A route heard in NODES: put it in or make it fresh again. A locked route keeps its values. */
   private setRoute(call: string, alias: string, nbKey: string, quality: number, obs: number) {
     let d = this.dests.get(call);
     if (!d) { d = { call, alias, routes: [], heard: Date.now() }; this.dests.set(call, d); }
@@ -538,7 +580,7 @@ export class NetRom extends EventEmitter {
       if (only && port !== only) continue;
       if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
       this.lastPortBroadcast.set(port.name, Date.now());
-      // split horizon per port: don't tell neighbours on this port about routes through them
+      // every route goes out on every port; a neighbour that is itself the best way to a node drops that entry (see the check of 'best' in the receiving part)
       const mine = entries.filter((_, i) => i >= 0);
       const chunks: Buffer[][] = [];
       for (let i = 0; i < mine.length; i += 11) chunks.push(mine.slice(i, i + 11));
@@ -553,6 +595,7 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- lookups
 
+  /** Look a node up by callsign or alias. */
   findDest(name: string): Dest | undefined {
     const n = name.toUpperCase();
     if (this.dests.has(n)) return this.dests.get(n);
@@ -564,6 +607,7 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- layer 3 out
 
+  /** Send a layer-4 packet to a node. Without a route it is dropped; the circuit's timer sends it again. */
   sendL3(dest: string, l4: Buffer, ttl = this.cfg.netrom.ttl, from = this.myCall) {
     const o = parseCall(from), d = parseCall(dest);
     if (!o || !d) return;
@@ -576,6 +620,10 @@ export class NetRom extends EventEmitter {
     this.route(dest, pkt);
   }
 
+  /**
+   * Pass a packet to the best neighbour for `dest`, but not to `exclude` (where it came from). False when there is no
+   * route.
+   */
   private route(dest: string, pkt: Buffer, exclude?: string): boolean {
     const d = this.dests.get(dest);
     const r = d?.routes.find(x => x.nb !== exclude && this.neighbours.has(x.nb));
@@ -584,6 +632,10 @@ export class NetRom extends EventEmitter {
     return true;
   }
 
+  /**
+   * Send on the neighbour's link. Without a link the packet waits (200 at most) while one is made; if that fails,
+   * what waited is dropped.
+   */
   private toNeighbour(nb: Neighbour, pkt: Buffer) {
     nb.lastUsed = Date.now();
     if (nb.link && (nb.link.state === 'connected' || nb.link.state === 'recovery')) { nb.link.send(pkt, PID_NETROM); return; }
@@ -603,6 +655,7 @@ export class NetRom extends EventEmitter {
 
   private linkHandlers = new Map<Ax25Link, (pid: number, d: Buffer) => void>();
 
+  /** Use this AX.25 link for the neighbour from now on, instead of one it may have had, and send what waited. */
   private attach(nb: Neighbour, link: Ax25Link) {
     if (nb.link && nb.link !== link && nb.link.state !== 'closed') nb.link.disconnect();
     nb.link = link;
@@ -653,6 +706,7 @@ export class NetRom extends EventEmitter {
     return !!pc?.peers?.some(p => p.enabled && p.call === call);
   }
 
+  /** Every minute: close links unused for the set time, unless a circuit or INP3 needs them. */
   private idleLinks() {
     const limit = Date.now() - this.cfg.netrom.linkIdleMin * 60_000;
     for (const nb of this.neighbours.values()) {
@@ -673,6 +727,7 @@ export class NetRom extends EventEmitter {
     return !!(pc?.enabled && pc.inp3 && pc.quality > 0);
   }
 
+  /** Is there a working link to this neighbour now? */
   private linkUp(nb: Neighbour) { return !!nb.link && (nb.link.state === 'connected' || nb.link.state === 'recovery'); }
 
   /** this neighbour link's time, 10 ms units (1 s until measured) */
@@ -701,6 +756,7 @@ export class NetRom extends EventEmitter {
     this.sendRifUpdates();
   }
 
+  /** Send an L3RTT frame, which comes back with our own time in it. "$N" in it says that we speak INP3. */
   private sendRtt(nb: Neighbour) {
     const me = parseCall(this.myCall), to = parseCall('L3RTT');
     if (!me || !to) return;
@@ -751,6 +807,7 @@ export class NetRom extends EventEmitter {
     this.scheduleRif();
   }
 
+  /** A route from INP3, with its time. Also gets a quality, for neighbours that only know NODES. */
   private setInp3Route(call: string, alias: string, nb: Neighbour, tt: number, hops: number) {
     let d = this.dests.get(call);
     if (!d) { d = { call, alias, routes: [], heard: Date.now() }; this.dests.set(call, d); }
@@ -765,6 +822,7 @@ export class NetRom extends EventEmitter {
     this.sortRoutes(d);
   }
 
+  /** Forget the INP3 route to `call` through this neighbour, and the node with it if it was the last one. */
   private dropInp3(call: string, nbKey: string) {
     const d = this.dests.get(call);
     if (!d) return;
@@ -810,6 +868,7 @@ export class NetRom extends EventEmitter {
     for (const f of encodeRif(rips)) this.toNeighbour(nb, f);
   }
 
+  /** Tell every measured INP3 neighbour what has changed. */
   private sendRifUpdates() {
     for (const nb of this.neighbours.values()) if (nb.inp3 && nb.rtt !== undefined && this.inp3Port(nb) && this.linkUp(nb)) this.sendRif(nb, false);
   }
@@ -822,6 +881,10 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- layer 3 in
 
+  /**
+   * A packet from a neighbour: INP3 or L3RTT, one to pass on (its time to live one less, so that a loop ends), or one
+   * for us. For a circuit both the index and the id must be right.
+   */
   private l3Received(nb: Neighbour, pkt: Buffer) {
     nb.lastUsed = Date.now();
     if (pkt.length && pkt[0] === 0xff) { this.onRif(nb, pkt); return; }
@@ -856,6 +919,10 @@ export class NetRom extends EventEmitter {
     c.handle(op, flags, tx, rx, data);
   }
 
+  /**
+   * A free circuit number, picked at random so that a late packet of an old circuit does not fit; null when all 256
+   * are taken.
+   */
   private newIndex(): number | null {
     for (let i = 0; i < 256; i++) {
       const k = (crypto.randomInt(0, 256) + i) % 256;
@@ -864,6 +931,7 @@ export class NetRom extends EventEmitter {
     return null;
   }
 
+  /** Another node asks for a circuit. A repeat of the same request gets the same answer again, not a second circuit. */
   private onConnectRequest(origin: string, yourIdx: number, yourId: number, data: Buffer, to: string = this.myCall) {
     // a repeat of a request we already answered
     for (const c of this.circuits.values()) {
@@ -906,6 +974,7 @@ export class NetRom extends EventEmitter {
     });
   }
 
+  /** A circuit has ended, forget it. */
   circuitClosed(c: NrCircuit) {
     if (this.circuits.get(c.myIdx) === c) this.circuits.delete(c.myIdx);
     bus.emit('circuits:changed');
@@ -913,6 +982,7 @@ export class NetRom extends EventEmitter {
 
   // ---------------------------------------------------------------- views
 
+  /** The known nodes with their best route, for the console and the NODES command. */
   nodesList() {
     return [...this.dests.values()].map(d => {
       const r = d.routes[0];
@@ -923,6 +993,7 @@ export class NetRom extends EventEmitter {
     }).sort((a, b) => (a.alias || a.call).localeCompare(b.alias || b.call));
   }
 
+  /** The neighbours, for the console and the ROUTES command. */
   routesList() {
     return [...this.neighbours.values()].map(n => ({
       port: n.port, call: n.call, quality: n.quality, locked: n.locked, link: n.link?.state ?? '',

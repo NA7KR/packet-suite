@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Ports
+ * Purpose : VARA, Mercury, Data2G and FreeDATA as a node port; the base of the ARDOP and Pactor ports.
+ *
  * VARA (EA5HVK's sound-card modem: VARA FM, HF and SAT) as a node port.
  *
  * VARA is not AX.25: it carries one connected session at a time between two
@@ -44,15 +47,23 @@ export class VaraChannel extends Channel {
   }
   /** port → channel */
   rx(d: Buffer) { this.feed(d); }
+  /** port → channel: the session is over. */
   gone(why: string) { this.ended(why); }
+  /** channel → port. */
   protected sendRaw(b: Buffer) { this.vp.sendData(b); }
   /** what VARA still has to send (its BUFFER report) plus what is still on the way to it */
   queued() { return this.vp.buffer + this.vp.dataQueued(); }
+  /** Hang up; VARA sends what is queued first. */
   disconnect() { this.vp.hangup(this); }
 }
 
+/** A station that has connected: its session, the call it asked for, and the digipeaters. */
 export interface VaraIncoming { ch: VaraChannel; to: string; via: string[] }
 
+/**
+ * One modem program with one session at a time. Emits 'up', 'incoming' (VaraIncoming), 'active' (does it need the
+ * radio?) and 'ptt'.
+ */
 export class VaraPort extends EventEmitter {
   up = false;
   rxFrames = 0;
@@ -97,6 +108,7 @@ export class VaraPort extends EventEmitter {
   /** a station's connect request heard (PENDING): the radio must not be retuned under it */
   protected pendingUntil = 0;
 
+  /** Opens nothing yet. */
   constructor(public cfg: PortConfig) {
     super();
     this.ptt = makePtt(cfg.name, cfg.pttKind, cfg.pttHost, cfg.pttPort);
@@ -104,17 +116,23 @@ export class VaraPort extends EventEmitter {
     if (cfg.kind === 'vara' && cfg.varaMode === 'freedata') { this.label = 'FreeDATA'; this.defaultPort = 9000; }
   }
 
+  /** The short name users type. */
   get name() { return this.cfg.name; }
+  /** The modem's command port. */
   protected get cmdPort() { return this.cfg.tcpPort || this.defaultPort; }
+  /** The modem's data port, normally the one after the command port. */
   protected get dataPortNo() { return this.cfg.dataPort || this.cmdPort + 1; }
+  /** The computer the modem runs on. */
   protected get host() { return this.cfg.host || '127.0.0.1'; }
 
+  /** Connect to the modem and to the rig control. */
   start() {
     this.stopped = false;
     this.ptt?.start();
     this.open();
   }
 
+  /** End the session and close everything. */
   stop() {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
@@ -142,11 +160,13 @@ export class VaraPort extends EventEmitter {
     await this.ptt.set(on);
   }
 
+  /** One line for the Ports page. */
   detail() {
     return `${this.host}:${this.cmdPort}/${this.dataPortNo}${this.version ? ' · ' + this.version : ''}${this.ptt ? ' · PTT ' + this.ptt.detail() : ''}` +
       (this.current ? ` · connected to ${this.current.call}` : this.heldBy ? ` · ${this.holdText}` : this.busy ? ' · channel busy' : '');
   }
 
+  /** All about the port for the web console. */
   status(): PortStatus {
     return {
       name: this.cfg.name, kind: this.cfg.kind, description: this.cfg.description, enabled: this.cfg.enabled, up: this.up,
@@ -163,6 +183,7 @@ export class VaraPort extends EventEmitter {
     bus.emit('ports:changed');
   }
 
+  /** Open both connections. The port is up when both are; when either goes, both are closed and tried again in 30 s. */
   protected open() {
     if (this.stopped) return;
     const cmd = net.connect({ host: this.host, port: this.cmdPort });
@@ -212,8 +233,10 @@ export class VaraPort extends EventEmitter {
 
   /** answer calls: set on the port, and not while another port has the radio */
   get listening() { return !this.heldBy && !!(this.cfg.users || this.cfg.quality > 0); }
+  /** The command to answer calls or not. */
   protected listenCmd(on: boolean) { return `LISTEN ${on ? 'ON' : 'OFF'}`; }
 
+  /** Bytes from the station we are connected to. */
   protected onDataBytes(d: Buffer) {
     this.rxFrames++;
     if (this.current) this.current.rx(d);
@@ -228,6 +251,7 @@ export class VaraPort extends EventEmitter {
   get heldBy(): string | null { return this.holds.get('session') ?? this.holds.get('schedule') ?? null; }
   /** "radio in use by <port>" or the schedule's reason, for the Ports page and refusals */
   get holdText(): string { return holdText(this.holds); }
+  /** Tell the radio group (radio.ts) when we start or stop needing the radio. */
   protected checkActive() {
     const a = this.active;
     if (a === this.wasActive) return;
@@ -244,6 +268,7 @@ export class VaraPort extends EventEmitter {
     this.note(`${holdText(new Map([[key, by]]))}: not listening`, key === 'session');
   }
 
+  /** One reason to keep off the radio is gone. `by` null = whoever set it. We listen again when no reason is left. */
   release(by: string | null, key: HoldKey = 'session') {
     if (!this.holds.has(key) || (by !== null && this.holds.get(key) !== by)) return;
     this.holds.delete(key);
@@ -252,19 +277,23 @@ export class VaraPort extends EventEmitter {
     this.note(`radio free again${this.listening ? ': listening' : ''}`, key === 'session');
   }
 
+  /** One command to the modem. */
   protected send(line: string) {
     if (!this.cmd || this.cmd.destroyed) return;
     this.cmd.write(line + '\r');
   }
 
+  /** Session data to the modem. */
   sendData(b: Buffer) {
     if (!this.data || this.data.destroyed) return;
     this.txFrames++;
     this.data.write(b);
   }
 
+  /** Bytes that have not even reached the modem; `buffer` is what the modem still has to send. */
   dataQueued() { return this.data?.writableLength ?? 0; }
 
+  /** Cut the command port's text into lines. */
   protected onCmd(text: string) {
     this.lineBuf += text;
     let i: number;
@@ -275,6 +304,7 @@ export class VaraPort extends EventEmitter {
     }
   }
 
+  /** One line from the modem. BUSY also comes from our own transmissions. */
   protected onLine(line: string) {
     const [word, ...rest] = line.split(/\s+/);
     switch (word.toUpperCase()) {
@@ -339,6 +369,7 @@ export class VaraPort extends EventEmitter {
     this.emit('incoming', { ch, to: dst, via } as VaraIncoming);
   }
 
+  /** The session is over, or our call was not answered. */
   protected onDisconnected() {
     this.buffer = 0;
     if (this.outgoing) {
@@ -356,6 +387,7 @@ export class VaraPort extends EventEmitter {
     this.checkActive();
   }
 
+  /** The modem itself is gone: end what was going on. */
   protected fail(why: string) {
     if (this.outgoing) { const o = this.outgoing; this.outgoing = null; clearTimeout(o.timer); o.reject(new Error(why)); }
     const ch = this.current;
@@ -387,6 +419,7 @@ export class VaraPort extends EventEmitter {
     });
   }
 
+  /** Why this path cannot be used; '' = it can. */
   protected digiProblem(digis: string[]): string {
     if (digis.length && this.cfg.varaMode !== 'fm') return 'only VARA FM can go via digipeaters';
     // (Mercury, Data2G, VARA HF and SAT: none)
@@ -394,6 +427,7 @@ export class VaraPort extends EventEmitter {
     return '';
   }
 
+  /** The command that calls a station. */
   protected connectCmd(from: string, target: string, digis: string[]) {
     return `CONNECT ${from} ${target}${digis.length ? ' VIA ' + digis.join(' ') : ''}`;
   }

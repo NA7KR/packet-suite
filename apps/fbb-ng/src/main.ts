@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Starts the BBS and stops it again.
+ *
  * FBB-NG entry point.
  *
  *   node dist/main.js [--data DIR]                start the BBS
@@ -49,11 +51,13 @@ process.emitWarning = ((w: any, ...rest: any[]) => {
   return (emitWarning as any).call(process, w, ...rest);
 }) as typeof process.emitWarning;
 
+/** The value after a command line option. */
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
+/** Start one BBS with this data folder. The desktop app and the tests call it as well. */
 export function boot(dataDir: string) {
   fs.mkdirSync(dataDir, { recursive: true });
   bus.setLogDir(path.join(dataDir, 'logs'));
@@ -129,6 +133,7 @@ export function boot(dataDir: string) {
 
   /** Stop everything and close the database, without ending the process (the desktop app reuses it). */
   let stopping: Promise<void> | null = null;
+  /** Close everything. */
   const stop = () => stopping ??= new Promise<void>(resolve => {
     bus.info('main', 'shutting down');
     for (const ch of bbs.channels) { ch.writeLine(`\n*** ${bbs.call} BBS is shutting down. 73!`); ch.disconnect(); }
@@ -141,6 +146,7 @@ export function boot(dataDir: string) {
    */
   const busy = () => [...bbs.channels].filter(c => !c.closed);
   let draining: Promise<void> | null = null;
+  /** Let the open connections finish. */
   const drain = () => draining ??= new Promise<void>(resolve => {
     const waitMs = Math.max(0, conf.cfg.limits.shutdownWaitMin ?? 5) * 60_000;
     if (!busy().length || !waitMs) { resolve(); return; }
@@ -163,6 +169,7 @@ export function boot(dataDir: string) {
     }, 1000);
   });
   let signals = 0;
+  /** A stop signal: wait for the others first, a second one stops at once. */
   const shutdown = () => {
     if (++signals > 1) bus.warn('main', 'shutdown: second stop signal, stopping now');
     void (signals > 1 ? Promise.resolve() : drain()).then(() => stop()).then(() => process.exit(0));

@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Web console
+ * Purpose : The BBS's web pages, one function in VIEWS for each.
  */
 'use strict';
 /* FBB-NG sysop console. Plain JS, no build step. All text goes in through
@@ -23,6 +26,10 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 
+/**
+ * Make an element: attributes, "on..." handlers, then its children. Text is always put in as text, so nothing in a
+ * message can become HTML.
+ */
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -34,6 +41,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked') el.checked = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
+  /** A child: an element, a text, a list of them, or nothing. */
   const add = k => {
     if (k === null || k === undefined || k === false) return;
     if (Array.isArray(k)) k.forEach(add);
@@ -45,6 +53,7 @@ function h(tag, attrs, ...kids) {
 
 // ------------------------------------------------------------------ api
 
+/** One request to the server. A 401 brings back the sign-in; any other error is thrown with the server's own words. */
 async function api(method, url, body) {
   const r = await fetch(url, {
     method,
@@ -59,6 +68,7 @@ async function api(method, url, body) {
 }
 const get = u => api('GET', u);
 
+/** A short message in the corner; an error stays longer. */
 function toast(text, err = false) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, text);
   $('#toasts').append(t);
@@ -69,11 +79,13 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 // ------------------------------------------------------------------ format
 
 const pad = n => String(n).padStart(2, '0');
+/** Date and time in the browser's own time. */
 function fdate(t) {
   if (!t) return '—';
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+/** How long ago, in one unit. */
 function ago(t) {
   if (!t) return 'never';
   const s = Math.max(0, (Date.now() - t) / 1000);
@@ -82,6 +94,7 @@ function ago(t) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+/** How long since, in one or two units. */
 function dur(t) {
   const s = Math.floor((Date.now() - t) / 1000);
   if (s < 60) return `${s}s`;
@@ -102,6 +115,7 @@ const S = {
 
 // ------------------------------------------------------------------ login
 
+/** Back to the sign-in, and stop the live feed. */
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
@@ -121,6 +135,7 @@ $('#login-form').addEventListener('submit', async e => {
 
 $('#logout-btn').addEventListener('click', guard(async () => { await api('POST', '/api/logout', {}); showLogin(); }));
 
+/** Dark or light, remembered in this browser. */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('fbb-theme', t); } catch { /* private mode */ }
@@ -131,6 +146,10 @@ $('#menu-btn').addEventListener('click', () => $('.side').classList.toggle('open
 
 // ------------------------------------------------------------------ websocket
 
+/**
+ * The live feed; it connects again after a drop. A page that wants to follow something puts a function in S.live
+ * under the message's name.
+ */
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   S.ws = ws;
@@ -159,6 +178,7 @@ function connectWs() {
 
 function updateChBadge() { $('#nav-ch').textContent = S.channels.length; }
 
+/** The users who call the sysop, with Answer and Dismiss. */
 function renderPages() {
   const box = $('#pages');
   box.replaceChildren(...S.pages.filter(p => S.channels.some(c => c.id === p.id)).map(p => h('div', { class: 'page-alert' },
@@ -188,6 +208,7 @@ function applyRole() {
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
 }
 
+/** Draw the page named in the address. Whatever the old page had live is dropped first. */
 async function render() {
   const home = isSysop() ? 'dashboard' : 'terminal';
   const v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
@@ -208,6 +229,10 @@ function actions(...btns) { $('#top-actions').replaceChildren(...btns); }
 function card(title, body, extra) {
   return h('div', { class: 'card' }, h('div', { class: 'card-head' }, title, h('span', { class: 'spacer' }), extra), body);
 }
+/**
+ * A table from column definitions (`t` title, `f` cell, `num` right-aligned, `cls` class), or a line of text when it
+ * is empty.
+ */
 function table(cols, rows, onclick, rowClass) {
   if (!rows.length) return h('div', { class: 'empty' }, 'Nothing here yet.');
   return h('div', { class: 'table-wrap' }, h('table', {},
@@ -218,6 +243,7 @@ function table(cols, rows, onclick, rowClass) {
 
 // ------------------------------------------------------------------ drawer
 
+/** Show the panel on the right with this in it. */
 function openDrawer(...content) {
   $('#drawer-panel').replaceChildren(...content);
   $('#drawer').classList.remove('hidden');
@@ -282,6 +308,7 @@ VIEWS.dashboard = async view => {
   );
 };
 
+/** One line of the log, in the browser's own time. */
 function logRow(e) {
   const d = new Date(e.ts);
   return h('div', { class: 'row' }, h('span', { class: 'muted' }, `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`),
@@ -379,9 +406,11 @@ VIEWS.messages = async view => {
   await load();
 };
 
+/** One message with its text, its forwarding and everything the sysop can do with it. */
 async function messageDetail(num) {
   const m = await get(`/api/messages/${num}`);
   const refresh = () => { messageDetail(num); if (S.view === 'messages') render(); };
+  /** A button that does something and then draws again. */
   const act = (label, fn, cls = '') => h('button', { class: 'btn ' + cls, onclick: guard(async () => { await fn(); refresh(); }) }, label);
   const patch = body => api('PATCH', `/api/messages/${num}`, body);
   const restore = m.type === 'B' ? '$' : 'N';
@@ -422,6 +451,7 @@ async function messageDetail(num) {
   );
 }
 
+/** The form to correct a message. */
 function editMessage(m) {
   const f = { type: m.type, status: m.status, to_call: m.to_call, at_bbs: m.at_bbs, from_call: m.from_call, subject: m.subject, body: m.body };
   openDrawer(drawerHead(`Edit #${m.num}`),
@@ -436,6 +466,7 @@ function editMessage(m) {
       h('button', { class: 'btn', onclick: () => messageDetail(m.num) }, 'Cancel')));
 }
 
+/** The form for a new message, filled in with `pre`. */
 function compose(pre = {}) {
   const f = { type: 'P', to: '', at: '', subject: '', body: '', ...pre };
   openDrawer(drawerHead('New message'),
@@ -517,6 +548,7 @@ VIEWS.forward = async view => {
   S.live.forward = () => render();
 };
 
+/** What waits for a partner. */
 async function showQueue(call) {
   const rows = await get(`/api/forward/${call}/queue`);
   openDrawer(drawerHead(`Queue for ${call}`), h('div', { class: 'card' }, table([
@@ -525,6 +557,7 @@ async function showQueue(call) {
   ], rows, m => messageDetail(m.num))));
 }
 
+/** The form of one partner; without a number it is a new one. */
 function editPartner(cfg, idx) {
   const isNew = idx === null;
   const p = isNew ? { call: '', enabled: true, intervalMin: 30, poll: true, protocol: 'auto', routes: [], bulletins: ['WW', 'USA', 'NOAM'], blockSize: 10000,
@@ -534,6 +567,7 @@ function editPartner(cfg, idx) {
   p.connect.digis ??= [];
   const scriptText = { v: p.connect.script.map(s => s.expect !== undefined ? `expect ${s.expect}` : `send ${s.send}`).join('\n') };
   const viaBox = h('div', { class: 'form-grid full' });
+  /** The fields for the way we connect: telnet or a radio port. */
   const drawVia = () => viaBox.replaceChildren(...(p.connect.via === 'telnet'
     ? [field(p, 'connect.host', 'Host'), field(p, 'connect.port', 'Port', 'number'),
       field(p, 'connect.password', 'Our password on their BBS (answers Callsign/Password prompts)', 'password', null, 'full')]
@@ -581,9 +615,11 @@ function editPartner(cfg, idx) {
 
 // ------------------------------------------------------------------ email gateway
 
+/** The sysop's list of email requests. */
 async function emailRequestsCard() {
   const d = await get('/api/email/admin');
   if (!d.users.length && !d.on) return null;
+  /** Approve, refuse or remove a request, then draw the list again. */
   const act = (call, action) => guard(async () => {
     if (action === 'remove' && !confirm(`Turn email off for ${call}?`)) return;
     await api('POST', `/api/email/admin/${encodeURIComponent(call)}`, { action }); toast('Done'); render();
@@ -607,6 +643,7 @@ async function emailRequestsCard() {
     h('div', { class: 'section-title' }, `From the mailbox${d.lastPoll ? ` · checked ${ago(d.lastPoll)}${d.lastPollOk ? '' : ' (failed: see Logs)'}` : ''}`), log));
 }
 
+/** A user's own email: ask for it, see how far it is, turn it off. */
 async function emailAccountCard() {
   let e;
   try { e = await get('/api/email'); } catch { return null; }
@@ -669,6 +706,7 @@ VIEWS.users = async view => {
   view.replaceChildren(...(em ? [em] : []), ...(acc ? [acc] : []), h('div', { class: 'toolbar' }, q, h('span', { class: 'muted' }, `${users.length} users`)), h('div', { class: 'card' }, out));
 };
 
+/** The form of one user. The password is only sent when one is typed. */
 async function editUser(call, isNew = false) {
   const u = isNew ? { call, name: '', home_bbs: '', qth: '', zip: '', locator: '', page_lines: 0, expert: 0, show_headers: 0, is_sysop: 0, is_bbs: 0, excluded: 0, notes: '', connects: [] }
     : await get(`/api/users/${encodeURIComponent(call)}`);
@@ -894,6 +932,7 @@ VIEWS.satellites = async view => {
   await load();
 };
 
+/** The notes of one satellite. */
 function editSat(r, done) {
   const e = { notes: r.notes || '' };
   openDrawer(drawerHead(`${r.name} (${r.catnr})`),
@@ -955,6 +994,7 @@ function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify
 
 // ------------------------------------------------------------------ my account
 
+/** Choose a new password; `forced` = the sysop had set a temporary one. */
 function passwordForm(onDone, forced) {
   const p = { old: '', new: '', again: '' };
   const err = h('div', { class: 'error' });
@@ -987,6 +1027,7 @@ VIEWS.account = async view => {
     card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
 };
 
+/** Nothing else is shown until a password of their own is chosen. */
 function forcedChange() {
   $('#login').classList.add('hidden');
   $('#app').classList.add('hidden');
@@ -997,6 +1038,7 @@ function forcedChange() {
   document.body.append(box);
 }
 
+/** Signed in: show the pages this user may see. */
 async function start() {
   if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');

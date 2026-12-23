@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Setup
+ * Purpose : Writes the station into the apps' settings files, and starts and stops the apps. Runs as root or SYSTEM.
+ *
  * The apply step behind the Settings screen (root on Linux via packet-suite-apply.path, SYSTEM on Windows):
  *
  *   apply.js [--data-root DIR]            station file → the apps' files (only what changed since the last apply),
@@ -34,6 +36,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { APPS, AppKey, Answers, applyStation, deriveAnswers, normalize } from '@na7kr/packet-common/dist/suite';
 
+/** Where the data is, and what may be done. */
 export interface Opts { dataRoot: string; dryRun: boolean; services: boolean }
 const isWin = process.platform === 'win32';
 const isRoot = () => !isWin && process.getuid?.() === 0;
@@ -43,11 +46,13 @@ const strip = (a: Answers) => { const { applied: _x, ...rest } = a; return rest;
 const suiteDir = (o: Opts) => path.join(o.dataRoot, 'packet-suite');
 const appFile = (o: Opts, k: AppKey) => { const x = APPS.find(y => y.key === k)!; return path.join(o.dataRoot, x.name, x.file); };
 
+/** A settings file, or null when there is none. A damaged file stops us: it must not be written over. */
 function readJson(file: string): any | null {
   if (!fs.existsSync(file)) return null;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (e) { throw new Error(`${file} is not valid JSON (${(e as Error).message}); fix or move it first`); }
 }
+/** The settings of every app that has a file. */
 function readApps(o: Opts): Partial<Record<AppKey, any>> {
   const out: Partial<Record<AppKey, any>> = {};
   for (const x of APPS) { const c = readJson(appFile(o, x.key)); if (c) out[x.key] = c; }
@@ -64,6 +69,7 @@ function groupPacket(file: string, mode: number) {
   fs.chmodSync(file, mode);
 }
 
+/** The folder of the station with its key, so that the right users can read them and nobody else. */
 export function ensureSuiteDir(o: Opts) {
   const dir = suiteDir(o);
   fs.mkdirSync(dir, { recursive: true });
@@ -126,8 +132,10 @@ export function migrate(o: Opts): string[] {
   return [`Backed up ${saved.join(', ')} to ${bak}`, `Station file ${raw ? 'completed' : 'made'}: ${file} (apps on: ${apps.join(', ') || 'none'})`];
 }
 
+/** What was done, for the log and the Settings screen. */
 export interface ApplyOutcome { ok: boolean; lines: string[]; written: AppKey[]; started: AppKey[]; stopped: AppKey[]; restarted: AppKey[] }
 
+/** Write what changed, then start, stop and restart. The old file is kept beside the new one. */
 export function apply(o: Opts, by = ''): ApplyOutcome {
   const dir = suiteDir(o);
   const reqFile = path.join(dir, 'apply.request');
@@ -167,6 +175,7 @@ export function apply(o: Opts, by = ''): ApplyOutcome {
   return finish(o, res, by);
 }
 
+/** Make the running apps fit the station: on Windows through services.ps1, on Linux with systemctl. */
 function services(st: Answers, res: ApplyOutcome) {
   if (isWin) {
     // services.ps1 sits next to the app folder: <install>\services.ps1, this file in <install>\app\packages\setup\dist
@@ -203,6 +212,7 @@ function services(st: Answers, res: ApplyOutcome) {
   say('Switched on', res.started); say('Switched off', res.stopped); say('Restarted', res.restarted);
 }
 
+/** Leave the result where the Settings screen reads it. */
 function finish(o: Opts, res: ApplyOutcome, by: string): ApplyOutcome {
   if (!o.dryRun) {
     try {

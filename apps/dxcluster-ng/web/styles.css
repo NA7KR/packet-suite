@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Web console
+ * Purpose : The look of the cluster's web console, dark and light.
+ */
 :root {
   --bg: #0b1120;
   --bg2: #0f172a;

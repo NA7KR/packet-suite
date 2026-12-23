@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Two whole nodes linked over telnet, with a user on each.
+ *
  * Two DXCluster-NG nodes linked over telnet, a user on each: spots,
  * announcements and talk must cross the link, and SH/DX, filters and the
  * routing table must reflect it.
@@ -36,6 +38,7 @@ process.env.DXC_QUIET = '1';
 const BASE = 17300 + Math.floor(Math.random() * 500);
 const dirs: string[] = [];
 
+/** A whole node on its own port and in its own data folder. */
 function makeNode(call: string, sysop: string, port: number, partners: any[]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxc-'));
   dirs.push(dir);
@@ -51,15 +54,19 @@ function makeNode(call: string, sysop: string, port: number, partners: any[]) {
   return boot(dir);
 }
 
+/** A telnet user: send() types a line, waitFor() waits for a text. */
 class Client {
   buf = '';
   sock: net.Socket;
+  /** Connect to a node. */
   constructor(port: number) {
     this.sock = net.connect(port, '127.0.0.1');
     this.sock.setEncoding('latin1');
     this.sock.on('data', (d: string) => { this.buf += d.replace(/\xff[\xfb-\xfe]./g, ''); });
   }
+  /** One line and Enter. */
   send(l: string) { this.sock.write(l + '\r\n'); }
+  /** Wait until this text has come. */
   async waitFor(re: RegExp, ms = 8000): Promise<string> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -69,6 +76,7 @@ class Client {
     }
     throw new Error(`timeout waiting for ${re}; got:\n${this.buf}`);
   }
+  /** Hang up. */
   close() { this.sock.destroy(); }
 }
 
@@ -84,6 +92,7 @@ after(() => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
+/** Wait until both nodes say the link is up. */
 async function waitLinked() {
   const end = Date.now() + 15000;
   while (Date.now() < end) {

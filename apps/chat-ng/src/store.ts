@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The users and the last hours of chat, in two JSON files.
+ *
  * users.json (chat users: name, QTH, their settings, a password when the
  * shared accounts are off) and history.json (the last hours of messages).
  */
@@ -40,6 +42,7 @@ export interface UserFlags {
   showtime: boolean;
 }
 
+/** One user of the chat. */
 export interface User {
   call: string;
   name: string;
@@ -65,12 +68,14 @@ function readJson<T>(file: string, fallback: T): T {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return fallback; }
 }
 
+/** Write to a second file and rename it, so a power cut cannot leave half a file. */
 function writeJson(file: string, v: unknown) {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(v, null, 1));
   fs.renameSync(tmp, file);
 }
 
+/** Everything that is kept. It is in memory; changes go to disk every 15 seconds. */
 export class Store {
   users = new Map<string, User>();
   shared: SharedAccounts | null = null;
@@ -78,6 +83,7 @@ export class Store {
   private dirty = new Set<string>();
   private timer: NodeJS.Timeout;
 
+  /** Read both files. */
   constructor(readonly dir: string) {
     for (const u of readJson<User[]>(this.f('users'), [])) this.users.set(u.call, { ...u, flags: { ...FLAGS, ...(u.flags ?? {}) } });
     this.history = readJson<HistoryEntry[]>(this.f('history'), []);
@@ -85,8 +91,10 @@ export class Store {
     this.timer.unref();
   }
 
+  /** The full name of one of the files. */
   private f(n: string) { return path.join(this.dir, `${n}.json`); }
 
+  /** Write what changed. */
   flush() {
     try {
       if (this.dirty.has('users')) writeJson(this.f('users'), [...this.users.values()]);
@@ -95,10 +103,13 @@ export class Store {
     this.dirty.clear();
   }
 
+  /** Write and stop. */
   close() { clearInterval(this.timer); this.flush(); this.shared?.close(); }
 
+  /** The call without SSID; users are kept by that. */
   static base(call: string) { return String(call ?? '').trim().toUpperCase().replace(/-\d+$/, ''); }
 
+  /** A user, with the password of the shared accounts when those are used. */
   getUser(call: string): User | undefined {
     let u = this.users.get(Store.base(call));
     if (this.shared) {
@@ -108,8 +119,10 @@ export class Store {
     return u;
   }
 
+  /** All users. */
   listUsers(): User[] { return [...this.users.keys()].map(k => this.getUser(k)!); }
 
+  /** The user; made when we never saw this call before. */
   ensureUser(call: string): User {
     const k = Store.base(call);
     let u = this.users.get(k);
@@ -121,6 +134,7 @@ export class Store {
     return u;
   }
 
+  /** Change some fields. A password goes to the shared accounts when those are used. */
   updateUser(call: string, f: Partial<User>) {
     if (this.shared && ('password' in f || 'mustChange' in f)) {
       if ('password' in f) this.shared.setPassword(call, String(f.password ?? ''), !!f.mustChange, 'chat');
@@ -132,8 +146,10 @@ export class Store {
     return u;
   }
 
+  /** Remove the user here; a shared account stays. */
   deleteUser(call: string) { this.users.delete(Store.base(call)); this.dirty.add('users'); }
 
+  /** Count a login. */
   loggedIn(call: string) {
     const u = this.ensureUser(call);
     u.logins++;
@@ -141,6 +157,7 @@ export class Store {
     this.dirty.add('users');
   }
 
+  /** Remember a line, and forget those that are too old. */
   addHistory(e: HistoryEntry, hours: number) {
     this.history.push(e);
     const cut = Date.now() - hours * 3600_000;
@@ -151,11 +168,13 @@ export class Store {
     this.dirty.add('history');
   }
 
+  /** What is kept in place of the password: scrypt with its own salt. */
   static hashPassword(pw: string): string {
     const salt = crypto.randomBytes(16);
     return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
   }
 
+  /** Is this the password? Compared in constant time. */
   static checkPassword(stored: string, pw: string): boolean {
     const [kind, salt, hash] = String(stored ?? '').split('$');
     if (kind !== 'scrypt' || !salt || !hash) return false;

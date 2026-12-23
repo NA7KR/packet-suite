@@ -15,17 +15,21 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Email gateway
+ * Purpose : Sends one email through the computer's own mail server.
+ *
  * Plain SMTP to the computer's own mail relay (Postfix on 127.0.0.1:25 on the lab VM),
  * as in DXCluster-NG's alerts. No packages needed.
  */
 import net from 'node:net';
 import os from 'node:os';
 
+/** The server that takes our mail. */
 export interface MailServer { host: string; port: number }
 
+/** One email to send. */
 export interface OutMail {
   from: string;          // address only
   fromName?: string;
@@ -46,6 +50,10 @@ export function encodeHeader(s: string): string {
   return /^[\x20-\x7e]*$/.test(c) ? c : `=?UTF-8?B?${Buffer.from(c, 'utf8').toString('base64')}?=`;
 }
 
+/**
+ * The email as it goes over the line. Line ends are taken out of the headers, so a subject heard on the air cannot
+ * add a header of its own.
+ */
 export function buildMessage(m: OutMail): string {
   const name = m.fromName ? `"${clean(m.fromName).replace(/"/g, '')}" ` : '';
   const head = [

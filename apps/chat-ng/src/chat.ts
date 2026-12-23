@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The chat itself: who is on, topics, and what chat servers say to each other.
+ *
  * The chat server: users, topics, other chat nodes, and the BPQ Chat
  * node-to-node protocol, so Chat-NG links with LinBPQ / BPQ32 chat servers.
  *
@@ -49,6 +51,7 @@ export const LINK_VERSION = `ChatNG-${VERSION}`;
 export const FMT = '\x01';
 export const DEFAULT_TOPIC = 'General';
 
+/** Something that happened, as every member gets it. */
 export type ChatEvent =
   | { type: 'text'; ts: number; call: string; node: string; name: string; topic: string; text: string; to?: string }
   | { type: 'join'; ts: number; call: string; node: string; name: string; qth: string; topic: string }
@@ -68,6 +71,7 @@ export interface Member {
   close(reason: string): void;
 }
 
+/** Someone on the chat, here or at another chat server. */
 export interface ChatUser {
   call: string;
   /** the chat node they are on (ours for local users) */
@@ -83,8 +87,10 @@ export interface ChatUser {
   lastMsg: number;
 }
 
+/** Another chat server we can reach, and the link it is behind. */
 export interface ChatNode { call: string; alias: string; version: string; via: LinkCircuit; since: number }
 
+/** How a link we set up is doing. `delay` counts the rounds until the next try. */
 export interface LinkState { state: 'idle' | 'setup' | 'up' | 'failed'; delay: number; lastError: string; since: number }
 
 /** Lines from telnet and links arrive as latin1 bytes: make them text (UTF-8 if they are, else Windows-1252-ish latin1). */
@@ -101,6 +107,7 @@ const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 /** fields in link frames are separated by spaces: names travel as one word */
 const oneWord = (s: string, dflt: string) => (String(s ?? '').trim().replace(/\s+/g, '_') || dflt).slice(0, 30);
 
+/** The one object everything else works with. What BPQ does is the rule here: other chat servers count on it. */
 export class ChatServer extends EventEmitter {
   readonly users = new Map<string, ChatUser>();
   readonly nodes = new Map<string, ChatNode>();
@@ -120,16 +127,22 @@ export class ChatServer extends EventEmitter {
 
   constructor(readonly conf: ConfigStore, readonly store: Store) { super(); this.setMaxListeners(100); }
 
+  /** The settings as they are now. */
   get cfg() { return this.conf.cfg; }
+  /** Our own callsign. */
   get call() { return this.cfg.chat.call.toUpperCase(); }
+  /** Our NET/ROM alias. */
   get alias() { return this.cfg.chat.alias.toUpperCase(); }
+  /** The sysop's call. */
   get sysop() { return this.cfg.chat.sysopCall.toUpperCase() || Store.base(this.call); }
 
+  /** Begin the round of every 10 seconds. */
   start() {
     this.timer = setInterval(() => this.tick(), 10_000);
     this.timer.unref();
   }
 
+  /** Say goodbye to the members and close the links. */
   stop() {
     this.shuttingDown = true;
     if (this.timer) clearInterval(this.timer);
@@ -137,16 +150,19 @@ export class ChatServer extends EventEmitter {
     for (const c of [...this.circuits]) c.close('shutting down');
   }
 
+  /** Tell the web pages that something is different. */
   changed() { bus.emit('chat:changed'); }
 
   // ---------------------------------------------------------------- lookups
 
+  /** A user by call; with a node, only at that one. */
   findUser(call: string, node?: string): ChatUser | undefined {
     if (node) return this.users.get(key(call, node));
     for (const u of this.users.values()) if (same(u.call, call)) return u;
     return undefined;
   }
 
+  /** The alias of a chat server, or its call when we do not know it. */
   nodeAlias(call: string) { return same(call, this.call) ? this.alias : this.nodes.get(call.toUpperCase())?.alias ?? call; }
 
   /** Is anyone reached through this link in `topic`? (Only then does topic text go down it, as in BPQ.) */
@@ -172,6 +188,7 @@ export class ChatServer extends EventEmitter {
 
   // ---------------------------------------------------------------- local delivery
 
+  /** The time. */
   private now() { return Date.now(); }
 
   /** To local members: everyone ('all'), the user's topic ('topic'), or one call. The sender sees it only with Echo on. */
@@ -189,8 +206,10 @@ export class ChatServer extends EventEmitter {
     this.emit('event', e);
   }
 
+  /** A line for one member only. */
   info(m: Member, text: string) { m.deliver({ type: 'info', ts: this.now(), text }); }
 
+  /** Remember a line for /HISTORY and count it. */
   private history(u: ChatUser, text: string) {
     this.store.addHistory({ ts: this.now(), call: u.call, node: u.node, topic: u.topic, text }, this.cfg.chat.historyHours);
     this.stats?.said(u.call, u.node, u.topic);
@@ -198,6 +217,7 @@ export class ChatServer extends EventEmitter {
 
   // ---------------------------------------------------------------- link output
 
+  /** A frame to every link that is up. */
   private sendAll(line: string, except?: LinkCircuit) {
     for (const c of this.circuits) if (c.state === 'up' && c !== except) c.send(line);
   }
@@ -207,6 +227,7 @@ export class ChatServer extends EventEmitter {
     for (const c of this.circuits) if (c !== from && c.state === 'up' && !c.nodes.has(node.toUpperCase())) c.send(line);
   }
 
+  /** The frame that says a user joined (J), left (L) or changed name or QTH (I). */
   private userFrame(kind: 'J' | 'L' | 'I', u: ChatUser) { return `${FMT}${kind}${u.node} ${u.call} ${oneWord(u.name, '?_name')} ${u.qth.trim() || '?'}`; }
 
   // ---------------------------------------------------------------- local users
@@ -240,6 +261,7 @@ export class ChatServer extends EventEmitter {
     return true;
   }
 
+  /** A member goes. Their topic is remembered; the links close a little later when nobody is left. */
   leave(m: Member) {
     this.members.delete(m);
     this.stats?.left(m);
@@ -281,6 +303,7 @@ export class ChatServer extends EventEmitter {
     return null;
   }
 
+  /** A local user goes to another topic; false when they were there already. */
   setTopic(m: Member, topic: string): boolean {
     const u = m.user;
     const t = topic.trim().split(/\s+/)[0]?.slice(0, 30);
@@ -290,6 +313,7 @@ export class ChatServer extends EventEmitter {
     return true;
   }
 
+  /** Move a user, and tell both topics. */
   private changeTopic(u: ChatUser, t: string) {
     const old = u.topic;
     this.tell(u, { type: 'text', ts: this.now(), call: u.call, node: u.node, name: u.name, topic: old, text: `*** Left Topic: ${old}` }, 'topic', old);
@@ -300,6 +324,7 @@ export class ChatServer extends EventEmitter {
     this.changed();
   }
 
+  /** A local user has another name. */
   setName(m: Member, name: string) {
     const u = m.user;
     if (!u) return;
@@ -309,6 +334,7 @@ export class ChatServer extends EventEmitter {
     this.changed();
   }
 
+  /** A local user has another QTH. */
   setQth(m: Member, qth: string) {
     const u = m.user;
     if (!u) return;
@@ -318,6 +344,7 @@ export class ChatServer extends EventEmitter {
     this.changed();
   }
 
+  /** Turn one of the user's switches over; gives its new state. */
   setFlag(m: Member, f: keyof UserFlags): boolean {
     const flags = { ...m.account.flags, [f]: !m.account.flags[f] };
     this.store.updateUser(m.account.call, { flags });
@@ -329,10 +356,12 @@ export class ChatServer extends EventEmitter {
 
   // ---------------------------------------------------------------- links
 
+  /** The link set up for this callsign, when it is switched on. */
   linkFor(call: string): ChatLink | undefined {
     return this.cfg.links.find(l => l.enabled && same(l.call, call));
   }
 
+  /** The state of a link; made when it is new. */
   state(link: ChatLink): LinkState {
     const k = link.call.toUpperCase();
     let s = this.linkState.get(k);
@@ -340,6 +369,7 @@ export class ChatServer extends EventEmitter {
     return s;
   }
 
+  /** Note a new state, and why. */
   setLinkState(link: ChatLink, state: LinkState['state'], err = '') {
     const s = this.state(link);
     s.state = state;
@@ -408,6 +438,7 @@ export class ChatServer extends EventEmitter {
     this.changed();
   }
 
+  /** Did this user say the same in the last 30 seconds? Then it came to us over two ways. */
   private isDup(call: string, text: string) {
     const now = this.now();
     for (const [k, t] of this.dups) if (now - t > 30_000) this.dups.delete(k);
@@ -572,6 +603,7 @@ export class ChatServer extends EventEmitter {
     }
   }
 
+  /** Every 10 seconds: idle users, keepalives, polls, and bringing links up or down. */
   private tick() {
     const now = this.now();
     this.ticks++;
@@ -603,5 +635,6 @@ export class ChatServer extends EventEmitter {
     this.makeLinks();
   }
 
+  /** The welcome text for this user. */
   welcome(user: string) { return expand(this.cfg.chat.welcome, this.cfg, user); }
 }

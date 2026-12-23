@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Winlink
+ * Purpose : The RMS gateway: passes a station on to Winlink.
+ *
  * Winlink RMS gateway: a station that connects to the gateway call (over packet, VARA,
  * ARDOP or Pactor) is passed to a Winlink CMS, which then runs B2F with it end to end.
  * Optionally the gateway reports its channel and software version to the Winlink web
@@ -30,6 +32,7 @@ import { bus } from '../bus';
 import { cmsConnect } from './cms';
 import { bridge } from '../shell/gateway';
 
+/** What the Winlink page shows. */
 export interface WinlinkStatus {
   enabled: boolean;
   call: string;
@@ -45,6 +48,7 @@ const API = 'https://api.winlink.org';
 const NS = 'http://schemas.datacontract.org/2004/07/winlink.cms.webservices';
 const esc = (s: unknown) => String(s ?? '').replace(/[<>&'"]/g, c => `&#${c.charCodeAt(0)};`);
 
+/** The gateway of this node. The settings are read each time, so a change works at once. */
 export class WinlinkGateway {
   private active = new Map<number, { call: string; via: string; since: number }>();
   private sessions = 0;
@@ -53,11 +57,14 @@ export class WinlinkGateway {
   private lastReport: WinlinkStatus['lastReport'] = null;
   private timers: NodeJS.Timeout[] = [];
 
+  /** `software` and `version` go to Winlink with the report. */
   constructor(private getCfg: () => Config, private software: string, private version: string) {}
 
+  /** The gateway's settings of now. */
   private get cfg() { return this.getCfg().winlink; }
   /** the gateway call, or '' when the gateway is off */
   get call(): string { const w = this.cfg; return w?.enabled ? normCall(w.call ?? '') : ''; }
+  /** The locator that is reported: its own, else the node's. */
   private get grid() { return (this.cfg.gridSquare || this.getCfg().node.locator || '').trim(); }
 
   /** is this a call for the gateway, on a port it answers on? */
@@ -107,6 +114,7 @@ export class WinlinkGateway {
 
   // ------------------------------------------------------------ reports to the Winlink web services
 
+  /** Start the hourly report. Without a web-service key there is none. */
   start() {
     this.stop();
     const w = this.cfg;
@@ -115,6 +123,7 @@ export class WinlinkGateway {
     this.timers.push(setTimeout(run, 60_000), setInterval(run, 60 * 60_000));
   }
 
+  /** Stop reporting. Sessions going on are left alone. */
   stop() { for (const t of this.timers) { clearTimeout(t); clearInterval(t); } this.timers = []; }
 
   /** POST one web-service call (XML, as the Winlink services take it) */
@@ -153,6 +162,7 @@ export class WinlinkGateway {
     }
   }
 
+  /** Everything for the Winlink page. */
   status(): WinlinkStatus {
     const w = this.cfg;
     return {

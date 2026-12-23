@@ -22,7 +22,7 @@ The programs are pre-release beta and under active development.
 
 Shared code lives in [`packages/`](packages/) (common code and the one-time station setup), and the
 Windows and Linux installers are built from [`installer/`](installer/). Each app's own README
-explains its features and settings.
+explains its features and settings. How the code works: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ![The four web sysop consoles side by side](docs/web-consoles/menus-side-by-side.png)
 

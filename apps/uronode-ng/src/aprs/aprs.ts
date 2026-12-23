@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : APRS
+ * Purpose : Digipeater, iGate, beacons and the list of positions.
+ *
  * APRS on the node's AX.25 ports: a WIDEn-N digipeater (per port), an iGate to APRS-IS
  * (RF → internet, and messages for local stations internet → RF), station / object beacons,
  * and the list of positions heard.
@@ -35,6 +37,7 @@ import {
   parsePosition, parseTnc2, rfToIsLine, stationInfo,
 } from './packet';
 
+/** The last position of a station or object. */
 export interface HeardPosition {
   call: string;
   lat: number; lon: number; locator: string;
@@ -48,6 +51,7 @@ export interface HeardPosition {
   from?: string;
 }
 
+/** What the APRS page shows. */
 export interface AprsStatus {
   enabled: boolean;
   call: string;
@@ -58,6 +62,7 @@ export interface AprsStatus {
 
 const VERSION_TEXT = 'URONode-NG 0.1';
 
+/** APRS for the whole node. Which port does what is in the settings. */
 export class Aprs {
   private positions = new Map<string, HeardPosition>();
   /** call → last time heard on RF (for "is this station local?") */
@@ -76,19 +81,24 @@ export class Aprs {
   igateState: AprsStatus['igate'] = { enabled: false, state: 'off', server: '', verified: false, since: 0, detail: '' };
   counts: AprsStatus['counts'] = { heard: 0, digipeated: 0, rfToIs: 0, isToRf: 0, beacons: 0, fromIs: 0 };
 
+  /** `mine` = does the node answer to this call? */
   constructor(private getCfg: () => Config, private stack: Ax25Stack, dataDir: string, private mine: (call: string) => boolean) {
     this.file = path.join(dataDir, 'aprs-positions.json');
     this.load();
   }
 
+  /** The APRS settings of now. */
   private get cfg() { return this.getCfg().aprs; }
   /** the APRS call: its own, else the node call */
   get call(): string { return (this.cfg.call || this.getCfg().node.call).toUpperCase(); }
+  /** Our APRS call as an address. */
   private get me(): Addr { return parseCall(this.call) ?? { call: 'N0CALL', ssid: 0 }; }
+  /** Where the node is, from its locator; null when that is not set. */
   private get home() { return locatorToLatLon(this.getCfg().node.locator ?? ''); }
 
   // ------------------------------------------------------------ life
 
+  /** Hook into the stack, start beacons (first after 30 s) and the iGate. */
   start() {
     this.stopped = false;
     this.stack.aprs = (port, f) => this.onFrame(port, f);
@@ -106,6 +116,7 @@ export class Aprs {
     bus.info('aprs', `APRS on as ${this.call}: ${(this.cfg.ports ?? []).map(p => `${p.name} (digi ${p.digi}${p.igate ? ', iGate' : ''}${p.isToRf ? ', IS→RF' : ''})`).join(', ') || 'no ports'}`);
   }
 
+  /** Stop it all and save the positions. */
   stop() {
     this.stopped = true;
     for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
@@ -118,8 +129,10 @@ export class Aprs {
     this.save();
   }
 
+  /** After a change of the settings. */
   restart() { this.stop(); this.start(); }
 
+  /** The positions of last time. */
   private load() {
     try {
       const rows = JSON.parse(fs.readFileSync(this.file, 'utf8')) as HeardPosition[];
@@ -127,6 +140,7 @@ export class Aprs {
     } catch { /* first run */ }
   }
 
+  /** Write the positions; also every 10 minutes. */
   save() {
     try {
       const tmp = this.file + '.tmp';
@@ -135,6 +149,7 @@ export class Aprs {
     } catch (e) { bus.warn('aprs', `cannot save positions: ${(e as Error).message}`); }
   }
 
+  /** Every minute: forget what is too old. */
   private tidy() {
     const now = Date.now();
     const keep = Math.max(1, this.cfg.positions?.keepHours ?? 24) * 3600_000;
@@ -144,6 +159,7 @@ export class Aprs {
     for (const [k, v] of this.rfHeard) if (now - v.ts > Math.max(local, 3600_000)) this.rfHeard.delete(k);
   }
 
+  /** What APRS does on this port; undefined = nothing. */
   private portCfg(name: string) { return (this.cfg.ports ?? []).find(p => p.name === name); }
 
   /** true if this packet was seen within dupeSec (and remembers it now) */
@@ -188,6 +204,10 @@ export class Aprs {
     return true;
   }
 
+  /**
+   * Put a position in the list, with distance and bearing from us. An object that was "killed" is taken out. At most
+   * 5000 are kept.
+   */
   private notePosition(src: string, dest: string, info: string, via: string, pathText: string) {
     const p = parsePosition(dest, info);
     if (!p || !isFinite(p.lat) || !isFinite(p.lon) || (p.lat === 0 && p.lon === 0)) return;
@@ -209,10 +229,12 @@ export class Aprs {
     }
   }
 
+  /** Newest first. */
   positionsList(): HeardPosition[] { return [...this.positions.values()].sort((a, b) => b.last - a.last); }
 
   // ------------------------------------------------------------ beacons
 
+  /** Send one beacon on its ports, and to APRS-IS if set. */
   private beacon(b: AprsBeacon) {
     if (this.stopped || !this.cfg.enabled) return;
     const home = this.home;
@@ -236,6 +258,10 @@ export class Aprs {
 
   // ------------------------------------------------------------ APRS-IS
 
+  /**
+   * Connect to an APRS-IS server. After a drop we wait longer each time, up to 5 minutes; a login that is answered
+   * sets that back.
+   */
   private connect() {
     if (this.stopped) return;
     const ig = this.cfg.igate;
@@ -284,10 +310,12 @@ export class Aprs {
     this.timers.push(watch);
   }
 
+  /** One line to APRS-IS. Line ends inside it are taken out: they would start a new packet. */
   private sendIs(line: string) {
     if (this.sock && !this.sock.destroyed) this.sock.write(line.replace(/[\r\n]/g, ' ') + '\r\n', 'latin1');
   }
 
+  /** One line from the server: the answer to our login, or a packet. */
   private isLine(line: string) {
     if (line.startsWith('#')) {
       const m = /^# logresp (\S+) (verified|unverified)/i.exec(line);
@@ -332,6 +360,7 @@ export class Aprs {
 
   // ------------------------------------------------------------ console
 
+  /** Everything for the APRS page. */
   status(): AprsStatus {
     return {
       enabled: this.cfg.enabled, call: this.call, igate: this.igateState, counts: this.counts,

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User session
+ * Purpose : One telnet connection: login, then chatting.
+ *
  * A telnet connection: a user (callsign, password unless it comes through a
  * trusted packet node, name the first time) or another chat server's link.
  */
@@ -46,18 +48,22 @@ export function formatEvent(e: ChatEvent, flags: User['flags']): string | null {
   }
 }
 
+/** A telnet user who is in the chat. */
 class TelnetMember implements Member {
   readonly kind = 'telnet' as const;
   user: ChatUser | null = null;
   lastSent = Date.now();
   constructor(readonly server: ChatServer, readonly ch: Channel, readonly call: string, readonly from: string) {}
+  /** The user as they are stored now. */
   get account() { return this.server.store.ensureUser(this.call); }
+  /** Show something that happened, in the form BPQ has. */
   deliver(e: ChatEvent) {
     const t = formatEvent(e, this.account.flags);
     if (t === null || this.ch.closed) return;
     this.lastSent = Date.now();
     this.ch.write(toWire(t).replace(/\r/g, '') + '\n');
   }
+  /** The server ends this session; the text goes out before the line drops. */
   close(reason: string) {
     if (reason) this.deliver({ type: 'info', ts: Date.now(), text: reason });
     this.server.leave(this);
@@ -65,6 +71,10 @@ class TelnetMember implements Member {
   }
 }
 
+/**
+ * Someone connected: ask the call, then it is another chat server or a user. Only a trusted host (the node) needs no
+ * password.
+ */
 export async function runTelnet(server: ChatServer, ch: Channel, from: string): Promise<void> {
   const ip = from.replace(/:\d+$/, '').replace(/^::ffff:/, '');
   const trusted = (server.cfg.telnet.trustedHosts ?? []).includes(ip);

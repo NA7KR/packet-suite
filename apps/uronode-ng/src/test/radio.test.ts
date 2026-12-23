@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Sharing one HF radio, its schedule and its tuning.
+ *
  * A shared HF radio: packet, VARA and ARDOP ports take turns on it, its channel schedule picks
  * the frequency and the ports that listen there (scanning when several channels are on), and
  * the frequency is set through rigctld.
@@ -38,13 +40,17 @@ import { Store } from '../store';
 
 process.env.URO_QUIET = '1';
 
+/** A port on the radio that only remembers why it is held. */
 class FakePort implements RadioMember {
   active = false;
   pending = false;
   holds = new Map<HoldKey, string>();
   constructor(readonly name: string) {}
+  /** Remember the reason. */
   hold(by: string, key: HoldKey = 'session') { this.holds.set(key, by); }
+  /** Forget it. */
   release(by: string | null, key: HoldKey = 'session') { if (by === null || this.holds.get(key) === by) this.holds.delete(key); }
+  /** Is there any reason left? */
   get held() { return this.holds.size > 0; }
 }
 
@@ -171,6 +177,7 @@ async function fakeRigctld() {
   return { got, rig, port, close: () => srv.close() };
 }
 
+/** Wait until something is true; fail when it takes too long. */
 const until = async (f: () => boolean, ms = 5000) => {
   const end = Date.now() + ms;
   while (!f()) { if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 20)); }
@@ -198,9 +205,13 @@ test('rigctld: the radio is tuned to the channel, with the mode, and again on ea
 class WirePort extends Port {
   other!: WirePort;
   constructor(cfg: PortConfig) { super(cfg); this.up = true; }
+  /** Always up. */
   start() {}
+  /** Nothing to close. */
   stop() {}
+  /** Not looked at. */
   detail() { return 'wire'; }
+  /** The other side receives it 2 ms later. */
   send(frame: Buffer) { this.txFrames++; const o = this.other; setTimeout(() => (o as any).received(Buffer.from(frame)), 2); }
 }
 

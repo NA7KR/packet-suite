@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Node
+ * Purpose : The node itself: starts everything and decides what a new connection is for.
+ *
  * The node: ports, the AX.25 stack, NET/ROM, and the user sessions on top.
  */
 import { EventEmitter } from 'node:events';
@@ -48,6 +50,10 @@ import { RadioGroup, type RadioMember } from './radio';
 export const SOFTWARE = 'URONode-NG';
 export const VERSION = '0.1.0';
 
+/**
+ * Holds the parts together: AX.25 stack, NET/ROM, ROSE, APRS, Winlink, ports, radios and user sessions. Emits
+ * 'shutdown' (restart?) when the web console asks for it.
+ */
 export class Node extends EventEmitter {
   readonly startedAt = Date.now();
   readonly stack: Ax25Stack;
@@ -69,6 +75,7 @@ export class Node extends EventEmitter {
   /** set by main: starts a user session on a channel */
   runSession: (ch: import('./channel').Channel, via: 'ax25' | 'netrom' | 'rose' | 'telnet' | 'web', from: string, call?: string, sysop?: boolean) => Promise<void> = async () => {};
 
+  /** Makes the parts; nothing runs before start(). */
   constructor(readonly conf: ConfigStore, readonly store: Store) {
     super();
     this.setMaxListeners(100);
@@ -83,12 +90,18 @@ export class Node extends EventEmitter {
     bus.on('links:changed', () => { for (const r of this.radios.values()) r.tick(); });
   }
 
+  /** The settings of now. Settings that are saved replace the whole object, so do not keep a copy. */
   get cfg(): Config { return this.conf.cfg; }
+  /** The node's callsign. */
   get call() { return this.cfg.node.call; }
+  /** The node's NET/ROM alias. */
   get alias() { return this.cfg.node.alias; }
+  /** The sysop's callsign. */
   get sysop() { return this.cfg.node.sysopCall; }
+  /** ALIAS:CALL, as other nodes show themselves. */
   get nodeId() { return `${this.alias}:${this.call}`; }
 
+  /** Listen to our calls, start the ports, then what uses the ports. acceptCall decides who is answered at all. */
   start() {
     this.stack.listen(this.call);
     if (this.alias) this.stack.listen(this.alias);
@@ -125,6 +138,7 @@ export class Node extends EventEmitter {
     if (this.wlListening) this.stack.listen(this.wlListening);
   }
 
+  /** Open every port that is switched on, with its beacon. */
   startPorts() {
     for (const pc of this.cfg.ports) {
       if (!pc.enabled) continue;
@@ -172,6 +186,7 @@ export class Node extends EventEmitter {
     if (radio) await this.radios.get(radio)?.prepareCall(port);
   }
 
+  /** Close all ports. Every link and session on them ends. */
   stopPorts() {
     for (const r of this.radios.values()) r.stop();
     this.radios.clear();
@@ -188,6 +203,10 @@ export class Node extends EventEmitter {
     return [...new Set(calls.map(c => c.toUpperCase()))].slice(0, 5);
   }
 
+  /**
+   * A port with whole sessions (VARA, ARDOP, FreeDATA, Pactor) instead of frames. The call that was called decides:
+   * Winlink gateway, application, or the node.
+   */
   private startVara(pc: import('./config').PortConfig) {
     // HRD / rigctld for PTT normally runs on the VARA computer
     const cfg = { ...pc, pttHost: pc.pttHost || pc.host };
@@ -231,6 +250,10 @@ export class Node extends EventEmitter {
     return (this.cfg.applications ?? []).find(a => a.call?.toUpperCase() === c || a.alias?.toUpperCase() === c);
   }
 
+  /**
+   * A station connected over AX.25. Node or person? A known neighbour is a node until it sends text; for others we
+   * wait a moment for the first frame.
+   */
   private onIncoming({ link, to }: IncomingCall) {
     if (this.rose.call && to === this.rose.call) { this.rose.adoptLink(link); return; }
     if (this.winlink.call && to === this.winlink.call) {
@@ -277,6 +300,7 @@ export class Node extends EventEmitter {
     link.once('closed', () => { decided = true; clearTimeout(t); });
   }
 
+  /** A person at the other end: give them the node's prompt. `first` is what they typed before we knew that. */
   private userSession(link: Ax25Link, first?: Buffer) {
     if (!link.port.cfg.users) { link.send(Buffer.from(`${this.nodeId}} This port is for node links only.\r`, 'latin1')); link.disconnect(); return; }
     link.owner = 'user';
@@ -297,6 +321,7 @@ export class Node extends EventEmitter {
     if (first) ch.prime(first);
   }
 
+  /** Somebody came in over NET/ROM, for an application or for the node. */
   private onCircuit(c: NrCircuit) {
     const ch = new NetromChannel(c, c.user);
     const app = c.localCall !== this.call ? this.netrom.appFor(c.localCall) : undefined;
@@ -339,6 +364,7 @@ export class Node extends EventEmitter {
     return [...this.sessions].filter(s => s.call === c || (!c.includes('-') && s.call.replace(/-\d+$/, '') === c));
   }
 
+  /** Say goodbye, then close; ports and ROSE a second later, so that the goodbye still goes out. */
   stop() {
     this.shuttingDown = true;
     for (const s of this.sessions) { s.ch.writeLine(`\n*** ${this.nodeId} is shutting down. 73!`); s.ch.disconnect(); }

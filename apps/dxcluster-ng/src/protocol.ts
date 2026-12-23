@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Node network
+ * Purpose : Makes and reads the PC lines nodes say to each other.
+ *
  * The PC protocol spoken between cluster nodes (DXSpider, AR-Cluster, CC
  * Cluster, CLX). Lines look like  PC11^14025.0^K1ABC^20-Nov-2026^1234Z^cq^G4XYZ^GB7NODE^H27^~
  * Fields are split on ^; ^ inside text travels as ~.
@@ -39,6 +41,7 @@ export const DEFAULT_HOPS: Record<number, number> = {
 /** One received PC line split into fields; f[0] is "PCnn". */
 export interface Pc { no: number; f: string[]; line: string }
 
+/** Take a PC line apart, or null when it is something else. */
 export function parsePc(line: string): Pc | null {
   const m = /^PC(\d\d)\^/.exec(line);
   if (!m) return null;
@@ -128,6 +131,7 @@ export function encode92(call: string, node: boolean, here: boolean, version?: n
   return `${flag}${call}${version ? ':' + version : ''}`;
 }
 
+/** One entry of a PC92 line; the opposite of encode92(). */
 export function decode92(slot: string): { call: string; node: boolean; ext: boolean; here: boolean; version: number } | null {
   const parts = slot.split(':');
   const m = /^([0-7])([A-Z0-9/-]+)$/i.exec(parts[0] ?? '');

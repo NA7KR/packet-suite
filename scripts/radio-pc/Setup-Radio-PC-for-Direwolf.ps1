@@ -14,6 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Radio PC
+# Purpose : Installs Direwolf for the node, for packet with a sound card.
 
 # Put Direwolf (free sound-card packet modem, a "software TNC") on this PC for the packet node (URONode-NG), so a
 # radio with a USB sound card (FT-991/991A, FTDX10, IC-7300 ...) or a SignaLink can do AX.25 packet without a TNC.

@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Web console
+ * Purpose : The cluster's web pages, one function in VIEWS for each.
  */
 'use strict';
 /* DXCluster-NG sysop console. Plain JS, no build step. All text goes in
@@ -23,6 +26,10 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 
+/**
+ * Make an element: attributes, "on..." handlers, then its children. Text is always put in as text, so nothing in a
+ * spot can become HTML.
+ */
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -34,6 +41,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked') el.checked = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
+  /** A child: an element, a text, a list of them, or nothing. */
   const add = k => {
     if (k === null || k === undefined || k === false) return;
     if (Array.isArray(k)) k.forEach(add);
@@ -45,6 +53,7 @@ function h(tag, attrs, ...kids) {
 
 // ------------------------------------------------------------------ api
 
+/** One request to the server. A 401 brings back the sign-in; any other error is thrown with the server's own words. */
 async function api(method, url, body, raw) {
   const r = await fetch(url, {
     method,
@@ -59,6 +68,7 @@ async function api(method, url, body, raw) {
 }
 const get = u => api('GET', u);
 
+/** A short message in the corner; an error stays longer. */
 function toast(text, err = false) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, text);
   $('#toasts').append(t);
@@ -71,6 +81,7 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 const pad = n => String(n).padStart(2, '0');
 const utc = t => { const d = new Date(t); return `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`; };
 const utcDate = t => { const d = new Date(t); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${utc(t)}`; };
+/** How long ago, in one unit. */
 function ago(t) {
   if (!t) return 'never';
   const s = Math.max(0, (Date.now() - t) / 1000);
@@ -79,6 +90,7 @@ function ago(t) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+/** How long since, in one or two units. */
 function dur(t) {
   const s = Math.floor((Date.now() - t) / 1000);
   if (s < 60) return `${s}s`;
@@ -92,6 +104,7 @@ const yes = v => (v ? h('span', { class: 'pill ok' }, 'yes') : h('span', { class
 
 const S = { me: null, status: null, view: 'dashboard', live: {}, logs: [], pc: [], ws: null, consoleBuf: '', consoleOpen: false, hits: new Set() };
 
+/** Back to the sign-in, and stop the live feed. */
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
@@ -110,6 +123,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', guard(async () => { await api('POST', '/api/logout', {}); showLogin(); }));
 
+/** Dark or light, remembered in this browser. */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('dxc-theme', t); } catch { /* private mode */ }
@@ -138,6 +152,10 @@ function pasteLines(e, input, sendLine, { skipBlank = false } = {}) {
 
 function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 
+/**
+ * The live feed; it connects again after a drop. A page that wants to follow something puts a function in S.live
+ * under the message's name.
+ */
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   S.ws = ws;
@@ -167,6 +185,7 @@ function connectWs() {
   };
 }
 
+/** The node's state in the title and the menu. */
 function setStatus(s) {
   S.status = s;
   $('#node-id').textContent = `${s.call} · ${s.qth}`;
@@ -191,6 +210,7 @@ function applyRole() {
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
 }
 
+/** Draw the page named in the address. Whatever the old page had live is dropped first. */
 async function render() {
   const home = isSysop() ? 'dashboard' : 'spots';
   let v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
@@ -212,12 +232,17 @@ function actions(...btns) { $('#top-actions').replaceChildren(...btns); }
 function card(title, body, extra) {
   return h('div', { class: 'card' }, h('div', { class: 'card-head' }, title, h('span', { class: 'spacer' }), extra), body);
 }
+/**
+ * A table from column definitions (`t` title, `f` cell, `num` right-aligned, `cls` class), or a line of text when it
+ * is empty.
+ */
 function table(cols, rows, onclick, rowClass) {
   if (!rows.length) return h('div', { class: 'empty' }, 'Nothing here yet.');
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.num ? 'num' : '' }, c.t)))),
     h('tbody', {}, rows.map(r => row(cols, r, onclick, rowClass)))));
 }
+/** One row of a table. */
 function row(cols, r, onclick, rowClass) {
   return h('tr', { class: (onclick ? 'click ' : '') + (rowClass ? rowClass(r) : ''), onclick: onclick && (() => onclick(r)) },
     cols.map(c => h('td', { class: [c.num && 'num', c.cls].filter(Boolean).join(' ') }, c.f(r))));
@@ -229,6 +254,7 @@ $('#drawer').addEventListener('click', e => { if (e.target.id === 'drawer') clos
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 const drawerHead = (title, ...extra) => h('div', { class: 'drawer-head' }, h('h2', {}, title), ...extra, h('button', { class: 'btn ghost x', onclick: closeDrawer }, '✕'));
 
+/** One line of the log, in the browser's own time. */
 function logRow(e) {
   const d = new Date(e.ts);
   return h('div', { class: 'row' }, h('span', { class: 'muted' }, `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`),
@@ -246,6 +272,7 @@ const flagImg = (code, title) => code && /^[a-z]{2}(-[a-z]{2,3})?$/.test(code)
  * button that tunes the user's radio through DigiStation's rig control. A plain browser shows plain text.
  */
 const DS = window.digistation && typeof window.digistation.tune === 'function' ? window.digistation : null;
+/** Click to tune: only inside DigiStation, which has the radio. */
 async function tune(s) {
   try {
     const r = await DS.tune({ freqKHz: s.freq, mode: s.mode || '', call: s.call });
@@ -270,6 +297,7 @@ const SPOT_COLS = [
   { t: 'Origin', f: s => s.origin, cls: 'muted' },
 ];
 
+/** The table of spots; its prepend1() puts a new spot on top and keeps the table short. */
 function spotsTable(rows) {
   const tbody = h('tbody', {}, rows.map(r => row(SPOT_COLS, r, s => lookupDrawer(s.call))));
   const el = h('div', { class: 'table-wrap' }, h('table', { class: 'spots' },
@@ -282,6 +310,7 @@ function spotsTable(rows) {
   return el;
 }
 
+/** Everything we know about a call, in the panel on the right. */
 async function lookupDrawer(call) {
   const r = await get(`/api/lookup?call=${encodeURIComponent(call)}`);
   const recent = await get(`/api/spots?call=${encodeURIComponent(call)}&limit=30`);
@@ -348,6 +377,7 @@ const ALL_MODES = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'DIGI', 'FM', 'AM'];
 function chips(options, selected, onChange, allLabel = 'All') {
   const sel = new Set(selected);
   const bar = h('div', { class: 'filters' });
+  /** Draw the row of buttons again after a click. */
   const draw = () => bar.replaceChildren(
     h('button', { class: 'btn small' + (sel.size ? '' : ' sel'), type: 'button', onclick: () => { sel.clear(); draw(); onChange([...sel]); } }, allLabel),
     ...options.map(o => h('button', { class: 'btn small' + (sel.has(o) ? ' sel' : ''), type: 'button', onclick: () => {
@@ -388,15 +418,18 @@ function countryPicker(label, list, selected, onChange) {
       h('button', { class: 'btn small ghost', type: 'button', onclick: () => { sel.clear(); changed(); search.focus(); } }, 'Clear')),
     listEl);
   const outside = e => { if (!wrap.contains(e.target)) close(); };
+  /** Show the list, and close it at a click anywhere else. */
   function open() {
     pop.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true');
     search.value = ''; paintList(); search.focus();
     setTimeout(() => document.addEventListener('mousedown', outside), 0);
   }
+  /** Hide the list. */
   function close() {
     pop.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false');
     document.removeEventListener('mousedown', outside);
   }
+  /** The button's text and the chosen countries behind it. */
   function paintBtn() {
     const n = sel.size, first = [...sel][0];
     const what = n === 0 ? ['All'] : n === 1 ? [flagImg(byP.get(first)?.flag, name(first)), name(first)] : [`${n} countries`];
@@ -405,6 +438,7 @@ function countryPicker(label, list, selected, onChange) {
       flagImg(byP.get(p)?.flag, ''), name(p),
       h('button', { type: 'button', 'aria-label': `Remove ${name(p)}`, onclick: () => { sel.delete(p); changed(); } }, '×'))));
   }
+  /** The countries that fit what was typed, the chosen ones first. */
   function paintList() {
     const q = search.value.trim().toLowerCase();
     const hit = c => !q || c.name.toLowerCase().includes(q) || c.prefix.toLowerCase().startsWith(q);
@@ -427,10 +461,12 @@ function countryPicker(label, list, selected, onChange) {
 /** Spotter and DX country filters for a spot view; both empty = no filter. Same fields as the API (pfx, spotterPfx). */
 const countryPass = (st, sp) => (!st.dxcc.length || st.dxcc.includes((sp.pfx || '').toUpperCase()))
   && (!st.spotterDxcc.length || st.spotterDxcc.includes((sp.spotterPfx || '').toUpperCase()));
+/** Put the chosen countries in the request. */
 const countryQs = (st, qs) => {
   if (st.dxcc.length) qs.set('dxcc', st.dxcc.join(','));
   if (st.spotterDxcc.length) qs.set('spotterDxcc', st.spotterDxcc.join(','));
 };
+/** The two country pickers above the spots. */
 function countryBar(list, st, save, load) {
   return h('div', { class: 'filters cpick-bar' },
     countryPicker('Spotter country', list, st.spotterDxcc, v => { st.spotterDxcc = v; save(); load(); }),
@@ -498,6 +534,7 @@ function watchCsv(ws) {
   return [CSV_HEAD.join(','), ...ws.map(w => [w.kind, w.value, (w.bands || '').split(',').join(' '), (w.modes || '').split(',').join(' '),
     w.email ? 'yes' : 'no', w.push ? 'yes' : 'no', w.active ? 'yes' : 'no'].map(x => csvCell(String(x))).join(','))].join('\r\n') + '\r\n';
 }
+/** The rows of a CSV text, with quotes and line ends inside a cell. */
 function csvRows(text) {
   const rows = []; let row = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -710,6 +747,7 @@ VIEWS.network = async view => {
   S.live.status = () => render();
 };
 
+/** The form of one partner node; without a number it is a new one. */
 function editPartner(cfg, idx) {
   const isNew = idx === null;
   const p = isNew ? { call: '', enabled: true, kind: 'spider', outbound: true, isolate: false,
@@ -717,6 +755,7 @@ function editPartner(cfg, idx) {
     : JSON.parse(JSON.stringify(cfg.partners[idx]));
   p.connect.script ??= [];
   const box = h('div');
+  /** Draw the form again after a change that shows other fields. */
   const draw = () => box.replaceChildren(
     h('div', { class: 'form-grid' },
       field(p, 'call', 'Node callsign'),
@@ -773,6 +812,7 @@ VIEWS.users = async view => {
   await load();
 };
 
+/** The form of one user. The password is only sent when one is typed. */
 async function editUser(call, isNew = false) {
   let u;
   try { u = await get(`/api/users/${encodeURIComponent(call)}`); } catch { if (!isNew) throw new Error('not found'); }
@@ -884,6 +924,7 @@ function projection(kind, home) {
   } };
 }
 
+/** The empty map: sea, grid and land. */
 function drawWorld(pr, home) {
   const g = svg('g', {});
   if (pr.kind === 'flat') {
@@ -1057,6 +1098,7 @@ VIEWS.map = async view => {
 
 const RANGE_NAMES = { day: 'Day', week: 'Week', month: 'Month', year: 'Year', years: 'All years' };
 const SVGNS = 'http://www.w3.org/2000/svg';
+/** Make an SVG element, as h() does for HTML. */
 function svg(tag, attrs, ...kids) {
   const el = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
@@ -1149,6 +1191,7 @@ VIEWS.stats = async view => {
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
 function setPath(o, p, v) { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => (a[k] ??= {}), o); t[last] = v; }
 
+/** One form field tied to a value: `path` may go deeper ("connect.host"), `kind` is the type of field. */
 function field(obj, path, label, kind = 'text', options = null, cls = '') {
   const v = getPath(obj, path);
   let input;
@@ -1167,6 +1210,7 @@ function field(obj, path, label, kind = 'text', options = null, cls = '') {
 
 // ------------------------------------------------------------------ my account
 
+/** Choose a new password; `forced` = the sysop had set a temporary one. */
 function passwordForm(onDone, forced) {
   const f = { old: '', new: '', again: '' };
   const err = h('div', { class: 'error' });
@@ -1208,6 +1252,7 @@ function forcedChange() {
   document.body.append(box);
 }
 
+/** Signed in: show the pages this user may see. */
 async function start() {
   if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');

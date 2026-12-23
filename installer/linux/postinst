@@ -15,6 +15,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : What the Linux package does after its files are there.
+#
 # packet-suite: users, data folders, units. Nothing is started here: the station's call comes first (packet-suite-setup).
 set -e
 [ "$1" = configure ] || exit 0

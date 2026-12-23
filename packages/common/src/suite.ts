@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : What the apps of a station have in common, and how it gets into each app's settings file.
+ *
  * The station: what the four apps share (call, locator, which apps are on, SSIDs, aliases, ports, and how the node
  * reaches the other apps), kept in <data root>/packet-suite/setup.json. From it the settings each app owns are
  * built; the rest of each app's file is the app's own. Used by packet-suite-setup, the apply step and the
@@ -26,10 +28,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** The short name of an app. */
 export type AppKey = 'bbs' | 'node' | 'cluster' | 'chat';
 /** the apps the node can connect users to */
 export type LinkKey = 'bbs' | 'cluster' | 'chat';
 
+/** Where an app keeps its data. */
 export interface AppInfo {
   key: AppKey;
   /** service / data folder name */
@@ -65,6 +69,7 @@ export const DEFAULT_CONNECT: Record<LinkKey, Connect> = {
   chat: { on: true, command: 'CHAT', minLen: 4, trust: true },
 };
 
+/** The station: what setup asks and the Station tab shows. */
 export interface Answers {
   /** base call, no SSID: N0ABC */
   call: string;
@@ -118,6 +123,7 @@ export function aliasStem(nodeAlias: string): string {
   return nodeAlias.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 3) || 'PKT';
 }
 
+/** A station with only its call known. */
 export function defaultAnswers(call: string): Answers {
   const c = call.trim().toUpperCase();
   const stem = aliasStem(c.replace(/[0-9]/g, '').slice(0, 3) || 'PKT');
@@ -249,6 +255,7 @@ export function buildConfigs(a: Answers): Partial<Record<AppKey, any>> {
 // ------------------------------------------------------------------ writing the station into an app's file
 
 export function getPath(o: any, p: string): any { return p.split('.').reduce((x, k) => (x == null ? x : x[k]), o); }
+/** Set a value by its dotted path; what is missing on the way is made. */
 export function setPath(o: any, p: string, v: unknown) {
   const ks = p.split('.'); const last = ks.pop()!;
   const t = ks.reduce((x, k) => (x[k] && typeof x[k] === 'object' ? x[k] : (x[k] = {})), o);
@@ -287,6 +294,7 @@ function replaceLocal(list: any[] | undefined, drop: any[], add: any[], keyOf: (
 }
 const appPorts = (...as: (Answers | null | undefined)[]) =>
   new Set(as.filter(Boolean).flatMap(a => LINK_KEYS.map(k => a!.ports[PORT_KEYS[k].telnet])));
+/** The list with this computer in it, or without. */
 const with127 = (list: unknown, on: boolean) => {
   const l = (Array.isArray(list) ? list : []).filter(x => x !== '127.0.0.1');
   return on ? ['127.0.0.1', ...l] : l;
@@ -299,6 +307,7 @@ const with127 = (list: unknown, on: boolean) => {
  */
 export function mergeInto(existing: any, fresh: any, key: AppKey, a?: Answers): any {
   if (!existing || typeof existing !== 'object') return fresh;
+  /** Lay one settings object over another. A list is replaced as a whole. */
   const merge = (x: any, y: any): any => {
     if (Array.isArray(y) || y === null || typeof y !== 'object') return y;
     const out: any = { ...(x && typeof x === 'object' && !Array.isArray(x) ? x : {}) };

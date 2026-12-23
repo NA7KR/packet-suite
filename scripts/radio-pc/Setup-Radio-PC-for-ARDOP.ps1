@@ -14,6 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Radio PC
+# Purpose : Installs ARDOP for the node.
 
 # Put ARDOP (ardopcf, free) on this PC for the packet node (URONode-NG), next to VARA HF on the same radio.
 #

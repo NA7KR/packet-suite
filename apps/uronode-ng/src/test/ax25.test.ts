@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : AX.25 frames, and links that lose frames.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,9 +75,13 @@ class LossyPort extends Port {
   other!: LossyPort;
   n = 0;
   constructor(cfg: PortConfig, private drop: (n: number) => boolean) { super(cfg); this.up = true; }
+  /** Nothing to open. */
   start() {}
+  /** Nothing to close. */
   stop() {}
+  /** Not looked at. */
   detail() { return 'test'; }
+  /** Give the frame to the other side, or lose it. */
   send(frame: Buffer) {
     this.txFrames++;
     if (this.drop(++this.n)) return;

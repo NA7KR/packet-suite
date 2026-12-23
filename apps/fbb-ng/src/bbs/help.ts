@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : BBS session
+ * Purpose : The help texts. A new command needs a line here.
+ *
  * On-line help, modelled on FBB's command set.
  */
 const TOPICS: Record<string, string[]> = {
@@ -101,6 +103,7 @@ const SYSOP = [
   '  WHO         who is connected',
 ];
 
+/** The answer to H: every command in short, with the sysop's own at the end. */
 export function HELP(sysop: boolean): string[] {
   return [
     'Commands (H <cmd> for details):',
@@ -116,6 +119,7 @@ export function HELP(sysop: boolean): string[] {
   ];
 }
 
+/** The answer to H <topic>. LM, LL ... all give the topic of their first letter. */
 export function helpFor(topic: string, sysop: boolean): string[] {
   const k = topic.replace(/^(.).*$/, (m) => (TOPICS[m] ? m : m[0]));
   if (topic === 'SYSOP' && sysop) return SYSOP;

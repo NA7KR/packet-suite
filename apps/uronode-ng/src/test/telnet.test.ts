@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : Who gets in over telnet, and with what rights.
  */
 /* Telnet login: password needed, sysop only with the right password. */
 import { test, after } from 'node:test';
@@ -41,6 +44,7 @@ N.node.store.updateUser('USER', { password: Store.hashPassword('user-pass') });
 
 after(async () => { await N.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** One telnet visit: type these lines, and give back everything the node said up to `waitFor`. */
 async function session(lines: string[], waitFor: RegExp): Promise<string> {
   return new Promise((resolve, reject) => {
     const s = net.connect(41203, '127.0.0.1');

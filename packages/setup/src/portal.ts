@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Setup
+ * Purpose : The landing page of the station on port 8070.
+ *
  * packet-portal: the suite's landing page. One small web page for the station: each installed app with its
  * call and alias, whether it is running (its telnet port answers), how to connect, and a link to its web
  * console. It reads the setup answers (<data-root>/packet-suite/setup.json) on every request, so a new
@@ -42,7 +44,9 @@ const esc = (s: string) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&am
 
 export const LATEST_URL = 'https://packet.na7kr.radio/downloads/latest.json';
 export const DOWNLOADS_URL = 'https://packet.na7kr.radio/downloads.html';
+/** The newest release, from the downloads page. */
 export interface Latest { version: string; date?: string }
+/** The version here and the newest one. */
 export interface VersionInfo { installed: string; latest: Latest | null }
 
 /** The suite's version, from the top package.json (installed as <suite>/package.json). */
@@ -64,6 +68,7 @@ export function newer(a: string, b: string): boolean {
 
 let latestCache: { at: number; latest: Latest | null } = { at: 0, latest: null };
 const SIX_HOURS = 6 * 3_600_000;
+/** Ask for the newest release, every six hours at most. It never makes the page fail. */
 async function latestRelease(installed: string): Promise<Latest | null> {
   if (Date.now() - latestCache.at < SIX_HOURS) return latestCache.latest;
   latestCache.at = Date.now();
@@ -77,10 +82,12 @@ async function latestRelease(installed: string): Promise<Latest | null> {
   return latestCache.latest;
 }
 
+/** The station, read again for every visitor. */
 function answers(): Answers | null {
   try { return JSON.parse(fs.readFileSync(path.join(dataRoot, 'packet-suite', 'setup.json'), 'utf8')); } catch { return null; }
 }
 
+/** Does something answer on this port of this computer? */
 function up(p: number): Promise<boolean> {
   return new Promise(resolve => {
     const s = net.connect({ host: '127.0.0.1', port: p });
@@ -109,6 +116,7 @@ export function versionHtml(v: VersionInfo | undefined): { banner: string; foote
   return { banner, footer };
 }
 
+/** The page: a card for each app. */
 export async function page(a: Answers | null, host: string, ver?: VersionInfo): Promise<string> {
   const vh = versionHtml(ver);
   if (!a) return shell('Packet station', `${vh.banner}<p>Not set up yet. Run <code>sudo packet-suite-setup</code> on this computer.</p>${vh.footer}`);
@@ -130,6 +138,7 @@ export async function page(a: Answers | null, host: string, ver?: VersionInfo): 
     <p class="note">One password per user works in every app. New here? Connect by telnet with your callsign, or ask ${esc(a.call)} for an account.</p>${vh.footer}`);
 }
 
+/** The HTML around it. */
 function shell(title: string, body: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><style>

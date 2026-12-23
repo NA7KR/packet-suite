@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Starts the chat server and stops it again.
+ *
  * Chat-NG entry point.
  *
  *   node dist/main.js [--data DIR]                  start the chat server
@@ -38,6 +40,7 @@ import { startTelnetServer } from './transports/telnet';
 import { runTelnet } from './session';
 import { WebConsole } from './web/server';
 
+/** The value after an option on the command line. */
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -87,6 +90,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
   }
 
   let stopping = false;
+  /** Close everything, without ending the process (the desktop app uses it again). */
   const stop = () => new Promise<void>(resolve => {
     if (stopping) { resolve(); return; }
     stopping = true;

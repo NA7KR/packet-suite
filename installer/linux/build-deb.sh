@@ -15,6 +15,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : Makes the Linux package.
+#
 # Build packet-suite_<version>_all.deb on Linux (Debian/Ubuntu/Raspberry Pi OS build host with Node 22.13+ and dpkg-deb).
 #   installer/linux/build-deb.sh              from the suite's top folder
 # Output: release/packet-suite_<version>_all.deb   (MAINTAINER="Name <email>" sets the package maintainer)

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Alerts
+ * Purpose : The watch lists: which spots a user wants to be told about.
+ *
  * Watch list: each user can watch countries (DXCC entities) or calls (wildcards), optionally only on
  * some bands and modes, and get an email and/or a phone push (ntfy) when one is spotted. The same
  * station on the same band and mode alerts a given watch at most once every alerts.repeatMinutes.
@@ -43,8 +45,10 @@ export function callMatches(patterns: string, call: string): boolean {
   });
 }
 
+/** A spot that is on someone's list. */
 export interface Hit { watch: Watch; spot: Spot; band: string; mode: string; country: string }
 
+/** Looks at every new spot and sends the alerts. */
 export class WatchService {
   private recent = new Map<string, number>();
 
@@ -52,6 +56,7 @@ export class WatchService {
     node.on('spot', (s: Spot) => { this.onSpot(s).catch(e => bus.error('watch', String((e as Error).stack || e))); });
   }
 
+  /** The settings as they are now. */
   private get cfg() { return this.node.cfg.alerts; }
 
   /** Does this watch match this spot? */
@@ -67,6 +72,7 @@ export class WatchService {
     return { watch: w, spot: s as Spot, band, mode, country: e?.name ?? '' };
   }
 
+  /** A new spot: alert everyone who watches it and was not told a short while ago. */
   private async onSpot(s: Spot) {
     if (!this.cfg.enabled) return;
     const now = Date.now();
@@ -85,6 +91,7 @@ export class WatchService {
     if (this.recent.size > 5000) for (const [k, t] of this.recent) if (now - t > repeat) this.recent.delete(k);
   }
 
+  /** The words of an alert. */
   private text(h: Hit) {
     const s = h.spot;
     const title = `${s.call} ${s.freq.toFixed(1)} ${h.mode || h.band}`.trim();
@@ -105,6 +112,7 @@ export class WatchService {
     return p;
   }
 
+  /** Send it by email and to the phone, as the user chose. A failure is logged and does not stop the other one. */
   private async deliver(h: Hit) {
     const u = this.node.store.getUser(h.watch.owner);
     if (!u) return;

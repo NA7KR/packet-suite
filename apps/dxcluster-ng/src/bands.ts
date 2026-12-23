@@ -15,14 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : The band plan: which band and which part of it a frequency is in.
+ *
  * Band plan, as in DXSpider's data/bands.pl: bands and their mode sub-bands
  * (kHz ranges, in pairs), plus regions. Used by "on 20m/cw" in filters and
  * SH/DX, and to label spots.
  */
+/** From and to in kHz, one after the other: [from, to, from, to ...]. */
 type Ranges = number[];
+/** A band with its parts (cw, ssb, data ...), each a list of from and to in kHz. */
 interface Band { band: Ranges; [mode: string]: Ranges }
 
 export const BANDS: Record<string, Band> = {
@@ -75,6 +79,7 @@ export const REGIONS: Record<string, string[]> = {
   all: Object.keys(BANDS).filter(b => !['hf', 'vhf', 'uhf', 'shf'].includes(b)),
 };
 
+/** Is the frequency in one of these ranges? */
 function inRanges(f: number, r: Ranges) {
   for (let i = 0; i + 1 < r.length; i += 2) if (f >= r[i] && f <= r[i + 1]) return true;
   return false;
@@ -89,6 +94,7 @@ export function bandOf(freq: number): string | null {
   return null;
 }
 
+/** Is this a band or a region ("20m", "hf")? */
 export function isBandName(s: string) {
   const k = s.toLowerCase().split('/')[0];
   return k in BANDS || k in ALIASES || k in REGIONS;

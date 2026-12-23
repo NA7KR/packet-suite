@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Links
+ * Purpose : Telnet in (users, other systems) and out (partners).
+ *
  * Telnet: inbound users/BBSs (server) and outbound forwarding (client).
  */
 import net from 'node:net';
@@ -27,10 +29,15 @@ import { bus } from '../bus';
 const IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
 const OPT_BINARY = 0, OPT_ECHO = 1, OPT_SGA = 3;
 
+/**
+ * A telnet link. Telnet's own commands (IAC ...) are answered and taken out here, so the session sees only text and
+ * data.
+ */
 export class TelnetChannel extends Channel {
   private st = 0;
   private verb = 0;
 
+  /** Outgoing links end lines with CR, as packet programs expect; incoming ones with CR LF, for telnet programs. */
   constructor(private sock: net.Socket, outgoing: boolean, call = '') {
     super(call, `telnet:${sock.remotePort ?? ''}`, 'telnet', outgoing ? '\r' : '\r\n', outgoing);
     sock.setNoDelay(true);
@@ -40,8 +47,13 @@ export class TelnetChannel extends Channel {
     sock.on('close', () => this.ended('closed'));
   }
 
+  /** The other end's address and port. */
   get remote() { return `${this.sock.remoteAddress}:${this.sock.remotePort}`; }
 
+  /**
+   * Take telnet commands out of the data. `st`: 0 data, 1 after IAC, 2 the option byte, 3 inside a subnegotiation, 4
+   * IAC inside one. Kept between calls, as a command can be split over two packets.
+   */
   private onData(d: Buffer) {
     const out: number[] = [];
     for (const b of d) {
@@ -61,6 +73,7 @@ export class TelnetChannel extends Channel {
     if (out.length) this.feed(Buffer.from(out));
   }
 
+  /** Answer an option offer. Only suppress-go-ahead, binary and echo are known; anything else is refused. */
   private negotiate(verb: number, opt: number) {
     let reply: number | null = null;
     if (verb === WILL) reply = opt === OPT_SGA || opt === OPT_BINARY ? DO : DONT;
@@ -68,6 +81,7 @@ export class TelnetChannel extends Channel {
     if (reply !== null) this.sock.write(Buffer.from([IAC, reply, opt]));
   }
 
+  /** Send, with every 255 byte doubled so that it is not taken for a command. */
   protected sendRaw(b: Buffer) {
     if (this.sock.destroyed) return;
     if (b.includes(IAC)) {
@@ -84,8 +98,10 @@ export class TelnetChannel extends Channel {
     this.sock.write(Buffer.from([IAC, on ? WONT : WILL, OPT_ECHO]));
   }
 
+  /** Bytes the socket still has. */
   queued() { return this.sock.writableLength; }
 
+  /** Close after what is written has gone out; cut off after 2 s if the other side does not answer. */
   disconnect() {
     if (this.sock.destroyed) return;
     this.sock.end();
@@ -93,6 +109,7 @@ export class TelnetChannel extends Channel {
   }
 }
 
+/** Listen for telnet and hand over each connection. A port in use is logged; the program goes on without telnet. */
 export function startTelnetServer(bind: string, port: number, onChannel: (ch: TelnetChannel) => void): net.Server {
   const srv = net.createServer(sock => {
     const ch = new TelnetChannel(sock, false);
@@ -104,6 +121,7 @@ export function startTelnetServer(bind: string, port: number, onChannel: (ch: Te
   return srv;
 }
 
+/** Connect to a partner; rejects when it is refused or takes longer than `timeoutMs`. */
 export function telnetConnect(host: string, port: number, call: string, timeoutMs = 30000): Promise<TelnetChannel> {
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host, port });

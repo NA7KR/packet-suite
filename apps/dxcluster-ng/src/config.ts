@@ -15,17 +15,21 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Every setting of the cluster with its default value, and the file they are kept in.
+ *
  * dxcluster.json in the data directory. Created with defaults on first run.
  * Everything here is editable from the web console (Settings).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** One step of a login at a partner: wait for a text, then send one. */
 export interface ConnectStep { send?: string; expect?: string; timeoutSec?: number }
 
+/** A Direwolf or AGWPE to take radio users with. */
 export interface AgwConfig {
   name: string;
   enabled: boolean;
@@ -60,6 +64,7 @@ export interface Partner {
   isolate?: boolean;
 }
 
+/** All settings. A new one needs a default in defaultConfig() too. */
 export interface Config {
   node: {
     call: string;
@@ -135,6 +140,7 @@ export interface Config {
   accounts: { file: string };
 }
 
+/** What a new cluster starts with. */
 export function defaultConfig(): Config {
   return {
     node: {
@@ -161,6 +167,7 @@ export function defaultConfig(): Config {
   };
 }
 
+/** Fill in what an older or hand-edited file does not have. */
 function merge<T>(base: T, over: any): T {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) return (over ?? base) as T;
   const out: any = { ...base };
@@ -171,10 +178,12 @@ function merge<T>(base: T, over: any): T {
   return out;
 }
 
+/** The settings in memory and in dxcluster.json. */
 export class ConfigStore {
   cfg: Config;
   readonly file: string;
 
+  /** Read the file, or write one with the defaults on the first start. */
   constructor(readonly dataDir: string) {
     this.file = path.join(dataDir, 'dxcluster.json');
     if (fs.existsSync(this.file)) {
@@ -185,12 +194,14 @@ export class ConfigStore {
     }
   }
 
+  /** Write to a second file and rename it, so a power cut cannot leave half a file. */
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2));
     fs.renameSync(tmp, this.file);
   }
 
+  /** New settings from the web console. */
   replace(next: Config) {
     this.cfg = merge(defaultConfig(), next);
     this.cfg.node.call = this.cfg.node.call.trim().toUpperCase();

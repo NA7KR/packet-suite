@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Node network
+ * Purpose : One link to a partner node: the handshake, and every PC line in and out.
+ *
  * One link to another cluster node, in either direction.
  *
  * Handshake, as DXSpider does it:
@@ -33,6 +35,10 @@ import { bus } from './bus';
 import { parsePc, decHops, dupeKey, pc, encode92, decode92, Pc, NODE_VERSION } from './protocol';
 import { parseClDate, isCallsign, secondsOfDay, isPublicIp } from './util';
 
+/**
+ * One link, from the login until it closes. A change here is felt by the real cluster network: test it between two
+ * nodes first.
+ */
 export class NodeLink {
   state: 'init' | 'normal' | 'closed' = 'init';
   pc9x = false;
@@ -47,6 +53,7 @@ export class NodeLink {
   private missed = 0;
   private timers: NodeJS.Timeout[] = [];
 
+  /** `outbound` = we called them, which decides who begins the handshake. */
   constructor(
     readonly node: Cluster,
     readonly ch: Channel,
@@ -55,9 +62,12 @@ export class NodeLink {
     readonly partner?: Partner,
   ) {}
 
+  /** Is the handshake done? */
   get ready() { return this.state === 'normal'; }
+  /** Must no routing of other nodes go to or come from this partner? */
   get isolate() { return !!this.partner?.isolate; }
 
+  /** One PC line to the partner. */
   send(line: string) {
     if (this.state === 'closed') return;
     this.linesOut++;
@@ -94,6 +104,7 @@ export class NodeLink {
     }
   }
 
+  /** Hang up. Safe to call more than once. */
   close() {
     if (this.state === 'closed') return;
     const was = this.state;
@@ -104,6 +115,7 @@ export class NodeLink {
     bus.info('link', `${this.call} link closed`);
   }
 
+  /** The handshake is done: join the node, and start the pings (and for PC92 partners the hourly update). */
   private goNormal() {
     if (this.state !== 'init') return;
     this.state = 'normal';
@@ -114,6 +126,7 @@ export class NodeLink {
     if (this.pc9x) this.timers.push(setInterval(() => { this.send(pc[92](this.node.call, 'K', this.kSlots())); this.send(this.config92()); }, 3600_000));
   }
 
+  /** Ask for a sign of life. Too many without an answer drops the link. */
   ping() {
     if (this.pingSent && Date.now() - this.pingSent > 0) {
       this.missed++;
@@ -129,6 +142,7 @@ export class NodeLink {
 
   // ------------------------------------------------------------ our config
 
+  /** The content of our PC92 K line: how many nodes and users we have. */
   private kSlots() {
     const me = this.node.route.get(this.node.call)!;
     return [`${encode92(this.node.call, true, true, NODE_VERSION)}`, String(me.nodes.size), String(me.users.size), ' ', 'ng'];
@@ -143,6 +157,7 @@ export class NodeLink {
     return pc[92](this.node.call, 'C', slots);
   }
 
+  /** Tell the partner who is here, in the new way (PC92) or the old (PC19 and PC16). */
   private sendConfig() {
     if (this.pc9x) {
       this.send(pc[92](this.node.call, 'A', ['', encode92(this.call, true, true, this.version)]));
@@ -167,14 +182,17 @@ export class NodeLink {
     if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, false, here)], t));
     else this.send(pc[16](this.node.call, [{ call, here }]));
   }
+  /** A user left. */
   userGone(call: string, t: string) {
     if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, false, true)], t));
     else this.send(pc[17](call, this.node.call));
   }
+  /** A node was linked. */
   nodeAdded(call: string, version: number, t: string) {
     if (this.pc9x) this.send(pc[92](this.node.call, 'A', ['', encode92(call, true, true, version)], t));
     else this.send(pc[19]([{ call, here: true, version }]));
   }
+  /** A node is gone. */
   nodeGone(call: string, t: string) {
     if (this.pc9x) this.send(pc[92](this.node.call, 'D', ['', encode92(call, true, true)], t));
     else this.send(pc[21](call));
@@ -182,6 +200,7 @@ export class NodeLink {
 
   // ------------------------------------------------------------ traffic out
 
+  /** A spot. One that came from another node goes on as it came (`raw`) when this partner knows that kind of line. */
   sendSpot(s: Spot, raw?: string) {
     if (raw && (raw.startsWith('PC11^') || (raw.startsWith('PC61^') && this.pc9x))) { this.send(raw); return; }
     // PC61 carries the spotter's IP; DXSpider drops it when that IP is private, so those go as PC11
@@ -189,29 +208,38 @@ export class NodeLink {
     else this.send(pc[11](s.freq, s.call, s.time, s.comment, s.spotter, s.origin));
   }
 
+  /** An announcement, as PC93 or PC12. */
   sendAnnounce(from: string, to: string, text: string, sysop: boolean, wx: boolean, origin: string, raw: string | undefined, t: string) {
     if (raw && raw.startsWith(this.pc9x ? 'PC93^' : 'PC12^')) { this.send(raw); return; }
     if (this.pc9x) this.send(pc[93](origin, wx ? 'WX' : sysop ? 'SYSOP' : to, from, '*', text, undefined, t));
     else this.send(pc[12](from, to, text, sysop, origin, wx));
   }
 
+  /** Text for one user, as PC93 or PC10. */
   sendTalk(from: string, to: string, text: string, toNode: string, origin: string, t: string) {
     if (this.pc9x) this.send(pc[93](origin, to, from, toNode || '*', text, undefined, t));
     else this.send(pc[10](from, to, text, toNode, origin));
   }
 
+  /** A WWV report. */
   sendWwv(w: { time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }, raw?: string) {
     this.send(raw && raw.startsWith('PC23^') ? raw : pc[23](w.time, w.sfi, w.a, w.k, w.forecast, w.logger, w.origin));
   }
 
+  /** A WCY report. */
   sendWcy(w: { time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }, raw?: string) {
     this.send(raw && raw.startsWith('PC73^') ? raw : pc[73](w.time, w, w.logger, w.origin));
   }
 
   // ------------------------------------------------------------ traffic in
 
+  /** The line for the other nodes with one hop less, or undefined when no hop is left. */
   private relayed(p: Pc): string | undefined { return decHops(p) ?? undefined; }
 
+  /**
+   * One line from the partner. The first part is the link itself (handshake, ping); the rest is traffic, and that is
+   * only looked at the first time we see it.
+   */
   private handle(p: Pc) {
     const f = p.f;
     const n = this.node;
@@ -350,6 +378,7 @@ export class NodeLink {
     return this.node.fresh(`pc|${dupeKey(p)}`, 3 * 3600_000);
   }
 
+  /** Pass an old-style routing line on to the other partners that use those. */
   private relayOld(p: Pc) {
     if (this.isolate) return;
     const line = decHops(p);
@@ -357,6 +386,7 @@ export class NodeLink {
     for (const l of this.node.links.values()) if (l !== this && l.ready && !l.pc9x && !l.isolate) l.send(line);
   }
 
+  /** A PC92 routing line. Its time must be near ours and each is used once, or old news would go round for ever. */
   private handle92(p: Pc) {
     const f = p.f;
     const n = this.node;

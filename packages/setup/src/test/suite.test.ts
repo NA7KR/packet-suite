@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The station: writing only what changed, and upgrades.
+ *
  * The Settings screen's station: writing only what changed, the node's connections to the other apps on both
  * sides, apps switched off, and upgrades (a station file made from the apps' own files, everything backed up).
  */
@@ -123,6 +125,7 @@ test('a station made from the apps’ files (set up by hand): calls, SSIDs, alia
   for (const k of ['bbs', 'node', 'cluster', 'chat'] as const) assert.deepEqual(applyStation(clone(f[k]), d, d, k).changed, [], k);
 });
 
+/** A data folder as an installed suite has it. */
 function root(withSetup: boolean) {
   const r = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-apply-'));
   const a = station();

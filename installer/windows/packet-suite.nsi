@@ -14,6 +14,10 @@
 ;
 ; You should have received a copy of the GNU General Public License
 ; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+;
+; Part of : Installing
+; Purpose : The Windows installer itself.
+;
 ; Packet suite for Windows: FBB-NG, URONode-NG, DXCluster-NG, Chat-NG and the landing page, with their own Node.js.
 ; Built by installer/windows/build-win.js (makensis /DVERSION=x.y.z /DSTAGE=<folder> /DOUT=<exe>).
 Unicode true

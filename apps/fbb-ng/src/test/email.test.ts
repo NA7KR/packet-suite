@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The email gateway against a stand-in mail server.
+ *
  * Email gateway: ask / confirm / approve, personal mail out, replies and new personal mail back,
  * and everything that must be refused (spoofed sender, no In-Reply-To, bulletins, automatic mail,
  * forged DKIM results). A fake SMTP relay and a fake IMAP server stand in for the mail server.
@@ -113,12 +115,14 @@ after(() => { forwarder.stop(); smtp.close(); imap.close(); setTimeout(() => pro
 
 for (const call of ['K7AAA', 'K7BBB', 'K7EVE']) { bbs.store.ensureUser(call); bbs.store.updateUser(call, { password: Store.hashPassword('secret-' + call) }); }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 5000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); }
 }
 const lastTo = (to: string) => [...sent].reverse().find(s => s.to === to)!;
 
+/** An email as the mail server would have it. */
 function mail(o: { from: string; subject: string; body: string; inReplyTo?: string; extra?: string[] }): Buffer {
   return Buffer.from([
     ...(o.extra ?? []),

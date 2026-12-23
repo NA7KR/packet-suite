@@ -15,15 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : Which mode a spot is in.
+ *
  * The mode of a spot: what the comment says (FT8, CW, SSB, …), otherwise the
  * part of the band plan the frequency is in (see bands.ts).
  */
 import { BANDS, bandOf, freqIn } from './bands';
 
 export const MODES = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'DIGI', 'FM', 'AM'] as const;
+/** A mode, or '' when we cannot tell. */
 export type Mode = typeof MODES[number] | '';
 
 const WORDS: [RegExp, Mode][] = [
@@ -37,6 +40,7 @@ const WORDS: [RegExp, Mode][] = [
   [/\bAM\b/i, 'AM'],
 ];
 
+/** The mode: a word in the comment wins, then the band plan. */
 export function spotMode(freq: number, comment = ''): Mode {
   for (const [re, m] of WORDS) if (re.test(comment)) return m;
   const band = bandOf(freq);

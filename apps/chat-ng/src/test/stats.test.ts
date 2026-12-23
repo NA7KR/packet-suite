@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Stats page.
+ *
  * Stats page on the web: every signed-in user sees it, the per-user list is for the sysop only,
  * links and their time up are counted, and the MySQL password never goes back to the browser.
  */
@@ -43,6 +45,7 @@ fs.writeFileSync(path.join(dir, 'chat.json'), JSON.stringify(cfg));
 const C = boot(dir, () => {});
 after(async () => { await C.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web page; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   assert.equal(r.status, 200);

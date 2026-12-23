@@ -15,20 +15,24 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Email gateway
+ * Purpose : Reads the mailbox. Only the few IMAP commands the gateway needs.
+ *
  * A small IMAP4rev1 client for the email gateway: log in, find unread mail, fetch it,
  * mark it read, delete old mail. TLS by default (port 993). No packages needed.
  */
 import net from 'node:net';
 import tls from 'node:tls';
 
+/** Where the mailbox is and how to sign in. */
 export interface ImapOptions { host: string; port: number; tls: boolean; user: string; pass: string; timeoutMs?: number }
 
 /** One server response line, with any {n} literals it carried. */
 interface Resp { text: string; literals: Buffer[] }
 
+/** One connection; one command at a time. */
 export class ImapClient {
   private sock!: net.Socket;
   private buf: Buffer = Buffer.alloc(0);
@@ -41,6 +45,7 @@ export class ImapClient {
 
   constructor(private o: ImapOptions) {}
 
+  /** Open the connection and wait for the server's greeting. */
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       const onErr = (e: Error) => { this.fail(e); reject(e); };
@@ -60,6 +65,7 @@ export class ImapClient {
     });
   }
 
+  /** The connection is lost: the command that waits gets this error, and so does every later one. */
   private fail(e: Error) {
     if (this.closedErr) return;
     this.closedErr = e;
@@ -67,6 +73,7 @@ export class ImapClient {
     p?.reject(e);
   }
 
+  /** Cut what comes in into answers. "{n}" at the end of a line means that n raw bytes follow; those are kept apart. */
   private onData(d: Buffer) {
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
     for (;;) {
@@ -89,6 +96,7 @@ export class ImapClient {
     }
   }
 
+  /** One whole answer: the greeting, a data line, or the end of our command. */
   private onResp(r: Resp) {
     if (this.greeting) { const g = this.greeting; this.greeting = null; g(r); return; }
     const p = this.pending;
@@ -113,15 +121,19 @@ export class ImapClient {
     });
   }
 
+  /** A text in quotes, as IMAP wants it. */
   static quote(s: string): string { return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`; }
 
+  /** Sign in. A line end in the name or password would start a command of its own, so that is refused. */
   async login() {
     if (/[\r\n\0]/.test(this.o.user + this.o.pass)) throw new Error('bad characters in the mail login');
     await this.cmd(`LOGIN ${ImapClient.quote(this.o.user)} ${ImapClient.quote(this.o.pass)}`);
   }
 
+  /** Open a mailbox. */
   async select(box = 'INBOX') { await this.cmd(`SELECT ${ImapClient.quote(box)}`); }
 
+  /** The numbers (UIDs) of the mail that fits. */
   async search(criteria: string): Promise<number[]> {
     const items = await this.cmd(`UID SEARCH ${criteria}`);
     const out: number[] = [];
@@ -136,14 +148,18 @@ export class ImapClient {
     return null;
   }
 
+  /** Mark one mail, for example as read or deleted. */
   async addFlags(uid: number, flags: string) { await this.cmd(`UID STORE ${uid} +FLAGS.SILENT (${flags})`); }
+  /** Remove what is marked deleted. */
   async expunge() { await this.cmd('EXPUNGE'); }
 
+  /** Say goodbye and close. */
   async logout() {
     try { await this.cmd('LOGOUT'); } catch { /* closing anyway */ }
     this.sock.destroy();
   }
 
+  /** Close at once. */
   close() { this.sock?.destroy(); }
 }
 
