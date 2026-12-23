@@ -161,9 +161,10 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const txLevel = h('input', { type: 'range', min: 0, max: 100, step: 0.1, title: 'Transmit audio level — set it so the ALC bar barely lifts' }) as HTMLInputElement;
   const txLevelNum = h('span', { class: 'tx-level-num' });                            // read-only % of the current level
   let alcHigh = 0;
-  const MIN_GAIN = 0.01;                                                              // slider bottom = 1%
-  const posToGain = (p: number) => Math.pow(10, (Math.max(0, Math.min(100, p)) - 100) / 50);   // 0→1%, 100→100%
-  const gainToPos = (g: number) => Math.max(0, Math.min(100, Math.round((100 + 50 * Math.log10(Math.max(MIN_GAIN, Math.min(1, g)))) * 10) / 10));
+  const MIN_GAIN = 0.001;                                                             // slider bottom = 0.1%, so a hot setup can still reach near-zero ALC
+  const DECADES = -Math.log10(MIN_GAIN);                                              // decades of range (3)
+  const posToGain = (p: number) => Math.pow(10, (Math.max(0, Math.min(100, p)) / 100 - 1) * DECADES);   // 0→0.1%, 100→100%
+  const gainToPos = (g: number) => Math.max(0, Math.min(100, Math.round((Math.log10(Math.max(MIN_GAIN, Math.min(1, g))) / DECADES + 1) * 1000) / 10));
   const pctOf = (g: number) => Math.round(g * 1000) / 10;                             // gain -> % with one decimal
   let txGain = 0.3;
   const showPct = (g: number) => { txLevelNum.textContent = pctOf(g) + '%'; };

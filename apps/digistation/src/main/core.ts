@@ -547,7 +547,7 @@ export class Core extends EventEmitter {
         this.tx.halt();
       });
       if (rs.kind !== 'vox') {
-        if (dataMode) await modeKeepDial(rig, 'DATA').catch(() => undefined);
+        if (dataMode) await modeKeepDial(rig, rs.mode ?? 'DATA').catch(() => undefined);
         let missed = 0, asking = false;
         const poll = async () => {
           if (asking) return;

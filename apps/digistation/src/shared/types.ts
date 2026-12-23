@@ -782,6 +782,8 @@ export interface RigSettings {
   pttDevice?: string;
   /** change the radio's frequency when the band is changed here */
   qsy?: boolean;
+  /** radio mode set for FT8/FT4 on transmit: 'USB' (phone passband) or 'DATA' (data-U); default DATA */
+  mode?: 'USB' | 'DATA';
 }
 
 export interface SwrSettings {

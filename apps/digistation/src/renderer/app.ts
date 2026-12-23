@@ -1043,6 +1043,7 @@ async function editSettings() {
     if (rigIn.pttDevice) rs.pttDevice = v('pttDevice') || undefined;
     if (rigIn.rigctldPath) rs.rigctldPath = v('rigctldPath') || undefined;
     if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
+    if (rigIn.mode) rs.mode = (rigIn.mode as HTMLSelectElement).value as 'USB' | 'DATA';
   };
   let models: { id: number; name: string }[] = [];
   const serialPorts = api.listSerialPorts();
@@ -1086,6 +1087,9 @@ async function editSettings() {
       }
     }
     if (rs.kind !== 'vox') {
+      const mode = h('select', {}, ...(['DATA', 'USB'] as const).map(m => h('option', { value: m, selected: (rs.mode ?? 'DATA') === m }, m === 'DATA' ? 'Data (DATA-U)' : 'USB'))) as HTMLSelectElement;
+      rigIn.mode = mode;
+      kids.push(field('Transmit mode', mode, '', 'The radio is put in this mode for FT8 / FT4; most data uses DATA-U'));
       const qsy = h('input', { type: 'checkbox', checked: rs.qsy !== false }) as HTMLInputElement;
       rigIn.qsy = qsy;
       kids.push(h('label', { class: 'check full' }, qsy, 'Change the radio\'s frequency when I pick a band'));
