@@ -36,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { execFile, spawnSync } from 'node:child_process';
+import { removeServiceScript, stopDirOf } from './stopfile';
 
 /** The running server inside this app. */
 export interface Engine { stop(): Promise<void> }
@@ -167,8 +168,8 @@ export function runDesktop(A: DesktopApp) {
     // Electron's own binary runs the engine as plain Node.js (ELECTRON_RUN_AS_NODE), so no separate Node install is needed.
     const ports = A.portsText(cfg());
     const done = await elevated(`
-$exe = '${q(process.execPath)}'; $main = '${q(mainJs)}'; $data = '${q(dataDir)}'
-$arg = '/c set ELECTRON_RUN_AS_NODE=1&& "' + $exe + '" "' + $main + '" --data "' + $data + '"'
+$exe = '${q(process.execPath)}'; $main = '${q(mainJs)}'; $data = '${q(dataDir)}'; $stop = '${q(stopDirOf(process.execPath))}'
+$arg = '/c set ELECTRON_RUN_AS_NODE=1&& "' + $exe + '" "' + $main + '" --data "' + $data + '" --stop-dir "' + $stop + '"'
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $arg -WorkingDirectory (Split-Path $main -Parent)
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $set = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -193,10 +194,7 @@ Start-ScheduledTask -TaskName '${q(A.name)}'`);
     });
     if (ok.response !== 0) return;
     busy = 'Moving into the app…'; refreshMenu();
-    const done = await elevated(`
-Stop-ScheduledTask -TaskName '${q(A.name)}' -ErrorAction SilentlyContinue
-Unregister-ScheduledTask -TaskName '${q(A.name)}' -Confirm:$false
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs)}*' -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`);
+    const done = await elevated(removeServiceScript({ task: A.name, mainJs, stopDir: stopDirOf(process.execPath), notPid: process.pid }));
     busy = '';
     if (done) { await waitFor(false, 15_000); startEngine(); setTimeout(() => void showConsole(), 1500); }
     refreshMenu();

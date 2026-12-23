@@ -2,6 +2,22 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **Windows: stopping, restarting, updating or removing the suite no longer leaves the radio on transmit.** The apps were
+  ended at once, so the node could not send "PTT off" to HRD or rigctld. They are now asked to stop first and get 15
+  seconds; only what still runs after that is ended by force. Saving the Settings screen and "Stop running as a service"
+  in the desktop program do the same. Users of the BBS, node, cluster and chat also get their goodbye now.
+- **URONode-NG: after a crash while the radio was keyed, the next start sends "PTT off" first,** on Windows and Linux, also
+  when the port was switched off in the meantime.
+
+### Known issues
+- The update **to** this version still stops the old one the old way. Do it while the radio is not transmitting.
+- A desktop program that already runs as a Windows service must be taken out of the service and put back once.
+- Shutting Windows down, or a power failure, while the radio transmits still leaves it on transmit until the node starts
+  again. After a power failure the node may not know that the radio was keyed. Keep the time-out timer (TOT) of the radio on.
+
 ## 0.1.33 — pre-release beta — 2026-12-23
 
 ### Fixed

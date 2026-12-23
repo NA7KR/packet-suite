@@ -47,6 +47,7 @@ import { Stats } from './stats';
 import { WebConsole } from './web/server';
 import { SOFTWARE, VERSION } from './protocol';
 import type { Channel } from './channel';
+import { onStopRequest } from '@na7kr/packet-common/dist/stopfile';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -230,6 +231,7 @@ if (require.main === module) {
   const { shutdown } = boot(dataDir);
   process.on('SIGINT', () => shutdown());
   process.on('SIGTERM', () => shutdown());
+  onStopRequest(() => shutdown());
   process.on('uncaughtException', e => bus.error('main', `uncaught: ${e.stack || e}`));
   process.on('unhandledRejection', e => bus.error('main', `unhandled: ${(e as Error)?.stack || e}`));
 }

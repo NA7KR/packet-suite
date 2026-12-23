@@ -33,8 +33,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 | 21 | DXCluster-NG | Two links with the same node can run at once | Low |
 | 22 | DXCluster-NG | Skimmer spots around midnight get the wrong day, and a dead connection is not noticed | Low |
 | 23 | DXCluster-NG | A repeated announcement disappears without a word | Low |
-| 24 | Installer (Windows), URONode-NG | Stopping the suite on Windows can leave the radio on transmit | Medium |
-| 25 | FBB-NG | A message a partner refuses every time holds up the mail behind it | Low to medium |
+| 24 | FBB-NG | A message a partner refuses every time holds up the mail behind it | Low to medium |
 
 ## 1. A dead link stays "up"
 
@@ -210,17 +209,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **What happens:** The same text from the same user within 3 hours is dropped, and the user is not told.
 - **Fix:** Tell the user.
 
-## 24. Stopping the suite on Windows can leave the radio on transmit
-
-- **Where:** `installer/windows/services.ps1:50` `Stop-App`, and the actions `stop`, `restart` and `uninstall`
-- **What happens:** The node is ended with `Stop-Process -Force`. It gets no chance to unkey the radio or to say goodbye to
-  the users. If it was transmitting for VARA, ARDOP or FreeDATA through HRD or `rigctld`, the radio stays keyed. A crash of
-  the node does the same. Linux is not affected by a normal stop: systemd asks first and waits.
-- **Fix:** Ask the node to stop, wait about 15 s, and only then use force. For a crash: write down that the radio is keyed,
-  and send "PTT off" first at the next start.
-- **Test:** Start the node with a pretend `rigctld`, key it, run the stop action; expect `T 0`.
-
-## 25. A message a partner refuses every time holds up the mail behind it
+## 24. A message a partner refuses every time holds up the mail behind it
 
 - **Where:** FBB-NG, `src/forward/fbb.ts` `fbbExchange()`
 - **What happens:** When a partner answers the data of a message with `***`, the session ends and the message is offered
