@@ -2,6 +2,12 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Changed
+- **FBB-NG: White Pages messages are killed when they are finished with:** read here, and taken or refused by every
+  partner. WP bulletins and the BBS's own daily updates no longer pile up in the message list.
+
 ## 0.1.32 — pre-release beta — 2026-12-22
 
 ### Fixed

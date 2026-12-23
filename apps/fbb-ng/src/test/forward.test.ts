@@ -344,9 +344,9 @@ test('personal mail does not take a broken home BBS from the white pages', () =>
 test('white pages: WP mail and bulletins, and guesses never replace what a user entered', () => {
   const s = A.bbs.store;
   const wp = (type: 'P' | 'B', body: string) => A.bbs.post({ type, from: 'KC2WPX', to: 'WP', at: type === 'B' ? 'WW' : 'AA1AAA', subject: 'WP Update', body, source: 'BB1BBB' });
-  // a bulletin is read and stays to be forwarded; private mail is read and killed
+  // both are read and killed: the only partner is where the bulletin came from, so nobody is left to forward it to
   const b = wp('B', 'On 261201 KC3ONE/G @ BB1BBB.#TST2.XX.USA.NOAM zip ? ? ?\nOn 261201 KC3TWO/U @ BB1BBB zip 12345 Ann New York');
-  assert.equal(s.getMessage(b.num)!.status, '$');
+  assert.equal(s.getMessage(b.num)!.status, 'K');
   assert.equal(s.wpGet('KC3ONE')!.source, 'WP');
   assert.deepEqual({ ...s.wpGet('KC3TWO')! , updated: 0 }, { call: 'KC3TWO', home_bbs: 'BB1BBB', name: 'Ann', zip: '12345', qth: 'New York', updated: 0, source: 'WU' });
   // a newer guess does not replace it, a newer user entry does
@@ -384,6 +384,55 @@ test('the daily WP update has only what users entered here, @ the partner withou
     assert.equal(s.listMessages({ type: 'P' }).filter(m => m.to_call === 'WP' && m.from_call === 'AA1AAA').length, 4);
     for (const m of sent) s.setStatus(m.num, 'K');
   } finally { partners.splice(-extra.length); }
+});
+
+for (const proto of ['b1', 'mbl'] as const) {
+  test(`WP messages are killed once read and forwarded, other mail is not (${proto})`, async () => {
+    for (let i = 0; i < 50 && [...A.bbs.channels, ...B.bbs.channels].length; i++) await sleep(100);
+    const a = A.bbs.store, b = B.bbs.store, p = A.bbs.partner('BB1BBB')!;
+    const call = proto === 'b1' ? 'KC5ONE' : 'KC5TWO';
+    p.protocol = proto;
+    try {
+      const bull = A.bbs.post({ type: 'B', from: 'KC2WPX', to: 'WP', at: 'WW', subject: 'WP Update', body: `On 261201 ${call}/U @ CC1CCC zip ? Cy ?`, source: 'CC1CCC' });
+      const other = A.bbs.post({ type: 'B', from: 'KC2WPX', to: 'NEWS', at: 'WW', subject: 'Not WP', body: 'x' });
+      a.kvSet('wp.lastSent', String(Date.now() - 1000));
+      a.wpUpdate({ call: `${call}L`, home_bbs: 'AA1AAA', name: 'Lou' }, 'U');
+      sendWpUpdates(A.bbs);
+      const own = a.listMessages({ type: 'P', limit: 1 })[0];
+      assert.equal(own.to_call, 'WP');
+      assert.equal(a.wpGet(call)!.home_bbs, 'CC1CCC', 'read at once');
+      assert.equal(a.getMessage(bull.num)!.status, '$', 'kept until the partner has it');
+      assert.equal(a.getMessage(own.num)!.status, 'N');
+      const st = await A.forwarder.run(p);
+      assert.equal(st!.error, undefined);
+      await sleep(300);
+      assert.equal(a.getMessage(bull.num)!.status, 'K');
+      assert.equal(a.getMessage(own.num)!.status, 'K');
+      assert.equal(a.getMessage(other.num)!.status, '$');
+      // the partner got both, read them and has nobody to pass them on to
+      assert.equal(b.wpGet(call)!.home_bbs, 'CC1CCC');
+      assert.equal(b.wpGet(`${call}L`)!.home_bbs, 'AA1AAA');
+      assert.equal(b.getByBid(bull.bid)!.status, 'K');
+      assert.equal(b.getByBid(own.bid)!.status, 'K');
+      assert.equal(b.getByBid(other.bid)!.status, '$');
+    } finally { p.protocol = 'auto'; }
+  });
+}
+
+test('a WP message is killed when the last partner refuses it, not before, and never when held', () => {
+  const s = A.bbs.store;
+  const m = A.bbs.post({ type: 'B', from: 'KC2WPX', to: 'WP', at: 'WW', subject: 'WP Update', body: 'x', source: 'CC1CCC' });
+  s.queueFwd(m.num, 'EE1EEE');
+  s.setFwd(m.num, 'BB1BBB', 'sent');
+  A.bbs.wpDone(m.num);
+  assert.equal(s.getMessage(m.num)!.status, '$', 'EE1EEE still has to get it');
+  s.setFwd(m.num, 'EE1EEE', 'rejected');
+  s.setStatus(m.num, 'H');
+  A.bbs.wpDone(m.num);
+  assert.equal(s.getMessage(m.num)!.status, 'H');
+  s.setStatus(m.num, '$');
+  A.bbs.wpDone(m.num);
+  assert.equal(s.getMessage(m.num)!.status, 'K');
 });
 
 test('reading, listing and killing mail as the user', async () => {

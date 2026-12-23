@@ -112,6 +112,7 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
     for (const m of awaitingAck) {
       bbs.store.setFwd(m.num, pc, 'sent');
       if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      bbs.wpDone(m.num);
       stats.sent++;
     }
     awaitingAck = [];
@@ -156,10 +157,12 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
           } else if (a.code === '-') {
             bbs.store.setFwd(m.num, pc, 'sent');
             if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+            bbs.wpDone(m.num);
           } else if (a.code === 'R' || a.code === 'E') {
             bbs.store.setFwd(m.num, pc, 'rejected');
             stats.rejected++;
             bus.warn('forward', `${pc} rejected #${m.num} (${a.code})`);
+            bbs.wpDone(m.num);
           }
           // '=' later: stays pending for the next session
         }
@@ -387,6 +390,7 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
       if (answer.startsWith('NO')) {
         stats.rejected++;
         bbs.store.setFwd(m.num, pc, 'sent');
+        bbs.wpDone(m.num);
         continue;
       }
       ch.writeLine(m.subject);
@@ -399,6 +403,7 @@ export async function mblSend(bbs: Bbs, ch: Channel, partner: Partner, reverse =
       }
       bbs.store.setFwd(m.num, pc, 'sent');
       if (bbs.store.allForwarded(m.num) && m.type !== 'B') bbs.store.setStatus(m.num, 'F');
+      bbs.wpDone(m.num);
       stats.sent++;
     }
     ch.writeLine(reverse ? '*** DONE' : 'B');

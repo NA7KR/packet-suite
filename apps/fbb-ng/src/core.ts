@@ -228,7 +228,7 @@ export class Bbs {
     if (this.cfg.wp.enabled) {
       const origin = originBbs(headers.split('\n').slice(1).join('\n'));
       if (origin && inp.source) this.store.wpUpdate({ call: from, home_bbs: origin, updated: msg.created - 86400000 * 365 }, 'R');
-      // private WP mail to us is used up here; WP bulletins (@ WW) are read too, but stay to be forwarded
+      // private WP mail to us is used up here; WP bulletins (@ WW) are read too, and killed once forwarded
       if (to === 'WP' && (type === 'P' ? this.isLocal(at) : type === 'B' && msg.status === '$')) this.processWpMessage(msg);
     }
     // a local user waiting for this mail?
@@ -278,8 +278,22 @@ export class Bbs {
         name: name === '?' ? '' : name ?? '', qth: qth === '?' ? '' : qth ?? '', updated,
       }, kind.toUpperCase() === 'U' ? 'WU' : 'WP')) n++;
     }
-    if (msg.type === 'P') this.store.setStatus(msg.num, 'K');
     bus.info('wp', `#${msg.num}: ${n} white pages updates from ${msg.from_call}`);
+    this.wpDone(msg.num);
+  }
+
+  /**
+   * Kill a WP message when nothing more is to be done with it: read here, and every partner it is queued for has
+   * taken or refused it. Called after reading one and after each partner's answer. Our own daily updates count too,
+   * they would otherwise pile up in the mail of the user whose call the BBS has.
+   */
+  wpDone(num: number) {
+    if (!this.cfg.wp.enabled) return;
+    const m = this.store.getMessage(num);
+    if (!m || m.status === 'K' || m.status === 'H' || m.status === 'A') return;
+    const ownUpdate = m.type === 'P' && m.from_call === this.mailCall && m.subject === 'WP Update'
+      && m.to_call === (this.cfg.wp.updateTo || 'WP').toUpperCase();
+    if ((m.to_call === 'WP' || ownUpdate) && this.store.allForwarded(num)) this.store.setStatus(num, 'K');
   }
 
   /** Substitute $C $N $Q $D $T $M in sysop texts. */
