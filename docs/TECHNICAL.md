@@ -295,6 +295,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/addons.test.ts](../apps/fbb-ng/src/test/addons.test.ts) | Tests | Connection filter, message filter and satellites. | – | – |
 | [src/test/age.test.ts](../apps/fbb-ng/src/test/age.test.ts) | Tests | How old a message is, for the filter and the clean-up. | – | – |
 | [src/test/badheaders.test.ts](../apps/fbb-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/faults.test.ts](../apps/fbb-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/email.test.ts](../apps/fbb-ng/src/test/email.test.ts) | Tests | The email gateway against a stand-in mail server. | – | – |
 | [src/test/forward.test.ts](../apps/fbb-ng/src/test/forward.test.ts) | Tests | Two whole BBSs that forward to each other, and a telnet user. | – | – |
 | [src/test/linelimit.test.ts](../apps/fbb-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
@@ -349,6 +350,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/ardop.test.ts](../apps/uronode-ng/src/test/ardop.test.ts) | Tests | The ARDOP port against a stand-in ardopcf. | – | – |
 | [src/test/ax25.test.ts](../apps/uronode-ng/src/test/ax25.test.ts) | Tests | AX.25 frames, and links that lose frames. | – | – |
 | [src/test/badheaders.test.ts](../apps/uronode-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/faults.test.ts](../apps/uronode-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/freedata.test.ts](../apps/uronode-ng/src/test/freedata.test.ts) | Tests | The FreeDATA port against a stand-in modem. | – | – |
 | [src/test/inp3.test.ts](../apps/uronode-ng/src/test/inp3.test.ts) | Tests | INP3: link times and routes by time. | – | – |
 | [src/test/linelimit.test.ts](../apps/uronode-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
@@ -414,6 +416,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/stats.ts](../apps/dxcluster-ng/src/stats.ts) | Web console | Counts spots and logins for the Stats page. | `main`, `server` | `stats` |
 | [src/test/alerts.test.ts](../apps/dxcluster-ng/src/test/alerts.test.ts) | Tests | Watch lists and the alerts they send. | – | – |
 | [src/test/badheaders.test.ts](../apps/dxcluster-ng/src/test/badheaders.test.ts) | Tests | Damaged request headers do not break the web server. | – | – |
+| [src/test/faults.test.ts](../apps/dxcluster-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/countries.test.ts](../apps/dxcluster-ng/src/test/countries.test.ts) | Tests | The country filters. | – | – |
 | [src/test/ctyupdate.test.ts](../apps/dxcluster-ng/src/test/ctyupdate.test.ts) | Tests | Updating the country file. | – | – |
 | [src/test/linelimit.test.ts](../apps/dxcluster-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |

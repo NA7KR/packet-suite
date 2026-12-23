@@ -7,6 +7,43 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 ### Changed
 - **FBB-NG: White Pages messages are killed when they are finished with:** read here, and taken or refused by every
   partner. WP bulletins and the BBS's own daily updates no longer pile up in the message list.
+- **DXCluster-NG: `input` filters work now.** `reject/spots <node> input on 20m` (sysop) refuses what that partner node sends;
+  another partner may still bring it. They were kept and listed before, but never used.
+
+### Fixed
+**FBB-NG**
+- A message that a partner refuses every time no longer holds up the mail behind it. It goes last and alone, and is given
+  up for that partner when the partner keeps taking other mail. The log says so.
+- MBL forwarding: "NO" counted as delivered, whatever the reason. Now only when the partner has the message already.
+- Two partners with the same call and another SSID no longer keep each other from being called.
+- The rest of a message that is too long is no longer read as commands.
+- YAPP: a file of another size than announced is refused, and a very long file name no longer breaks the transfer.
+- After a failed download of satellite data the next try is half an hour later, not a day.
+- The web console refuses a message type or status that does not exist.
+
+**URONode-NG**
+- An AXUDP port whose UDP port was in use comes up by itself when it is free.
+- A NET/ROM circuit no longer hangs when the "go on" after a "choke" is lost.
+- `C <call>` for a station that was heard directly no longer goes through the digipeaters it had asked for.
+- After a station connected again on a link that was up, a lost frame is asked for at once.
+- APRS: 6PACK ports are in the settings, and timers no longer pile up when the APRS-IS server hangs up.
+
+**DXCluster-NG**
+- The hop limit works: a line without hops left is not passed on, and one that is changed to the other kind keeps its hops.
+- A second link with the same node closes the first.
+- Skimmer spots around midnight get the right day, and a skimmer connection that went silent is made again.
+- An announcement that is dropped because you said the same less than 3 hours ago is no longer dropped without a word.
+
+**Chat-NG**
+- A partner that stops answering is dropped after about a minute and a half, with the users behind it. It stayed on the list
+  until the network gave up.
+- A partner whose link broke at its side can link again at once; it was refused "to prevent a loop".
+
+**FBB-NG and DXCluster-NG, radio ports**
+- A station can connect again after a disconnect that Direwolf or SoundModem did not confirm, and only one disconnect is sent.
+
+**All apps**
+- A damaged web address is answered with "bad request" instead of an error.
 
 ## 0.1.33 — pre-release beta — 2026-12-23
 

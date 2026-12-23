@@ -166,7 +166,7 @@ export async function acceptLink(server: ChatServer, link: ChatLink, ch: Channel
     setTimeout(() => ch.disconnect(), 500);
     return;
   }
-  if (server.nodes.has(link.call.toUpperCase())) {
+  if (server.wouldLoop(link.call)) {
     bus.warn('link', `refusing link from ${link.call}: already reached through another link (it would make a loop)`);
     ch.writeBin(Buffer.from(`Refusing link from ${link.call} to ${server.call} to prevent a loop.\r`, 'latin1'));
     setTimeout(() => ch.disconnect(), 500);

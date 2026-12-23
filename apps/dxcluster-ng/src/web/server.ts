@@ -609,7 +609,7 @@ export class WebConsole {
     if (p === '/api/announce' && m === 'POST') {
       const b = await this.body(req);
       if (!b.text) return this.json(res, 400, { error: 'text is needed' });
-      n.announce(sess.call, b.full ? '*' : 'LOCAL', String(b.text), {});
+      if (!n.announce(sess.call, b.full ? '*' : 'LOCAL', String(b.text), {})) return this.json(res, 400, { error: 'You said the same less than 3 hours ago; it was not sent again.' });
       return this.json(res, 200, { ok: true });
     }
     if (p === '/api/talk' && m === 'POST') {

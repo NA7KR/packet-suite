@@ -36,6 +36,10 @@ export class RbnFeed {
   private stopped = false;
   private recent = new Map<string, number>();
   count = 0;
+  /** no line for this long: the connection is dead */
+  idleMs = 10 * 60_000;
+  /** the pause before it is made again */
+  retryMs = 60_000;
 
   constructor(private node: Cluster) {}
 
@@ -69,10 +73,11 @@ export class RbnFeed {
         this.line(line);
       }
     });
+    sock.setTimeout(this.idleMs, () => { bus.warn('rbn', `${host}:${port}: nothing came for ${Math.round(this.idleMs / 60_000)} minutes, connecting again`); sock.destroy(); });
     sock.on('error', e => bus.warn('rbn', `${host}:${port}: ${e.message}`));
     sock.on('close', () => {
       this.socks = this.socks.filter(s => s !== sock);
-      if (!this.stopped) setTimeout(() => this.open(host, port), 60_000);
+      if (!this.stopped) setTimeout(() => this.open(host, port), this.retryMs);
     });
   }
 
@@ -89,8 +94,10 @@ export class RbnFeed {
     this.recent.set(key, now);
     if (this.recent.size > 20000) for (const [k, v] of this.recent) if (now - v > 600_000) this.recent.delete(k);
     this.count++;
-    const d = new Date();
-    const time = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), Number(m[5]), Number(m[6]));
+    const d = new Date(now);
+    let time = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), Number(m[5]), Number(m[6]));
+    // the line has only the time of day: 2359Z just after midnight was yesterday
+    if (time > now + 3600_000) time -= 86400_000;
     this.node.skimmerSpot({ freq, call: m[3], comment: m[4].replace(/\s+/g, ' ').trim(), spotter: m[1], origin: 'RBN', time });
   }
 }

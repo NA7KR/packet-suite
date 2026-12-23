@@ -379,12 +379,21 @@ export class ChatServer extends EventEmitter {
   }
 
   /**
+   * Is this node reached through another partner already? A link with it would make a loop. When it is known from a
+   * link of its own, that link has broken at its side: linkUp() closes it and keeps the new one.
+   */
+  wouldLoop(call: string): boolean {
+    const n = this.nodes.get(call.toUpperCase());
+    return !!n && !same(n.via.link.call, call);
+  }
+
+  /**
    * A link that reached "OK" (outgoing) or sent *RTL (incoming). Refused when
    * its node is already known through another link (that would make a loop).
    */
   linkUp(c: LinkCircuit, version: string): boolean {
     const call = c.link.call.toUpperCase();
-    if (this.nodes.has(call)) {
+    if (this.wouldLoop(call)) {
       bus.warn('chat', `refusing link with ${call}: already reached through ${this.nodes.get(call)!.via.link.call} (it would make a loop)`);
       return false;
     }
@@ -614,18 +623,20 @@ export class ChatServer extends EventEmitter {
       if (this.cfg.chat.idleMin > 0 && now - u.lastMsg > this.cfg.chat.idleMin * 60_000) { m.close('*** Disconnected - Idle time exceeded'); continue; }
       if (m.kind === 'telnet' && m.account.flags.keepalive && now - (m as any).lastSent > 600_000) { this.info(m, 'Chat Keepalive'); (m as any).lastSent = now; }
     }
-    // links: a poll after a minute of quiet; no answer in 30 s drops the link
+    // links: one poll after a minute of quiet; no answer in 30 s drops the link
     for (const c of [...this.circuits]) {
       if (c.state !== 'up') continue;
       if (now - c.lastRx > 60_000) {
         if (c.supportsPolls && c.pollSent && now - c.pollSent > 30_000) { c.close(`no poll response for ${Math.round((now - c.pollSent) / 1000)} s`); continue; }
+        // it still has time to answer; a partner that never answers polls gets one a minute, to keep the path open
+        if (c.pollSent >= c.lastRx && (c.supportsPolls || now - c.pollSent < 60_000)) continue;
         c.pollSent = now;
         c.send(`${FMT}P${this.call} ${c.link.call}`);
       }
     }
     if (this.ticks % 60 === 0) {
       // every 10 minutes: keepalives, which are also polls
-      for (const c of this.circuits) if (c.state === 'up') { c.send(`${FMT}K${this.call} ${c.link.call} ${LINK_VERSION}`); c.pollSent = now; }
+      for (const c of this.circuits) if (c.state === 'up') { c.send(`${FMT}K${this.call} ${c.link.call} ${LINK_VERSION}`); c.pollSent ||= now; }
     }
     // nobody on the chat anywhere: close the links (they come back when someone joins)
     if (!this.users.size && this.closeLinksAt && now >= this.closeLinksAt) {

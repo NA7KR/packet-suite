@@ -30,9 +30,10 @@
 import type { Channel } from './channel';
 import type { Cluster } from './node';
 import type { Spot } from './db';
+import type { FilterItem } from './filter';
 import type { Partner } from './config';
 import { bus } from './bus';
-import { parsePc, decHops, dupeKey, pc, encode92, decode92, Pc, NODE_VERSION } from './protocol';
+import { parsePc, decHops, dupeKey, keepHops, pc, encode92, decode92, Pc, NODE_VERSION } from './protocol';
 import { parseClDate, isCallsign, secondsOfDay, isPublicIp } from './util';
 
 /**
@@ -204,15 +205,15 @@ export class NodeLink {
   sendSpot(s: Spot, raw?: string) {
     if (raw && (raw.startsWith('PC11^') || (raw.startsWith('PC61^') && this.pc9x))) { this.send(raw); return; }
     // PC61 carries the spotter's IP; DXSpider drops it when that IP is private, so those go as PC11
-    if ((this.pc9x || this.partner?.kind === 'spider') && s.ip && isPublicIp(s.ip)) this.send(pc[61](s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip));
-    else this.send(pc[11](s.freq, s.call, s.time, s.comment, s.spotter, s.origin));
+    if ((this.pc9x || this.partner?.kind === 'spider') && s.ip && isPublicIp(s.ip)) this.send(keepHops(pc[61](s.freq, s.call, s.time, s.comment, s.spotter, s.origin, s.ip), raw));
+    else this.send(keepHops(pc[11](s.freq, s.call, s.time, s.comment, s.spotter, s.origin), raw));
   }
 
   /** An announcement, as PC93 or PC12. */
   sendAnnounce(from: string, to: string, text: string, sysop: boolean, wx: boolean, origin: string, raw: string | undefined, t: string) {
     if (raw && raw.startsWith(this.pc9x ? 'PC93^' : 'PC12^')) { this.send(raw); return; }
-    if (this.pc9x) this.send(pc[93](origin, wx ? 'WX' : sysop ? 'SYSOP' : to, from, '*', text, undefined, t));
-    else this.send(pc[12](from, to, text, sysop, origin, wx));
+    if (this.pc9x) this.send(keepHops(pc[93](origin, wx ? 'WX' : sysop ? 'SYSOP' : to, from, '*', text, undefined, t), raw));
+    else this.send(keepHops(pc[12](from, to, text, sysop, origin, wx), raw));
   }
 
   /** Text for one user, as PC93 or PC10. */
@@ -223,18 +224,28 @@ export class NodeLink {
 
   /** A WWV report. */
   sendWwv(w: { time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }, raw?: string) {
-    this.send(raw && raw.startsWith('PC23^') ? raw : pc[23](w.time, w.sfi, w.a, w.k, w.forecast, w.logger, w.origin));
+    this.send(raw && raw.startsWith('PC23^') ? raw : keepHops(pc[23](w.time, w.sfi, w.a, w.k, w.forecast, w.logger, w.origin), raw));
   }
 
   /** A WCY report. */
   sendWcy(w: { time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }, raw?: string) {
-    this.send(raw && raw.startsWith('PC73^') ? raw : pc[73](w.time, w, w.logger, w.origin));
+    this.send(raw && raw.startsWith('PC73^') ? raw : keepHops(pc[73](w.time, w, w.logger, w.origin), raw));
   }
 
   // ------------------------------------------------------------ traffic in
 
-  /** The line for the other nodes with one hop less, or undefined when no hop is left. */
-  private relayed(p: Pc): string | undefined { return decHops(p) ?? undefined; }
+  /** The line for the other nodes with one hop less, or null when no hop is left: then it must not go on. */
+  private relayed(p: Pc): string | null { return decHops(p); }
+
+  /**
+   * Does the sysop's input filter for this partner let it in? When not, the line is forgotten again, for another
+   * partner may bring the same one.
+   */
+  private accepts(p: Pc, kind: string, x: FilterItem): boolean {
+    if (this.node.acceptsFrom(this.call, kind, x)) return true;
+    this.node.forget(`pc|${dupeKey(p)}`);
+    return false;
+  }
 
   /**
    * One line from the partner. The first part is the link itself (handshake, ping); the rest is traffic, and that is
@@ -287,11 +298,13 @@ export class NodeLink {
         if (time > Date.now() + 15 * 60_000 || time < Date.now() - 3 * 3600_000) return; // too old / in the future
         const spotter = (f[6] ?? '').trim(), origin = (f[7] ?? '').trim();
         if (!isCallsign(f[2] ?? '') && !/^[A-Z0-9/]+$/i.test(f[2] ?? '')) return;
+        if (!this.accepts(p, 'spots', { freq, call: f[2].trim().toUpperCase(), info: (f[5] ?? '').trim(), by: spotter.toUpperCase(), origin })) return;
         n.spot({ freq, call: f[2].trim(), comment: (f[5] ?? '').trim(), spotter, origin, ip: p.no === 61 ? (f[8] ?? '').trim() : '', time }, this, this.relayed(p));
         return;
       }
       case 12: {
         const [from, to, text, sysop, origin, wx] = [f[1], f[2], f[3], f[4], f[5], f[6]];
+        if (!this.accepts(p, 'ann', { by: from, origin, info: text ?? '', wx: wx === '1', dest: to })) return;
         n.announce(from, to === '*' ? '*' : to, (text ?? '').replace(/~/g, '^'), { sysop: sysop === '*', wx: wx === '1', origin }, this, this.relayed(p));
         return;
       }
@@ -305,7 +318,8 @@ export class NodeLink {
         const [, origin, , to, from, via, text, onode] = f;
         const t = (text ?? '').replace(/~/g, '^');
         if (to === '*' || to === 'SYSOP' || to === 'WX' || to === 'LOCAL') {
-          n.announce(from, to === 'WX' ? '*' : to, t, { sysop: to === 'SYSOP', wx: to === 'WX', origin: onode || origin }, this, p.line);
+          if (!this.accepts(p, 'ann', { by: from, origin: onode || origin, info: t, wx: to === 'WX', dest: to })) return;
+          n.announce(from, to === 'WX' ? '*' : to, t, { sysop: to === 'SYSOP', wx: to === 'WX', origin: onode || origin }, this, this.relayed(p));
         } else if (isCallsign(to)) {
           if (via && via !== '*' && via !== n.call && n.route.get(via)) {
             const l = n.links.get(n.route.get(via)!.via);
@@ -322,6 +336,7 @@ export class NodeLink {
         const hour = Number(f[2]);
         const time = parseClDate(f[1], `${String(hour).padStart(2, '0')}18`);
         if (!Number.isFinite(time) || hour < 0 || hour > 23) return;
+        if (!this.accepts(p, 'wwv', { by: (f[7] ?? '').replace(/-\d+$/, ''), origin: f[8] ?? '', info: (f[6] ?? '').trim() })) return;
         n.wwv({ time, sfi: Number(f[3]) || 0, a: Number(f[4]) || 0, k: Number(f[5]) || 0, forecast: (f[6] ?? '').trim(), logger: (f[7] ?? '').replace(/-\d+$/, ''), origin: f[8] ?? '' }, this, this.relayed(p));
         return;
       }
@@ -329,6 +344,7 @@ export class NodeLink {
         const hour = Number(f[2]);
         const time = parseClDate(f[1], `${String(hour).padStart(2, '0')}18`);
         if (!Number.isFinite(time)) return;
+        if (!this.accepts(p, 'wcy', { by: f[11] ?? '', origin: f[12] ?? '' })) return;
         n.wcy({ time, sfi: Number(f[3]) || 0, a: Number(f[4]) || 0, k: Number(f[5]) || 0, expk: Number(f[6]) || 0, r: Number(f[7]) || 0, sa: f[8] ?? '', gmf: f[9] ?? '', aurora: f[10] ?? '', logger: f[11] ?? '', origin: f[12] ?? '' }, this, this.relayed(p));
         return;
       }
