@@ -48,3 +48,10 @@ export function toast(text: string, kind: 'ok' | 'err' | '' = '') {
   $('#toasts').append(t);
   setTimeout(() => t.remove(), 5000);
 }
+
+/** A label with its control and, below it, a line of help. */
+export function field(label: string, input: HTMLElement, cls = '', note?: string) {
+  return h('label', { class: cls }, label, input, note ? h('span', { class: 'note' }, note) : null);
+}
+
+export const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', linux: 'Linux', darwin: 'macOS', web: 'web interface' };

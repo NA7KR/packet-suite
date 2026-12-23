@@ -384,8 +384,9 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [renderer/index.html](../src/renderer/index.html) | The main window's page, also used by the web interface. | – | – |
 | [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
-| [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals, dialogs and Settings. | – | – |
-| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `tunepopup` | – |
+| [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals and dialogs. | – | – |
+| [renderer/settingsview.ts](../src/renderer/settingsview.ts) | The Settings window. | `app` | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `tunepopup` | – |
 | [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
 | [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
 
@@ -425,7 +426,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [renderer/remoteview.ts](../src/renderer/remoteview.ts) | The remote access part of Settings. | `app` | – |
+| [renderer/remoteview.ts](../src/renderer/remoteview.ts) | The remote access part of Settings. | `app`, `settingsview` | – |
 | [renderer/remote-link.html](../src/renderer/remote-link.html) | The page of the hidden window that holds the phone connections. | – | – |
 | [renderer/remotelink.ts](../src/renderer/remotelink.ts) | The direct connections to phones. | – | – |
 
