@@ -62,6 +62,58 @@ Binary file transfer over a connection (WA7MBL YAPP, with YAPP-C checksums and f
 protocol, driven by the incoming bytes so it works on Telnet, AGW and KISS alike. `npx electron scripts/yapp-test.js`
 runs it against a real FBB-NG (see the script for the settings).
 
+## FT8, FT4 and the WSJT-X modes
+
+The **FT8** and **FT4** screens (under *Digital*), and the other WSJT-X modes — **JT65, JT9, JT4, Q65, MSK144, WSPR**
+and **FST4/FST4W** (receive) — decode and transmit through the sound card, with DigiStation's own decoder or WSJT-X's
+`jt9` if you point it at one (Settings → Digital modes). Set the computer's clock first (Settings → Clock): FT8 needs it
+within about a second of the stations you work.
+
+**The screen.** Along the top: the **band and mode**, the **T/R period** and **submode** (tone spacing) for the modes
+that have them, and an **audio input level** meter — aim for about −30 to −20 dBFS on a quiet band. The **waterfall**
+shows the band; click it to set your transmit audio frequency, and your place in the QSO shows in its corner. Each
+slot's decodes fill the **decode list**:
+
+- Columns **B** (call), **S** (US state), **C** (county), **Cty** (country) and **P** (WPX prefix): ✓ worked on this
+  band and mode (green when confirmed in LoTW), ✗ new.
+- The row colour: green = worked and confirmed on this band and mode, yellow = worked but not confirmed, orange = not
+  worked, **flashing orange** = something you hunt (set in Settings → Digital modes: a new DXCC, US state, US county or
+  WPX prefix), red = calling you.
+- Worked-before comes from your ADIF log, HRD Logbook and LoTW (Settings → Logging); C, Cty and the LoTW tag need the
+  country/LoTW/county downloads (Settings → Digital modes).
+
+**The transmit panel** (on the right):
+
+- **TX level** — a logarithmic slider from 0.1 % to 100 %, with the exact percentage beside it, so the low-drive end
+  where the data modes live gets a wide, fine sweep. Set it so the **ALC** bar barely lifts. **SWR** and **ALC** bar
+  meters sit beside it in a fixed spot so the panel never jumps. (The same level is also on the Tune window; both set the
+  one transmit level.)
+- **Enable TX** starts and stops transmitting, **Halt TX** stops at once, **Call CQ** calls CQ, and **Tune** opens the
+  Tune window (a steady carrier to set drive or an ATU, with live SWR — see below).
+- **Operating as**: Normal, or **Hound**/**Fox** for FT8 DXpedition mode (the Fox is the DXpedition, the Hounds call it).
+- **Auto CQ** keeps calling CQ and returns to CQ after each QSO; **Auto Call** answers the best qualifying station when
+  you are not in a QSO (what qualifies — a new DXCC, state and so on — is set from the Auto… dialog).
+- **DX call / grid / report**, the **message list**, **free text** (up to 13 characters, sent instead of the next
+  message), and **TX Hz / Slots** (which 15 s — or 7.5 s for FT4 — slot you transmit in, even or odd).
+- A finished QSO pops up a **Log QSO** card (unless *Log completed QSOs without asking* is on in Settings → Logging).
+
+**Transmit mode and Split** (Settings → Radio, with HRD, Hamlib or radio sharing): the radio is put in **Data (DATA-U)**
+or **USB** to transmit, and **Split** (None / Fake It / Rig) keeps the transmit tone in the flat part of the passband the
+way WSJT-X does — *Fake It* shifts the VFO on transmit and puts it back, *Rig* uses the radio's own VFO-B split (Hamlib).
+
+**WSPR**: Enable TX beacons your call, grid and power (Settings → Digital modes → *WSPR power*) in a random share of the
+2-minute periods (*WSPR transmit %*).
+
+QSOs go to the ADIF log and, when set, to HRD Logbook, World Radio League, PSK Reporter and the WSJT-X UDP server — see
+**Logging** and **Reporting**, and the full field-by-field list under **Settings**.
+
+## The Tune window
+
+Every mode screen's **Tune** button opens one shared **Tune** window. It keys a **steady carrier** to set drive or tune
+an ATU, shows **SWR** and **ALC** live, carries the **TX level** slider, and **stops on its own after 30 seconds**. High
+SWR is warned but keeps transmitting, so you can adjust an ATU; closing the window always unkeys the carrier, so it can
+never be left keyed. The radio's own high-SWR stop still protects ordinary transmit.
+
 ## RTTY
 
 The **RTTY** screen (under *Digital*) receives and sends RTTY through the sound card at fldigi's speeds (45, 45.45, 50, 56, 75, 100,
@@ -510,7 +562,8 @@ Settings → Radio → **SWR meter** shows the SWR at the top right while the ra
   DigiStation transmits.
 
 Above **Warn above SWR** (2.5 at first, 0 for never) the reading turns red and a warning appears once per transmission.
-DigiStation goes on transmitting: stopping is up to you.
+DigiStation goes on transmitting: stopping is up to you. Above **Stop transmitting above SWR** (3 at first, 0 for
+never), held for a second, DigiStation halts the transmission itself and puts the radio back to receive.
 
 ### SWR alarm
 
@@ -540,10 +593,22 @@ DigiStation's own radio control stays as it is, for example Ham Radio Deluxe on 
 If HRD keyed the radio and then disconnects or says nothing for 15 seconds, the serial link drops and returns, or
 DigiStation closes, DigiStation puts the radio back to receive. A transmission keyed at the microphone is left alone.
 Ending DigiStation in Task Manager skips this, so set the radio's TX time-out timer too. Only this computer can connect
-unless you tick the box for others; there is no password, and whoever connects can key the radio.
+unless you tick the box for others; there is no password, and whoever connects can key the radio. If you don't always
+run HRD, tick **I don't always run HRD** so the transmit screen doesn't warn that HRD is not connected.
 
 The SWR comes from the radio's meter through Hamlib's FTDX10 table and is approximate. Not yet tried on a real radio.
 `npx electron scripts/radio-share-test.js` runs it all in the app against a simulated one.
+
+### Serving HRD in Hamlib mode (the HRD bridge)
+
+When DigiStation drives the radio through **Hamlib** (Settings → Radio → Hamlib), rigctld holds the CAT port, so the
+radio sharing above cannot also open it. Instead, tick **Serve HRD (and other Yaesu-CAT programs) on a TCP port, through
+rigctld** and give a **HRD port** (2001 by default). DigiStation then answers **Yaesu CAT over TCP** on that port and
+reaches the radio through rigctld: HRD reads frequency, mode and status and can set frequency and mode, while DigiStation
+keeps the serial CAT port. In HRD, add a radio as *Yaesu CAT over TCP* at this computer's address and that port. Reads
+pass straight through rigctld; frequency, mode and PTT writes are translated to rigctld's own commands. It runs while
+DigiStation has the radio open (an FT8 or other mode screen started). New in 0.1.44; not yet tried on a real radio.
+`src/main/hamlibbridge.ts` is the bridge, with its own test.
 
 ## Choosing the modes in the sidebar
 
@@ -640,6 +705,113 @@ station needs its own.
   microphone is turned off again at once, and no sound is sent.
 - The introduction server sees your callsign, the two internet addresses and when you connect; not the screens, the
   password or what you do. What happened is in `logs/remote.log` at the station.
+
+## Settings — every tab
+
+Open **Settings** (the gear). The tabs run across the top; **Save** writes them all (a field that needs fixing brings
+its own tab forward). Passwords and API keys are stored encrypted on this computer. In the web interface some tabs
+(Remote access, parts of Clock and Web access) are managed only from the desktop app on the station.
+
+### General
+- **My callsign** — used for AGW and KISS connections, 7PLUS and the digital modes.
+- **Country** — whose band plan applies; the mode screens then offer only the frequencies it allows (see *Usual
+  frequencies and your country*).
+- **Theme** — Dark, Light or System.
+- **Terminal font size** — 10 to 24.
+- **Write a log file for every session** — a per-session text log in the data folder.
+- **Tell me when a new version is out** — checks packet.na7kr.radio every 6 hours.
+- **Data folder** — where Downloads, 7PLUS parts, mail and logs live (**Change…**, **Open**).
+
+### 7PLUS · YAPP
+- **Decode 7PLUS automatically** — pull 7PLUS parts out of the terminal and rebuild the file (see *Auto 7PLUS*).
+- **Receive YAPP files automatically** — take files the BBS sends (FBB `YD`) into Downloads.
+- **7PLUS lines per part** — 138 is the classic ~10 KB default.
+- **Sending 7PLUS: text before / after each part** — header and footer around each part (`%O` file name, `%N` part
+  file, `%P` part, `%Q` parts, `%C` your call); **Template** fills these for a raw send, a BBS bulletin (`SB … /EX`) or a
+  personal message (`SP … /EX`).
+
+### Digital modes (FT8 / FT4)
+- **My grid** — sent with CQ and when calling.
+- **Decode depth** — Fast, Normal or Deep (deeper finds weaker signals and costs more CPU).
+- **Radio audio input / output** — the radio's USB codec or your audio interface; transmit audio goes to the output.
+- **Show distances in km** — off = miles; shown when a message gives the station's grid.
+- **Watchdog (minutes)** — stop calling after this long with no progress; 0 = off.
+- **WSJT-X decoder (jt9)** — path to WSJT-X's `jt9` to use it instead of the built-in decoder (`ft8code` must sit beside
+  it); empty = find it, or use the built-in decoder.
+- **WSPR power / WSPR transmit %** — the power reported in your beacon, and the share of 2-minute periods to beacon in.
+- **Keep a WAV recording of every slot** — under DigiStation/FT8.
+- **Decode list** — the tick colour for *worked but not confirmed*, which new things **flash orange** (a new DXCC, US
+  state, US county or WPX prefix), whether to mark **LoTW** users, and *LoTW uploaded in the last (days)* (as WSJT-X).
+- **Country file, LoTW users, US counties** — download these by themselves and renew monthly (country-files.com,
+  lotw.arrl.org, fcc.gov) or **Download now**. Off = no C, Cty or LoTW tag in the decode list. The US county list is
+  ~140 MB of the FCC's public licence list, downloaded the first time you open an FT8 screen (DigiStation keeps only
+  each call's county, ~5 MB).
+
+### Modes
+Which modes show in the sidebar and the keyboard screen's mode list, and which stay at the **Top** — see *Choosing the
+modes in the sidebar*.
+
+### Radio
+- **Radio control** — how DigiStation reads and sets the radio:
+  - **VOX (no CAT)** — the radio keys on the transmit audio; frequency is not read or set.
+  - **Radio sharing** — DigiStation talks to a Yaesu radio on its CAT port and lets HRD share it (see *Sharing the radio
+    with Ham Radio Deluxe*).
+  - **Ham Radio Deluxe** — through HRD Rig Control: **HRD host** and **Port** (HRD → Tools → Remote; default 7809).
+  - **Hamlib** — through rigctld. Either **Start rigctld for my radio** (**Radio model**, **CAT port**, **Baud**,
+    **PTT** = CAT/RTS/DTR, **PTT port**, **rigctld** path), or connect to a rigctld already running (**host** and
+    **Port**, default 4532). **Serve HRD … on a TCP port** turns on the HRD bridge (see *Serving HRD in Hamlib mode*).
+- **Transmit mode** — Data (DATA-U) or USB, the mode the radio is put in for FT8/FT4 (not for VOX).
+- **Split** — None / Fake It / Rig (keeps the transmit tone in the flat part of the passband, like WSJT-X).
+- **Change the radio's frequency when I pick a band**.
+- **SWR meter** — where to read SWR (Off / Radio control (Hamlib) / Another rigctld, with host and port / Radio
+  sharing), **Warn above SWR** and **Stop transmitting above SWR** — see *SWR meter*.
+- **SWR alarm** — a sound on a sound card and/or an Embrava Blynclight while the SWR stays high, with **Test** — see
+  *SWR alarm*.
+- **Radio sharing (Yaesu FTDX10, FTDX101)** — **Share the radio with HRD**: the **CAT port** (the Enhanced one),
+  **Baud**, the **Port for HRD** (2001), whether **other computers** may connect, and **I don't always run HRD**.
+
+### Logging
+- **Log completed QSOs without asking** — off = DigiStation asks each time (Auto CQ / Auto Call always log).
+- **Op call** — the operator when it isn't the station call (club or contest); logged as OPERATOR.
+- **Log the WSJT-X modes as RTTY** (some contests want this), **Put the dB reports in the comment**, **Clear the DX call
+  and grid after logging**.
+- **Logged contact ADIF broadcast** — send each logged QSO as ADIF over UDP (HRD Logbook on 2333, N1MM, Log4OM —
+  WSJT-X's secondary UDP server): **server name/IP** and **port**. Use only one route into HRD to avoid duplicates.
+- **World Radio League** — also log there: a **WRL API key** (Integrations → Developer API) and an optional **logbook
+  id**.
+- **HRD Logbook (live)** — read your HRD logbook every 10 s for worked-before/confirmed: a **SQLite** logbook file
+  (found under `%APPDATA%\HRDLLC`) or a **MySQL / MariaDB** server (host, port, database, user, password, table), with
+  **Test**. DigiStation only reads it.
+- **My log from LoTW** — use your LoTW log for worked/confirmed: **user name**, **website password**, and how often to
+  check (15 minutes at least). The first download is the whole log.
+
+### Reporting
+- **PSK Reporter** — send the stations you decode to pskreporter.info (needs your call and grid); optionally over
+  **TCP**; **band activity feedback** sends every decode (off = only CQs and gridded messages, as WSJT-X).
+- **Decoded text highlight style** — how CQs and calls to you stand out in the decode list.
+- **UDP server (WSJT-X protocol)** — send decodes, status and logged QSOs as WSJT-X does (JTAlert, GridTracker, N1MM):
+  **server** (224.0.0.1 for several listeners, or 127.0.0.1), **port** (2237), **multicast TTL**, which outgoing
+  **interfaces**, and whether to **accept requests** (reply, halt TX, free text), **notify** on one and **restore** the
+  window. Run only one program this way on a port.
+
+### Mode scanner AI
+The AI the mode scanner asks what a saved clip is, only when you click **Ask**: **Off**, **Claude** (Anthropic API), or
+an **OpenAI-style chat API** (ChatGPT, Gemini, Ollama, LM Studio) — with the **API address**, **Model** (it must read
+pictures) and **API key**. See *Mode scanner*.
+
+### Clock
+Check this computer's clock against an **NTP server** on a schedule (**How often**) and warn on the FT8 screen when it
+is a second or more off. **Set the system clock and keep it synced** sets up the operating system's own time service
+(Windows Time, or systemd-timesyncd / chrony on Linux) so the clock stays right even with DigiStation closed; the
+computer asks for the administrator once. FT8 needs the clock within about a second.
+
+### Web access
+Use DigiStation from a browser (phone, tablet, another PC): on/off, **Port** (8073), **listen on all network
+interfaces** or this computer only, the **callsign** and **password** to sign in with (stored as a salted hash), and an
+optional **HTTPS certificate** and **key**. See *Web interface*.
+
+### Remote access
+Use DigiStation from away through the introduction server (no VPN, nothing to open on the router). See *Remote access*.
 
 ## Run it from VS Code
 
