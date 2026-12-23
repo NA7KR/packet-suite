@@ -12,6 +12,8 @@ Line numbers are those of the commit that added this file. How the parts fit tog
 | 3 | `hamlibbridge.ts` | A late answer from `rigctld` can be given to the wrong question | Medium |
 | 4 | `hamlibbridge.ts` | An answer for the old HRD connection can go to the new one | Low |
 | 5 | `session.ts` | UTF-8 letters can be broken in the terminal | Low |
+| 6 | `core.ts` | The high-SWR stop stays off after the radio is lost during Tune | **High: no SWR protection** |
+| 7 | `tunepopup.ts` | Closing the Tune window at once after Start may leave the carrier on, up to 30 s | Medium |
 
 ## 1. The radio can stay on transmit when HRD is lost
 
@@ -55,3 +57,22 @@ Line numbers are those of the commit that added this file. How the parts fit tog
 - **Fix:** keep the unfinished bytes for the next piece (Node's `StringDecoder`), one for each connection, and start afresh
   on reconnect. The log file gets the same text, so check it too.
 - **Test:** `é` sent as two pieces of one byte each.
+
+## 6. The high-SWR stop stays off after the radio is lost during Tune
+
+- **Where:** `src/main/core.ts:662` `tuneCarrier()`, its `finally` block
+- **What happens:** the block calls `this.rig.ptt(false)`. If the radio connection was lost or closed during Tune, `this.rig` is
+  null and this throws, so the lines after it never run: `tuning` stays true and `swr.setTuning(false)` is not called.
+  From then on the SWR meter only warns, in every mode, and Tune does not start again, until DigiStation is restarted. The
+  tone also plays on to its end, which matters to a radio on VOX.
+- **Fix:** keep the radio in a variable at the start and unkey that one. Reset `tuning` and the SWR meter first, or in a
+  `finally` of their own, so that nothing can skip them. Stop the tone when the radio closes. The check at the start should
+  also refuse while a keyboard mode or voice is transmitting, as `rigToTune()` does.
+- **Test:** close the pretend radio during Tune; expect that the SWR stop works in the next transmission.
+
+## 7. Closing the Tune window at once after Start may leave the carrier on
+
+- **Where:** `src/renderer/tunepopup.ts:97`
+- **What happens:** closing stops the carrier only if the window already knows that it is on, which it learns from an event of the
+  main process. Closed before that event comes, nothing is stopped, and the carrier goes on for up to 30 seconds.
+- **Fix:** always send `api.tune(false)` on close. In `tuneCarrier()` a stop must also count when it comes before the radio is keyed.
