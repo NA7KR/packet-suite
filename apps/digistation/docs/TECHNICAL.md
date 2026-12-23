@@ -450,6 +450,7 @@ are screens in `src/renderer`.
 |---|---|
 | [scripts/copy-common.js](../scripts/copy-common.js) | Copies the shared code of packages/common in before a build. |
 | [scripts/copy-static.js](../scripts/copy-static.js) | Copies pages, styles and data into the build. |
+| [scripts/check-comments.js](../scripts/check-comments.js) | Checks that every source file has the banner and its code is commented. |
 | [scripts/make-icon.js](../scripts/make-icon.js) | Draws the app icon. |
 | [scripts/make-counties.js](../scripts/make-counties.js) | Makes the table of ZIP codes and counties. |
 | [scripts/voice-bundle.js](../scripts/voice-bundle.js) | Collects the digital voice programs for the Windows installer. |
@@ -532,3 +533,5 @@ Every source file starts with the same banner. A new file gets it too:
   Keep those two words out of its banner and comments.
 - Every function, class and type has a comment that says what it is for, and what must not be broken.
 - When you add, move or remove a file, or change what it does, change its banner and this guide too.
+- `node scripts/check-comments.js` finds missing or different banners and missing comments. Run it before each release.
+  It cannot tell whether a comment is still *right*: read the comments of the code you changed.

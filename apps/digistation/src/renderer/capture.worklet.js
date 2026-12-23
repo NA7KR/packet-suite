@@ -22,6 +22,7 @@
  *
  * AudioWorklet: collects mono samples (the context runs at 12 kHz) into 100 ms chunks.
  */
+/** Collects samples and hands them on in pieces. */
 class Capture extends AudioWorkletProcessor {
   /** Collects 1200 samples at a time. */
   constructor() {

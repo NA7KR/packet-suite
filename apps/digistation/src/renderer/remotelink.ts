@@ -24,6 +24,7 @@
  * that says what it is (1 last block, 2 gzip), then the data. The phone confirms what it got, and never more than AHEAD bytes are
  * on the way: sent at full speed, a large message overruns the connection, which then crawls for many seconds.
  */
+/** What the main process gives this window to talk to it. */
 interface Station {
   intro(m: object): void; state(id: number, s: string): void; heard(id: number, text: string): void;
   onNew(f: (id: number, stun: string[]) => void): void;
