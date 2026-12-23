@@ -753,7 +753,10 @@ its own tab forward). Passwords and API keys are stored encrypted where the syst
 - **Decode depth** — Fast, Normal or Deep, which is the default (deeper finds weaker signals and costs more CPU).
 - **Radio audio input / output** — the radio's USB codec or your audio interface; transmit audio goes to the output.
 - **Show distances in km** — off = miles; shown when a message gives the station's grid.
-- **Watchdog (minutes)** — stop calling after this long with no progress (6 at first); 0 = off.
+- **Stop after calls without an answer** — when you call CQ or a station yourself (10 at first); 0 = no limit. An answer
+  starts the count again. A Hound also stops after 5 minutes, always.
+- **Auto: stop after minutes without an answer** — Auto CQ and Auto Call switch themselves off (60 at first); 0 = no limit.
+  The WSPR beacon stops after this time too.
 - **WSJT-X decoder (jt9)** — path to WSJT-X's `jt9` (`ft8code` must sit beside it); empty = find it. Without WSJT-X
   these modes do not work.
 - **WSPR power / WSPR transmit %** — the power reported in your beacon (37 dBm, 5 W, at first), and the share of 2-minute

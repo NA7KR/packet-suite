@@ -114,7 +114,7 @@ test('controller: answers a CQ in the right slots, follows the QSO, logs it', { 
   const tx = new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => ft8code, rig: () => rig, rigLabel: () => 'fake',
     play: async (_s, _r, at) => { sent.push({ msg: lastMsg, at }); },
-    stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => true, dialHz: () => 14_074_000,
+    stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true, dialHz: () => 14_074_000,
     log: async q => { logged.push(q); return 'test log'; }, now: () => now,
   });
   tx.on('state', s => { if (s.lastSent) lastMsg = s.lastSent; });
@@ -169,15 +169,15 @@ test('Auto Call picks the strongest qualifying CQ', () => {
   assert.equal(standardMessages('NA7KR', 'CN84', '', -10, 'dx')[5], 'CQ DX NA7KR CN84');
 });
 
-test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, callers answered, watchdog ends it', { skip: !ft8code && 'WSJT-X not installed' }, async () => {
+test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, callers answered, the time limit ends it', async () => {
   const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
   let now = t0 + 14_000;
   const sent: string[] = [];
   const errors: string[] = [];
   let last = '';
   const tx = new Ft8Tx({
-    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => ft8code, rig: () => null, rigLabel: () => 'VOX',
-    play: async () => { sent.push(last); }, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 3, autoLog: () => true,
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', encode: async m => ({ tones: [0], decoded: m, kind: '' }), rig: () => null, rigLabel: () => 'VOX',
+    play: async () => { sent.push(last); }, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true,
     dialHz: () => 14_074_000, log: async () => 'log', now: () => now,
     auto: () => ({ cqWord: '', callMinSnr: -20, skipWorked: false, maxCalls: 2, ignore: '', alwaysAnswer: true }),
   });
@@ -207,15 +207,15 @@ test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, c
     assert.deepEqual([tx.state().enabled, tx.state().dxCall, tx.state().next], [true, 'G4ABC', 1]);
     tx.halt();
 
-    // Auto CQ: arms CQ straight away; after the watchdog it is switched off
+    // Auto CQ: arms CQ straight away; after an hour without an answer it is switched off
     tx.setAuto({ cq: true });
     assert.equal(tx.state().enabled, true);
     assert.equal(tx.state().msgs[tx.state().next], 'CQ NA7KR CN84');
-    now += 4 * 60_000;
+    now += 61 * 60_000;
     await new Promise(r => setTimeout(r, 200));
     const s = tx.state();
     assert.deepEqual([s.enabled, s.autoCq], [false, false]);
-    assert.ok(errors.some(e => e.includes('watchdog') && e.includes('Auto CQ')));
+    assert.ok(errors.some(e => e.includes('no answer in 60 minutes') && e.includes('Auto CQ')));
   } finally {
     tx.stop();
   }
@@ -253,14 +253,14 @@ test('WSJT-Z options: priority, 73s, CQ targets, prefixes, worked-before by grid
   assert.ok(gridKm('CN84', 'QF56')! > 11_500, `CN84→QF56 ${gridKm('CN84', 'QF56')} km`);
 });
 
-test('WSJT-Z options in the controller: pounce, auto ignore after watchdog, stop after N QSOs', { skip: !ft8code && 'WSJT-X not installed' }, async () => {
+test('WSJT-Z options in the controller: pounce, auto ignore after the calls limit, stop after N QSOs', async () => {
   const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
   let now = t0 + 14_000;
   let auto = { cqWord: '', callMinSnr: -24, skipWorked: false, maxCalls: 9, ignore: '', alwaysAnswer: true, pounce: true, autoIgnore: true, ignoreResetMin: 30, stopAfter: 1 };
   const errors: string[] = [];
   const tx = new Ft8Tx({
-    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => ft8code, rig: () => null, rigLabel: () => 'VOX',
-    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 2, autoLog: () => true,
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', encode: async m => ({ tones: [0], decoded: m, kind: '' }), rig: () => null, rigLabel: () => 'VOX',
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 1, autoStopMin: () => 60, autoLog: () => true,
     dialHz: () => 14_074_000, log: async () => 'log', now: () => now, auto: () => auto,
   });
   tx.on('error', e => errors.push(e));
@@ -272,8 +272,11 @@ test('WSJT-Z options in the controller: pounce, auto ignore after watchdog, stop
     assert.equal(tx.state().enabled, false);
     tx.onDecodes([dec('CQ JA1XYZ PM95', -19, t0)]);
     assert.deepEqual([tx.state().enabled, tx.state().dxCall, tx.state().next], [true, 'JA1XYZ', 0]);
-    // the watchdog trips while calling it (checked as our next slot starts) → it is auto-ignored
-    now = t0 + 13 * 15_000 + 100; // an odd slot: ours
+    // the limit (one call here) ends calling it, as our next slot starts → it is auto-ignored
+    now = t0 + 15_000 + 100; // an odd slot: ours
+    for (let i = 0; i < 100 && (tx.state().transmitting || !tx.state().lastSent); i++) await new Promise(r => setTimeout(r, 30));
+    assert.equal(tx.state().enabled, true, 'called once');
+    now = t0 + 3 * 15_000 + 100;
     await new Promise(r => setTimeout(r, 200));
     assert.equal(tx.state().enabled, false);
     assert.deepEqual(tx.state().autoIgnored, ['JA1XYZ']);
@@ -308,7 +311,7 @@ test('controller in other modes: JT65 one-minute periods with RRR, WSPR beacon t
   const tx = new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, rig: () => null, rigLabel: () => 'VOX',
     play: async (s, rate, at) => { plays.push({ at, n: s.length, rate }); }, stopPlay: () => undefined, level: () => 0.3,
-    watchdogMin: () => 0, autoLog: () => true, dialHz: () => 14_076_000, log: async () => 'log', now: () => now,
+    stopCalls: () => 0, autoStopMin: () => 0, autoLog: () => true, dialHz: () => 14_076_000, log: async () => 'log', now: () => now,
     mode: () => mode, period: () => (mode === 'WSPR' ? 120 : 60), submode: () => 'A', jt9: () => jt9path,
     wspr: () => ({ dbm: 37, pct: 100 }),
   });
@@ -426,7 +429,7 @@ test('our own transmission is not decoded: the periods we were on the air in are
   const tx = new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, rig: () => rig, rigLabel: () => 'fake',
     play: async () => { now += 12_800; }, // on the air until 12:00:28
-    stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => false, dialHz: () => 14_074_000,
+    stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => false, dialHz: () => 14_074_000,
     log: async () => 'test log', now: () => now,
   });
   await tx.tune(true);
@@ -456,7 +459,7 @@ test('our own transmission is not decoded: the periods we were on the air in are
 test('Enable TX off and Halt TX stop Auto CQ and Auto Call too, or they would switch TX straight back on', () => {
   const tx = new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', rig: () => null, rigLabel: () => 'fake',
-    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => false,
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => false,
     dialHz: () => 14_074_000, log: async () => 'test log',
   });
   tx.setAuto({ cq: true });
@@ -472,7 +475,7 @@ test('with Auto CQ or Auto Call on, a finished QSO is logged without asking', as
   const logged: string[] = [];
   const make = () => new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', rig: () => null, rigLabel: () => 'fake',
-    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6,
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60,
     autoLog: () => false, // the setting is off
     dialHz: () => 14_074_000, log: async q => { logged.push(q.call); return 'test log'; },
   });
@@ -501,7 +504,7 @@ test('Halt TX while the message is being made, or the radio keyed: nothing is se
   rig.ptt = async on => { await key(on); if (on) await gate('ptt'); };
   const tx = new Ft8Tx({
     me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'x', encode: async m => { await gate('encode'); return { tones: new Array(79).fill(0), decoded: m, kind: 'test' } as never; },
-    rig: () => rig, rigLabel: () => 'fake', play: async () => { played++; }, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => true,
+    rig: () => rig, rigLabel: () => 'fake', play: async () => { played++; }, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true,
     dialHz: () => 14_074_000, log: async () => 'log', now: () => now,
   });
   const wait = () => new Promise(r => setTimeout(r, 250));
@@ -527,7 +530,7 @@ test('Halt TX while the message is being made, or the radio keyed: nothing is se
 test('after hold() nothing starts by itself until someone does it by hand', () => {
   const now = Date.UTC(2026, 10, 17, 12, 0, 14);
   const tx = new Ft8Tx({
-    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'x', rig: () => null, rigLabel: () => 'fake', play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => true,
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'x', rig: () => null, rigLabel: () => 'fake', play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true,
     dialHz: () => 14_074_000, log: async () => 'log', now: () => now, auto: () => ({ cqWord: '', callMinSnr: -20, skipWorked: false, maxCalls: 2, ignore: '', alwaysAnswer: true, pounce: true }),
   });
   tx.callStation(dec('CQ W9XYZ EN37', -11, now)); tx.hold();
@@ -545,7 +548,7 @@ test('WSPR: the share of periods is what was set, and never two in a row', async
     const sent: number[] = [];
     const tx = new Ft8Tx({
       me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => null, jt9: () => 'x', rig: () => null, rigLabel: () => 'fake', play: async (_s, _r, at) => { sent.push(Math.floor(at / P) - t0 / P); }, stopPlay: () => undefined,
-      level: () => 0.3, watchdogMin: () => 0, autoLog: () => true, dialHz: () => 14_095_600, log: async () => 'log', now: () => now, mode: () => 'WSPR', period: () => 120, wspr: () => ({ dbm: 37, pct }),
+      level: () => 0.3, stopCalls: () => 0, autoStopMin: () => 0, autoLog: () => true, dialHz: () => 14_095_600, log: async () => 'log', now: () => now, mode: () => 'WSPR', period: () => 120, wspr: () => ({ dbm: 37, pct }),
     });
     const inside = tx as unknown as { tick(): void; makeAudio(msg: string): Promise<unknown> };
     inside.makeAudio = async msg => ({ wave: new Float32Array(1), rate: 48000, startMs: 1000, decoded: msg, kind: 'x' });

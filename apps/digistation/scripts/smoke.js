@@ -43,7 +43,7 @@ const salt = require('crypto').randomBytes(16);
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   mycall: 'N0CALL', dataDir, theme: 'dark', fontSize: 14, auto7plus: true, linesPerPart: 138,
   sevenPlusHead: '', sevenPlusFoot: '', logSessions: true,
-  ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, myGrid: 'CN84', txLevel: 0.05, watchdogMin: 6 },
+  ft8: { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false, myGrid: 'CN84', txLevel: 0.05, stopCalls: 10, autoStopMin: 60 },
   rig: { kind: 'hamlib', host: '127.0.0.1', port: RIG_PORT, qsy: true },
   web: {
     enabled: true, port: WEB_PORT, bindAll: false, username: 'N0CALL',

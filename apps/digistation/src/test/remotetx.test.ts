@@ -51,7 +51,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 function station() {
   const tx = new Ft8Tx({
     me: () => 'W1AW', myGrid: () => 'FN31', ft8code: () => 'ft8code', rig: () => null, rigLabel: () => '', play: async () => undefined, stopPlay: () => undefined,
-    level: () => 0.3, watchdogMin: () => 6, autoLog: () => false, dialHz: () => 14_090_000, log: async () => '',
+    level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => false, dialHz: () => 14_090_000, log: async () => '',
   });
   const over = { on: false }, core = Object.assign(new EventEmitter(), {
     tx, ft8: { mode: 'FT8' }, rtty: { abort: () => { over.on = false; } }, freedv: { cut: () => undefined },
