@@ -31,7 +31,8 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
-import { buildCompressed, parseFS, parseProposal } from '../forward/fbb';
+import { Channel } from '../channel';
+import { buildCompressed, fbbExchange, parseFS, parseProposal } from '../forward/fbb';
 import { lzhufDecode } from '../lzhuf';
 import { bus, LogEntry } from '../bus';
 import { badAt } from '../core';
@@ -458,4 +459,58 @@ test('an MBL partner (JNOS) that sends F> gets our mail by reverse forwarding, t
   await sleep(200);
   const st = B.bbs.store.db.prepare("SELECT state FROM fwd WHERE num = ? AND partner = 'AA1AAA'").get(m!.num) as any;
   assert.equal(st?.state, 'sent');
+});
+
+/** A partner that takes every offered message and then says `after`, line by line; '' = it hangs up. */
+class PretendPartner extends Channel {
+  sent = '';
+  /** Nothing is sent before we do. */
+  constructor(private after: string[]) { super('BB1BBB', 'test', 'telnet', '\r', true); }
+  /** What we send; the end of the proposals gets its answers, and then the data has time to come. */
+  protected sendRaw(b: Buffer) {
+    const s = b.toString('latin1');
+    this.sent += s;
+    if (!/(^|\r)F>/.test(s)) return;
+    const n = (this.sent.match(/(^|\r)F[AB] /g) ?? []).length;
+    setTimeout(() => this.feed(Buffer.from(`FS ${'+'.repeat(n)}\r`)), 5);
+    setTimeout(() => { for (const l of this.after) { if (l) this.feed(Buffer.from(l + '\r')); else this.ended(); } }, 100);
+  }
+  /** Gone at once. */
+  disconnect() { this.ended(); }
+  /** Nothing waits. */
+  queued() { return 0; }
+}
+
+for (const mode of ['b1', 'b', 'fbb'] as const) {
+  test(`${mode}: mail the partner refused after the data stays in the queue, and goes the next time`, async () => {
+    for (let i = 0; i < 50 && [...A.bbs.channels, ...B.bbs.channels].length; i++) await sleep(100);
+    const p = A.bbs.partner('BB1BBB')!;
+    const post = (n: number) => A.bbs.post({ type: 'P', from: 'KC1USR', to: 'KC4REF', at: 'BB1BBB', subject: `refused ${mode} ${n}`, body: 'Do not lose me.' })!;
+    const nums = [post(1).num, post(2).num];
+    const state = () => nums.map(n => (A.bbs.store.db.prepare("SELECT state FROM fwd WHERE num = ? AND partner = 'BB1BBB'").get(n) as { state: string }).state);
+    // refused; a line that makes no sense and then nothing; the link breaks at once
+    for (const after of [['*** Erreur checksum'], ['Invalid checksum', ''], ['']]) {
+      const st = await fbbExchange(A.bbs, new PretendPartner(after), p, mode, true);
+      assert.ok(st.error, `${after}: the session failed`);
+      assert.equal(st.sent, 0, `${after}: nothing counted as sent`);
+      assert.deepEqual(state(), ['pending', 'pending'], `${after}: still in the queue`);
+      assert.notEqual(A.bbs.store.getMessage(nums[0])!.status, 'F');
+    }
+    const ch = new PretendPartner(['FF']);
+    const st = await fbbExchange(A.bbs, ch, p, mode, true);
+    assert.equal(st.error, undefined);
+    assert.equal(st.sent, 2);
+    assert.deepEqual(state(), ['sent', 'sent']);
+    assert.equal(A.bbs.store.getMessage(nums[0])!.status, 'F');
+  });
+}
+
+test('mail counts as sent when the partner goes on with FQ or with its own proposals', async () => {
+  const p = A.bbs.partner('BB1BBB')!;
+  for (const after of [['FQ'], ['FA P KC2XYZ AA1AAA KC1USR 1_ONWARD 20', '']]) {
+    const m = A.bbs.post({ type: 'P', from: 'KC1USR', to: 'KC4REF', at: 'BB1BBB', subject: 'onward', body: 'x' })!;
+    const st = await fbbExchange(A.bbs, new PretendPartner(after), p, 'b1', true);
+    assert.equal(st.sent, 1, after[0]);
+    assert.equal(A.bbs.store.getMessage(m.num)!.status, 'F');
+  }
 });

@@ -9,7 +9,7 @@ DigiStation has [its own guide](../apps/digistation/docs/TECHNICAL.md).
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.32.
+Written for version 0.1.33.
 
 ## Contents
 
@@ -209,7 +209,7 @@ These keep a transmitter from staying on, a stranger out, or mail from getting l
 7. **Text from outside goes on a page as text**, never as HTML: use `h()` in `app.js`.
 8. **File names from outside** (files area, YAPP, 7PLUS, web) must not lead out of their folder.
 9. **A line has a maximum length** in every `channel.ts`, so nobody can fill the memory.
-10. **A message is marked "sent" only when the partner has it.**
+10. **A message is marked "sent" only when the partner has it:** after `FF`, `FQ` or its own proposals, never after an error.
 11. **Passwords and keys** do not go into the log or into statistics.
 12. **Whoever you link with must not suffer.** Mail, spots and chat go out to other people's systems at once. Try a change
     in forwarding or links between two of our own test stations first.
