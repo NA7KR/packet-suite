@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : Compression against files made by the real FBB.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

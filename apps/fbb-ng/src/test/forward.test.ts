@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Two whole BBSs that forward to each other, and a telnet user.
+ *
  * End to end: two BBSs in one process, a telnet user, and forwarding
  * between them in every protocol (B1, B, FBB ascii, MBL) and both directions.
  */
@@ -39,12 +41,14 @@ process.env.FBB_QUIET = '1';
 
 const PORT_A = 16301, PORT_B = 16302;
 
+/** A data folder with these settings. */
 function mkData(name: string, cfg: any) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `fbbng-${name}-`));
   fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg, null, 2));
   return dir;
 }
 
+/** Settings for one of the two BBSs, with the other as its partner. */
 function cfgFor(call: string, area: string, port: number, partner: any) {
   const c: any = defaultConfig();
   c.bbs.call = call;
@@ -77,13 +81,16 @@ after(() => {
   setTimeout(() => process.exit(0), 200).unref();
 });
 
+/** A telnet user: send() types a line, waitFor() waits for a text. */
 class Term {
   buf = '';
   sock: net.Socket;
+  /** Connect to a BBS. */
   constructor(port: number) {
     this.sock = net.connect({ host: '127.0.0.1', port });
     this.sock.on('data', d => { this.buf += d.toString('latin1').replace(/\xff[\xfb-\xfe]./gs, ''); });
   }
+  /** Wait until this text has come; gives everything up to there. */
   async waitFor(s: string | RegExp, ms = 5000) {
     const t0 = Date.now();
     for (;;) {
@@ -93,9 +100,11 @@ class Term {
       await new Promise(r => setTimeout(r, 20));
     }
   }
+  /** One line and Enter. */
   send(line: string) { this.sock.write(line + '\r\n'); }
   /** send a command and return everything up to the next prompt */
   async cmd(line: string) { this.buf = ''; this.send(line); return this.waitFor('AA1AAA BBS >'); }
+  /** Hang up. */
   close() { this.sock.destroy(); }
 }
 

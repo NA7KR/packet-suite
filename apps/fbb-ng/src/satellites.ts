@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Satellite elements, passes, and the REQKEP mail server.
+ *
  * Satellites, like FBB's satellite server with F6BVP's SATUPDAT and REQKEP:
  *
  *  - Keplerian elements (NASA two-line sets) come from AMSAT/KEPS bulletins
@@ -34,6 +36,7 @@ import { bus } from './bus';
 import { originBbs, type Bbs } from './core';
 import type { Message } from './db';
 
+/** Settings → Satellites. */
 export interface SatConfig {
   enabled: boolean;
   /** read two-line sets from bulletins to AMSAT, KEPS, KEP, KEPLER, SAT … */
@@ -50,7 +53,9 @@ export interface SatConfig {
   reqkep: boolean;
 }
 
+/** One satellite, as in the table. */
 export interface SatRow { catnr: number; name: string; line1: string; line2: string; epoch: number; source: string; updated: number; notes: string }
+/** One pass: rise, highest point and set, with the directions in degrees. */
 export interface Pass { aos: number; los: number; maxEl: number; maxAt: number; aosAz: number; losAz: number; maxAz: number }
 
 const KEPS_TO = /^(AMSAT|KEPS?|KEPLER|SAT|SATS|SATTV|SATELL|NASA|ELEMENTS)$/i;
@@ -111,6 +116,7 @@ export function locatorToLatLon(loc: string): { lat: number; lon: number } | nul
   return { lat, lon };
 }
 
+/** Where the satellite is at a time, seen from the observer. Null = the elements give no answer. */
 function lookAt(rec: sat.SatRec, t: number, gd: { latitude: number; longitude: number; height: number }) {
   const d = new Date(t);
   const pv = sat.propagate(rec, d);
@@ -164,17 +170,21 @@ export function track(row: Pick<SatRow, 'line1' | 'line2'>, lat: number, lon: nu
   return out;
 }
 
+/** The list of satellites and what keeps it up to date. */
 export class Satellites {
   private lastFetch = 0;
 
+  /** Make its table. */
   constructor(private bbs: Bbs) {
     bbs.store.db.exec(`CREATE TABLE IF NOT EXISTS satellites (
       catnr INTEGER PRIMARY KEY, name TEXT NOT NULL, line1 TEXT NOT NULL, line2 TEXT NOT NULL,
       epoch INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '')`);
   }
 
+  /** The settings of now. */
   get cfg(): SatConfig { return this.bbs.cfg.satellites; }
 
+  /** Every satellite by name. Users pick by the number in this order. */
   list(): SatRow[] { return this.bbs.store.db.prepare('SELECT * FROM satellites ORDER BY name COLLATE NOCASE').all() as unknown as SatRow[]; }
 
   /** By number in the list, catalogue number or name (case and spaces/dashes do not matter). */
@@ -213,14 +223,18 @@ export class Satellites {
     return r;
   }
 
+  /** Drop elements that are too old to be of use. */
   purge(): number {
     const cut = Date.now() - this.cfg.dropAfterDays * 86400_000;
     return Number(this.bbs.store.db.prepare('DELETE FROM satellites WHERE epoch < ?').run(cut).changes);
   }
 
+  /** The sysop's notes, such as frequencies. */
   setNotes(catnr: number, notes: string) { this.bbs.store.db.prepare('UPDATE satellites SET notes = ? WHERE catnr = ?').run(notes.slice(0, 4000), catnr); }
+  /** Take one off the list. */
   remove(catnr: number) { this.bbs.store.db.prepare('DELETE FROM satellites WHERE catnr = ?').run(catnr); }
 
+  /** Fetch the elements from the internet when it is time (`force` = now). Gives a text for the console. */
   async fetchCelestrak(force = false): Promise<string> {
     const g = this.cfg.celestrakGroup.trim();
     if (!this.cfg.enabled || !g) return 'CelesTrak is off';
@@ -242,6 +256,7 @@ export class Satellites {
     }
   }
 
+  /** Every hour: see if it is time. */
   tick() { if (this.cfg.enabled) void this.fetchCelestrak(); }
 
   /** Every new message: keps bulletins and REQKEP requests. */
@@ -256,6 +271,7 @@ export class Satellites {
     bus.info('sat', `#${msg.num} ${msg.from_call} > ${msg.to_call}: ${sets.length} two-line sets, ${r.added} new, ${r.updated} updated, ${r.old} not newer`);
   }
 
+  /** Answer a letter to REQKEP. */
   private reqkep(msg: Message) {
     this.bbs.store.setStatus(msg.num, 'K');
     const want = msg.subject.trim();

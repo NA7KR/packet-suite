@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Forwarding
+ * Purpose : What two BBSs say to each other while they exchange mail.
+ *
  * FBB forward protocol (F6FBB's FORWARD.DOC): ascii FBB, compressed B (v0)
  * and B1 (with CRC16 and resume offsets), plus MBL/RLI fallback for sending.
  */
@@ -28,10 +30,12 @@ import type { Message } from '../db';
 import { bus } from '../bus';
 import { lzhufDecode, lzhufEncode } from '../lzhuf';
 
+/** The four ways to forward, best first. */
 export type FwdMode = 'b1' | 'b' | 'fbb' | 'mbl';
 const SOH = 0x01, STX = 0x02, EOT = 0x04;
 const T = 300_000;
 
+/** The best way both sides know: the partner's setting and the letters in the other side's SID. */
 export function negotiate(pref: Partner['protocol'], flags: string): FwdMode {
   const f = flags.toUpperCase();
   if (pref === 'mbl' || !f.includes('F')) return 'mbl';
@@ -41,14 +45,17 @@ export function negotiate(pref: Partner['protocol'], flags: string): FwdMode {
   return 'fbb';
 }
 
+/** Our own SID with only the letters of the chosen way. */
 export function sidFor(bbs: Bbs, mode: FwdMode | 'auto') {
   const base = bbs.sid().slice(1, -1).split('-').slice(0, -1).join('-');
   const flags = mode === 'auto' || mode === 'b1' ? 'B1FHM$' : mode === 'b' ? 'BFHM$' : mode === 'fbb' ? 'FHM$' : 'HM$';
   return `[${base}-${flags}]`;
 }
 
+/** What one session did. */
 export interface FwdStats { sent: number; received: number; rejected: number; error?: string }
 
+/** The other side said something we cannot go on with; the session ends. */
 class ProtocolError extends Error {}
 
 /** We were called by a BBS that sent an F SID: they propose first. */
@@ -59,6 +66,7 @@ export async function answerForward(bbs: Bbs, ch: Channel, partner: Partner, rem
   bus.emit('forward:session', { partner: partnerKey(partner.call), direction: 'in', ...st, ts: Date.now() });
 }
 
+/** The two hex digits after "F>": all proposal bytes and this add up to 0. */
 const checksumOf = (lines: string[]) => {
   let s = 0;
   for (const l of lines) { for (const c of Buffer.from(l + '\r', 'latin1')) s = (s + c) & 0xff; }
@@ -100,6 +108,7 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
   let awaitingAck: Message[] = [];
   const offered = new Set<number>();
 
+  /** The next line that is not empty; null = the link is gone. */
   const readCmd = async () => {
     for (;;) {
       const l = await ch.readLine(T);
@@ -108,6 +117,7 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
       if (t) return t;
     }
   };
+  /** The other side went on, so it has what we sent last: mark it as sent. */
   const commit = () => {
     for (const m of awaitingAck) {
       bbs.store.setFwd(m.num, pc, 'sent');
@@ -235,8 +245,10 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
   return stats;
 }
 
+/** The answer to one proposal; `offset` = carry on from there. */
 interface Answer { code: '+' | '-' | '=' | 'R' | 'E' | 'H'; offset?: number }
 
+/** The answers in an FS line, one for each proposal. */
 export function parseFS(s: string): Answer[] {
   const out: Answer[] = [];
   for (let i = 0; i < s.length; i++) {
@@ -255,8 +267,10 @@ export function parseFS(s: string): Answer[] {
   return out;
 }
 
+/** One message that is offered to us. */
 interface Proposal { compressed: boolean; type: 'P' | 'B' | 'T'; from: string; at: string; to: string; bid: string; size: number }
 
+/** Read one FA / FB line; null = not a good one. */
 export function parseProposal(line: string): Proposal | null {
   const t = line.trim().split(/\s+/);
   if (t.length < 7) return null;
@@ -270,12 +284,14 @@ export function parseProposal(line: string): Proposal | null {
 
 // ---------------------------------------------------------------- data
 
+/** One message as plain text: title, text, Ctrl-Z. */
 function sendAscii(ch: Channel, m: Message) {
   ch.writeLine(m.subject);
   ch.write(wireText(m));
   ch.writeLine('\x1a');
 }
 
+/** Receive one message as plain text. */
 async function recvAscii(ch: Channel): Promise<{ title: string; text: string }> {
   const title = await ch.readLine(T);
   if (title === null) throw new ProtocolError('link lost reading title');
@@ -290,6 +306,10 @@ async function recvAscii(ch: Channel): Promise<{ title: string; text: string }> 
   return { title: title.trim(), text: lines.join('\n') };
 }
 
+/**
+ * One message packed for the B and B1 ways: title, blocks of compressed data, checksum. RC in bbs/session.ts sends
+ * the same.
+ */
 export function buildCompressed(m: Pick<Message, 'subject' | 'headers' | 'body'>, mode: 'b1' | 'b', offset = 0): Buffer {
   const text = wireText(m).replace(/\n/g, '\r\n');
   const comp = lzhufEncode(Buffer.from(text, 'latin1'), mode === 'b1' ? 1 : 0);
@@ -316,12 +336,15 @@ export function buildCompressed(m: Pick<Message, 'subject' | 'headers' | 'body'>
   return Buffer.concat(parts);
 }
 
+/** Send one packed message. */
 async function sendCompressed(ch: Channel, m: Message, mode: FwdMode, offset: number) {
   ch.writeBin(buildCompressed(m, mode === 'b' ? 'b' : 'b1', offset));
   await ch.drain(8192);
 }
 
+/** Receive one packed message; a wrong checksum or CRC ends the session, so nothing damaged is stored. */
 async function recvCompressed(ch: Channel, mode: FwdMode): Promise<{ title: string; text: string }> {
+  /** Exactly this many bytes. */
   const need = async (n: number) => {
     const b = await ch.readBytes(n, T);
     if (!b) throw new ProtocolError('link lost during compressed message');

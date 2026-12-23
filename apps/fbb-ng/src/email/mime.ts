@@ -15,14 +15,17 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Email gateway
+ * Purpose : Takes an email apart: headers, text and the new part of a reply.
+ *
  * Just enough MIME for the email gateway: headers (folded, RFC 2047 words), multipart bodies,
  * base64 / quoted-printable, charsets, and cutting a reply down to the new text.
  * No packages needed.
  */
 
+/** An email, taken apart. */
 export interface ParsedMail {
   /** header names lower-case, values unfolded, in order (first = top) */
   headers: [string, string][];
@@ -38,6 +41,7 @@ export function headersAll(m: ParsedMail, name: string): string[] {
   return m.headers.filter(([k]) => k === name.toLowerCase()).map(([, v]) => v);
 }
 
+/** The headers and the body; the empty line is between them. */
 function splitHead(raw: Buffer): { head: string; body: Buffer } {
   const s = raw.toString('latin1');
   let i = s.indexOf('\r\n\r\n'), skip = 4;
@@ -47,6 +51,7 @@ function splitHead(raw: Buffer): { head: string; body: Buffer } {
   return { head: s.slice(0, i), body: raw.subarray(i + skip) };
 }
 
+/** The header lines, with folded lines put back together. */
 function parseHeaders(head: string): [string, string][] {
   const out: [string, string][] = [];
   for (const line of head.replace(/\r\n/g, '\n').split('\n')) {
@@ -63,12 +68,14 @@ export function param(value: string, name: string): string {
   return m ? (m[1] ?? m[2] ?? '') : '';
 }
 
+/** Bytes to text. An unknown character set is read as Latin-1 rather than refused. */
 export function decodeCharset(b: Buffer, charset: string): string {
   const cs = (charset || 'us-ascii').toLowerCase().trim();
   if (cs === 'us-ascii' || cs === 'ascii') return b.toString('latin1');
   try { return new TextDecoder(cs, { fatal: false }).decode(b); } catch { return b.toString('latin1'); }
 }
 
+/** Undo quoted-printable. */
 function decodeQP(s: string): Buffer {
   const t = s.replace(/=\r?\n/g, '');
   const out: number[] = [];
@@ -79,6 +86,7 @@ function decodeQP(s: string): Buffer {
   return Buffer.from(out);
 }
 
+/** Undo the way the body was packed for sending. */
 function decodeBody(body: Buffer, cte: string): Buffer {
   const e = cte.toLowerCase().trim();
   if (e === 'base64') return Buffer.from(body.toString('latin1').replace(/[^A-Za-z0-9+/=]/g, ''), 'base64');
@@ -96,6 +104,7 @@ export function decodeWords(s: string): string {
     });
 }
 
+/** The text of an HTML mail; used only when there is no plain text. */
 function htmlToText(html: string): string {
   return html
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
@@ -105,8 +114,10 @@ function htmlToText(html: string): string {
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 }
 
+/** One part of a mail in several parts. */
 interface Part { headers: [string, string][]; body: Buffer }
 
+/** Every part that is not itself a container, at most 8 levels deep. */
 function leafParts(p: Part, out: Part[], depth = 0) {
   const ct = p.headers.find(([k]) => k === 'content-type')?.[1] ?? 'text/plain';
   const boundary = param(ct, 'boundary');
@@ -121,11 +132,13 @@ function leafParts(p: Part, out: Part[], depth = 0) {
   } else out.push(p);
 }
 
+/** Take a raw email apart. */
 export function parseMail(raw: Buffer): ParsedMail {
   const { head, body } = splitHead(raw);
   const headers = parseHeaders(head);
   const leaves: Part[] = [];
   leafParts({ headers, body }, leaves);
+  /** The first part of this type that is not an attachment. */
   const pick = (re: RegExp) => leaves.find(l => {
     const ct = l.headers.find(([k]) => k === 'content-type')?.[1] ?? 'text/plain';
     const disp = l.headers.find(([k]) => k === 'content-disposition')?.[1] ?? '';

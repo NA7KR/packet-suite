@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : BBS session
+ * Purpose : One connection from the greeting to the hang-up, with every command.
+ *
  * One user (or MBL-style BBS) connected to the BBS: login, then the FBB
  * command set. FBB-protocol BBSs are handed to the forwarder after their SID.
  */
@@ -37,6 +39,7 @@ import { locatorToLatLon, passes, track, type SatRow } from '../satellites';
 
 const CTRL_Z = '\x1a';
 
+/** Every connection starts here, whichever way it came in. The channel is always closed at the end. */
 export async function runInbound(bbs: Bbs, ch: Channel) {
   if (bbs.closing) {
     ch.writeLine(`*** ${bbs.call} BBS is shutting down. Please try again in a few minutes. 73!`);
@@ -54,6 +57,7 @@ export async function runInbound(bbs: Bbs, ch: Channel) {
   }
 }
 
+/** One connected user or BBS. */
 class Session {
   user!: User;
   sysop = false;
@@ -68,11 +72,16 @@ class Session {
 
   constructor(private bbs: Bbs, private ch: Channel) {}
 
+  /** The database. */
   private get store() { return this.bbs.store; }
+  /** The settings of now; they can change while someone is connected. */
   private get cfg() { return this.bbs.cfg; }
+  /** One line to the user. */
   private w(s = '') { this.ch.writeLine(s); }
+  /** How long to wait for a line before hanging up, in ms. */
   private idle() { return this.cfg.limits.idleTimeoutMin * 60_000; }
 
+  /** The whole visit: who is it, may they come in, the greeting, then one command at a time. */
   async run() {
     const ch = this.ch;
     if (this.bbs.channels.size > this.cfg.limits.maxChannels) {
@@ -176,6 +185,7 @@ class Session {
     }
   }
 
+  /** The prompt. A BBS gets a bare ">", which is what forwarding programs wait for. */
   private prompt() {
     if (this.isBbs) { this.w('>'); return; }
     const p = this.ch.state.startsWith('files') ? `${this.bbs.call} files /${this.cwd}>` : `(${this.store.nextNumber() - 1}) ${this.bbs.call} BBS >`;
@@ -184,6 +194,7 @@ class Session {
 
   // ------------------------------------------------------------------ login
 
+  /** Ask something and wait for the answer; null = they are gone or said nothing. */
   private async ask(q: string, timeout = 120_000) {
     this.ch.write(q);
     // packet terminals send whole lines, so the question gets its own line there; telnet and the web Terminal page
@@ -192,6 +203,7 @@ class Session {
     return this.ch.readLine(timeout);
   }
 
+  /** Sign in on telnet: three tries. Trusted nodes need only a callsign, but never get sysop rights that way. */
   private async telnetLogin(): Promise<boolean> {
     const ch = this.ch;
     this.w(`${SOFTWARE} ${VERSION} - ${this.bbs.call} BBS, ${this.cfg.bbs.qth}`);
@@ -279,6 +291,7 @@ class Session {
     return false;
   }
 
+  /** Tell about new mail and new bulletins after the greeting. */
   private mailNotice() {
     const mine = this.store.listMessages({ mineFor: this.user.call, status: ['N'], type: 'P' });
     if (mine.length) this.w(`You have ${mine.length} new message${mine.length > 1 ? 's' : ''}: ${mine.map(m => m.num).reverse().join(' ')}`);
@@ -288,6 +301,7 @@ class Session {
 
   // ------------------------------------------------------------------ paging
 
+  /** Many lines with a pause per page. False = the user stopped it. */
   private async out(lines: string[]): Promise<boolean> {
     const n = this.isBbs ? 0 : this.user.page_lines;
     let count = 0;
@@ -306,6 +320,10 @@ class Session {
 
   // ------------------------------------------------------------------ dispatch
 
+  /**
+   * One command line. The order matters: the satellite letters and the file server come first, and the read-only
+   * check comes before anything that changes something. False = the visit is over.
+   */
   private async dispatch(line: string): Promise<boolean | void> {
     const [word0, ...rest] = line.split(/\s+/);
     const word = word0.toUpperCase();
@@ -378,16 +396,19 @@ class Session {
 
   // ------------------------------------------------------------------ help / info
 
+  /** H, or H with a topic. */
   private async help(arg: string) {
     if (arg) { await this.out(helpFor(arg.toUpperCase(), this.sysop)); return; }
     await this.out(HELP(this.sysop));
   }
 
+  /** V without a number. */
   private version() {
     this.w(`${SOFTWARE} ${VERSION} (rebuild of F6FBB's FBB BBS) running on Node ${process.version}, ${process.platform}.`);
     this.w(`Forward protocols: FBB B1F compressed, FBB B0, FBB ascii, MBL/RLI. SID ${this.bbs.sid()}`);
   }
 
+  /** I: about this BBS, or I <call>: about a station. */
   private async info(args: string[]) {
     if (args[0]) {
       const call = args[0].toUpperCase();
@@ -410,6 +431,7 @@ class Session {
     ]);
   }
 
+  /** IH / IZ / IN: search the white pages by home BBS, zip or name. */
   private async wpSearch(word: string, args: string[]) {
     if (!args[0]) { this.w(`Usage: ${word} <pattern>`); return; }
     const all = this.store.wpSearch(args[0]);
@@ -422,6 +444,7 @@ class Session {
     await this.out(rows.map(e => `${e.call.padEnd(9)} ${String(e.name).padEnd(12)} ${String(e.zip).padEnd(8)} ${e.home_bbs}`));
   }
 
+  /** The J commands: stations heard, and the last connections. */
   private async heard(word: string) {
     if (word === 'JH') {
       const h = this.store.heardList(30);
@@ -435,6 +458,7 @@ class Session {
       `${r.call.padEnd(9)} ${r.port.padEnd(11)} ${fullDate(r.start)}  ${r.end ? fmtAge(r.end - r.start) : 'now'}`)]);
   }
 
+  /** Who is connected now. */
   private who() {
     this.w('Ch  Call       Port         Since   Doing');
     for (const c of this.bbs.channels) {
@@ -442,6 +466,7 @@ class Session {
     }
   }
 
+  /** STAT: how many messages and users. */
   private stats() {
     const c = this.store.countMessages();
     const sum = (pre: string) => Object.entries(c).filter(([k]) => k.startsWith(pre)).reduce((a, [, v]) => a + v, 0);
@@ -449,6 +474,7 @@ class Session {
     this.w(`Users: ${this.store.listUsers().length}. Connected now: ${this.bbs.channels.size}.`);
   }
 
+  /** The O commands: a user's own settings. */
   private options(word: string, args: string[]) {
     const u = this.user;
     if (word === 'O') {
@@ -492,6 +518,10 @@ class Session {
     } finally { this.ch.echo(true); }
   }
 
+  /**
+   * The N commands: name, home BBS, QTH, zip, locator. What is entered here also goes into the white pages and out in
+   * the WP updates.
+   */
   private setInfo(word: string, arg: string) {
     const u = this.user;
     if (!arg) {
@@ -519,6 +549,7 @@ class Session {
 
   // ------------------------------------------------------------------ connection filter (FBB C_FILTER)
 
+  /** The connection filter: first the external program if there is one, then the list. False = hang up. */
   private async connectFilter(isNew: boolean): Promise<boolean> {
     const cf = this.cfg.connectFilter;
     // the web Terminal page (signed in already) and forwarding partners are never filtered
@@ -576,6 +607,7 @@ class Session {
 
   // ------------------------------------------------------------------ satellites (FBB F → T menu)
 
+  /** The satellite pages: list, passes (T), elements (P), notes (C). */
   private async satCmd(what: string, args: string[]) {
     const sats = this.bbs.satellites;
     if (!sats || !this.cfg.satellites.enabled) { this.w('The satellite server is not available.'); return; }
@@ -648,12 +680,14 @@ class Session {
     else { this.w('Sorry.'); bus.warn('session', `${this.user.call} failed SYS challenge`); }
   }
 
+  /** T: call the sysop. The web console shows it and can answer. */
   private async talk(text: string) {
     this.w(`Paging ${this.cfg.bbs.sysopName}, please wait. The sysop will answer here if available.`);
     bus.emit('page', { id: this.ch.id, call: this.user.call, text, ts: Date.now() });
     bus.info('session', `${this.user.call} pages the sysop${text ? ': ' + text : ''}`);
   }
 
+  /** C: everyone who is in the conference sees every line. It ends with /EX. */
   private async conference() {
     const conf = this.bbs.conference;
     this.ch.setState('conference');
@@ -681,6 +715,7 @@ class Session {
 
   // ------------------------------------------------------------------ list
 
+  /** May this user see this message? Every command that shows or changes a message asks this first. */
   private canSee(m: Message) {
     if (this.sysop) return true;
     if (m.status === 'K' || m.status === 'H' || m.status === 'A') return false;
@@ -688,6 +723,7 @@ class Session {
     return true;
   }
 
+  /** The L commands. Only a bare L moves the "last listed" mark. */
   private async list(word: string, args: string[]): Promise<void> {
     const store = this.store;
     const vis = this.sysop ? undefined : this.user.call;
@@ -748,6 +784,7 @@ class Session {
     }
   }
 
+  /** Short items, five to a line. */
   private columns(items: string[]) {
     const out: string[] = [];
     for (let i = 0; i < items.length; i += 5) out.push(items.slice(i, i + 5).map(s => s.padEnd(15)).join(''));
@@ -756,6 +793,7 @@ class Session {
 
   // ------------------------------------------------------------------ read
 
+  /** R, RM, RN and V. Reading marks the message as read; a private message to this user also changes from N to Y. */
   private async read(word: string, args: string[]) {
     let nums: number[] = [];
     const verbose = word === 'V' || !!this.user.show_headers;
@@ -813,6 +851,7 @@ class Session {
 
   // ------------------------------------------------------------------ kill
 
+  /** K and KM. Killed messages stay until housekeeping removes them. */
   private kill(word: string, args: string[]) {
     if (word === 'KM') {
       const mine = this.store.listMessages({ mineFor: this.user.call, status: ['Y'], type: 'P' });
@@ -832,6 +871,7 @@ class Session {
     }
   }
 
+  /** HOLD, REL and UNKILL. Letting a message go also queues it for forwarding. */
   private sysStatus(args: string[], what: 'H' | 'release' | 'unkill') {
     for (const a of args) {
       const m = this.store.getMessage(Number(a));
@@ -843,6 +883,7 @@ class Session {
     }
   }
 
+  /** EU: change a user from the terminal. */
   private async editUser(args: string[]) {
     const call = args[0]?.toUpperCase();
     if (!call) { this.w('Usage: EU <call> [+sysop|-sysop|+bbs|-bbs|+excl|-excl|pw <password>]'); return; }
@@ -987,6 +1028,10 @@ class Session {
 
   // ------------------------------------------------------------------ file server
 
+  /**
+   * The full path of what the user typed, or null when it would leave the file server's folder. Every file command
+   * must use this.
+   */
   private resolvePath(p: string): string | null {
     const root = path.resolve(this.bbs.conf.filesRoot);
     const rel = p.startsWith('/') ? p.slice(1) : path.posix.join(this.cwd, p);
@@ -995,6 +1040,7 @@ class Session {
     return full;
   }
 
+  /** The file server. False = not one of its commands, so the main list may have it. */
   private async fileCommand(word: string, args: string[]): Promise<boolean> {
     if (!this.cfg.files.enabled) { this.w('The file server is not available.'); return true; }
     const root = path.resolve(this.bbs.conf.filesRoot);

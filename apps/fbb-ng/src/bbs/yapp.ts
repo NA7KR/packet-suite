@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : BBS session
+ * Purpose : YAPP file transfer to and from a user.
+ *
  * YAPP binary file transfer (WA7MBL), as in FBB's file server: YD / YU.
  * Supports YAPP-C checksums when the other side asks for them.
  */
@@ -27,6 +29,7 @@ const SOH = 0x01, STX = 0x02, ETX = 0x03, EOT = 0x04, ENQ = 0x05, ACK = 0x06, NA
 /** how long to wait for the other side's reply (after the link has carried what we sent) */
 export const yappTiming = { replyMs: 120_000 };
 
+/** Stop the transfer and say why. */
 async function cancel(ch: Channel, reason: string) {
   const r = Buffer.from(reason.slice(0, 200), 'latin1');
   ch.writeBin(Buffer.concat([Buffer.from([CAN, r.length]), r]));
@@ -48,6 +51,7 @@ async function reply(ch: Channel, ms = yappTiming.replyMs) {
   return ch.readBytes(2, ms);
 }
 
+/** The other side said no: read why, and confirm a cancel. */
 async function refused(ch: Channel, r: Buffer) {
   const why = await readReason(ch, r);
   if (r[0] === CAN) ch.writeBin(Buffer.from([ACK, 0x05]));   // CA

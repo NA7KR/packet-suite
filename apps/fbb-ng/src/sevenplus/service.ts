@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : 7PLUS
+ * Purpose : Puts files together from 7PLUS messages, and answers the mail servers.
+ *
  * 7PLUS collector (like FBB's 7pfbb + m_filter) and the REQDIR / REQFIL / 7PLSRV mail servers.
  *
  * Every message that arrives (or is written here) is scanned for 7PLUS parts, correction files
@@ -38,13 +40,16 @@ import * as c7 from './codec';
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 export const SERVER_NAMES = ['REQDIR', 'REQFIL', '7PLSRV', '7PSERV'];
 
+/** One file that is being collected, as in the table. */
 export interface SpRow {
   key: string; hdr_name: string; full_name: string; length: number; parts: number; block_lines: number;
   from_call: string; reply_at: string; first_seen: number; updated: number; status: 'collecting' | 'done' | 'failed';
   missing: number; parts_seen: string; requests: number; last_request: number; file: string; msgs: string;
 }
 
+/** The collector and the servers. */
 export class SevenPlus {
+  /** Make its table. */
   constructor(readonly bbs: Bbs) {
     bbs.store.db.exec(`CREATE TABLE IF NOT EXISTS sevenplus (
       key TEXT PRIMARY KEY, hdr_name TEXT NOT NULL, full_name TEXT NOT NULL, length INTEGER NOT NULL,
@@ -54,13 +59,20 @@ export class SevenPlus {
       last_request INTEGER NOT NULL DEFAULT 0, file TEXT NOT NULL DEFAULT '', msgs TEXT NOT NULL DEFAULT '')`);
   }
 
+  /** The settings of now. */
   get cfg() { return this.bbs.cfg.sevenPlus; }
+  /** The file server's folder. */
   get root() { return path.resolve(this.bbs.conf.filesRoot); }
+  /** Where finished files go. */
   get outDir() { return path.resolve(this.root, this.cfg.dir || '7plus'); }
+  /** Where parts wait for the others. */
   get partsDir() { return path.join(this.outDir, 'parts'); }
 
+  /** Every file, the newest first. */
   list(): SpRow[] { return this.bbs.store.db.prepare(`SELECT * FROM sevenplus ORDER BY updated DESC`).all() as unknown as SpRow[]; }
+  /** One file by its key (the 8.3 name without extension, in small letters). */
   get(key: string): SpRow | undefined { return this.bbs.store.db.prepare(`SELECT * FROM sevenplus WHERE key = ?`).get(key) as SpRow | undefined; }
+  /** Store a row and tell the web console. */
   private save(r: SpRow) {
     const keys = Object.keys(r) as (keyof SpRow)[];
     this.bbs.store.db.prepare(`INSERT OR REPLACE INTO sevenplus (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => r[k] as any));
@@ -69,6 +81,7 @@ export class SevenPlus {
 
   /** set while we post our own replies, so they are not scanned again */
   private posting = false;
+  /** Mail from the BBS itself. */
   private post(p: Omit<PostInput, 'type' | 'from'>) {
     this.posting = true;
     try { return this.bbs.post({ type: 'P', from: this.bbs.mailCall, ...p }); } finally { this.posting = false; }
@@ -94,11 +107,13 @@ export class SevenPlus {
     }
   }
 
+  /** The BBS to answer to; '' = the sender is one of our own users. */
   private replyAddress(msg: Message): string {
     const o = originBbs(msg.headers);
     return o && !this.bbs.isLocal(o) ? o : '';
   }
 
+  /** Keep one part, and start a new file when it is the first of it. Gives the key, or '' when there is nothing to do. */
   private savePart(msg: Message, s: Extract<c7.Segment, { kind: 'part' }>): string {
     const h = s.header;
     const key = c7.dosName(h.hdrName).base.toLowerCase();
@@ -130,6 +145,7 @@ export class SevenPlus {
     return key;
   }
 
+  /** Keep a correction file for a file we are collecting. Gives the key, or ''. */
   private saveCor(s: Extract<c7.Segment, { kind: 'cor' }>): string {
     const key = c7.dosName(s.cor.hdrName).base.toLowerCase();
     const row = this.get(key);
@@ -145,16 +161,19 @@ export class SevenPlus {
     return key;
   }
 
+  /** The parts and correction files on disk for one file. */
   private partFiles(key: string) {
     if (!fs.existsSync(this.partsDir)) return [];
     const re = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(p[0-9a-f]{2}|7pl|cor|c[0-9a-f]{2})$`, 'i');
     return fs.readdirSync(this.partsDir).filter(f => re.test(f));
   }
 
+  /** Delete those. */
   private removeParts(key: string) {
     for (const f of this.partFiles(key)) fs.rmSync(path.join(this.partsDir, f), { force: true });
   }
 
+  /** Put together what there is; the result also says what is missing. */
   private assembleKey(key: string) {
     const files = this.partFiles(key);
     const parts: c7.ParsedPart[] = [], cors: c7.ParsedCor[] = [];
@@ -226,6 +245,7 @@ export class SevenPlus {
     }
   }
 
+  /** One file: give up on it, or ask for the missing lines. */
   private tickRow(row: SpRow, now: number) {
     if (row.status !== 'collecting') return;
     if (this.cfg.giveUpDays > 0 && now - row.first_seen > this.cfg.giveUpDays * DAY) {
@@ -239,6 +259,7 @@ export class SevenPlus {
     }
   }
 
+  /** Drop a file from the list. A decoded file stays. */
   forget(key: string) {
     this.removeParts(key);
     this.bbs.store.db.prepare(`DELETE FROM sevenplus WHERE key = ?`).run(key);
@@ -274,6 +295,7 @@ export class SevenPlus {
     return found;
   }
 
+  /** Someone misses lines of a file we have: send the correction file. */
   private answerErr(msg: Message, err: c7.ErrReport) {
     // only error reports mailed to us (to the sysop, a server name or the BBS call), not ones passing through
     if (msg.type === 'B' || !this.bbs.isLocal(msg.at_bbs)) return;
@@ -292,10 +314,12 @@ export class SevenPlus {
   // -------------------------------------------------------------------------------------------
   // REQDIR / REQFIL / 7PLSRV
 
+  /** Is this a letter to one of our mail servers? */
   isServerRequest(msg: Message) {
     return this.bbs.cfg.servers.enabled && msg.type === 'P' && SERVER_NAMES.includes(msg.to_call) && this.bbs.isLocal(msg.at_bbs);
   }
 
+  /** The full path of a name in a letter, or null when it would leave the file server's folder. */
   private resolve(p: string): string | null {
     const rel = p.replace(/\\/g, '/').replace(/^\/+/, '');
     const full = path.resolve(this.root, rel || '.');
@@ -309,6 +333,7 @@ export class SevenPlus {
     return { arg: (m[1] ?? '').trim(), route: (m[2] ?? '').toUpperCase() };
   }
 
+  /** Answer a letter to REQDIR, REQFIL or 7PLSRV. The letter itself is killed. */
   serve(msg: Message) {
     const server = msg.to_call;
     const { arg, route } = this.parseTitle(msg.subject);
@@ -345,10 +370,12 @@ export class SevenPlus {
     }
   }
 
+  /** A letter to a server that holds an error report. */
   private onMessageErrOnly(msg: Message) {
     for (const s of c7.scanMessage(msg.body)) if (s.kind === 'err') this.answerErr(msg, s.err);
   }
 
+  /** The list of a folder. */
   private reqdir(arg: string, reply: (s: string, b: string) => void) {
     const dir = this.resolve(arg || '/');
     const shown = '/' + path.relative(this.root, dir ?? this.root).replace(/\\/g, '/');
@@ -371,6 +398,7 @@ export class SevenPlus {
   }
 }
 
+/** Would this look wrong as text? Then it goes as 7PLUS. */
 function isBinary(b: Buffer): boolean {
   const n = Math.min(b.length, 8192);
   let odd = 0;

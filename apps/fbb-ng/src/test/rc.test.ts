@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Reading compressed, and BBSs that come in through a node.
+ *
  * RC (read compressed) for terminal programs: over real telnet, each message comes as a
  * "#RC# num ..." line and one FBB B1 block that decodes to its R: lines and text.
  */
@@ -47,6 +49,7 @@ class Raw {
   buf = Buffer.alloc(0);
   private st = 0;
   sock = net.connect({ host: '127.0.0.1', port: PORT });
+  /** Connect to the test BBS. */
   constructor() {
     this.sock.on('data', (d: Buffer) => {
       const out: number[] = [];
@@ -58,6 +61,7 @@ class Raw {
       this.buf = Buffer.concat([this.buf, Buffer.from(out)]);
     });
   }
+  /** Wait until this text has come. */
   async waitText(re: RegExp, ms = 5000) {
     const t0 = Date.now();
     while (!re.test(this.buf.toString('latin1'))) {
@@ -65,6 +69,7 @@ class Raw {
       await new Promise(r => setTimeout(r, 20));
     }
   }
+  /** One line and Enter. */
   send(l: string) { this.sock.write(l + '\r'); }
 }
 

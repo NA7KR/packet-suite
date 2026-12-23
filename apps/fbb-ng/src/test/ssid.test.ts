@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : A BBS whose call on the air has an SSID.
+ *
  * A BBS on the air with an SSID (NA7KR-1): mail addresses, BIDs and forwarding logins use
  * the call without it, as in FBB, so mail for @NA7KR stays local.
  */

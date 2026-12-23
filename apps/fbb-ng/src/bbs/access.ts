@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : BBS session
+ * Purpose : Who may connect: the connection filter, its password question, and an external C_FILTER program.
+ *
  * Connection filter, like FBB's C_FILTER / CON_FILT add-on (Settings → Connection filter):
  *
  *   open      anyone may connect; listed calls with flag 0 are shut out, flag 1 must answer the password
@@ -44,8 +46,10 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
+/** One listed call. What the flag means depends on the mode, see above. */
 export interface FilterEntry { call: string; flag: 0 | 1; password: string }
 
+/** Settings → Connection filter. */
 export interface ConnectFilterConfig {
   mode: 'open' | 'closed' | 'readonly';
   calls: FilterEntry[];
@@ -53,8 +57,13 @@ export interface ConnectFilterConfig {
   program: string;
 }
 
+/** What happens to a caller; "challenge" = the password question comes first. */
 export type Verdict = 'ok' | 'deny' | 'challenge' | 'readonly';
 
+/**
+ * Decide about one caller. The SSID does not count. `ownPassword` = already signed in with a password, so no second
+ * question.
+ */
 export function verdict(cfg: ConnectFilterConfig, call: string, ownPassword: boolean): { v: Verdict; entry?: FilterEntry } {
   const base = call.toUpperCase().replace(/-\d+$/, '');
   const entry = (cfg.calls ?? []).find(e => e.call.toUpperCase().replace(/-\d+$/, '') === base);
@@ -84,6 +93,7 @@ export function makeChallenge(bbsCall: string, password: string, now = Math.floo
   return { line, want, stamp };
 }
 
+/** Is this the answer to the challenge: the five characters anywhere in it, or the MD5? */
 export function checkAnswer(answer: string, password: string, ch: { want: string; stamp: string }) {
   const a = answer.trim();
   if (ch.want && a.toUpperCase().includes(ch.want)) return true;

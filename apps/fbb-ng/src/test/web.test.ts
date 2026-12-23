@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : What users and the sysop can reach on the web page.
+ *
  * Web sign-in for BBS users: a sysop-set temporary password must be changed first, users only get
  * their own pages (Terminal, My account), the sysop keeps the console. Telnet: temporary password
  * forces a new one at login; NP changes it.
@@ -47,6 +49,7 @@ fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg));
 const B = boot(dir);
 after(async () => { await B.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   const body = await r.json();

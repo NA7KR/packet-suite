@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : What the BBS counts for its Stats page.
+ *
  * Stats page: what the BBS records (a stat_events table in fbb.db, optionally copied to MySQL) and
  * what the page shows. The log, the archive and the queries are shared with URONode-NG and Chat-NG
  * (packages/common). Messages are counted when they arrive, so housekeeping does not change the past.
@@ -41,6 +43,7 @@ export type { Range } from '@na7kr/packet-common/dist/stats';
 
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
+/** What the page gets: numbers per hour, day or month, totals, and lists. */
 export interface BbsStatsResult {
   buckets: { personal: number; bulletins: number; traffic: number; out: number; sessions: number; logins: number; users: number }[];
   totals: {
@@ -61,6 +64,7 @@ export interface BbsStatsResult {
   sources: { k: string; n: number }[];
 }
 
+/** Writes events down and makes the page's numbers from them. */
 export class BbsStats {
   readonly log: StatLog;
   readonly archive: StatsArchive;
@@ -68,6 +72,7 @@ export class BbsStats {
   private onFwd = (s: { partner: string; direction: string; sent?: number; received?: number; error?: string }) =>
     this.log.add('fwd', base(s.partner), s.direction, s.error ? 'failed' : 'ok', s.received ?? 0, s.sent ?? 0);
 
+  /** Open the log, fill in the past once, and listen for forwarding. */
   constructor(private bbs: Bbs) {
     this.log = new StatLog(bbs.store.db);
     this.archive = new StatsArchive(this.log, () => bbs.cfg.mysql, () => bbs.call, bus);
@@ -111,11 +116,15 @@ export class BbsStats {
     };
   }
 
+  /** Begin copying to MySQL, if that is on. */
   start() { this.archive.start(); }
+  /** Stop counting and close. */
   stop() { bus.off('forward:session', this.onFwd); this.bbs.store.onFwdSent = null; this.archive.stop(); this.log.close(); }
 
+  /** The page for a period. Who signed in is only there for a sysop. */
   get(range: Range, sysop: boolean) { return this.engine.get(range, sysop); }
 
+  /** A message came in. */
   message(m: Message) { this.log.add('msg_in', m.from_call, m.type, m.source ? base(m.source) : '', 1, 0, Date.now(), (m.subject ?? '').trim(), (m.to_call ?? '').toUpperCase()); }
 
   /** A user (not a partner BBS: those are forwarding sessions) on a channel; port is the channel's port ("radio:0"). */
@@ -123,6 +132,7 @@ export class BbsStats {
     return this.log.add('login', base(call), kind === 'ax25' ? 'RF' : kind, kind === 'ax25' ? port : '');
   }
 
+  /** The visit with this number is over. */
   logout(id: number) { this.log.end(id); }
 
   /** Once per column (0.1.17 added the subject, 0.1.18 who it is to): fill it in for messages counted before, while they are still on the BBS. */

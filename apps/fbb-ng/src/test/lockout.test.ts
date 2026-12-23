@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : A sysop and a BBS with the same callsign.
+ *
  * A sysop whose BPQ BBS has the same callsign (K7EK) must not lock themselves out:
  *  - a BBS flag on the sysop's own call doesn't hide the shared password (web and telnet still sign in),
  *  - the console refuses to tick "Is a BBS" on a sysop and points to Forwarding instead,
@@ -61,6 +63,7 @@ fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg));
 const B = boot(dir);
 after(async () => { await B.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   const cookie = r.headers.get('set-cookie')?.split(';')[0] ?? '';
@@ -70,6 +73,7 @@ async function signIn(call: string, password: string) {
   return { status: r.status, call: call_ };
 }
 
+/** A telnet user of the test BBS. */
 function telnet() {
   const s = net.connect(TEL, '127.0.0.1');
   let buf = '';

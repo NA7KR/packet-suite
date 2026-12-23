@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Connection filter, message filter and satellites.
+ *
  * The FBB add-ons: connection filter (C_FILTER), message filter (M_FILTER)
  * and the satellite server (SATUPDAT, REQKEP, F → T menu).
  */
@@ -56,10 +58,12 @@ fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(c, null, 2));
 const { bbs, forwarder } = boot(dir);
 after(() => { forwarder.stop(); setTimeout(() => process.exit(0), 200).unref(); });
 
+/** A telnet user: send() types a line, waitFor() waits for a text. */
 class Term {
   buf = '';
   sock = net.connect({ host: '127.0.0.1', port: PORT });
   constructor() { this.sock.on('data', d => { this.buf += d.toString('latin1').replace(/\xff[\xfb-\xfe]./gs, ''); }); }
+  /** Wait until this text has come; gives everything up to there. */
   async waitFor(s: string | RegExp, ms = 5000) {
     const t0 = Date.now();
     for (;;) {
@@ -69,7 +73,9 @@ class Term {
       await new Promise(r => setTimeout(r, 20));
     }
   }
+  /** One line and Enter. */
   send(line: string) { this.sock.write(line + '\r\n'); }
+  /** Hang up. */
   close() { this.sock.destroy(); }
 }
 
