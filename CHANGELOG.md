@@ -31,6 +31,8 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   when the port was switched off in the meantime.
 
 **FBB-NG**
+- Editing a partner no longer drops the "send" part of a connect script step that has both "expect" and "send", nor its
+  waiting time.
 - A message that a partner refuses every time no longer holds up the mail behind it. It goes last and alone, and is given
   up for that partner when the partner keeps taking other mail. The log says so.
 - MBL forwarding: "NO" counted as delivered, whatever the reason. Now only when the partner has the message already.

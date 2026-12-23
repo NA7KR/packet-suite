@@ -565,7 +565,9 @@ function editPartner(cfg, idx) {
     : JSON.parse(JSON.stringify(cfg.forwarding.partners[idx]));
   p.connect.script ??= [];
   p.connect.digis ??= [];
-  const scriptText = { v: p.connect.script.map(s => s.expect !== undefined ? `expect ${s.expect}` : `send ${s.send}`).join('\n') };
+  // a step can hold both: first it waits, then it sends
+  const asText = p.connect.script.flatMap(s => [...(s.expect !== undefined ? [`expect ${s.expect}`] : []), ...(s.send !== undefined ? [`send ${s.send}`] : [])]).join('\n');
+  const scriptText = { v: asText };
   const viaBox = h('div', { class: 'form-grid full' });
   /** The fields for the way we connect: telnet or a radio port. */
   const drawVia = () => viaBox.replaceChildren(...(p.connect.via === 'telnet'
@@ -597,7 +599,8 @@ function editPartner(cfg, idx) {
         p.connect.script = scriptText.v.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
           const m = /^(expect|send)\s?(.*)$/i.exec(l);
           if (!m) throw new Error(`script line "${l}" must start with expect or send`);
-          return m[1].toLowerCase() === 'expect' ? { expect: m[2] } : { send: m[2] };
+          const old = p.connect.script.find(s => s.expect === m[2] && s.timeoutSec);
+          return m[1].toLowerCase() === 'expect' ? { expect: m[2], ...(old ? { timeoutSec: old.timeoutSec } : {}) } : { send: m[2] };
         });
         const next = JSON.parse(JSON.stringify(cfg));
         if (isNew) next.forwarding.partners.push(p); else next.forwarding.partners[idx] = p;
