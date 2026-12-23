@@ -22,7 +22,7 @@
  *
  * Shared accounts: one password per callsign for FBB-NG, DXCluster-NG,
  * URONode-NG and Chat-NG on the same computer, and which of them each may
- * sign in to. The same file is in all four repos; keep them identical.
+ * sign in to. There is one copy, here.
  *
  * It is a small SQLite file (e.g. /var/lib/packet-accounts/accounts.db) that
  * the apps open together. A password change in any app is a change in
