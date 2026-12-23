@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The countries' bands, the modes' usual frequencies, and the check of what goes on the air.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests band plans, usual frequencies and the range check.
+ *
+ * The countries' bands, the modes' usual frequencies, and the check of what goes on the air.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COUNTRIES, checkRange, choices, findCountry, keyboardNow, onAir, sidebandAt, voiceNow, wsjtNow, type ModeNow } from '../shared/bandplan';
@@ -27,6 +32,7 @@ import { RTTY_DEFAULTS } from '../main/rttyengine';
 import { keyboardSignal } from '../main/signal';
 
 const C = (code: string) => findCountry(code)!;
+/** A keyboard mode with these settings, as the frequency bar gets it. */
 const now = (mode: KeyboardMode, p: Partial<RttySettings> = {}): ModeNow => {
   const s = { ...RTTY_DEFAULTS, ...p, mode };
   return keyboardNow(mode, s, keyboardSignal(s));

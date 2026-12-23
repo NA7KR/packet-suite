@@ -15,6 +15,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Scripts – Tests in the real app
+# Purpose : Compares our 7PLUS repair files with the original program.
+#
 # Cross-check our .err/.cor handling against the original 7PLUS 2.25.
 #   scripts/compat-7plus.sh /path/to/7plus
 # Needs `npm run build` first (uses dist/main/*.js).

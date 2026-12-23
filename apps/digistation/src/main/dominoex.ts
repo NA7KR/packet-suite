@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : DominoEX modem.
+ *
  * DominoEX (fldigi's IFK+ keyboard mode without FEC), written out from fldigi's src/dominoex/dominoex.cxx
  * and dominovar.cxx (GPL) so it works with fldigi:
  *
@@ -33,10 +36,15 @@
  */
 
 export const DOMINO_SPEEDS = ['DOM-M', 'DOM4', 'DOM5', 'DOM8', 'DOM11', 'DOM16', 'DOM22', 'DOM44', 'DOM88'] as const;
+/** A DominoEX mode by its name. */
 export type DominoSpeed = typeof DOMINO_SPEEDS[number];
 export const DOMINO_DEFAULT: DominoSpeed = 'DOM11';
 export const DOMINO_TONES = 18;
 
+/**
+ * One mode's numbers: fldigi's sample rate and symbol length, tone spacing factor, and what follows from them in baud
+ * and Hz.
+ */
 export interface DominoShape { rate: number; symlen: number; spaced: number; baud: number; spacing: number; bw: number }
 
 /** fldigi's sample rate, symbol length and tone spacing (in tone widths) for each speed */
@@ -53,6 +61,7 @@ export function isDominoSpeed(s: unknown): s is DominoSpeed { return DOMINO_SPEE
 /** what the screen calls a speed: "DominoEX 11", "DominoEX Micro" */
 export function dominoName(s: string) { return s === 'DOM-M' ? 'DominoEX Micro' : `DominoEX ${s.slice(3)}`; }
 
+/** The numbers of a mode; an unknown name gives the default mode. */
 export function dominoShape(speed: string): DominoShape {
   const [rate, symlen, spaced] = RAW[isDominoSpeed(speed) ? speed : DOMINO_DEFAULT];
   const baud = rate / symlen;
@@ -105,8 +114,10 @@ export function dominoDecode(code: number): number { return DECODE.get(code) ?? 
 const CHAR_STX = 2, CHAR_EOT = 4;
 const FLUSH_IDLES = 4;
 
+/** Mode and centre frequency. */
 export interface DominoParams { speed: string; centerHz: number }
 
+/** Text to audio. */
 export class DominoModulator {
   private shape: DominoShape;
   private micro: boolean;
@@ -115,18 +126,26 @@ export class DominoModulator {
   private phase = 0;
   private due = 0;           // fractional samples owed to the symbol clock
   private out: number[] = [];
+  /** `rate` is the output sample rate (48 kHz in DigiStation). */
   constructor(p: DominoParams, readonly rate: number, private level = 0.5) {
     this.shape = dominoShape(p.speed);
     this.micro = p.speed === 'DOM-M';
     this.center = p.centerHz;
   }
+  /** Symbols a second. */
   get baud() { return this.shape.baud; }
+  /** Changes frequency or level; a new speed needs a new modulator. */
   set(p: Partial<DominoParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
+  /** Hands over the audio made so far. */
   private take(): Float32Array { const w = Float32Array.from(this.out); this.out = []; return w; }
 
+  /**
+   * One symbol of one tone. Symbols are not a whole number of samples: `due` carries the fraction, so the speed stays
+   * exact.
+   */
   private tone(t: number) {
     const s = this.shape;
     const f = this.center - s.bw / 2 + (t + 0.5) * s.spacing;
@@ -140,10 +159,12 @@ export class DominoModulator {
       if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
     }
   }
+  /** One nibble: moves 2 + nibble tones up from the last tone, round the 18 (IFK+). */
   private symbol(sym: number) {
     this.prevTone = (this.prevTone + 2 + sym) % DOMINO_TONES;
     this.tone(this.prevTone);
   }
+  /** One character as its 1 to 3 nibbles. */
   private char(c: number, secondary = false) { for (const n of dominoNibbles(c, secondary)) this.symbol(n); }
 
   /**
@@ -179,6 +200,7 @@ export class DominoModulator {
   }
 }
 
+/** Receiver settings. */
 export interface DominoDemodOptions extends DominoParams { squelch?: number }
 
 const RATE_IN = 12000;
@@ -187,6 +209,7 @@ const EXTRA = 9;            // tones searched beyond each side of the signal (fl
 const MAX_NIBBLES = 3;
 const START_HOLD = 8;
 
+/** Audio at 12 kHz to text; see "Receive" at the top of this file. */
 export class DominoDemodulator {
   private shape!: DominoShape;
   private center = 1500;
@@ -229,6 +252,7 @@ export class DominoDemodulator {
     this.set(o);
   }
 
+  /** Changes settings; a new speed or frequency starts the receiver over. */
   set(o: Partial<DominoDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     const speed = o.speed ?? this.speedName;
@@ -243,6 +267,7 @@ export class DominoDemodulator {
   /** start afresh (after we transmitted): the timing is found again, and what prints waits for the sender's CR or STX */
   reset() { this.init(); }
 
+  /** Sets up the sliding DFTs for the mode and frequency. */
   private init() {
     const s = this.shape = dominoShape(this.speedName);
     this.symExact = (RATE_IN * s.symlen) / s.rate;
@@ -280,6 +305,7 @@ export class DominoDemodulator {
     this.heard = false;
   }
 
+  /** Takes audio: updates every bin with each sample, and decides a symbol at each symbol's end. */
   push(samples: Int16Array | Float32Array) {
     const N = this.N, P = PATHS, nb = this.nb, bins = this.bins, klo = this.klo;
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -321,11 +347,13 @@ export class DominoDemodulator {
     }
   }
 
+  /** A bin's magnitude `age` samples ago (at most two symbols are kept). */
   private mag(age: number, i: number) {
     const N2 = 2 * this.N;
     return this.pipe[(((this.pp - age) % N2 + N2) % N2) * this.nb + i];
   }
 
+  /** One symbol: finds its tone, and the nibble from the step since the last one. */
   private decide() {
     const nb = this.nb, P = PATHS;
     let avg = 0;
@@ -405,6 +433,7 @@ export class DominoDemodulator {
     if (c < 32 || c === 127) return;            // other control characters print nothing
     this.out(String.fromCharCode(c));
   }
+  /** Hands a character on, with the quality. */
   private out(ch: string) { this.heard = true; this.onChar(ch, this.quality); }
 
   /**

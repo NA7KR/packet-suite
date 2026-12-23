@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : Reads spots out of a cluster's text and matches the watch list.
+ *
  * Spots out of a DX cluster's telnet text, and the watch list matched against them.
  *
  *   live   "DX de W1AW:      14025.3  VP8LP        up 1                          2018Z FN31"
@@ -37,6 +40,7 @@ let ctyLoaded = false;
 let ctyOverride: string | undefined;
 export function useCtyFile(file: string | undefined) { ctyOverride = file; }
 
+/** Loads the country file once: the given one, the downloaded one, or the one that came with DigiStation. */
 export function loadCty(file?: string) {
   if (ctyLoaded) return;
   const f = file ?? ctyOverride ?? path.join(__dirname, 'cty.dat');
@@ -53,8 +57,10 @@ export function reloadCty() {
   try { loadCty(); } catch { /* no country file at all: lookups stay empty */ }
 }
 
+/** A spot as the cluster sent it; `freq` in kHz. */
 export interface RawSpot { time: number; freq: number; call: string; comment: string; spotter: string }
 
+/** A spot with band, mode and countries worked out. */
 export interface Spot extends RawSpot {
   band: string;
   mode: string;
@@ -102,6 +108,7 @@ export function parseSpotLine(line: string, now = Date.now()): RawSpot | null {
 
 // ---------------------------------------------------------------- watch list
 
+/** One entry of the watch list. */
 export interface Watch {
   /** local id */
   id: string;
@@ -143,6 +150,7 @@ export function enrich(s: RawSpot, watches: Watch[]): Spot {
   };
 }
 
+/** Whether a watch list entry fits a spot. Empty band and mode lists fit all. */
 function matches(w: Watch, call: string, prefix: string | undefined, band: string, mode: string): boolean {
   if (w.kind === 'country') { if (!prefix || prefix.toUpperCase() !== w.value.toUpperCase()) return false; }
   else if (!callMatches(w.value, call)) return false;

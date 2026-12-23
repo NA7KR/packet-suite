@@ -16,14 +16,21 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// AudioWorklet: collects mono samples (the context runs at 12 kHz) into 100 ms chunks.
+/*
+ * Part of : User interface – Sound
+ * Purpose : Collects received audio into pieces.
+ *
+ * AudioWorklet: collects mono samples (the context runs at 12 kHz) into 100 ms chunks.
+ */
 class Capture extends AudioWorkletProcessor {
+  /** Collects 1200 samples at a time. */
   constructor() {
     super();
     this.buf = new Float32Array(1200);
     this.n = 0;
   }
 
+  /** Called by the browser with each small block of audio. */
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (ch) {

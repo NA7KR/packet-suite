@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests that an AX.25 link gives up when it should.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Ax25Link, decodeFrame, encodeFrame } from '../main/ax25';

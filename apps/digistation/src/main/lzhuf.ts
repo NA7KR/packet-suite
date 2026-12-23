@@ -16,7 +16,11 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
-// LZHUF (adapted from F6FBB's lzhuf.c, GPL: see CREDITS.md) is shared with FBB-NG: one copy in
-// packages/common/src/lzhuf.ts, copied into src/main/common/ by scripts/copy-common.js before each build.
+/*
+ * Part of : Main process – Packet and terminal
+ * Purpose : Hands on the shared LZHUF compression (packages/common).
+ *
+ * LZHUF (adapted from F6FBB's lzhuf.c, GPL: see CREDITS.md) is shared with FBB-NG: one copy in
+ * packages/common/src/lzhuf.ts, copied into src/main/common/ by scripts/copy-common.js before each build.
+ */
 export * from './common/lzhuf';

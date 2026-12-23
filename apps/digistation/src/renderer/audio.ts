@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Sound
+ * Purpose : All sound in and out, and the alarm light.
+ *
  * Hidden audio window: captures the radio's audio input at 12 kHz and streams
  * it to the main process. Runs with no user gesture (autoplay policy relaxed
  * for this window only).
@@ -24,12 +27,19 @@
 import type { AlarmCmd, AlarmResult } from '../shared/types';
 import { blynclightReport, BLYNC_VENDORS } from '../shared/blynclight.js';
 
+/** Sound or light the SWR alarm. */
 interface AlarmMsg { cmd: 'alarm'; id: number; alarm: AlarmCmd }
+/** Play a whole transmission. `startMs` is the time it must start at, `label` the sound device. */
 interface PlayCmd { cmd: 'play'; id: number; samples: Float32Array; rate: number; startMs: number; label?: string; gain?: number }
+/** Change the level of what is playing. */
 interface GainCmd { cmd: 'gain'; gain: number }
+/** Play this piece right after the last one (keyboard modes and digital voice). */
 interface StreamCmd { cmd: 'stream'; samples: Float32Array; rate: number; label?: string }
+/** Play received voice on the speaker. */
 interface SpeakCmd { cmd: 'speak'; samples: Float32Array; rate: number; label?: string }
+/** Start the microphone. */
 interface MicCmd { cmd: 'micStart'; label?: string; rate: number }
+/** What preload/audio-preload.ts offers this window. Keep the two alike. */
 interface AudioBridge {
   samples(buf: ArrayBuffer, endMs: number, rate: number): void;
   mic(buf: ArrayBuffer, rate: number): void;
@@ -45,6 +55,7 @@ const bridge = (window as unknown as { audioBridge: AudioBridge }).audioBridge;
 let ctx: AudioContext | null = null;
 let stream: MediaStream | null = null;
 
+/** The sound devices, by name. */
 async function listDevices() {
   let devs = await navigator.mediaDevices.enumerateDevices();
   if (devs.some(d => d.kind === 'audioinput' && !d.label)) {
@@ -57,6 +68,7 @@ async function listDevices() {
   return { inputs: map('audioinput'), outputs: map('audiooutput') };
 }
 
+/** Stops receiving. */
 async function stop() {
   stream?.getTracks().forEach(t => t.stop());
   stream = null;
@@ -106,6 +118,7 @@ async function start(label?: string, rate = 12000) {
 let out: { ctx: AudioContext; label: string; rate: number } | null = null;
 let playing: { src: AudioBufferSourceNode; level: GainNode; id: number } | null = null;
 
+/** The output for this device and rate; kept open, because opening one takes time. */
 async function outputCtx(rate: number, label = '') {
   if (out && out.label === label && out.rate === rate && out.ctx.state !== 'closed') return out.ctx;
   if (out) await out.ctx.close().catch(() => undefined);
@@ -122,6 +135,7 @@ async function outputCtx(rate: number, label = '') {
 
 /** counts the stops: one that comes while the output is being opened counts too */
 let stops = 0;
+/** Stops what is playing, at once. */
 function stopPlay() {
   stops++;
   if (!playing) return;
@@ -131,6 +145,7 @@ function stopPlay() {
   bridge.played(p.id);
 }
 
+/** Plays a transmission, starting at its time. */
 async function play(c: PlayCmd) {
   stopPlay();
   const mine = stops;
@@ -165,6 +180,7 @@ let streamEnd = 0;
 let streamSrcs: AudioBufferSourceNode[] = [];
 /** counts the stops: a chunk whose output was still being opened then is not played */
 let cuts = 0;
+/** Queues a piece of audio behind the last one. */
 async function streamChunk(c: StreamCmd) {
   const mine = cuts;
   try {
@@ -184,6 +200,7 @@ async function streamChunk(c: StreamCmd) {
     src.onended = () => { streamSrcs = streamSrcs.filter(x => x !== src); };
   } catch { /* the next chunk tries again */ }
 }
+/** Drops all queued audio, at once. */
 function streamStop() {
   cuts++;
   for (const s of streamSrcs) { try { s.stop(); } catch { /* not started */ } }
@@ -194,6 +211,7 @@ function streamStop() {
 // ---------------------------------------------------------------- FreeDV: a microphone and a speaker, apart from the radio
 
 let mic: { ctx: AudioContext; stream: MediaStream } | null = null;
+/** Closes the microphone. */
 async function micStop() {
   if (!mic) return;
   const m = mic;
@@ -201,6 +219,7 @@ async function micStop() {
   m.stream.getTracks().forEach(t => t.stop());
   await m.ctx.close().catch(() => undefined);
 }
+/** Opens the microphone. */
 async function micStart(c: MicCmd) {
   await micStop();
   try {
@@ -228,6 +247,7 @@ async function micStart(c: MicCmd) {
 }
 
 let spk: { ctx: AudioContext; label: string; rate: number; end: number; srcs: AudioBufferSourceNode[] } | null = null;
+/** Queues received voice for the speaker. */
 async function speak(c: SpeakCmd) {
   try {
     const label = c.label ?? '';
@@ -256,6 +276,7 @@ async function speak(c: SpeakCmd) {
     src.onended = () => { sp.srcs = sp.srcs.filter(x => x !== src); };
   } catch { /* the next chunk tries again */ }
 }
+/** Drops the voice that is still queued. */
 function speakStop() {
   if (!spk) return;
   for (const s of spk.srcs) { try { s.stop(); } catch { /* not started */ } }
@@ -267,6 +288,7 @@ function speakStop() {
 
 let alarmSnd: { ctx: AudioContext; timer: number; key: string } | null = null;
 
+/** Starts or stops the alarm's sound. Gives 'on' when it can be heard. */
 async function alarmSound(c: AlarmCmd): Promise<string | undefined> {
   const key = `${c.device}|${c.tone}|${c.volume}`;
   if (c.on && c.sound && alarmSnd?.key === key) return alarmSnd.ctx.state === 'running' ? 'on' : undefined;
@@ -290,6 +312,7 @@ async function alarmSound(c: AlarmCmd): Promise<string | undefined> {
   const vol = (c.volume / 100) ** 2 * 0.5;
   // one cycle a second, scheduled ahead on the audio clock
   let t = ctx.currentTime + 0.05;
+  /** Plans the sound's next second or so. */
   const cycle = () => {
     while (t < ctx.currentTime + 1.5) {
       const f = osc.frequency, g = gain.gain;
@@ -314,7 +337,9 @@ async function alarmSound(c: AlarmCmd): Promise<string | undefined> {
   return name;
 }
 
+/** The part of WebHID used here (TypeScript does not know it). */
 type Hid = { getDevices(): Promise<HidDev[]>; requestDevice(o: { filters: { vendorId: number }[] }): Promise<HidDev[]> };
+/** A USB device in WebHID. */
 type HidDev = { productName: string; vendorId: number; opened: boolean; open(): Promise<void>;
   collections: { outputReports?: { reportId: number; items?: { reportSize: number; reportCount: number }[] }[] }[];
   sendReport(id: number, data: Uint8Array): Promise<void> };
@@ -332,6 +357,7 @@ async function blynclight(): Promise<HidDev | null> {
   return d;
 }
 
+/** Sets the Blynclight's colour and flashing. */
 async function alarmLight(c: AlarmCmd): Promise<string | undefined> {
   if (!c.light && !lightWasOn) return undefined;
   const d = await blynclight();
@@ -346,6 +372,7 @@ async function alarmLight(c: AlarmCmd): Promise<string | undefined> {
 }
 let lightWasOn = false;
 
+/** Does both and tells the main process how it went. */
 async function alarm(m: AlarmMsg) {
   const c = m.alarm, r: AlarmResult = {}, err: string[] = [];
   try { r.sound = await alarmSound(c); } catch (e) { err.push((e as Error).message); }

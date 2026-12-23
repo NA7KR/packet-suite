@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Start and settings
+ * Purpose : Opens web links, also on a computer with no browser.
+ *
  * Web links (the new-version note, the About box, cluster pages): in the computer's own browser when it has one,
  * otherwise in a DigiStation window. On a Linux desktop with no browser installed (a bare xrdp desktop, say)
  * xdg-open has nothing to open, and the click did nothing.
@@ -33,6 +36,7 @@ const BROWSERS = ['x-www-browser', 'firefox', 'firefox-esr', 'chromium', 'chromi
   'google-chrome-stable', 'brave-browser', 'microsoft-edge', 'microsoft-edge-stable', 'vivaldi', 'opera',
   'epiphany', 'epiphany-browser', 'falkon', 'konqueror', 'midori', 'qutebrowser', 'librewolf', 'waterfox'];
 
+/** Whether a program is on the PATH. */
 function onPath(name: string): boolean {
   for (const dir of (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(path.delimiter)) {
     if (!dir) continue;

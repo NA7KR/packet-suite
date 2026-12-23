@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Demos and stand-ins
+ * Purpose : DigiStation with made-up decodes and a pretend radio.
+ *
  * DigiStation with made-up FT8 decodes, a throwaway profile and a pretend radio, for trying remote control from a phone.
  * Transmitting is made up too: nothing is played, only the pretend radio is keyed, and the made-up stations answer.
  * DEMO_TRANSMIT=1: phones may transmit as well. DEMO_CONTROL=1: phones may change the frequency and the mode from the start (else turn it on in Settings → Remote access).

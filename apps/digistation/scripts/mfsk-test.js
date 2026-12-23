@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : MFSK on the keyboard screen.
+ *
  * End-to-end test of MFSK16 on the keyboard screen in the real app: an MFSK16 recording of K1ABC calling
  * CQ at 1510 Hz, through Chromium's fake microphone, a fake rigctld for PTT and mode, a fake HRD
  * Logbook (UDP) and a fake World Radio League API. Clicks near the signal, answers with F2, logs as
@@ -40,6 +43,7 @@ app.setPath('userData', userData);
 /** the speed to test (default MFSK16) */
 const SPEED = process.env.MFSK_SPEED || 'MFSK16';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

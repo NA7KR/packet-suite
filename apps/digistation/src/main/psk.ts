@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : PSK modem, all its variants.
+ *
  * PSK31, PSK63, PSK125 and PSK250 (BPSK, G3PLX): Varicode characters, each followed by "00".
  *   bit 0       the carrier's phase reverses (180°) during the symbol
  *   bit 1       the phase stays as it is
@@ -104,12 +107,14 @@ export class VaricodeDecoder {
     if (ch === '\r') return '';
     return ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? '' : ch;
   }
+  /** Waits for the next "00" before it prints again. */
   reset() { this.bits = ''; this.zeros = 0; this.synced = false; }
 }
 
 // ---------------------------------------------------------------- transmit
 
 export const PSK_MODES = ['PSK31', 'PSK63', 'PSK125', 'PSK250', 'PSK500', 'PSK1000', 'QPSK31', 'QPSK63', 'QPSK125', 'QPSK250', 'QPSK500', 'PSK125R', 'PSK250R', 'PSK500R', 'PSK1000R', 'PSK63F', 'PSK125C12', 'PSK250C6', 'PSK500C2', 'PSK500C4', 'PSK800C2', 'PSK1000C2', '8PSK125', '8PSK250', '8PSK500', '8PSK1000', '8PSK125F', '8PSK125FL', '8PSK250F', '8PSK250FL', '8PSK500F', '8PSK1000F', '8PSK1200F', 'PSK63RC4', 'PSK63RC5', 'PSK63RC10', 'PSK63RC20', 'PSK63RC32', 'PSK125RC4', 'PSK125RC5', 'PSK125RC10', 'PSK125RC12', 'PSK125RC16', 'PSK250RC2', 'PSK250RC3', 'PSK250RC5', 'PSK250RC6', 'PSK250RC7', 'PSK500RC2', 'PSK500RC3', 'PSK500RC4', 'PSK800RC2', 'PSK1000RC2', 'OFDM500F', 'OFDM750F', 'OFDM2000F', 'OFDM2000', 'OFDM3500'] as const;
+/** A mode by name. */
 export type PskMode = typeof PSK_MODES[number];
 export const PSK_BAUD: Record<PskMode, number> = { PSK31: 31.25, PSK63: 62.5, PSK125: 125, PSK250: 250, PSK500: 500, PSK1000: 1000, QPSK31: 31.25, QPSK63: 62.5, QPSK125: 125, QPSK250: 250, QPSK500: 500, PSK125R: 125, PSK250R: 250, PSK500R: 500, PSK1000R: 1000, PSK63F: 62.5, PSK125C12: 125, PSK250C6: 250, PSK500C2: 500, PSK500C4: 500, PSK800C2: 800, PSK1000C2: 1000, '8PSK125': 125, '8PSK250': 250, '8PSK500': 500, '8PSK1000': 1000, '8PSK125F': 125, '8PSK125FL': 125, '8PSK250F': 250, '8PSK250FL': 250, '8PSK500F': 500, '8PSK1000F': 1000, '8PSK1200F': 16000 / 13, PSK63RC4: 62.5, PSK63RC5: 62.5, PSK63RC10: 62.5, PSK63RC20: 62.5, PSK63RC32: 62.5, PSK125RC4: 125, PSK125RC5: 125, PSK125RC10: 125, PSK125RC12: 125, PSK125RC16: 125, PSK250RC2: 250, PSK250RC3: 250, PSK250RC5: 250, PSK250RC6: 250, PSK250RC7: 250, PSK500RC2: 500, PSK500RC3: 500, PSK500RC4: 500, PSK800RC2: 800, PSK1000RC2: 1000, OFDM500F: 62.5, OFDM750F: 125, OFDM2000F: 125, OFDM2000: 250, OFDM3500: 250 };
 export const isPskMode = (m: string | undefined): m is PskMode => (PSK_MODES as readonly string[]).includes(m ?? '');
@@ -247,6 +252,7 @@ export const PSKR_SHAPE: Record<string, { depth: number; dcd: number }> = {
   PSK125R: { depth: 40, dcd: 128 }, PSK250R: { depth: 80, dcd: 256 }, PSK500R: { depth: 160, dcd: 512 }, PSK1000R: { depth: 160, dcd: 512 },
 };
 
+/** Mode and centre frequency. */
 export interface PskParams {
   mode: PskMode; centerHz: number;
   /** 8PSK: fldigi's pilot tone (its "vestigial carrier", off unless set there too): a carrier one baud below,
@@ -272,6 +278,7 @@ export const QPSK_TURN: ReadonlyArray<readonly [number, number]> = [[-1, 0], [0,
 /** Bits to code values: one per bit, from a 5-bit shift register. */
 export class QpskEncoder {
   private reg = 0;
+  /** One bit in, the two code bits (0 to 3) out. */
   encode(bit: number) { this.reg = ((this.reg << 1) | (bit ? 1 : 0)) & ((1 << QK) - 1); return QPSK_OUT[this.reg]; }
 }
 
@@ -290,6 +297,7 @@ export class QpskViterbi {
   private spare: Uint8Array[] = Array.from({ length: 1 << (QK - 1) }, () => new Uint8Array(QPSK_DELAY));
   private filled = 0;
 
+  /** Metrics of the four phases for one symbol; gives the bit decided some symbols back, or -1 at first. */
   push(m: ArrayLike<number>): number {
     const N = 1 << (QK - 1);
     for (let n = 0; n < N; n++) {
@@ -315,6 +323,7 @@ export class QpskViterbi {
     return this.paths[best][0];
   }
 
+  /** Forgets every path. */
   reset() { this.metric.fill(0); for (const p of this.paths) p.fill(0); this.filled = 0; }
 }
 
@@ -335,6 +344,7 @@ export class PskModulator {
   private enc = new QpskEncoder();
   constructor(private p: PskParams, private rate = 48000, private level = 0.5) {}
 
+  /** Changes settings; a new mode empties the interleaver. */
   set(p: Partial<PskParams> & { level?: number }) {
     if (p.mode && p.mode !== this.p.mode) this.rinlv = null;
     if (p.mode) this.p.mode = p.mode;
@@ -344,12 +354,19 @@ export class PskModulator {
   }
   private pilotPh = 0;
 
+  /** Symbols a second. */
   get baud() { return PSK_BAUD[this.p.mode]; }
+  /** Four phases. */
   get qpsk() { return isQpsk(this.p.mode); }
+  /** Robust PSK, on one carrier or several. */
   get pskr() { return isPskr(this.p.mode) || isPskrMc(this.p.mode); }
+  /** Number of carriers. */
   get carriers() { return pskCarriers(this.p.mode); }
+  /** Eight phases. */
   get psk8() { return is8psk(this.p.mode); }
+  /** 8PSK with error correction. */
   get psk8fec() { return is8pskFec(this.p.mode); }
+  /** The OFDM mode, whose carriers turn by four phases (fldigi's xPSK). */
   get xpsk() { return isXpsk(this.p.mode); }
   /** one carrier or several */
   private send(t: (readonly [number, number])[]) { return this.carriers > 1 ? this.mcTurns(t) : this.turns(t); }
@@ -388,6 +405,7 @@ export class PskModulator {
     }
     return this.send(turns);
   }
+  /** Text as Latin-1 codes. */
   private codes(t: string): number[] {
     // MFSK's Varicode, a new line as CR LF; past Latin-1 as ?
     const codes: number[] = [];
@@ -398,6 +416,7 @@ export class PskModulator {
     }
     return codes;
   }
+  /** Joins pieces of audio. */
   private join(parts: Float32Array[]) {
     const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
     let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
@@ -406,6 +425,7 @@ export class PskModulator {
 
   // ---- PSK-R: data bits through the code and interleaver, two BPSK symbols each
   private inlv() { return (this.rinlv ??= new Interleaver(2, rShape(this.p.mode).depth, true)); }
+  /** PSK-R: each bit through the code and the interleaver gives two. */
   private rbits(data: number[]): number[] {
     const out: number[] = [];
     for (const b of data) {
@@ -414,9 +434,11 @@ export class PskModulator {
     }
     return out;
   }
+  /** Characters in MFSK's varicode, which PSK-R uses. */
   private rchars(codes: number[]): number[] { return codes.flatMap(c => variBits(c)); }
   /** fldigi's idle when there is nothing to send: a NUL, a 1 and 32 zeros */
   private static readonly RIDLE = [...variBits(0), 1, ...new Array(32).fill(0)];
+  /** Bits as phase turns: 1 keeps the phase, 0 reverses it. */
   private bpsk(bits: number[]) {
     const t = bits.map(b => (b ? QPSK_TURN[2] : QPSK_TURN[0]));
     return this.carriers > 1 ? this.mcTurns(t) : this.turns(t);
@@ -427,6 +449,7 @@ export class PskModulator {
   /** symbols since the preamble began (fldigi's acc_symbols) */
   private mcAcc = 0;
   private mcRe: number[] = []; private mcIm: number[] = []; private mcPh: number[] = [];
+  /** Shares phase turns among the carriers. A group that is not full waits for the next call. */
   private mcTurns(turns: (readonly [number, number])[]): Float32Array {
     const N = this.carriers, spb = this.rate / this.baud, sep = pskSep(this.p.mode) * this.baud;
     if (this.mcRe.length !== N) { this.mcRe = new Array(N).fill(1); this.mcIm = new Array(N).fill(0); this.mcPh = new Array(N).fill(0); }
@@ -528,6 +551,7 @@ export class PskModulator {
     return out;
   }
 
+  /** Text to audio, coded as the mode wants it. */
   text(t: string) {
     if (this.psk8fec) return this.fsym(this.rchars(this.codes(t)));
     if (this.psk8) return this.sym8(this.rchars(this.codes(t)));
@@ -587,6 +611,7 @@ export class PskModulator {
 
 // ---------------------------------------------------------------- receive
 
+/** Receiver settings. */
 export interface PskDemodOptions extends PskParams {
   /** 0..1: print only while the signal is at least this clear (0 = everything) */
   squelch?: number;
@@ -684,21 +709,26 @@ export class PskDemodulator {
   private inRate: number;
   private up = 1;
   private upFir: Float64Array = new Float64Array(0); private upBuf: Float64Array = new Float64Array(0); private upPos = 0; private upN = 0;
+  /** `onChar` gets each character with its quality. */
   constructor(o: PskDemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
     this.inRate = rate;
     this.o = { squelch: 0, afcHz: 25, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as Required<PskDemodOptions>;
     this.setup();
   }
 
+  /** How far the AFC has moved from the frequency set. */
   get offsetHz() { return this.afc; }
+  /** The settings in use (a copy). */
   get params(): Required<PskDemodOptions> { return { ...this.o }; }
 
+  /** Changes settings; a new mode or frequency starts the receiver over. */
   set(p: Partial<PskDemodOptions>) {
     const retune = (p.mode !== undefined && p.mode !== this.o.mode) || (p.centerHz !== undefined && p.centerHz !== this.o.centerHz);
     Object.assign(this.o, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)));
     if (retune) this.setup();
   }
 
+  /** Sets up filters, decoders and buffers for the mode. */
   private setup() {
     const baud = PSK_BAUD[this.o.mode];
     this.up = this.inRate / baud < 12 ? 4 / 3 : 1;
@@ -752,6 +782,7 @@ export class PskDemodulator {
   /** phases per symbol: 2 for BPSK, 4 for QPSK, 8 for 8PSK (the power that takes the data out) */
   private get order() { return isQpsk(this.o.mode) || isXpsk(this.o.mode) ? 4 : is8psk(this.o.mode) ? 8 : 2; }
 
+  /** Takes audio, resampled first for the fastest modes, and mixes the carrier down. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     if (this.o.pilot && this.o.afcHz > 0 && this.o.mode.startsWith('8PSK')) this.pilotAfc(samples, scale);
@@ -778,6 +809,7 @@ export class PskDemodulator {
    * with no pilot (or noise) leaves the tuning alone.
    */
   private pil = { n: 0, re: new Float64Array(11), im: new Float64Array(11), ph: new Float64Array(11), last: -1 };
+  /** 8PSK's pilot tone: measures 11 frequencies around it and tunes to the strongest. */
   private pilotAfc(samples: Int16Array | Float32Array, scale: number) {
     const P = this.pil, L = this.inRate, baud = PSK_BAUD[this.o.mode];
     for (let k = 0; k < samples.length; k++) {
@@ -980,6 +1012,7 @@ export class PskDemodulator {
     return Float64Array.from(out);
   }
 
+  /** One baseband sample: filters it and finds the symbol timing from the amplitude. */
   private filtered(i0: number, q0: number) {
     this.ringI[this.ringPos] = i0; this.ringQ[this.ringPos] = q0;
     this.ringPos = (this.ringPos + 1) % SEARCH_N;
@@ -1010,6 +1043,7 @@ export class PskDemodulator {
     if (shift) { const m = Float64Array.from(this.mag); for (let k = 0; k < this.sps; k++) this.mag[k] = m[(k + shift) % this.sps]; }
   }
 
+  /** One symbol: its phase turn becomes bits, and corrects the AFC and the quality. */
   private symbol(I: number, Q: number) {
     // phase change since the last symbol: near 0 = bit 1, near 180° = bit 0
     const re = I * this.prevI + Q * this.prevQ;

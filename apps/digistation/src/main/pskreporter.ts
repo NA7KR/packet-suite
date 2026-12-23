@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Sends the stations heard to PSK Reporter.
+ *
  * PSK Reporter spotting: the stations DigiStation decodes go to report.pskreporter.info (port 4739), as
  * WSJT-X and fldigi send them, in the IPFIX format pskreporter.info documents: a receiver record (my call,
  * grid, program) and one sender record per station heard (call, frequency, SNR, mode, grid, time).
@@ -40,12 +43,14 @@ const fieldSpec = (id: number, len: number) => {
   return b;
 };
 const VAR = 0xffff;
+/** Says which fields the receiver record has. */
 function rxTemplate() {
   // options template set (id 3): template 0x9992, 4 fields, 0 scope fields
   const body = Buffer.concat([u16(RX_SET), u16(4), u16(0),
     fieldSpec(2, VAR), fieldSpec(4, VAR), fieldSpec(8, VAR), fieldSpec(9, VAR)]);
   return set(3, body);
 }
+/** Says which fields a sender record has. */
 function txTemplate() {
   // template set (id 2): template 0x9993, 7 fields
   const flowStart = Buffer.alloc(4); flowStart.writeUInt16BE(150, 0); flowStart.writeUInt16BE(4, 2); // IANA flowStartSeconds
@@ -63,8 +68,10 @@ function set(id: number, body: Buffer) {
   return Buffer.concat([h, body, Buffer.alloc(pad)]);
 }
 
+/** A station heard. */
 export interface Spot { call: string; freqHz: number; snr: number; mode: string; grid: string; time: number }
 
+/** Who heard it. */
 export interface Receiver { call: string; grid: string; software: string; antenna?: string }
 
 /** one IPFIX message with the receiver record and the spots (templates included when asked) */
@@ -106,6 +113,7 @@ export function senderOf(msg: string, mode: string): { call: string; grid: strin
   return { call, grid: GRID.test(g) && g !== 'RR73' ? g : '' };
 }
 
+/** Collects spots and sends them every five minutes. */
 export class PskReporter {
   private spots = new Map<string, Spot>();
   private timer: NodeJS.Timeout | null = null;
@@ -122,6 +130,7 @@ export class PskReporter {
   /** for tests: where to send */
   constructor(private rx: () => Receiver, private host = PSKR_HOST, private port = PSKR_PORT, private intervalMs = 300_000) {}
 
+  /** Settings changed: what is waiting is sent before switching off or between UDP and TCP. */
   apply(enabled: boolean, tcp: boolean) {
     if (enabled === this.on && tcp === this.useTcp) return;
     if (this.on) void this.flush();
@@ -135,6 +144,7 @@ export class PskReporter {
     this.timer = setInterval(() => void this.flush(), this.intervalMs + Math.floor(Math.random() * 10_000));
   }
 
+  /** Whether spots are collected. */
   get enabled() { return this.on; }
 
   /**
@@ -186,6 +196,7 @@ export class PskReporter {
     return sent;
   }
 
+  /** Sends one packet, connecting first for TCP. */
   private send(pkt: Buffer): Promise<void> {
     if (!this.useTcp) {
       this.udp ??= dgram.createSocket('udp4').on('error', e => { this.lastError = e.message; });
@@ -203,6 +214,7 @@ export class PskReporter {
     });
   }
 
+  /** Stops the timer and closes the connection. */
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;

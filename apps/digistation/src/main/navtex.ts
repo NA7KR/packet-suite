@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : NAVTEX and SITOR-B receiver.
+ *
  * NAVTEX and SITOR-B (SITOR collective B mode, CCIR 476 / ITU-R M.476 and M.540), receive only: written out from
  * fldigi's src/navtex/navtex.cxx (GPL).
  *
@@ -37,6 +40,7 @@
  */
 
 export const NAVTEX_MODES = ['NAVTEX', 'SITORB'] as const;
+/** NAVTEX or SITOR-B. */
 export type NavtexMode = typeof NAVTEX_MODES[number];
 export const NAVTEX_DEFAULT: NavtexMode = 'NAVTEX';
 export function isNavtexMode(s: unknown): s is NavtexMode { return NAVTEX_MODES.includes(s as NavtexMode); }
@@ -118,6 +122,7 @@ export function navtexSubject(b2: string): string {
 
 // ---------------------------------------------------------------- transmit (for the tests)
 
+/** Makes test signals. DigiStation does not transmit NAVTEX: only tests and the check script use this. */
 export class NavtexModulator {
   private phase = 0;
   private out: number[] = [];
@@ -132,6 +137,7 @@ export class NavtexModulator {
       if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
     }
   }
+  /** Characters of 7 bits, the lowest first. */
   private bits(codes: number[]) {
     for (let c of codes) for (let j = 0; j < 7; j++, c >>= 1) this.sine(1 / BAUD, c & 1 ? this.centerHz + DEVIATION : this.centerHz - DEVIATION);
   }
@@ -161,6 +167,7 @@ class Tone {
   private re: Float64Array; private im: Float64Array;
   private i = 0; private sr = 0; private si = 0;
   constructor(n: number) { this.re = new Float64Array(n); this.im = new Float64Array(n); }
+  /** Mixes one sample down by the tone and gives the average size over the last bit. */
   run(v: number, step: number): number {
     const c = Math.cos(this.phase), s = Math.sin(this.phase);
     const r = v * c - v * s, q = v * c + v * s;
@@ -175,11 +182,13 @@ class Tone {
   }
 }
 
+/** Receiver settings. */
 export interface NavtexDemodOptions { mode: string; centerHz: number; reverse?: boolean }
 
 /** the header of the message being received */
 export interface NavtexHeader { origin: string; subject: string; number: number }
 
+/** Audio to text; see "The receiver" at the top of this file. */
 export class NavtexDemodulator {
   private sitorB = false;
   private center = 1000;
@@ -220,6 +229,7 @@ export class NavtexDemodulator {
   quality = 0;
   private sig = 0; private noise = 1e-9;
 
+  /** `onChar` gets each character with the quality. */
   constructor(o: NavtexDemodOptions, private onChar: (ch: string, quality: number) => void, rate = 12000) {
     this.rate = rate;
     this.bitLen = rate / BAUD;
@@ -229,6 +239,7 @@ export class NavtexDemodulator {
     this.nextLate = (this.bitLen * 2) / 5;
     this.set(o);
   }
+  /** Changes settings while running. */
   set(o: Partial<NavtexDemodOptions>) {
     if (o.mode !== undefined) this.sitorB = o.mode === 'SITORB';
     if (o.centerHz !== undefined) this.center = o.centerHz;
@@ -236,11 +247,13 @@ export class NavtexDemodulator {
   }
   /** "synchronising" or "reading" */
   get locked() { return this.state === 'READ_DATA'; }
+  /** Looks for a signal afresh. */
   reset() {
     this.bits.fill(0); this.cursor = 0; this.state = 'SYNC'; this.errors = 0; this.shift = false; this.msg = ''; this.inMessage = false;
     this.held = null; this.clean = 0;
   }
 
+  /** Takes audio: filters both tones, and reads a bit early, on time and late to keep the clock. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 32767 / 32768 : 32767;
     const w = (2 * Math.PI) / this.rate, c = this.center;
@@ -316,6 +329,7 @@ export class NavtexDemodulator {
     if (slope) { this.nextEarly += slope; this.nextPrompt += slope; this.nextLate += slope; }
   }
 
+  /** The 7 bits at a place as a code. */
   private code(at: number, v: ArrayLike<number> = this.bits) { let c = 0; for (let i = 0; i < 7; i++) if (v[at + i] > 0) c |= 1 << i; return c; }
 
   // fldigi's handle_bit_value()
@@ -413,6 +427,7 @@ export class NavtexDemodulator {
     this.lastCode = code;
   }
 
+  /** Prints a character. Text before a start is held until ZCZC, or enough good characters, show that it is real. */
   private print(c: string) {
     if (c === '\r') return;
     if (this.held === null) { this.onChar(c, this.quality); return; }

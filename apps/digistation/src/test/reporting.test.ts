@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Settings → Reporting and the Logging options: the WSJT-X UDP messages, PSK Reporter packets, log form.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests WSJT-X's UDP protocol and PSK Reporter.
+ *
+ * Settings → Reporting and the Logging options: the WSJT-X UDP messages, PSK Reporter packets, log form.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';

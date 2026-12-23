@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : What each WSJT-X mode needs: periods, decoder and frequencies.
+ *
  * The WSJT-X modes DigiStation decodes (with WSJT-X's own decoders) and
  * what they need: T/R period choices, decoder and flags, submodes, when to
  * decode, and the usual dial frequencies.
@@ -34,6 +37,7 @@ export const DEFAULT_FOX: FoxSettings = { slots: 3, order: 'distance', moreCq: t
 
 /** Maidenhead locator (4 or 6 chars) → great-circle distance in km. */
 export function gridKm(a: string, b: string): number | null {
+  /** A locator's middle, as latitude and longitude in radians; null when it is not a locator. */
   const ll = (g: string) => {
     const s = g.toUpperCase();
     if (!/^[A-R]{2}\d{2}([A-X]{2})?$/.test(s)) return null;
@@ -49,6 +53,7 @@ export function gridKm(a: string, b: string): number | null {
   return Math.round(d * 6371);
 }
 
+/** What DigiStation knows about a WSJT-X mode. */
 export interface ModeDef {
   id: DigiMode;
   label: string;

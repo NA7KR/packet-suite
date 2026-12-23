@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The digital voice screen.
+ *
  * The FreeDV screen: the mode, Start (receive), Talk, whether the decoder is locked and the SNR, and
  * where things are: the codec2 and RADE tools, the speaker and the microphone.
  */
@@ -27,10 +30,12 @@ import { createFreqBar } from './freqbar.js';
 import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
 
+/** The digital voice screen, as app.ts uses it. */
 export interface FreeDvView { tab: HTMLElement; view: HTMLElement; shown(): void; refresh(): void }
 
 const clean = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+/** Makes the screen. */
 export function createFreeDvView(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): FreeDvView {
   let st: FreeDvStatus = { running: false, talking: false, mode: settings().freedv?.mode ?? 'RADE', sync: false };
   const fs = (): FreeDvSettings => settings().freedv ?? {};
@@ -51,6 +56,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
 
   /** why Talk was refused: stays until it works, as a passing note is easily missed */
   let refused = '';
+  /** Saves a setting. */
   const set = async (p: Partial<FreeDvSettings>) => {
     try { st = await api.freedvSet(p); } catch (e) { toast(clean(e), 'err'); }
     render();
@@ -83,11 +89,13 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const micSel = h('select', { title: 'The microphone you talk into' }) as HTMLSelectElement;
   speakerSel.onchange = () => void set({ speakerLabel: speakerSel.value });
   micSel.onchange = () => void set({ micLabel: micSel.value });
+  /** Fills a list of sound devices; one that is gone stays in it, marked. */
   const fill = (sel: HTMLSelectElement, list: { label: string }[], cur: string | undefined, none: string) => {
     sel.replaceChildren(h('option', { value: '' }, none), ...list.map(d => h('option', { value: d.label }, d.label)));
     if (cur && !list.some(d => d.label === cur)) sel.append(h('option', { value: cur }, `${cur} (not found)`));
     sel.value = cur ?? '';
   };
+  /** Reads the sound devices. */
   async function loadDevices() {
     try {
       const d = await api.audioDevices();
@@ -111,6 +119,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
 
   const freq = createFreqBar(api, settings, () => ({ mode: voiceNow(st.mode), dialHz: st.dialHz, busy: st.talking, rigMode: sb => sb }), dialHz => { st = { ...st, dialHz }; render(); });
 
+  /** Draws the state. */
   function render() {
     freq.update();
     modeSel.value = st.mode;

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mode scanner
+ * Purpose : Asks an AI what a recording is, when the user clicks Ask.
+ *
  * Asking an AI what a clip's signal is: only when the user clicks Ask, with the
  * clip's picture (PNG) and what the scanner measured, to the AI the user set up
  * in Settings, with their own key. Claude goes through Anthropic's API; any
@@ -25,7 +28,9 @@
  */
 import type { AiSettings } from '../shared/types';
 
+/** The answer, and which model gave it. */
 export interface AiAnswer { by: string; text: string }
+/** Asks Claude; passed in so tests need no network. */
 export type AskClaude = (key: string | undefined, model: string, png: Buffer, text: string) => Promise<string>;
 
 /** OpenAI-style chat: the picture as a data URL, the question as text */

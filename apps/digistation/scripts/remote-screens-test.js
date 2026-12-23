@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : Remote access from end to end.
+ *
  * Remote control, the whole way on this computer: the introduction server, DigiStation with made-up decodes (remote-demo.js) and
  * Edge or Chrome at phone size as the phone. The real screens must show, live; nothing may be changed until the station allows it and the phone
  * took control, and then only the frequency, the mode and the receiver; transmitting is a setting of its own, and stops when the phone is lost. A second browser signs in with the password and has to be allowed.

@@ -1,4 +1,27 @@
-/* The phone page with a station that answers slowly, and with a server that isn't there. Needs Edge. Run: node scripts/remote-slow-test.js */
+/**
+ * File Name remote-slow-test.js
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The phone page with a slow station or no server.
+ *
+ * The phone page with a station that answers slowly, and with a server that isn't there. Needs Edge. Run: node scripts/remote-slow-test.js
+ */
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
 const { WebSocket } = require('ws');

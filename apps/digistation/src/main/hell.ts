@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Feld Hell modem and its variants.
+ *
  * Feld Hell and its variants, as fldigi sends them (written out from fldigi's src/feld/feld.cxx and its 7x7
  * font, GPL).
  *
@@ -40,10 +43,12 @@ export const HELL_DOT_RATE = HELL_COLUMN * HELL_COLUMN_RATE;     // 245 dots a s
 export const HELL_BW = 295;
 
 export const HELL_MODES = ['FELDHELL', 'SLOWHELL', 'HELLX5', 'HELLX9', 'FSKH245', 'FSKH105', 'HELL80'] as const;
+/** A Hell mode by its name. */
 export type HellMode = typeof HELL_MODES[number];
 export const HELL_DEFAULT: HellMode = 'FELDHELL';
 export function isHellMode(m: unknown): m is HellMode { return HELL_MODES.includes(m as HellMode); }
 
+/** One mode's numbers. */
 export interface HellShape {
   colRate: number; dotRate: number;
   /** two tones (shift apart, Hz), not the carrier on and off */
@@ -194,18 +199,22 @@ export function hellColumns(ch: string): number[] {
   return [0, ...hellGlyph(ch), 0];
 }
 
+/** Mode and centre frequency. */
 export interface HellParams { centerHz: number; mode?: string }
 
+/** Text to painted columns to audio. */
 export class HellModulator {
   private center: number;
   private shape: HellShape;
   private phase = 0;
   private counter = 0;           // fldigi's txcounter: a dot ends when it passes 1
   private prev = 0;
+  /** `rate` is the output sample rate. */
   constructor(p: HellParams, readonly rate: number, private level = 0.5) {
     this.center = p.centerHz;
     this.shape = hellShape(p.mode ?? HELL_DEFAULT);
   }
+  /** Changes frequency or level; a new mode needs a new modulator. */
   set(p: Partial<HellParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
@@ -240,6 +249,7 @@ export class HellModulator {
     this.prev = cur;
   }
 
+  /** Columns of 14 dots to audio, from the bottom dot up. */
   private columns(cols: number[]): Float32Array {
     const out: number[] = [];
     for (const col of cols) {
@@ -259,11 +269,13 @@ export class HellModulator {
   }
   /** the start and the end of a transmission: three dots, as fldigi sends */
   preamble(): Float32Array { return this.text('...'); }
+  /** The end of a transmission: three dots. */
   postamble(): Float32Array { return this.text('... '); }
   /** nothing to send: one empty column (the carrier off; FSK: the upper tone) */
   idle(): Float32Array { return this.columns([0]); }
 }
 
+/** Receiver settings. */
 export interface HellDemodOptions extends HellParams { squelch?: number }
 
 const RATE_IN = 12000;
@@ -299,10 +311,12 @@ export class HellDemodulator {
   ratio = 0;
   /** the receiver's measure of the signal-to-noise, dB (reads low: see measure) */
   snrDb = -99;
+  /** `onColumn` gets every column of 14 pixels, painted by the screen. */
   constructor(o: HellDemodOptions, private onColumn: (col: Uint8Array, quality: number) => void) {
     this.set({ mode: HELL_DEFAULT, ...o });
     if (this.len === 1) this.init();
   }
+  /** Changes settings; a new mode starts the receiver over. */
   set(o: Partial<HellDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     if (o.centerHz !== undefined) this.center = o.centerHz;
@@ -311,6 +325,7 @@ export class HellDemodulator {
       this.init();
     }
   }
+  /** Sets up the filters for the mode. */
   private init() {
     this.shape = hellShape(this.modeName);
     const L = this.len = Math.max(2, Math.round(RATE_IN / this.shape.filterHz));
@@ -320,6 +335,7 @@ export class HellDemodulator {
     this.pr = this.pi = this.fsum = this.fn = this.pin = this.ptot = this.inBand = this.total = 0;
     this.row = 0; this.quality = this.ratio = 0;
   }
+  /** Takes audio at 12 kHz: mixes it down, filters it and measures each dot. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     const inc = (2 * Math.PI * this.center) / RATE_IN, L = this.len, s = this.shape;
@@ -392,6 +408,7 @@ export class HellDemodulator {
     this.snrDb = 10 * Math.log10(this.ratio + 1e-12);
     this.quality = Math.max(0, Math.min(1, (this.snrDb + (this.shape.fsk ? 12 : 21)) / 10));
   }
+  /** One pixel; a full column goes out, blank when the signal is below the squelch. */
   private put(v: number) {
     this.col[this.row++] = v;
     if (this.row < HELL_COLUMN) return;

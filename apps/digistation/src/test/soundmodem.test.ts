@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the packet modem.
+ *
  * DigiStation's own packet modem: frames out and back in at 1200, 300 and 9600 Bd, in noise and with a sound card
  * a little fast; our 1200 Bd audio read by the scanner's separate packet decoder; the channel kept clear.
  */
@@ -44,6 +47,7 @@ function skew(x: Float32Array, ppm: number) {
 const frames = (n: number) => Array.from({ length: n }, (_, i) =>
   new Uint8Array(encodeFrame({ dest: { call: 'APRS', ssid: 0 }, src: { call: 'N0CALL', ssid: i % 16 }, digis: [], control: 0x03, pid: 0xf0, info: Buffer.from(`Test frame ${i}: THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789 ~~~~~ |||||`) } as never)));
 
+/** Frames through the modem and back, with noise and a sound card that is a little off. */
 function loop(speed: PacketSpeed, snrDb: number, ppm = 0, n = 8) {
   const sent = frames(n);
   const m = new SoundModem({ speed, txDelayMs: 100 }, async () => {});

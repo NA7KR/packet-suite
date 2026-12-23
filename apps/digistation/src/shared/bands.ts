@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The amateur bands as logs name them, and reading a dial frequency someone typed.
+/*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : Band names, and reading a frequency that was typed.
+ *
+ * The amateur bands as logs name them, and reading a dial frequency someone typed.
+ */
 
 const BANDS: [string, number, number][] = [
   ['2190m', 0.1357, 0.1378], ['630m', 0.472, 0.479], ['160m', 1.8, 2.0], ['80m', 3.5, 4.0], ['60m', 5.06, 5.45],

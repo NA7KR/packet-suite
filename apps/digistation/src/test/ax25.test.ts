@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests AX.25 frames and links, over a line that loses frames.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Ax25Link, decodeFrame, encodeFrame, frameToText, kissEncode, KissDecoder, U } from '../main/ax25';
@@ -54,6 +58,7 @@ function pair(lossRate: number, seed = 7) {
   const a = new Ax25Link({ mycall: 'NA7KR', remote: 'N0BBS-1', digis: ['N7DIG-2'], t1: 60, t3: 2000, n2: 40, window: 4, paclen: 128 });
   const b = new Ax25Link({ mycall: 'N0BBS-1', remote: 'NA7KR', digis: ['N7DIG-2'], t1: 60, t3: 2000, n2: 40, window: 4, paclen: 128, listen: true });
   let sentFrames = 0, lost = 0;
+  /** Carries frames from one side to the other, losing some. */
   const wire = (from: Ax25Link, to: Ax25Link) => from.on('frame', (buf: Buffer) => {
     sentFrames++;
     if (rnd() < lossRate) { lost++; return; }

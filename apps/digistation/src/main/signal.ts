@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Where the keyboard screen's signal lies in the audio.
+ *
  * Where the keyboard screen's signal is in the audio, and how wide it is, with its mode, speed and frequency as set:
  * for checking what goes on the air against the country's bands (shared/bandplan.ts).
  */
@@ -27,6 +30,7 @@ import { isPskMode, pskHalfWidth } from './psk';
 import { CONTESTIA_DEFAULT, OLIVIA_DEFAULT, oliviaShape } from './olivia';
 import { MT63_DEFAULT, mt63Shape } from './mt63';
 
+/** Where the keyboard screen's signal lies in the audio, and how wide it is. */
 export function keyboardSignal(rs: RttySettings): AudioSignal {
   const s = { ...RTTY_DEFAULTS, ...rs }, mode = s.mode ?? 'RTTY';
   // SSTV: from the sync tone (1200 Hz) to white (2300 Hz), and a little each side
@@ -35,6 +39,7 @@ export function keyboardSignal(rs: RttySettings): AudioSignal {
   const mid = (key && Number(s[key])) || (mode === 'WEFAX' ? 1900 : mode === 'NAVTEX' || mode === 'HELL' ? 1000 : mode === 'CW' ? 700 : 1500);
   return { mid, width: width() };
 
+  /** The mode's bandwidth in Hz. */
   function width(): number {
     if (isPskMode(mode)) return 2 * pskHalfWidth(mode);
     switch (mode) {

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : 7PLUS files: joining parts, error reports and corrections.
+ *
  * DigiStation's 7PLUS layer over the clean-room codec (codec7plus.ts, written
  * from docs/7plus-format.md only). It adds what a terminal needs on top:
  *
@@ -49,6 +52,7 @@ export function safeFileName(n: string): string {
 
 // ---------------------------------------------------------------- encode
 
+/** One part, ready to send. */
 export interface EncodedPart {
   part: number;
   parts: number;
@@ -57,6 +61,7 @@ export interface EncodedPart {
   lines: string[];
 }
 
+/** A file as 7PLUS parts. */
 export interface EncodeResult {
   baseName: string;
   hdrName: string;
@@ -65,6 +70,7 @@ export interface EncodeResult {
 
 export const DEFAULT_LINES_PER_PART = 138;
 
+/** Encodes a file in parts of this many lines. */
 export function encode7plus(fileName: string, data: Buffer, linesPerPart = DEFAULT_LINES_PER_PART, mtime = new Date()): EncodeResult {
   const total = Math.ceil(data.length / 62);
   // One part: leave the block size to the codec (the whole file), as 7PLUS does without a split size.
@@ -80,6 +86,7 @@ export function encode7plus(fileName: string, data: Buffer, linesPerPart = DEFAU
 
 // ---------------------------------------------------------------- reading parts
 
+/** What a part's header line says. */
 export interface PartHeader {
   part: number;
   parts: number;
@@ -91,6 +98,7 @@ export interface PartHeader {
   extended: boolean;
 }
 
+/** A part read from text, with the lines that passed their checks. */
 export interface ParsedPart {
   header: PartHeader;
   headerCrcOk: boolean;
@@ -164,6 +172,7 @@ function fixMarker(line: string): string {
   return repairLine(line, l => markerGood(l) && l.slice(0, 7) === line.slice(0, 7), TEXT_CHARS) ?? line;
 }
 
+/** A data line, repaired when one character is wrong and only one repair fits. */
 function fixData(line: string): string {
   if (dataCrcOk(line)) return line;
   return repairLine(line, dataGood, DIGIT_CHARS) ?? line;
@@ -235,8 +244,10 @@ export function parseAllParts(text: string): ParsedPart[] {
 
 // ---------------------------------------------------------------- decoding
 
+/** Lines missing in one part. */
 export interface MissingInfo { part: number; lines: number[] }
 
+/** An error report (.err): which lines are missing. */
 export interface ErrReport {
   /** 8.3 header name, upper case */
   hdrName: string;
@@ -248,12 +259,14 @@ export interface ErrReport {
   missing: MissingInfo[];
 }
 
+/** The file, or what is missing. */
 export type DecodeResult =
   | { ok: true; name: string; data: Buffer; mtime?: Date }
   | { ok: false; error: string; missingParts: number[]; badLines: MissingInfo[]; report?: ErrReport };
 
 const plural = (n: number, w: string) => `${w}${n === 1 ? '' : 's'}`;
 
+/** A part in the codec's own form. */
 function toCodecPart(p: ParsedPart): codec.ParsedPart {
   const h = p.header;
   return {
@@ -262,6 +275,7 @@ function toCodecPart(p: ParsedPart): codec.ParsedPart {
   };
 }
 
+/** Line numbers counted over the whole file, sorted into parts. */
 function byPart(abs: number[], blockLines: number): MissingInfo[] {
   const m = new Map<number, number[]>();
   for (const a of abs) {
@@ -304,11 +318,13 @@ export function decode7plus(parts: ParsedPart[]): DecodeResult {
 
 // ---------------------------------------------------------------- error reports (.err)
 
+/** The text of an error report, for the sender of the file. */
 export function makeErrReport(r: ErrReport): string {
   const abs = r.missing.flatMap(m => m.lines.map(l => (m.part - 1) * r.blockLines + l));
   return codec.makeErr({ hdrName: r.hdrName, fullName: r.fullName, blockLines: r.blockLines, length: r.size, timestamp: r.timestamp ?? 0 }, abs);
 }
 
+/** Reads an error report. */
 export function parseErrReport(text: string): ErrReport | null {
   const e = codec.parseErr(text);
   if (!e) return null;
@@ -327,6 +343,7 @@ export function makeCorrection(r: ErrReport, data: Buffer): string {
   }, r.timestamp);
 }
 
+/** The lines of a correction file (.cor). */
 export interface Correction {
   hdrName: string;
   size: number;
@@ -338,6 +355,7 @@ export interface Correction {
 
 export const isCorrection = (text: string) => /(^|[\r\n])7PLUS correction:/.test(text);
 
+/** Reads a correction file. */
 export function parseCorrection(text: string): Correction | null {
   const c = codec.parseCor(text);
   if (!c) return null;

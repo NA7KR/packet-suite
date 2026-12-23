@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : JTTY on the keyboard screen.
+ *
  * End-to-end test of JTTY on the keyboard screen in the real app: a JTTY recording through
  * Chromium's fake microphone (made here with DigiStation's own JTTY encoder, which matches WSJT-X
  * 3.3.0-beta11 bit for bit; with noise, 20 Hz off where we click), a fake rigctld for PTT and mode,
@@ -37,6 +40,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

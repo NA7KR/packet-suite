@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the names of saved SSTV pictures.
+ *
  * SSTV picture files: the name has the time, mode and dial frequency, is read back the same, older names
  * (no frequency) still list, and only plain file names in the folder can be read or deleted.
  */

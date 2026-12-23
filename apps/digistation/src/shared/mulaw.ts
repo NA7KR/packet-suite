@@ -16,8 +16,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* Speech to and from a phone (remote.ts, phone.html): G.711 mu-law, one byte a sample. */
+/*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : Packs speech for a phone.
+ *
+ * Speech to and from a phone (remote.ts, phone.html): G.711 mu-law, one byte a sample.
+ */
 
+/** 16-bit audio to 8 bits (G.711 µ-law). */
 export function toMulaw(s: Int16Array): Uint8Array {
   const o = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) {
@@ -27,6 +33,7 @@ export function toMulaw(s: Int16Array): Uint8Array {
   return o;
 }
 
+/** And back. */
 export function fromMulaw(b: Uint8Array): Int16Array {
   const o = new Int16Array(b.length);
   for (let i = 0; i < b.length; i++) {

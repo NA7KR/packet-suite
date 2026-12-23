@@ -1,4 +1,4 @@
-/*
+/**
  * File Name yapp-test.js
  * DigiStation
  * Copyright (c) 2026 NA7KR
@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : YAPP against a real BBS.
+ *
  * YAPP against a real FBB-NG BBS, through the real app over telnet: YD a file (received
  * automatically into Downloads) and YU it back (the ⇡ YAPP send).
  *   DS_YAPP_BBS=host:port:call:password DS_YAPP_FILE=/public/x.bin DS_YAPP_LOCAL=<same file here>

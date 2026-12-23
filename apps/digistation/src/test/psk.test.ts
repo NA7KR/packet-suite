@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the PSK modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { VARICODE, encodeVaricode, VaricodeDecoder, PskModulator, PskDemodulator, PskMode, QpskEncoder, QpskViterbi, QPSK_DELAY, QPSK_OUT, PSKR_SHAPE, PSK8_DCD, PSK8F_SHAPE, PSKR_MC, PSK_MC, PSK_BAUD, PSK8_PILOT_DB, OFDM, pskSep } from '../main/psk';
@@ -23,12 +27,14 @@ import { VariDecoder, variBits } from '../main/mfskcore';
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 
+/** How the test signal is made. */
 interface Sig { snrDb?: number; offsetHz?: number; seed?: number; lead?: number; mode?: PskMode; centerHz?: number }
 
 /** Our transmitter at 12 kHz: preamble, text, postamble, with noise and a tuning error added. */
@@ -49,6 +55,7 @@ function signal(text: string, o: Sig = {}) {
   return out;
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(audio: Float32Array, o: { mode?: PskMode; centerHz?: number; squelch?: number; afcHz?: number } = {}) {
   let text = '';
   const d = new PskDemodulator({ mode: o.mode ?? 'PSK31', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0, afcHz: o.afcHz }, ch => { text += ch; });
@@ -208,6 +215,7 @@ function fldigiQpsk(text: string, baud: number, freq: number) {
   const svp: [number, number][] = Array.from({ length: 16 }, (_, i) => [Math.cos(Math.PI + (i * Math.PI) / 8), Math.sin(Math.PI + (i * Math.PI) / 8)]);
   let shreg = 0, prev: [number, number] = [1, 0], ph = 0;
   const out: number[] = [];
+  /** One symbol, as fldigi's transmitter shapes it. */
   const txSymbol = (sym: number) => {
     sym = ((4 - sym) & 3) * 4;                              // !reverse, then sym *= 4
     const [a, b] = svp[sym & 15];
@@ -394,6 +402,7 @@ function fldigiPskr(mode: string, text: string) {
   const encode = (bit: number) => { reg = ((reg << 1) | bit) & 0x7f; return par(reg & 0x6d) | (par(reg & 0x4f) << 1); };
   const size = 2, tab = new Uint8Array(size * size * depth);
   const at = (k: number, i: number, j: number) => size * size * k + size * i + j;
+  /** fldigi's interleaver. */
   const inlvSymbols = (sy: number[]) => {
     for (let k = 0; k < depth; k++) {
       for (let i = 0; i < size; i++) for (let j = 0; j < size - 1; j++) tab[at(k, i, j)] = tab[at(k, i, j + 1)];
@@ -515,6 +524,7 @@ function fldigiPskrMc(mode: PskMode, text: string, centerHz: number) {
   let reg = 0;
   const encode = (bit: number) => { reg = ((reg << 1) | bit) & 0x7f; return par(reg & 0x6d) | (par(reg & 0x4f) << 1); };
   const tab = new Uint8Array(4 * depth);
+  /** fldigi's interleaver, for two bits. */
   const inlvBits = (v: number) => {
     const sy = [(v >> 1) & 1, v & 1];
     for (let k = 0; k < depth; k++) {
@@ -858,6 +868,7 @@ function fldigi8pskF(mode: string, text: string, flush = false) {
   const encode = (bit: number) => { reg = ((reg << 1) | bit) & ((1 << K) - 1); return par(reg & p1) | (par(reg & p2) << 1); };
   const size = 2, tab = new Uint8Array(size * size * depth);
   const at = (k: number, i: number, j: number) => size * size * k + size * i + j;
+  /** fldigi's interleaver, for two bits. */
   const inlvBits = (v: number) => {
     const sy = [(v >> 1) & 1, v & 1];
     for (let k = 0; k < depth; k++) {
@@ -871,6 +882,7 @@ function fldigi8pskF(mode: string, text: string, flush = false) {
   const out: [number, number][] = [];
   const turn = (deg: number) => out.push([Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]);
   let bitcount = 0, xsym = 0;
+  /** One bit through error correction and interleaver to the carrier. */
   const txXpsk = (bit: number) => {
     if (punct && (bitcount & 1)) bitcount = 0;
     const fec = inlvBits(encode(bit));

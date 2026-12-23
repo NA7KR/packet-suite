@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : The connections themselves: telnet, AGW and serial TNC.
+ *
  * Connections: Telnet/TCP, AGWPE (Direwolf, SoundModem, AGW Packet Engine,
  * BPQ's AGW port) and serial TNCs in terminal mode.
  *
@@ -29,6 +32,10 @@
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 
+/**
+ * A way to reach a station or node. Events: 'open', 'data', 'system' (a line for the user) and 'close'. session.ts
+ * uses only this, so a new kind of link needs no change to the terminal.
+ */
 export interface Transport extends EventEmitter {
   open(): void;
   write(buf: Buffer): void;
@@ -42,6 +49,7 @@ export interface Transport extends EventEmitter {
 const IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
 const OPT_ECHO = 1, OPT_SGA = 3, OPT_BINARY = 0;
 
+/** Telnet, with its options. */
 export class TelnetTransport extends EventEmitter implements Transport {
   private sock: net.Socket | null = null;
   private state = 0; // 0 data, 1 IAC, 2 option verb, 3 SB, 4 SB-IAC
@@ -49,6 +57,7 @@ export class TelnetTransport extends EventEmitter implements Transport {
 
   constructor(private host: string, private port: number) { super(); }
 
+  /** Connects. */
   open() {
     this.emit('system', `Connecting to ${this.host}:${this.port} …`);
     const s = net.connect({ host: this.host, port: this.port });
@@ -61,6 +70,7 @@ export class TelnetTransport extends EventEmitter implements Transport {
     s.on('close', () => { this.sock = null; this.emit('close'); });
   }
 
+  /** Takes the telnet commands out of the data. */
   private onData(d: Buffer) {
     const out: number[] = [];
     for (const b of d) {
@@ -89,6 +99,7 @@ export class TelnetTransport extends EventEmitter implements Transport {
     if (out.length) this.emit('data', Buffer.from(out));
   }
 
+  /** Answers an option: echo, suppress go-ahead and binary, no others. */
   private negotiate(verb: number, opt: number) {
     let reply: number | null = null;
     if (verb === WILL) reply = opt === OPT_ECHO || opt === OPT_SGA || opt === OPT_BINARY ? DO : DONT;
@@ -96,6 +107,7 @@ export class TelnetTransport extends EventEmitter implements Transport {
     if (reply !== null) this.sock?.write(Buffer.from([IAC, reply, opt]));
   }
 
+  /** Sends data; a byte 255 goes out twice, as telnet asks. */
   write(buf: Buffer) {
     if (!this.sock) return;
     const parts: number[] = [];
@@ -103,15 +115,19 @@ export class TelnetTransport extends EventEmitter implements Transport {
     this.sock.write(Buffer.from(parts));
   }
 
+  /** Bytes not sent yet. */
   queued() { return this.sock?.writableLength ?? 0; }
 
+  /** Ends the connection, by force after a second. */
   close() { this.sock?.end(); setTimeout(() => this.sock?.destroy(), 1000); }
 }
 
 // ---------------------------------------------------------------- AGWPE
 
+/** One message of the AGW protocol. */
 interface AgwFrame { port: number; kind: string; pid: number; from: string; to: string; data: Buffer }
 
+/** A message with its 36-byte header. */
 function agwFrame(kind: string, opts: { port?: number; pid?: number; from?: string; to?: string; data?: Buffer } = {}): Buffer {
   const data = opts.data ?? Buffer.alloc(0);
   const h = Buffer.alloc(36);
@@ -126,6 +142,7 @@ function agwFrame(kind: string, opts: { port?: number; pid?: number; from?: stri
 
 const cstr = (b: Buffer) => { const z = b.indexOf(0); return b.subarray(0, z < 0 ? b.length : z).toString('ascii').trim(); };
 
+/** Where the AGW engine is, and who connects to whom. */
 export interface AgwOptions {
   host: string;
   port: number;
@@ -137,6 +154,7 @@ export interface AgwOptions {
   monitor?: boolean;
 }
 
+/** A packet connection, or a monitor, through an AGW engine (Direwolf, SoundModem, AGWPE). */
 export class AgwTransport extends EventEmitter implements Transport {
   private sock: net.Socket | null = null;
   private rx: Buffer = Buffer.alloc(0);
@@ -151,6 +169,7 @@ export class AgwTransport extends EventEmitter implements Transport {
 
   constructor(private o: AgwOptions) { super(); }
 
+  /** Connects to the engine and signs on; the packet connection follows. */
   open() {
     const { host, port } = this.o;
     this.emit('system', `Connecting to AGW at ${host}:${port} …`);
@@ -177,8 +196,10 @@ export class AgwTransport extends EventEmitter implements Transport {
     });
   }
 
+  /** Sends a message to the engine. */
   private send(b: Buffer) { this.sock?.write(b); }
 
+  /** Cuts what comes in into messages. */
   private onData(d: Buffer) {
     this.rx = this.rx.length ? Buffer.concat([this.rx, d]) : d;
     while (this.rx.length >= 36) {
@@ -194,6 +215,7 @@ export class AgwTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** One message from the engine. */
   private handle(f: AgwFrame) {
     const { mycall, target, radioPort } = this.o;
     switch (f.kind) {
@@ -242,6 +264,7 @@ export class AgwTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** Asks for the packet connection, directly or through digipeaters. */
   private connect() {
     const { mycall, target, radioPort } = this.o;
     const via = (this.o.via ?? []).filter(Boolean).slice(0, 7);
@@ -255,6 +278,7 @@ export class AgwTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** Queues data in pieces of one packet. */
   write(buf: Buffer) {
     if (this.o.monitor) return;
     for (let i = 0; i < buf.length; i += this.paclen) {
@@ -278,19 +302,23 @@ export class AgwTransport extends EventEmitter implements Transport {
     if (this.queue.length) this.startPoll(); else this.stopPoll();
   }
 
+  /** Asks the engine every second how many frames are waiting. */
   private startPoll() {
     if (this.pollTimer) return;
     const { mycall, target, radioPort } = this.o;
     this.pollTimer = setInterval(() => this.send(agwFrame('Y', { port: radioPort, from: mycall, to: target })), 1000);
   }
 
+  /** Stops asking. */
   private stopPoll() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
   }
 
+  /** Bytes not handed to the engine yet. */
   queued() { return this.queuedBytes; }
 
+  /** Disconnects from the station, then from the engine. */
   close() {
     const { mycall, target, radioPort } = this.o;
     if (this.endTimer) clearTimeout(this.endTimer);
@@ -308,18 +336,22 @@ export class AgwTransport extends EventEmitter implements Transport {
 
 // ---------------------------------------------------------------- Serial
 
+/** The serialport package's class. */
 type SerialPortCtor = typeof import('serialport').SerialPort;
 let SerialPortClass: SerialPortCtor | null = null;
+/** The serialport package, loaded only when it is needed: it is native code. */
 export function serialModule(): SerialPortCtor {
   if (!SerialPortClass) SerialPortClass = (require('serialport') as typeof import('serialport')).SerialPort;
   return SerialPortClass;
 }
 
+/** A plain serial port (a TNC in terminal mode). */
 export class SerialTransport extends EventEmitter implements Transport {
   private port: InstanceType<SerialPortCtor> | null = null;
 
   constructor(private path: string, private baud: number, private rtscts: boolean) { super(); }
 
+  /** Opens the port. */
   open() {
     this.emit('system', `Opening ${this.path} at ${this.baud} baud …`);
     try {
@@ -340,9 +372,12 @@ export class SerialTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** Sends data. */
   write(buf: Buffer) { this.port?.write(buf); }
 
+  /** Bytes not sent yet. */
   queued() { return this.port?.writableLength ?? 0; }
 
+  /** Closes the port. */
   close() { if (this.port?.isOpen) this.port.close(); }
 }

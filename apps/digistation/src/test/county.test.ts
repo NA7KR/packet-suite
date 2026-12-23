@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// US counties: the list made from a small ZIP laid out as the FCC's, the names logs use, and the decode list's C column.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the US county list.
+ *
+ * US counties: the list made from a small ZIP laid out as the FCC's, the names logs use, and the decode list's C column.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -61,6 +66,7 @@ const LIST = {
   'HD.dat': [hd(1, 'W1AW'), hd(2, 'K1ABC', 'C'), hd(3, 'K1ABC'), hd(4, 'W9XYZ', 'E'), hd(5, 'N0CALL'), hd(6, 'KP4ABC'), hd(7, 'K3ABC')].join('\r\n') + '\r\n',
 };
 
+/** A web server with this file, that can send parts of it. */
 async function serve(body: Buffer, fn: (url: string, sent: () => number) => Promise<void>, ranges = true) {
   let sent = 0;
   const srv = http.createServer((req, res) => {

@@ -16,8 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
-/**
+/*
+ * Part of : Main process – Mode scanner
+ * Purpose : Exact detectors for packet, FT8 and FT4.
+ *
  * The mode scanner's exact detectors: where the shape of a signal (scanner.ts) only says what it looks like, these
  * read something only that mode sends.
  *  - Packet (AX.25 over AFSK, 1200 Bd Bell 202 on 1200 / 2200 Hz, or 300 Bd HF packet with 200 Hz shift): the tones
@@ -41,6 +43,7 @@ export function fcsOk(b: Uint8Array): boolean {
   }
   return crc === 0xf0b8;
 }
+/** AX.25's frame check (CRC-16, X.25). */
 export function fcs(b: Uint8Array): number {
   let crc = 0xffff;
   for (const v of b) {
@@ -86,6 +89,7 @@ export function afskFrames(x: ArrayLike<number>, markHz: number, spaceHz: number
   const sps = rate / baud, n = x.length, w = Math.max(1, Math.round(sps));
   // each tone's power over one bit (a running sum of the mixed signal)
   const d = new Float32Array(n);
+  /** The level of one tone over the last bit, at every sample. */
   const tone = (hz: number) => {
     const p = new Float32Array(n), dw = (2 * Math.PI * hz) / rate;
     let re = 0, im = 0;
@@ -113,6 +117,7 @@ export function afskFrames(x: ArrayLike<number>, markHz: number, spaceHz: number
   return out;
 }
 
+/** Packet found: its speed and tones, and the frames that passed their check. */
 export interface PacketHeard { baud: number; markHz: number; spaceHz: number; frames: string[] }
 
 /** a frame's sender and addressee, as a monitor shows them: N0CALL>APRS (or the bytes' length, if not AX.25) */
@@ -133,6 +138,7 @@ export function packetHeard(x: ArrayLike<number>, hfHz: number[] = []): PacketHe
   return out;
 }
 
+/** FT8 or FT4 found. */
 export interface FtHeard { label: 'FT8' | 'FT4'; /** the middle of the signal, Hz */ hz: number; width: number; /** how far its sync tones stand above the tones beside them, dB */ db: number }
 
 /** each mode's sync: the tones of its arrays and the symbols they start at; `need` arrays in a row make it sure */
@@ -189,6 +195,7 @@ export function ftHeard(x: ArrayLike<number>): FtHeard[] {
   }
   return out;
 }
+/** An FFT in place; the length must be a power of two. */
 function fft(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {

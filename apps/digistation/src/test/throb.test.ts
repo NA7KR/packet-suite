@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the Throb modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { THROB_SPEEDS, ThrobDemodulator, ThrobModulator, throbName, throbShape } from '../main/throb';
@@ -34,11 +38,13 @@ function rng(seed: number) {
   };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
   return out;
 }
+/** Adds noise for this signal-to-noise ratio. */
 function addNoise(x: Float32Array, snrDb: number, seed = 1) {
   // SNR in 3 kHz: signal power 0.125, noise spread over 6 kHz
   const r = rng(seed), sigma = Math.sqrt((0.125 / 10 ** (snrDb / 10)) * 2);
@@ -51,6 +57,7 @@ function signal(text: string, o: { speed?: string; centerHz?: number; lead?: num
   const x = join([new Float32Array(o.lead ?? 3000), m.preamble(), m.text(text), m.postamble(), new Float32Array(30000)]);
   return o.snrDb === undefined ? x : addNoise(x, o.snrDb, o.seed);
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(x: Float32Array, o: { speed?: string; centerHz?: number; squelch?: number } = {}) {
   let text = '';
   const d = new ThrobDemodulator({ speed: o.speed ?? 'THROB2', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0 }, ch => { text += ch; });
@@ -144,6 +151,7 @@ const F_NAR = [-32, -24, -16, -8, 0, 8, 16, 24, 32], F_WID = [-64, -48, -32, -16
 const F_XNAR = [-39.0625, -31.25, -23.4375, -15.625, -7.8125, 0, 7.8125, 15.625, 23.4375, 31.25, 39.0625];
 const F_XWID = [-78.125, -62.5, -46.875, -31.25, -15.625, 0, 15.625, 31.25, 46.875, 62.5, 78.125];
 
+/** fldigi's Throb transmitter, written again from its source to check ours against. */
 function fldigiThrob(mode: string, txfreq: number, text: string) {
   const x = mode.startsWith('THROBX'), n = Number(mode.slice(x ? 6 : 5));
   const symlen = n === 1 ? 8192 : n === 2 ? 4096 : 2048;
@@ -160,6 +168,7 @@ function fldigiThrob(mode: string, txfreq: number, text: string) {
   let idlesym = 0, spacesym = x ? 1 : 44;
   const flip = () => { if (x) { const t = idlesym; idlesym = spacesym; spacesym = t; } };
   const out: number[] = [];
+  /** One symbol. */
   const send = (sym: number) => {
     if (sym < 0 || sym >= numChars) return;
     const w1 = (2 * Math.PI * (txfreq + freqs[pairs[sym][0] - 1])) / 8000, w2 = (2 * Math.PI * (txfreq + freqs[pairs[sym][1] - 1])) / 8000;
@@ -184,6 +193,7 @@ function fldigiThrob(mode: string, txfreq: number, text: string) {
   send(idlesym);   // GET_TX_CHAR_ETX
   return Float32Array.from(out);
 }
+/** The audio at another sample rate. */
 function resample(x: Float32Array, from: number, to: number, tail: number) {
   const k = from / to, y = new Float32Array(Math.floor(x.length / k) + tail);
   for (let i = 0; i < x.length / k - 2; i++) { const t = i * k, j = Math.floor(t), a = t - j; y[i] = x[j] * (1 - a) + x[j + 1] * a; }

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : APRS: decodes packets, and sends messages and beacons.
+ *
  * APRS on a KISS link (a TNC, Direwolf, or DigiStation's own sound card modem): what is heard, decoded to a line
  * (positions with distance and bearing, Mic-E, messages, status, objects, items), messages to and from us with
  * acks and retries, and a position beacon.
@@ -26,6 +29,7 @@
  */
 import { encodeFrame, type Frame } from './ax25';
 
+/** One decoded APRS packet; which fields are set depends on `kind`. */
 export interface AprsPacket {
   kind: 'position' | 'mic-e' | 'message' | 'ack' | 'rej' | 'status' | 'object' | 'item' | 'other';
   lat?: number; lon?: number;
@@ -48,6 +52,7 @@ export interface AprsPacket {
 
 const b91 = (s: string) => [...s].reduce((v, c) => v * 91 + c.charCodeAt(0) - 33, 0);
 
+/** An uncompressed position ("4903.50N/07201.75W-"). Spaces for left-out digits (position ambiguity) are read as 0. */
 function plainPos(s: string): { lat: number; lon: number; symbol: string; rest: string } | null {
   const m = /^(\d{2})([\d ]{2}\.[\d ]{2})([NS])(.)(\d{3})([\d ]{2}\.[\d ]{2})([EW])(.)/.exec(s);
   if (!m) return null;
@@ -57,6 +62,7 @@ function plainPos(s: string): { lat: number; lon: number; symbol: string; rest: 
   return { lat, lon, symbol: m[4] + m[8], rest: s.slice(19) };
 }
 
+/** A compressed position (13 characters, base 91), with course and speed or range when it has them. */
 function compressedPos(s: string): (AprsPacket & { rest: string }) | null {
   if (s.length < 13 || !/^[\/\\A-Za-j]/.test(s) || !/^[!-{]{8}$/.test(s.slice(1, 9))) return null;
   const p: AprsPacket & { rest: string } = {
@@ -80,6 +86,7 @@ function extras(p: AprsPacket, rest: string): string {
   return rest.trim();
 }
 
+/** A position, compressed or plain; the compressed form is tried first because its first character tells them apart. */
 function position(s: string, messaging: boolean): AprsPacket | null {
   const c = compressedPos(s);
   if (c) { const { rest, ...p } = c; p.messaging = messaging; p.comment = extras(p, rest); return p; }
@@ -92,6 +99,7 @@ function position(s: string, messaging: boolean): AprsPacket | null {
 
 const MICE_STATUS = ['Emergency', 'Priority', 'Special', 'Committed', 'Returning', 'In service', 'En route', 'Off duty'];
 
+/** A Mic-E position: the latitude and flags are in the destination address, the rest in the information field. */
 function micE(dest: string, info: string): AprsPacket | null {
   const d = dest.slice(0, 6);
   if (d.length < 6 || info.length < 9) return null;
@@ -157,12 +165,14 @@ export function parseAprs(dest: string, info: string): AprsPacket | null {
 const pad = (n: number, w: number) => String(Math.floor(n)).padStart(w, '0');
 /** the position as APRS writes it: DDMM.mmN and DDDMM.mmW (hundredths of a minute) */
 export function aprsLatLon(lat: number, lon: number): [string, string] {
+  /** One coordinate as degrees and minutes with two decimals; rounding up to 60.00 minutes carries into the degrees. */
   const f = (v: number, w: number, pos: string, neg: string) => {
     const a = Math.abs(v), hund = Math.round((a - Math.floor(a)) * 6000), d = Math.floor(a) + Math.floor(hund / 6000), h = hund % 6000;
     return `${pad(d, w)}${pad(h / 100, 2)}.${pad(h % 100, 2)}${v < 0 ? neg : pos}`;
   };
   return [f(lat, 2, 'N', 'S'), f(lon, 3, 'E', 'W')];
 }
+/** The information field of our position report ("=": a station that takes messages). */
 export function positionInfo(lat: number, lon: number, symbol = '/-', comment = ''): string {
   const [la, lo] = aprsLatLon(lat, lon);
   return `=${la}${symbol[0]}${lo}${symbol[1] ?? '-'}${comment}`;
@@ -173,11 +183,13 @@ export function messageInfo(to: string, text: string, id?: string): string {
 
 // ------------------------------------------------------------------ distance
 
+/** Great-circle distance (haversine), km. */
 export function distanceKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
   const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
+/** Initial bearing from a to b, degrees 0 to 360. */
 export function bearing(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
   const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
   const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
@@ -193,10 +205,12 @@ const SYMBOLS: Record<string, string> = {
   '/y': 'house (yagi)', '/a': 'ambulance', '/f': 'fire truck', '/U': 'bus', '/R': 'RV', '/p': 'rover', '/n': 'node',
 };
 
+/** Our own position. */
 export interface Here { lat: number; lon: number }
 
 /** one line for the screen */
 export function describe(from: string, p: AprsPacket, here?: Here): string {
+  /** The place in words: coordinates, distance and direction from here, and the symbol's name. */
   const where = (q: AprsPacket) => {
     if (q.lat === undefined || q.lon === undefined) return '';
     const parts = [`${Math.abs(q.lat).toFixed(4)}${q.lat < 0 ? 'S' : 'N'} ${Math.abs(q.lon).toFixed(4)}${q.lon < 0 ? 'W' : 'E'}`];
@@ -225,6 +239,7 @@ export function describe(from: string, p: AprsPacket, here?: Here): string {
 
 // ------------------------------------------------------------------ the station
 
+/** The APRS settings of one connection. */
 export interface AprsOptions {
   /** our position (0, 0 = not set: no distances, no beacon) */
   lat?: number; lon?: number;
@@ -236,7 +251,9 @@ export interface AprsOptions {
   path?: string;
 }
 
+/** A message of ours waiting for its ack. */
 interface Outgoing { to: string; text: string; id: string; tries: number; timer?: NodeJS.Timeout }
+/** A station heard, with its last packet that was not a message or an ack. */
 export interface Heard { call: string; at: number; p: AprsPacket }
 
 const TOCALL = 'APZDGS';   // APZ…: experimental software
@@ -255,16 +272,20 @@ export class AprsStation {
   private beaconTimer?: NodeJS.Timeout;
   readonly heardList = new Map<string, Heard>();
 
+  /** `send` puts an AX.25 frame on the air, `out` prints a line in the terminal. */
   constructor(mycall: string, private o: AprsOptions, private send: (frame: Buffer) => void,
     private out: (line: string, kind?: 'mine' | 'sent' | 'info') => void, private now = () => Date.now()) {
     this.me = mycall.toUpperCase();
   }
+  /** Our position, or nothing while latitude and longitude are both 0 (not set). */
   private get here(): Here | undefined { return this.o.lat || this.o.lon ? { lat: this.o.lat!, lon: this.o.lon! } : undefined; }
+  /** An AX.25 UI frame (control 03, PID F0) to DigiStation's APRS destination over the configured path. */
   private frame(info: string): Buffer {
     const path = (this.o.path ?? 'WIDE1-1,WIDE2-1').split(/[\s,]+/).filter(Boolean).map(callSsid);
     return encodeFrame({ dest: callSsid(TOCALL), src: callSsid(this.me), digis: path, command: true, control: 0x03, pid: 0xf0, info: Buffer.from(info, 'latin1') });
   }
 
+  /** Starts the beacon, if one is set and the position is known: first after 5 s, then at least 10 minutes apart. */
   start() {
     const min = this.o.beaconMin ?? 0;
     if (min > 0 && this.here) {
@@ -273,12 +294,17 @@ export class AprsStation {
       this.out(`Position beacon every ${Math.max(10, min)} minutes.`, 'info');
     }
   }
+  /**
+   * Stops the beacon and gives up on messages not yet acked. The timer may be a timeout or an interval, so both are
+   * cleared.
+   */
   stop() {
     if (this.beaconTimer) { clearTimeout(this.beaconTimer); clearInterval(this.beaconTimer); }
     for (const m of this.pending.values()) if (m.timer) clearTimeout(m.timer);
     this.pending.clear();
   }
 
+  /** Sends our position once. */
   beacon() {
     const h = this.here;
     if (!h) { this.out('Set this connection\'s latitude and longitude first (Edit).', 'info'); return; }
@@ -287,6 +313,7 @@ export class AprsStation {
     this.out(`${this.me}: beacon ${info}`, 'sent');
   }
 
+  /** A frame off the air: prints it, keeps the station in the heard list, and acks messages to us. */
   heard(f: Frame) {
     const from = callText(f.src), dest = f.dest.call;
     const p = parseAprs(dest, f.info.toString('latin1'));
@@ -346,6 +373,7 @@ export class AprsStation {
     }
   }
 
+  /** Sends a message and repeats it on the RETRY_S schedule until its ack comes. */
   message(to: string, text: string) {
     const id = String(this.nextId++);
     const m: Outgoing = { to, text, id, tries: 0 };
@@ -361,6 +389,7 @@ export class AprsStation {
   }
 }
 
+/** "CALL-5" into call and SSID, without checks (ax25.ts parseCall throws on a bad call; this does not). */
 function callSsid(s: string) {
   const [c, n] = s.toUpperCase().split('-');
   return { call: c, ssid: n ? Math.min(15, +n || 0) : 0 };

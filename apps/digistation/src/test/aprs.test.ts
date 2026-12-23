@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests APRS.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAprs, positionInfo, messageInfo, aprsLatLon, describe, AprsStation, distanceKm } from '../main/aprs';

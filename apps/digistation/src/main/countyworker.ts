@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Makes the county list in a thread of its own.
+ *
  * Makes the county list in a thread of its own: reading the FCC's 460 MB of text must not hold up audio and radio.
  */
 import { parentPort, workerData } from 'node:worker_threads';

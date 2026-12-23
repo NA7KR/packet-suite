@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : FT8 DXpedition mode (Fox and Hound).
+ *
  * FT8 DXpedition mode (Fox and Hound), the classic one, after WSJT-X's foxTxSequencer:
  * the Fox works several Hounds at once, each in its own 60 Hz slot, and can finish one QSO and start
  * the next in one message ("K1ABC RR73; W9XYZ <KH7Z> -08"). Here: who calls, whose turn it is, and what
@@ -93,6 +96,7 @@ export function sortCallers<T extends Caller>(list: T[], order: CallerOrder): T[
 
 // ---------------------------------------------------------------- the Fox
 
+/** A Hound the Fox is working. */
 interface FoxQso {
   call: string; grid: string;
   /** report sent, and received with R */
@@ -104,8 +108,10 @@ interface FoxQso {
   logged?: boolean; start: number; end?: number;
 }
 
+/** What the Fox sends in its next transmission. */
 export interface FoxPlan { messages: string[]; rr73: string[]; reports: { call: string; from?: Caller }[]; cq: boolean }
 
+/** A finished QSO, for the log. */
 export interface FoxDone { call: string; grid: string; sent: string; rcvd?: string; start: number }
 
 /** the two-in-one message carries even reports only, -30 to +32 */
@@ -114,6 +120,7 @@ export const foxReport = (snr: number) => {
   return `${n < 0 ? '-' : '+'}${String(Math.abs(n)).padStart(2, '0')}`;
 };
 
+/** The Fox's queue and QSOs. ft8tx.ts asks it what to send for each slot. */
 export class Fox {
   private queue = new Map<string, Caller>();
   private qsos = new Map<string, FoxQso>();
@@ -123,6 +130,7 @@ export class Fox {
   private lastCq = 0;
   private cqAlone = 0;
 
+  /** Forgets every caller and QSO. */
   reset() { this.queue.clear(); this.qsos.clear(); this.done.clear(); this.n = this.lastCq = this.cqAlone = 0; }
 
   /** Decodes of a Hound period. True when someone called or answered. */
@@ -218,9 +226,12 @@ export class Fox {
     if (c) c.first = true;
     return !!c;
   }
+  /** Takes one station out of the queue and the QSOs. */
   drop(call: string) { this.queue.delete(baseCall(call)); this.qsos.delete(baseCall(call)); }
 
+  /** Stations waiting, in the order the user chose. */
   callers(order: CallerOrder): Caller[] { return sortCallers([...this.queue.values()], order); }
+  /** The QSOs under way, for the screen. */
   working(): NonNullable<Ft8TxState['working']> {
     return [...this.qsos.values()].map(q => ({ call: q.call, sent: q.sent, rcvd: q.rcvd, done: !!q.logged, tries: Math.min(q.calls, STRIKES) }));
   }

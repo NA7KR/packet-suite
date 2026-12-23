@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Start and settings
+ * Purpose : The heart of the main process: owns every engine and is the one API behind window, web and phone.
+ *
  * Everything the user interface can ask for, shared by the desktop window
  * (over IPC) and the web interface (over a WebSocket). Both see the same
  * sessions; recent output is kept per session so a client that joins later
@@ -94,6 +97,7 @@ import { setSoundModemProvider, type KissLinkSpec, type SoundLink } from './kiss
 const HISTORY_EVENTS = 4000;
 const HISTORY_CHARS = 400_000;
 
+/** One open connection with its recent output, so a window or browser that joins later can be brought up to date. */
 interface Entry { session: Session; info: SessionInfo; state: SessionSnapshot['state']; history: SessionEvent[]; chars: number }
 
 /** Audio capture lives in an Electron window; the core only needs these. */
@@ -144,6 +148,10 @@ export class Core extends EventEmitter {
   readonly rtty: RttyEngine;
   readonly freedv: FreeDvStation;
 
+  /**
+   * Wires every engine's events to the ones the user interfaces listen to. Nothing touches the radio or the sound
+   * card yet.
+   */
   constructor() {
     super();
     setSoundModemProvider(spec => this.openPacket(spec));
@@ -368,12 +376,15 @@ export class Core extends EventEmitter {
     }) : Promise.resolve({ error: 'no sound or light here' }),
     changed: () => this.emit('radio', { type: 'swr', swr: { ...this.swr.state, alarm: this.alarm.on } } satisfies RadioEvent),
   });
+  /** The Test button for the SWR alarm, with the settings as they are on the screen (not saved yet). */
   async alarmTest(a: SwrAlarmSettings): Promise<AlarmResult> {
     if (!a.sound && !a.light) return { error: 'Tick the sound or the light first' };
     return await (this.alarm.test(a) as Promise<AlarmResult>);
   }
+  /** Silences the SWR alarm for the rest of this transmission. */
   alarmSilence() { this.alarm.silence(); }
 
+  /** The SWR meter's settings; until the user chose one, radio sharing is the source when it is on. */
   private swrSettings(): SwrSettings {
     const s = getSettings();
     return s.swr ?? { source: s.catShare?.enabled ? 'share' : 'off' };
@@ -410,12 +421,14 @@ export class Core extends EventEmitter {
     });
     return this.shareBusy;
   }
+  /** Starts, stops or restarts radio sharing, only when its settings changed. */
   applyCatShare(): Promise<void> {
     const want = getSettings().catShare;
     return JSON.stringify(want) === JSON.stringify(this.shareSet) ? this.shareBusy : this.setShare(want);
   }
   /** DigiStation is closing: the radio back to receive if HRD left it keyed, and the port closed */
   stopCatShare(): Promise<void> { return this.setShare(undefined); }
+  /** Radio sharing as Settings shows it. */
   catShareStatus(): CatShareStatus {
     return this.share?.status() ?? { on: false, radio: false, hrd: false, port: getSettings().catShare?.port || 2001 };
   }
@@ -423,6 +436,7 @@ export class Core extends EventEmitter {
   readonly udp: WsjtxUdp;
   readonly psk: PskReporter;
 
+  /** Puts the UDP (WSJT-X protocol) and PSK Reporter settings into effect. */
   private applyReporting() {
     const r = getSettings().reporting;
     this.udp.apply(r);
@@ -433,6 +447,7 @@ export class Core extends EventEmitter {
   /** network interfaces for the UDP server's multicast choice */
   netInterfaces() { return listInterfaces(); }
 
+  /** Tells UDP programs what this "WSJT-X" is doing; sent when it changed, or always with `force`. */
   private udpStatus(force = false) {
     if (!this.udp.running) return;
     const tx = this.tx.state(), st = this.ft8.status();
@@ -525,6 +540,10 @@ export class Core extends EventEmitter {
     return this.rigOpening;
   }
 
+  /**
+   * Opens radio control as set, and wraps PTT so that the SWR meter follows every keying. Call openRig, which runs
+   * one at a time.
+   */
   private async openRigInner(dataMode = true) {
     this.closeRig();
     const rs = getSettings().rig ?? { kind: 'vox' as const };
@@ -589,6 +608,7 @@ export class Core extends EventEmitter {
     this.tx.emit('state', this.tx.state());
   }
 
+  /** Lets the radio go. PTT is switched off first, always: closing must never leave a carrier on. */
   private closeRig() {
     this.hamlibBridge?.stop();
     this.hamlibBridge = null;
@@ -638,6 +658,7 @@ export class Core extends EventEmitter {
   setTxGain(level: number): void {
     this.audio?.setGain?.(Math.min(1, Math.max(0, Number(level) || 0)));
   }
+  /** The Tune window's steady carrier. It ends by itself after its time limit, or with tuneCarrier(false). */
   async tuneCarrier(on: boolean): Promise<void> {
     if (!on) { this.stopTuneFn?.(); return; }
     if (this.tuning) return;
@@ -665,6 +686,7 @@ export class Core extends EventEmitter {
     }
   }
 
+  /** Puts the radio on a frequency and mode (a clicked spot, the frequency bar) after checking both. */
   async rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }> {
     try {
       const hz = Math.round(Number(p.dialHz));
@@ -708,11 +730,13 @@ export class Core extends EventEmitter {
     }
   }
 
+  /** The radios the installed Hamlib knows, or none without Hamlib. */
   async hamlibModels() {
     const r = findRigctld(getSettings().rig?.rigctldPath);
     return r ? hamlibModels(r) : [];
   }
 
+  /** The transmitter's state together with what only the radio control knows. */
   ft8TxState(): Ft8TxState { return { ...this.tx.state(), rigKind: getSettings().rig?.kind, rigError: this.rigError, dialFromRig: this.rigDial }; }
 
   /** Halt TX in every mode, or only on the FT8 screen or in the others, and nothing starts again by itself until someone starts it. */
@@ -722,6 +746,7 @@ export class Core extends EventEmitter {
     return this.ft8TxState();
   }
 
+  /** Every button of the FT8 transmit panel comes in here. Refuses what the mode cannot transmit. */
   ft8Tx(c: Ft8TxCommand): Ft8TxState {
     const starts = c.a === 'cq' || c.a === 'call' || (c.a === 'enable' && c.on) || (c.a === 'tune' && c.on);
     if (starts && !modeDef(this.ft8.mode).tx && c.a !== 'tune') {
@@ -807,6 +832,7 @@ export class Core extends EventEmitter {
     } finally { this.logsBusy = false; }
   }
 
+  /** Where HRD's logbook is: saved settings, overridden by what a test passes in. */
   private hrdLogConfig(p: HrdLogTest = {}): HrdLogConfig {
     const lg = getSettings().logging;
     const kind = p.kind ?? lg?.hrdLogKind ?? 'sqlite';
@@ -819,6 +845,7 @@ export class Core extends EventEmitter {
       user: p.user || lg?.hrdLogUser || '', password: p.password || hrdLogSecret() || '', table: p.table ?? lg?.hrdLogTable };
   }
 
+  /** HRD logbook files found in the usual places. */
   async hrdLogFind() { return findHrdSqlite(); }
 
   /** HRD Logbook, every 10 seconds: nothing read when nothing changed, only the new QSOs when some were added */
@@ -841,6 +868,7 @@ export class Core extends EventEmitter {
     } finally { this.hrdReading = false; }
   }
 
+  /** The Test button: reads the logbook once and says what is in it. */
   async hrdLogTest(p: HrdLogTest): Promise<string> {
     const probe = new HrdLog();
     try {
@@ -851,8 +879,10 @@ export class Core extends EventEmitter {
 
   private lotwBusy: Promise<unknown> | null = null;
   private lotwResult = '';
+  /** The downloaded copy of the user's own LoTW log. */
   private lotwFile() { return path.join(dirs.data(), 'Data', 'lotw-my-log.adi'); }
 
+  /** The LoTW log as Settings shows it. */
   lotwLogStatus(): LotwLogStatus {
     let downloaded: number | undefined;
     try { downloaded = fs.statSync(this.lotwFile()).mtimeMs; } catch { /* not yet */ }
@@ -890,6 +920,10 @@ export class Core extends EventEmitter {
   /** call|band, grid|band and country|band from the ADIF log ('*' = any band), re-read when the file changes */
   private worked = { mtime: -1, set: new Set<string>() };
 
+  /**
+   * Whether DigiStation's own ADIF log has this call, grid or country, on this band and mode unless `anyBand`. The
+   * file is read again only when it changed.
+   */
   workedBefore(kind: 'call' | 'grid' | 'ctry', what: string, anyBand = false): boolean {
     const file = path.join(dirs.logs(), ADIF_NAME);
     try {
@@ -972,6 +1006,7 @@ export class Core extends EventEmitter {
 
   /** DigiStation's own packet modem, while a connection or monitor uses it (one at a time: one sound card) */
   packet: SoundModem | null = null;
+  /** Starts the built-in packet modem for a connection. One sound card, so one speed at a time. */
   private openPacket(spec: KissLinkSpec): SoundLink {
     const speed: PacketSpeed = spec.speed ?? '1200';
     if (this.packet) throw new Error(`it is already in use at ${this.packet.spec.baud} Bd`);
@@ -1015,6 +1050,7 @@ export class Core extends EventEmitter {
   /** asked for when an FT8 screen opens */
   ft8Status(): Ft8Status { this.files.need(); return this.ft8.status(true); }
 
+  /** Starts the WSJT-X modes. RTTY's screen and FreeDV stop first: they share the sound card and the radio. */
   ft8Start(): Ft8Status {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.rtty.running) this.rttyStop();
@@ -1026,6 +1062,7 @@ export class Core extends EventEmitter {
     return this.ft8.status();
   }
 
+  /** Stops transmitting first, then lets the radio go, then the audio. Keep that order. */
   ft8Stop(): Ft8Status {
     this.tx.stop();
     this.closeRig();
@@ -1036,8 +1073,10 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ RTTY
 
+  /** The keyboard screen's state, with the dial and where the signal is on the band. */
   rttyStatus(): RttyStatus { const s = this.rtty.status(); return { ...s, dialHz: this.rigDial, signal: keyboardSignal(s.settings) }; }
 
+  /** Starts the keyboard modes, stopping the other users of the sound card first. */
   async rttyStart(): Promise<RttyStatus> {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.ft8.running) this.ft8Stop();
@@ -1046,6 +1085,7 @@ export class Core extends EventEmitter {
     return this.rttyStatus();
   }
 
+  /** Stops the keyboard modes, and radio control unless FT8 still uses it. */
   rttyStop(): RttyStatus {
     this.rtty.stop();
     if (!this.ft8.running) this.closeRig();
@@ -1054,21 +1094,26 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ FreeDV voice
 
+  /** Digital voice's state, with the dial. */
   freedvStatus(): FreeDvStatus { return { ...this.freedv.status(), dialHz: this.rigDial }; }
+  /** Starts receiving digital voice, stopping the other users of the sound card first. */
   freedvStart(): FreeDvStatus {
     if (!this.audio) throw new Error('Audio is not available');
     if (this.ft8.running) this.ft8Stop();
     if (this.rtty.running) this.rttyStop();
     return this.freedv.start();
   }
+  /** Stops digital voice. */
   freedvStop(): Promise<FreeDvStatus> { return this.freedv.stop(); }
   /** a phone talks (remote.ts): its microphone is sent, not this computer's */
   private phoneTalks = false;
+  /** Push to talk. `phone` says the voice comes from a connected phone instead of this computer's microphone. */
   freedvTalk(on: boolean, phone = false): Promise<FreeDvStatus> {
     if (on && !this.freedv.status().talking) this.phoneTalks = phone;
     if (on && !this.freedv.isRunning) this.freedvStart();
     return this.freedv.talk(on);
   }
+  /** Changes digital voice settings, checked field by field, and saves them. */
   async freedvSet(p: Partial<FreeDvSettings>): Promise<FreeDvStatus> {
     const s = getSettings();
     const cur: FreeDvSettings = s.freedv ?? {};
@@ -1082,6 +1127,7 @@ export class Core extends EventEmitter {
     return restart ? this.freedv.reconfigure() : this.freedv.status();
   }
 
+  /** Changes keyboard-mode settings: each value is limited to what the modem can do, then saved and put into effect. */
   rttySet(p: Partial<RttySettings>): RttyStatus {
     const s = getSettings();
     const cur = { ...RTTY_DEFAULTS, ...s.rtty };
@@ -1164,8 +1210,11 @@ export class Core extends EventEmitter {
     return this.rttyStatus();
   }
 
+  /** Types text into the transmitter (at most 4000 characters at once). */
   async rttySend(text: string) { await this.rtty.send(String(text).slice(0, 4000)); }
+  /** Back to receive after what is typed has been sent. */
   rttyRx() { this.rtty.rx(); }
+  /** Back to receive at once. */
   rttyAbort() { this.rtty.abort(); }
   /** SSTV: start a picture now (no VIS heard), or end the one coming in */
   rttyPicture(what: 'start' | 'end') { this.rtty.picture(what === 'end' ? 'end' : 'start'); return this.rtty.status(); }
@@ -1209,10 +1258,14 @@ export class Core extends EventEmitter {
     return saveClip(dirs.clips(), x, { source: 'scan', at: Date.now(), label: String(d.label ?? 'Unknown').slice(0, 200), hz, width,
       ...(d.measured ? { measured: String(d.measured).slice(0, 500) } : {}), ...(Number.isFinite(d.snrDb) ? { snrDb: Number(d.snrDb) } : {}) });
   }
+  /** The mode scanner's saved clips. */
   scanClips(): ScanClip[] { return listClips(dirs.clips()); }
 
+  /** The saved SSTV pictures. */
   sstvPictures(): SstvPic[] { return listSstv(dirs.sstv()); }
+  /** One saved picture, as the gallery shows it. readSstv checks the name. */
   sstvPicture(name: string): string { return readSstv(dirs.sstv(), String(name)); }
+  /** Deletes one saved picture. deleteSstv checks the name. */
   sstvDelete(name: string): void { deleteSstv(dirs.sstv(), String(name)); }
   /** mode scanner: ask the AI set in Settings what a clip is (only ever when the user asks) */
   async scanAsk(id: string): Promise<ScanClip> {
@@ -1225,12 +1278,17 @@ export class Core extends EventEmitter {
     return done;
   }
 
+  /** Checks a World Radio League key: the one typed in, or the saved one. */
   async wrlTest(key?: string): Promise<string> {
     const k = (key || '').trim() || wrlSecret();
     if (!k) throw new Error('Paste your WRL API key first');
     return wrlWhoAmI(k, getSettings().logging?.wrlLogbookId);
   }
 
+  /**
+   * Changes mode, dial, period or submode of the FT8 screen, and saves them. Halts first if the new mode cannot
+   * transmit.
+   */
   ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Ft8Status {
     const s = getSettings();
     const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
@@ -1262,6 +1320,7 @@ export class Core extends EventEmitter {
     return this.ft8.status();
   }
 
+  /** Sound cards as the audio window sees them; none in tests without one. */
   async audioDevices(): Promise<AudioDevices> {
     return this.audio ? this.audio.devices() : { inputs: [], outputs: [] };
   }
@@ -1284,8 +1343,10 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ settings
 
+  /** The settings, for the user interface. */
   getSettings(): Settings { return getSettings(); }
 
+  /** Saves the settings and restarts only what they changed. */
   saveSettings(s: Settings): Settings {
     const prev = getSettings();
     const saved = saveSettings(s);
@@ -1309,6 +1370,7 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ mini BBS (mail list)
 
+  /** One BBS's message list, with why each message will be downloaded. */
   mailView(profileId: string): MailView {
     const p = getSettings().profiles.find(x => x.id === profileId);
     const st = this.mail.get(profileId, p?.name ?? '');
@@ -1319,18 +1381,22 @@ export class Core extends EventEmitter {
     return { ...st, want, busy };
   }
 
+  /** The Update button: lists and downloads now. */
   async mailRun(sessionId: string) {
     const s = this.need(sessionId);
     if (!s.connected) { s.notice('Not connected — connect first.', 'warn'); return; }
     await this.mini.run(s, 'user');
   }
 
+  /** Stops a list or download that is running. */
   mailStop(sessionId: string) { this.mini.stop(sessionId); }
+  /** Saves the download rules (TO and subject words). */
   mailSetRules(profileId: string, rules: MailRules) { this.mail.setRules(profileId, rules); return this.mailView(profileId); }
   mailPick(profileId: string, nums: number[], on: boolean) { this.mail.setPicks(profileId, nums, on); return this.mailView(profileId); }
   mailRead(profileId: string, num: number) { return this.mail.readText(profileId, num); }
   mailForget(profileId: string, nums: number[]) { this.mail.forget(profileId, nums); return this.mailView(profileId); }
 
+  /** "On connect" for one connection, also for the sessions open now. */
   mailSetAuto(profileId: string, on: boolean) {
     const s = getSettings();
     const p = s.profiles.find(x => x.id === profileId);
@@ -1340,6 +1406,7 @@ export class Core extends EventEmitter {
     for (const e of this.entries.values()) if (e.session.profile.id === profileId) e.session.profile.mailAuto = on;
   }
 
+  /** The computer's serial ports; none when the serial module cannot load. */
   async listSerialPorts() {
     try {
       const ports = await serialModule().list();
@@ -1351,6 +1418,7 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ sessions
 
+  /** Every event of every connection passes here: kept for clients that join later, then sent to all of them. */
   private record(e: SessionEvent) {
     const entry = this.entries.get(e.id);
     if (entry) {
@@ -1369,10 +1437,12 @@ export class Core extends EventEmitter {
     this.emit('session', e);
   }
 
+  /** Open connections with their recent output. */
   listSessions(): SessionSnapshot[] {
     return [...this.entries.values()].map(e => ({ info: e.info, state: e.state, history: e.history }));
   }
 
+  /** Opens a connection from its saved profile. */
   openSession(profileId: string): SessionInfo {
     const profile = getSettings().profiles.find(p => p.id === profileId);
     if (!profile) throw new Error('Unknown connection');
@@ -1386,12 +1456,14 @@ export class Core extends EventEmitter {
     return info;
   }
 
+  /** The session with this id, or an error for the caller. */
   private need(id: string) {
     const e = this.entries.get(id);
     if (!e) throw new Error('No such session');
     return e.session;
   }
 
+  /** Closes a connection and its tab. */
   closeSession(id: string) {
     const e = this.entries.get(id);
     if (!e) return;
@@ -1400,16 +1472,21 @@ export class Core extends EventEmitter {
     this.emit('sessions', { type: 'closed', id } satisfies SessionsEvent);
   }
 
+  /** Closes the link and connects again, in the same tab. */
   reconnect(id: string) {
     const s = this.need(id);
     if (s.connected) s.close();
     setTimeout(() => s.start(), 300);
   }
 
+  /** Closes the link; the tab stays. */
   disconnect(id: string) { this.need(id).close(); }
+  /** Stops a file being sent. */
   stopSending(id: string) { this.need(id).stopSending(); }
+  /** Sends a line the user typed. */
   send(id: string, text: string) { this.need(id).send(text); }
 
+  /** Sends a file as 7PLUS, or as plain text with `raw`. Errors go to the terminal, not to the caller. */
   async send7plus(id: string, req: SendRequest) {
     const s = this.need(id);
     if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
@@ -1421,6 +1498,7 @@ export class Core extends EventEmitter {
     }
   }
 
+  /** Sends a file with YAPP. Errors go to the terminal, not to the caller. */
   async sendYapp(id: string, filePath: string) {
     const s = this.need(id);
     if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
@@ -1429,18 +1507,28 @@ export class Core extends EventEmitter {
 
   // ------------------------------------------------------------ files and 7PLUS
 
+  /** Name and size of a file, or null when it is gone. */
   fileInfo(p: string): PickedFile | null {
     try { return { path: p, name: path.basename(p), size: fs.statSync(p).size }; } catch { return null; }
   }
 
+  /** The 7PLUS transfers list. */
   transfers() { return this.store.list(); }
+  /** Takes finished transfers off the list. */
   clearTransfers() { this.store.clearFinished(); }
+  /** Takes one transfer off the list. */
   removeTransfer(key: string) { this.store.remove(key); }
+  /** What is known about a newer version. */
   updateInfo() { return this.update.info(); }
+  /** The state of the downloaded files (countries, LoTW users, US counties). */
   dataFiles() { return this.files.status(); }
+  /** The clock check's last result and the system's time service. */
   clockStatus() { return this.clock.status(); }
+  /** Asks a time server now. */
   clockCheck(server?: string) { return this.clock.check(server || undefined); }
+  /** Sets up the system's time service (asks for the administrator). */
   clockApply() { return this.clock.apply(); }
+  /** "Download now" for one of the data files. */
   async updateDataFile(which: DataFileKind) {
     if (which !== 'cty' && which !== 'lotw' && which !== 'county') throw new Error('Unknown file');
     await this.files.update(which);
@@ -1484,6 +1572,7 @@ export class Core extends EventEmitter {
     return made;
   }
 
+  /** DigiStation is closing: every connection and engine stops, and the radio is let go. */
   disposeAll() {
     for (const e of this.entries.values()) e.session.dispose();
     this.entries.clear();

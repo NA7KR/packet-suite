@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Start and settings
+ * Purpose : Looks whether a newer version is out, and only says so.
+ *
  * "A new version is available": reads latest.json from the DigiStation download
  * page at start-up and every 6 hours. Nothing is downloaded or installed; the
  * app only shows a notice linking to the page. Settings → updateCheck = false
@@ -31,6 +34,7 @@ export const UPDATE_PAGE = 'https://packet.na7kr.radio/digistation/';
 const LATEST_URL = process.env.DIGISTATION_LATEST_URL || `${UPDATE_PAGE}latest.json`;
 const EVERY_MS = 6 * 3600_000;
 
+/** DigiStation's version, from package.json. */
 export function appVersion(): string {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')).version;
@@ -39,6 +43,7 @@ export function appVersion(): string {
 
 /** Compare plain x.y.z versions; anything after the numbers (a dev build) sorts below the release. */
 export function newer(a: string, b: string): boolean {
+  /** A version as three numbers, and whether it is a pre-release; null when it is not a version. */
   const parse = (v: string) => {
     const m = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(v.trim());
     return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] !== '' } : null;
@@ -49,6 +54,7 @@ export function newer(a: string, b: string): boolean {
   return !x.pre && y.pre;
 }
 
+/** Looks now and then whether there is a newer version. It only tells; it does not install. */
 export class UpdateChecker {
   private timer: NodeJS.Timeout | null = null;
   private latest: { version: string; date?: string } | null = null;
@@ -56,6 +62,7 @@ export class UpdateChecker {
 
   constructor(private enabled: () => boolean) {}
 
+  /** Looks soon after the start, then at intervals. */
   start() {
     if (this.timer) return;
     setTimeout(() => void this.check(), process.env.DIGISTATION_LATEST_URL ? 1_000 : 15_000);
@@ -63,6 +70,7 @@ export class UpdateChecker {
     this.timer.unref?.();
   }
 
+  /** Asks once, if the setting is on. Failures are silent. */
   async check() {
     if (!this.enabled()) return;
     try {
@@ -79,6 +87,7 @@ export class UpdateChecker {
     } catch { /* offline: try again next time */ }
   }
 
+  /** What the screens show. */
   info(): UpdateInfo {
     const l = this.enabled() ? this.latest : null;
     return {

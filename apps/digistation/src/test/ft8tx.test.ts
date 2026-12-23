@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests FT8 transmit and the QSO sequence.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -85,15 +89,18 @@ test('transmit audio decodes as the message we meant (ft8code tones → our GFSK
   assert.deepEqual(got.sort(), [['CQ NA7KR CN84', 900, true], ['G4ABC NA7KR RR73', 2100, true], ['W9XYZ NA7KR R-12', 1500, true]]);
 });
 
+/** Radio control that only notes when it was keyed. */
 class FakeRig extends EventEmitter implements Rig {
   readonly kind = 'fake';
   keyed: boolean[] = [];
   async open() { /* */ }
   close() { /* */ }
+  /** The dial. */
   async getFreq() { return 14_074_000; }
   async setFreq() { /* */ }
   async setDataMode() { /* */ }
   async setMode() { /* */ }
+  /** Notes it. */
   async ptt(on: boolean) { this.keyed.push(on); }
 }
 

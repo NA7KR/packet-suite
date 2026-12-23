@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Web and remote access
+ * Purpose : Who may connect from away: password, devices and codes.
+ *
  * Who may connect from away (remote.ts): the password, the devices let in, the code for a new one and the backup codes.
  * Everything is checked here at the station; the introduction server never gets the password, and only passes on the rest.
  *
@@ -35,7 +38,9 @@ const sha = (s: string | Buffer) => createHash('sha256').update(s).digest();
 const hmac = (k: Buffer, s: string) => createHmac('sha256', k).update(s).digest();
 const xor = (a: Buffer, b: Buffer) => Buffer.from(a.map((x, i) => x ^ b[i]));
 
+/** What is kept of the password; it cannot be used to sign in. */
 export interface StoredPassword { salt: string; iterations: number; stored: string }
+/** Makes what is stored from a new password. */
 export function makePassword(pass: string, iterations = ITERATIONS): StoredPassword {
   const salt = randomBytes(16);
   return { salt: salt.toString('hex'), iterations, stored: sha(hmac(pbkdf2Sync(pass.normalize('NFKC'), salt, iterations, 32, 'sha256'), LABEL)).toString('hex') };
@@ -45,13 +50,16 @@ export function prove(pass: string, salt: string, iterations: number, nonce: str
   const k = hmac(pbkdf2Sync(pass.normalize('NFKC'), Buffer.from(salt, 'hex'), iterations, 32, 'sha256'), LABEL);
   return xor(k, hmac(sha(k), nonce)).toString('hex');
 }
+/** Checks a device's answer to `nonce`, in constant time. */
 export function proofOk(p: StoredPassword, nonce: string, proof: unknown): boolean {
   if (typeof proof !== 'string' || !/^[0-9a-f]{64}$/.test(proof)) return false;
   const stored = Buffer.from(p.stored, 'hex');
   return timingSafeEqual(sha(xor(Buffer.from(proof, 'hex'), hmac(stored, nonce))), stored);
 }
 
+/** A device as stored, with the hash of its pass. */
 interface Kept extends RemoteDevice { pass: string }
+/** The file's contents; backup codes as hashes. */
 interface File { devices: Kept[]; backup: string[] }
 const CODE_MS = 15 * 60_000, MAX_DEVICES = 50, FAILS = 5, FAIL_MS = 10 * 60_000;
 const clean = (s: unknown) => String(s ?? '').replace(/[^\p{L}\p{N} .,:()·/-]/gu, '').trim().slice(0, 40) || 'A device';
@@ -66,6 +74,7 @@ export class Gate {
   constructor(private file: string, private now = () => Date.now()) {
     try { const f = JSON.parse(fs.readFileSync(file, 'utf8')) as File; this.f = { devices: f.devices ?? [], backup: f.backup ?? [] }; } catch { /* none yet */ }
   }
+  /** Writes the file, readable by the owner only. Tries again if a virus scanner holds it. */
   private save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const text = JSON.stringify(this.f, null, 1), tmp = this.file + '.tmp';
@@ -86,13 +95,16 @@ export class Gate {
 
   /** Too many wrong codes and passwords: nothing new is let in for a while (devices already let in are not held up). */
   locked() { this.fails = this.fails.filter(t => this.now() - t < FAIL_MS); return this.fails.length >= FAILS; }
+  /** Notes a wrong password or code; too many lock the gate (locked). */
   failed() { this.fails.push(this.now()); }
 
+  /** Whether this is the code shown in Settings. It works once. */
   byCode(code: string) {
     if (!this.code || this.now() >= this.codeEnds || !same(code, this.code)) return false;
     this.endCode();
     return true;
   }
+  /** The device this pass belongs to. */
   byPass(pass: string): string | undefined {
     const h = sha(pass).toString('hex'), d = pass ? this.f.devices.find(x => same(x.pass, h)) : undefined;
     if (!d) return undefined;
@@ -107,7 +119,9 @@ export class Gate {
     this.save();
     return { id, pass };
   }
+  /** Takes a device off the list; its pass is worthless from then on. */
   remove(id: string) { this.f.devices = this.f.devices.filter(d => d.id !== id); this.save(); }
+  /** The devices, without their passes. */
   list(): RemoteDevice[] { return this.f.devices.map(({ pass, ...d }) => d); }
 
   /** New backup codes (the old ones stop working); shown once, kept as hashes. */
@@ -117,7 +131,9 @@ export class Gate {
     this.save();
     return codes.map(c => `${c.slice(0, 5)}-${c.slice(5)}`);
   }
+  /** Backup codes not used yet. */
   backupLeft() { return this.f.backup.length; }
+  /** Whether this is a backup code. Each works once. */
   useBackup(code: unknown): boolean {
     const h = sha(String(code ?? '').toUpperCase().replace(/[^A-Z2-9]/g, '')).toString('hex'), i = this.f.backup.findIndex(x => same(x, h));
     if (i < 0) return false;

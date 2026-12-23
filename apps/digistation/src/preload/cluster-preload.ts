@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Preload – Bridge between windows and main process
+ * Purpose : Gives a DXCluster-NG page the one thing it may do: tune the radio.
+ *
  * Preload for a DXCluster-NG web console shown in a DigiStation window. The page is the cluster's
  * own (remote) code, so it gets exactly one thing: window.digistation.tune(), which asks
  * DigiStation to tune the radio to a spot. The console shows tune buttons when it sees this.

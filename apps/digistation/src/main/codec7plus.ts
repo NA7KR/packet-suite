@@ -15,8 +15,12 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
-// The 7PLUS codec is shared with FBB-NG: one copy in packages/common/src/sevenplus.ts, copied into
-// src/main/common/ by scripts/copy-common.js before each build (that folder is not in git).
+/*
+ * Part of : Main process – Packet and terminal
+ * Purpose : Hands on the shared 7PLUS codec (packages/common).
+ *
+ * The 7PLUS codec is shared with FBB-NG: one copy in packages/common/src/sevenplus.ts, copied into
+ * src/main/common/ by scripts/copy-common.js before each build (that folder is not in git).
+ */
 export * from './common/sevenplus';

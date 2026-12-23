@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Main process – Start and settings
+ * Purpose : Takes over the settings of the program's former name.
+ */
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';

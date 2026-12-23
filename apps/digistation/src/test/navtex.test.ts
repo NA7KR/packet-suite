@@ -16,11 +16,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the NAVTEX receiver.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NAVTEX_MODES, NavtexDemodulator, NavtexModulator, ccirEncode, ccirFec, ccirValid, navtexSubject } from '../main/navtex';
 import { NAVTEX_KEYBOARD_MODES } from '../shared/types';
 
+/** Random numbers that are the same at every run (mulberry32). */
 function mulberry(seed: number) {
   let a = seed | 0;
   return () => {
@@ -33,6 +38,7 @@ function mulberry(seed: number) {
 const gauss = (r: () => number) => Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r());
 const TEXT = 'NAVAREA XII 123/26. GALE WARNING: WINDS 35 KT, SEAS 4 M (52-08.5N 003-18.0E)?';
 
+/** The signal with silence around it, and noise if asked. */
 function noisy(x: Float32Array, snrDb?: number, seed = 1) {
   const y = new Float32Array(x.length + 30000);
   y.set(x, 6000);
@@ -43,6 +49,7 @@ function noisy(x: Float32Array, snrDb?: number, seed = 1) {
   }
   return y;
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function receive(x: Float32Array, mode = 'NAVTEX', centerHz = 1000) {
   let text = '';
   const d = new NavtexDemodulator({ mode, centerHz }, c => { text += c; });
@@ -136,10 +143,12 @@ function fldigiNavtex(center: number, text: string, phasing = 10) {
     if (F[c] !== '_') figs[F[c]] = c;
   }
   let phase = 0;
+  /** A tone. */
   const sine = (seconds: number, freq: number) => {
     const n = Math.trunc(seconds * rate), ratio = (2 * Math.PI * freq) / rate;
     for (let i = 0; i < n; i++) { out.push(0.9 * Math.sin((phase += ratio))); if (phase > 2 * Math.PI) phase -= 2 * Math.PI; }
   };
+  /** Text as SITOR codes, with letter and figure shifts. */
   const encode = (s: string) => {
     const res: number[] = []; let shift = false;
     for (const ch0 of s) {
@@ -151,6 +160,7 @@ function fldigiNavtex(center: number, text: string, phasing = 10) {
     }
     return res;
   };
+  /** Every code twice, as FEC sends it. */
   const fec = (str: number[]) => {
     const res: number[] = [];
     for (let i = 0; i < 2; i++) res.push(0x66, 0x0f);

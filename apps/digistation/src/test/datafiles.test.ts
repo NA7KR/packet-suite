@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Country file and LoTW user list: parsing, checking, monthly download (from a local test server).
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the data file downloads.
+ *
+ * Country file and LoTW user list: parsing, checking, monthly download (from a local test server).
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

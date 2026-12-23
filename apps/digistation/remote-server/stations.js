@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Introduction server – Remote access
+ * Purpose : The list of stations that may use the server.
+ *
  * The stations that may use the introduction server, in one JSON file:
  *   { "W1AW": { "key": "<SHA-256 of the station's key, hex>", "state": "waiting" | "ok", "since": "2026-12-19T…" } }
  * A station that is new is added as "waiting" by the server and can't be reached until it is approved (admin.js). A callsign
@@ -30,6 +33,7 @@ const CALL = /^(?=.{3,9}$)[A-Z0-9]{0,3}\d[A-Z0-9]{0,4}[A-Z](-\d{1,2})?$/;
 const MAX_WAITING = 200, WAITING_MS = 30 * 86400000;
 const hash = k => crypto.createHash('sha256').update(k).digest('hex');
 
+/** The stations that may use this server, in one JSON file that `admin` also changes. */
 class Stations {
   constructor(file) { this.file = file; this.stamp = ''; this.all = {}; this.version = 0; this.reload(); }
   /** Read the file again when it changed; true when it did. `version` counts the changes, for whoever looks only now and then. */
@@ -49,12 +53,14 @@ class Stations {
     this.version++;
     return true;
   }
+  /** Writes the file in one step, so that nobody reads half of it. */
   save() {
     const tmp = path.join(path.dirname(this.file), `.stations-${process.pid}.tmp`);
     fs.writeFileSync(tmp, JSON.stringify(this.all, null, 1) + '\n', { mode: 0o640 });
     fs.renameSync(tmp, this.file);
     this.stamp = ''; this.reload();
   }
+  /** 'ok', 'waiting', or undefined for a call it does not know. */
   state(call) { return Object.hasOwn(this.all, call) ? this.all[call].state : undefined; }
   /** 'ok' or 'waiting' (its own key), 'other' (the callsign is another station's), 'new' */
   check(call, key) {
@@ -63,6 +69,7 @@ class Stations {
     const a = Buffer.from(this.all[call].key, 'hex'), b = Buffer.from(hash(key), 'hex');
     return a.length === b.length && crypto.timingSafeEqual(a, b) ? this.all[call].state : 'other';
   }
+  /** Puts a new station on the waiting list; false when the list is full. Only a hash of its key is kept. */
   add(call, key) {
     this.reload();
     const old = Date.now() - WAITING_MS;
@@ -72,7 +79,9 @@ class Stations {
     this.save();
     return true;
   }
+  /** Lets a waiting station in; false when the call is not known. */
   approve(call) { this.reload(); if (!this.state(call)) return false; this.all[call].state = 'ok'; this.all[call].approved = new Date().toISOString(); this.save(); return true; }
+  /** Takes a station off; false when the call is not known. */
   remove(call) { this.reload(); if (!this.state(call)) return false; delete this.all[call]; this.save(); return true; }
 }
 module.exports = { Stations, CALL };

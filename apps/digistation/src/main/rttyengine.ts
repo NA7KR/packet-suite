@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Runs every keyboard mode: receive, transmit, waterfall and keying.
+ *
  * The keyboard screen's engine (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK-R (one carrier or several), 8PSK, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, ThrobX, FSQ, IFKP, NAVTEX, WEFAX and SSTV (receive), MFSK4 … MFSK128, Feld Hell and its variants): receive (demodulator, waterfall, level) and
  * keyboard transmit. The mode picks the modem; everything else (typing ahead, macros, PTT) is shared.
  *
@@ -109,6 +112,7 @@ export const RTTY_DEFAULTS: RttySettings = {
   ],
 };
 
+/** What the engine needs from core.ts (settings, sound, radio); tests pass stand-ins. */
 export interface RttyDeps {
   settings(): RttySettings;
   audioStart(): void;
@@ -128,6 +132,10 @@ export interface RttyDeps {
 const RATE_OUT = 48000;
 const AHEAD_MS = 800;
 
+/**
+ * One engine for all keyboard modes. A new mode needs its demodulator here, its modulator in keyUp, and its part in
+ * fill and finish.
+ */
 export class RttyEngine extends EventEmitter {
   running = false;
   transmitting = false;
@@ -190,6 +198,7 @@ export class RttyEngine extends EventEmitter {
   /** the scanner's last 6 s of receive audio (12 kHz), for a clip; null when it isn't scanning or has less */
   scanAudio(): Float32Array | null { return this.scanOn && this.running ? this.scanner.latest() : null; }
 
+  /** Makes every receiver; only the chosen mode's gets audio. */
   constructor(private d: RttyDeps) {
     super();
     const s = { ...RTTY_DEFAULTS, ...d.settings() };
@@ -218,21 +227,37 @@ export class RttyEngine extends EventEmitter {
     });
   }
 
+  /** The mode chosen. */
   private mode(): KeyboardMode { return ({ ...RTTY_DEFAULTS, ...this.d.settings() }).mode ?? 'RTTY'; }
+  /** Any of the PSK modes. */
   private isPsk() { return isPskMode(this.mode()); }
+  /** The PSK mode, PSK31 when another mode is chosen. */
   private pskMode() { const m = this.mode(); return isPskMode(m) ? m : 'PSK31'; }
+  /** Olivia is chosen. */
   private isOlivia() { return this.mode() === 'OLIVIA'; }
+  /** Contestia is chosen. */
   private isContestia() { return this.mode() === 'CONTESTIA'; }
+  /** JTTY is chosen. */
   private isJtty() { return this.mode() === 'JTTY'; }
+  /** CW is chosen. */
   private isCw() { return this.mode() === 'CW'; }
+  /** THOR is chosen. */
   private isThor() { return this.mode() === 'THOR'; }
+  /** DominoEX is chosen. */
   private isDomino() { return this.mode() === 'DOMINO'; }
+  /** MT63 is chosen. */
   private isMt63() { return this.mode() === 'MT63'; }
+  /** Throb or ThrobX is chosen. */
   private isThrob() { return this.mode() === 'THROB'; }
+  /** FSQ is chosen. */
   private isFsq() { return this.mode() === 'FSQ'; }
+  /** IFKP is chosen. */
   private isIfkp() { return this.mode() === 'IFKP'; }
+  /** NAVTEX or SITOR-B is chosen (receive only). */
   private isNavtex() { return this.mode() === 'NAVTEX'; }
+  /** WEFAX is chosen (receive only). */
   private isWefax() { return this.mode() === 'WEFAX'; }
+  /** SSTV is chosen. */
   private isSstv() { return this.mode() === 'SSTV'; }
   /** SSTV: the file the last picture was saved to (shown on the screen) */
   sstvSavedTo(file: string) { this.sstvSaved = file; this.changed(); }
@@ -261,6 +286,7 @@ export class RttyEngine extends EventEmitter {
     this.sstvFill();
   }
   private sstvLastPct = -1;
+  /** Keeps the sound card supplied while a picture is sent. */
   private sstvFill() {
     const tx = this.sstvTx;
     if (!this.transmitting || !tx) return;
@@ -272,6 +298,7 @@ export class RttyEngine extends EventEmitter {
     const pct = Math.floor(tx.sender.done * 100);
     if (pct !== this.sstvLastPct) { this.sstvLastPct = pct; this.changed(); }
   }
+  /** The picture is out: waits until it has been played, then unkeys. */
   private async sstvFinish() {
     if (this.finishing) return;
     this.finishing = true;
@@ -290,14 +317,19 @@ export class RttyEngine extends EventEmitter {
   }
   /** WEFAX: the file the last picture was saved to (shown on the screen) */
   wefaxSavedTo(file: string) { this.wefaxSaved = file; this.changed(); }
+  /** One of the Hell modes is chosen. */
   private isHell() { return this.mode() === 'HELL'; }
+  /** MFSK is chosen. */
   private isMfsk() { return this.mode() === 'MFSK'; }
+  /** The chosen receiver's signal quality, 0 to 1. */
   private get quality() {
     return this.isMfsk() ? this.mfsk.quality : this.isHell() ? this.hell.quality : this.isThor() ? this.thor.quality : this.isDomino() ? this.domino.quality : this.isMt63() ? this.mt63.quality : this.isThrob() ? this.throb.quality : this.isFsq() ? this.fsq.quality : this.isIfkp() ? this.ifkp.quality : this.isNavtex() ? this.navtex.quality : this.isWefax() ? this.wefax.quality : this.isCw() ? this.cw.quality : this.isJtty() ? this.jtty.quality : this.isContestia() ? this.contestia.quality : this.isOlivia() ? this.olivia.quality : this.isPsk() ? this.psk.quality : this.demod.quality;
   }
 
+  /** The time; tests set their own. */
   private now() { return this.d.now ? this.d.now() : Date.now(); }
 
+  /** The screen's state. */
   status(): RttyStatus {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     return {
@@ -331,8 +363,10 @@ export class RttyEngine extends EventEmitter {
     };
   }
 
+  /** Tells the screens. */
   private changed() { this.emit('status', this.status()); }
 
+  /** Starts receiving and puts the radio on the right sideband. A radio that does not answer is shown, not thrown. */
   async start() {
     if (this.running) return;
     this.running = true;
@@ -350,6 +384,7 @@ export class RttyEngine extends EventEmitter {
     this.changed();
   }
 
+  /** Stops transmitting, then receiving. */
   stop() {
     this.abort();
     if (!this.running) return;
@@ -525,6 +560,7 @@ export class RttyEngine extends EventEmitter {
     this.jttyTx = false;
   }
 
+  /** Starts a transmission: makes the mode's modulator, keys the radio and sends the preamble. */
   private async keyUp() {
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
     const psk = this.isPsk();
@@ -603,6 +639,7 @@ export class RttyEngine extends EventEmitter {
     this.fill();
   }
 
+  /** Queues audio; `text` is shown as sent when it is played, not when it is queued. */
   private queueAudio(w: Float32Array, text: string) {
     const startAt = Math.max(this.aheadUntil, this.now() + 120);
     const ms = (w.length / RATE_OUT) * 1000;
@@ -614,6 +651,10 @@ export class RttyEngine extends EventEmitter {
     this.aheadUntil = startAt + ms;
   }
 
+  /**
+   * Runs while transmitting: turns typed text (or idle) into audio, AHEAD_MS ahead. This little, so that typing and
+   * Stop act soon.
+   */
   private fill() {
     if (!this.transmitting || !this.mod) return;
     const s = { ...RTTY_DEFAULTS, ...this.d.settings() };
@@ -747,6 +788,7 @@ export class RttyEngine extends EventEmitter {
     }
   }
 
+  /** Ends a transmission: the mode's ending, waits until it is played, then unkeys. */
   private async finish() {
     if (this.finishing || !this.mod) return;
     this.finishing = true;

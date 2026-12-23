@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : PSK on the keyboard screen.
+ *
  * End-to-end test of PSK on the keyboard screen in the real app: a PSK31 recording (or the speed in
  * PSK_MODE: PSK63, PSK125, PSK250, QPSK31, QPSK63, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, OFDM500F, OFDM750F) through
  * Chromium's fake microphone (made here, with noise, 8 Hz off where we click, so the AFC has to pull
@@ -38,6 +41,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

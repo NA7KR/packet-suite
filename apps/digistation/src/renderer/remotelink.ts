@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Remote access
+ * Purpose : The direct connections to phones.
+ *
  * The station's end of the direct connections to phones (main/remote.ts). A message goes out as blocks of up to 16 KB: one byte
  * that says what it is (1 last block, 2 gzip), then the data. The phone confirms what it got, and never more than AHEAD bytes are
  * on the way: sent at full speed, a large message overruns the connection, which then crawls for many seconds.
@@ -31,6 +34,7 @@ interface Station {
 const station = (window as unknown as { station: Station }).station;
 const BLOCK = 16384, AHEAD = 131072, LIVE_MAX = 65536, WAITING_MAX = 8 * 1048576, QUIET_MS = 15000;
 
+/** The direct connection to one phone. */
 class Phone {
   private pc: RTCPeerConnection;
   private ch: RTCDataChannel | null = null;
@@ -41,6 +45,7 @@ class Phone {
   private heardAt = Date.now();
   private watch = setInterval(() => { if (Date.now() - this.heardAt > (this.ch ? QUIET_MS : 60000)) this.close('nothing heard'); }, 1000);
 
+  /** `id` is remote.ts's number for the phone. */
   constructor(private id: number, stun: string[]) {
     this.pc = new RTCPeerConnection({ iceServers: stun.length ? [{ urls: stun }] : [] });
     this.pc.onicecandidate = e => { if (e.candidate?.candidate) station.intro({ to: id, cand: e.candidate.toJSON() }); };
@@ -53,6 +58,7 @@ class Phone {
     };
   }
 
+  /** Connection details that came through the introduction server, taken one after another. */
   intro(m: { sdp?: RTCSessionDescriptionInit; cand?: RTCIceCandidateInit }) {
     this.chain = this.chain.then(async () => {
       if (m.sdp) {
@@ -66,6 +72,7 @@ class Phone {
     }).catch(e => this.close(String(e)));
   }
 
+  /** A message from the phone. */
   private heard(d: unknown) {
     if (typeof d !== 'string' || d.length > 65536) return;
     this.heardAt = Date.now();
@@ -74,6 +81,7 @@ class Phone {
     station.heard(this.id, d);
   }
 
+  /** Cuts a message into blocks and queues them. */
   send(m: { live: boolean; zip: boolean; data: Uint8Array }) {
     if (m.live && this.waiting > LIVE_MAX) return;
     if (this.waiting > WAITING_MAX) { this.close('too slow'); return; }
@@ -88,6 +96,7 @@ class Phone {
     this.pump();
   }
 
+  /** Sends blocks, but never far ahead of what the phone has confirmed. */
   private pump() {
     while (this.blocks.length && this.ch?.readyState === 'open' && this.sent - this.acked < AHEAD) {
       const b = this.blocks.shift()!;
@@ -97,6 +106,7 @@ class Phone {
     }
   }
 
+  /** Ends the connection and tells remote.ts why. */
   close(why: string) {
     if (phones.get(this.id) !== this) return;
     phones.delete(this.id);

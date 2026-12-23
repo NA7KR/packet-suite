@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Main process – Web and remote access
+ * Purpose : Says which changes of the web interface's settings may not come from the web.
+ */
 import type { Settings } from '../shared/types';
 
 /**
