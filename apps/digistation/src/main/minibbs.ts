@@ -23,8 +23,9 @@
  * Mini BBS: on a connected BBS session, list the messages, keep the list, and download
  * personal mail, messages matching the user's TO / subject rules, and picked messages.
  * FBB-NG (SID [FBBNG-…]) sends them compressed with RC (one FBB B1 LZHUF block each);
- * other BBSs are read with R. Personal mail deleted here after reading is killed there first (K). Downloaded text goes through the 7PLUS collector, so
- * 7PLUS parts in mail become files by themselves.
+ * other BBSs are read with R. Before that, personal mail the user read and deleted here is
+ * killed on the BBS (K). Downloaded text goes through the 7PLUS collector, so 7PLUS parts in
+ * mail become files by themselves.
  */
 import { EventEmitter } from 'node:events';
 import type { MailEvent, MailState } from '../shared/types';

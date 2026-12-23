@@ -1392,8 +1392,11 @@ export class Core extends EventEmitter {
   mailStop(sessionId: string) { this.mini.stop(sessionId); }
   /** Saves the download rules (TO and subject words). */
   mailSetRules(profileId: string, rules: MailRules) { this.mail.setRules(profileId, rules); return this.mailView(profileId); }
+  /** Ticks messages to download, or takes the tick off. A tick also calls off a delete that is waiting for the BBS. */
   mailPick(profileId: string, nums: number[], on: boolean) { this.mail.setPicks(profileId, nums, on); return this.mailView(profileId); }
+  /** The text of a downloaded message, now marked read; null if it is not on this computer. */
   mailRead(profileId: string, num: number) { return this.mail.readText(profileId, num); }
+  /** Deletes the copies here; personal mail to the user that was read is also killed on the BBS at the next connect. */
   mailForget(profileId: string, nums: number[]) { this.mail.forget(profileId, nums, getSettings().mycall); return this.mailView(profileId); }
 
   /** "On connect" for one connection, also for the sessions open now. */

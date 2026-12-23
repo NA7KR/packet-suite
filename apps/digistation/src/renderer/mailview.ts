@@ -100,7 +100,9 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
       }));
   }
 
+  /** Deleted here, and waiting to be killed on the BBS. `kills` is missing in lists from before 0.1.45. */
   const killing = (n: number) => !!view.kills?.includes(n);
+  /** The last column: deleting (with Keep), downloaded, gone from the BBS, or why it will be downloaded. */
   const badge = (r: MailRow) => {
     if (killing(r.num)) return h('span', {}, h('span', { class: 'badge', title: 'Will be deleted on the BBS the next time you connect' }, 'deleting'), ' ',
       h('button', { type: 'button', title: 'Do not delete it on the BBS; download it again', onclick: async () => { view = await api.mailPick(profile.id, [r.num], true); draw(); } }, 'Keep'));
