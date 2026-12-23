@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Starts the cluster and stops it again.
+ *
  * DXCluster-NG entry point.
  *
  *   node dist/main.js [--data DIR]                  start the node
@@ -53,6 +55,7 @@ process.emitWarning = ((w: any, ...rest: any[]) => {
   return (emitWarning as any).call(process, w, ...rest);
 }) as typeof process.emitWarning;
 
+/** The value after an option on the command line. */
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -112,6 +115,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
 
   // ---- outbound links to partner nodes
   const connecting = new Set<string>();
+  /** Call a partner and log in. Gives a line for the sysop; the link itself runs on by itself. */
   async function connectPartner(p: Partner): Promise<string> {
     if (node.links.has(p.call)) return `${p.call} is already linked`;
     if (connecting.has(p.call)) return `already connecting to ${p.call}`;

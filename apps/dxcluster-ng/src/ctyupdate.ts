@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : Keeps the country file (cty.dat) up to date.
+ *
  * Country file (cty.dat) updates. AD1C publishes a new cty.dat at country-files.com every few weeks;
  * with Settings → Country file set to weekly or monthly, the node fetches it itself, checks that it
  * parses, keeps it in the data folder and reloads it. Upload by hand and "Check now" use the same path.
@@ -28,10 +30,12 @@ import type { Cluster } from './node';
 import { bus } from './bus';
 import { CountryFile, cty } from './prefix';
 
+/** How often to look for a new country file. */
 export type CtyAuto = 'off' | 'weekly' | 'monthly';
 const EVERY: Record<CtyAuto, number> = { off: 0, weekly: 7 * 86400_000, monthly: 30 * 86400_000 };
 const TICK_MS = 3600_000;
 
+/** What the Settings page shows about the country file. */
 export interface CtyStatus {
   entities: number;
   version: string;
@@ -53,21 +57,26 @@ export function installCty(dataDir: string, text: string, reload: () => string):
   return reload();
 }
 
+/** Looks for a new country file by the clock or when asked. */
 export class CtyUpdater {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
 
   constructor(private node: Cluster, private dataDir: string, private reload: () => string, private changed: () => void = () => {}) {}
 
+  /** Look every hour whether it is time. */
   start() {
     this.timer = setInterval(() => { void this.tick(); }, TICK_MS);
     setTimeout(() => { void this.tick(); }, 60_000);
   }
 
+  /** Stop looking. */
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
+  /** The database, where the last check is remembered over a restart. */
   private get kv() { return this.node.store; }
 
+  /** The file in use, the last check and the next one. */
   status(): CtyStatus {
     const auto = this.node.cfg.cty.auto;
     const lastCheck = Number(this.kv.kvGet('cty.lastCheck') ?? 0);
@@ -79,6 +88,7 @@ export class CtyUpdater {
     };
   }
 
+  /** Is it time? Then check. */
   private async tick() {
     const auto = this.node.cfg.cty.auto;
     if (!EVERY[auto]) return;

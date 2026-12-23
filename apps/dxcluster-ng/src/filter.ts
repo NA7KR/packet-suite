@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : The user's filters: what they accept and reject.
+ *
  * DXSpider-style filters:
  *
  *   accept/spots [0-9] [input] <expression>
@@ -37,11 +39,13 @@
 import { bandRanges, freqIn } from './bands';
 import { cty } from './prefix';
 
+/** What a filter works on. */
 export type FilterKind = 'spots' | 'ann' | 'wwv' | 'wcy';
 export const FILTER_KINDS: Record<string, FilterKind> = {
   spots: 'spots', spot: 'spots', ann: 'ann', announce: 'ann', wwv: 'wwv', wcy: 'wcy',
 };
 
+/** What a filter looks at. A field that is not there matches nothing. */
 export interface FilterItem {
   freq?: number;
   call?: string;
@@ -52,7 +56,9 @@ export interface FilterItem {
   dest?: string;
 }
 
+/** A test on one item, made from a filter text. */
 type Pred = (x: FilterItem) => boolean;
+/** One of the ten numbered places a user has for filters. */
 interface Slot { accept?: string; reject?: string }
 /** stored form: kind (+ "_in" for input filters) → slot number → texts */
 export type FilterSet = Record<string, Record<string, Slot>>;
@@ -66,6 +72,7 @@ function callMatcher(spec: string) {
   return (call?: string) => !!call && res.some(r => r.test(call.toUpperCase()));
 }
 
+/** A test on the country, zone or continent of a call. */
 function entityMatcher(spec: string, field: 'dxcc' | 'itu' | 'zone' | 'cont') {
   const items = listOf(spec);
   return (call?: string) => {
@@ -79,6 +86,7 @@ function entityMatcher(spec: string, field: 'dxcc' | 'itu' | 'zone' | 'cont') {
   };
 }
 
+/** One word of a filter with its value, as a test. Throws with a text for the user. */
 function term(key: string, val: string): Pred {
   switch (key) {
     case 'on': case 'freq': {
@@ -111,11 +119,13 @@ export function compile(expr: string): Pred {
   const toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
   let i = 0;
   const peek = () => toks[i]?.toLowerCase();
+  /** Terms joined with "or"; the weakest of the three. */
   const or = (): Pred => {
     let l = and();
     while (peek() === 'or') { i++; const a = l, b = and(); l = x => a(x) || b(x); }
     return l;
   };
+  /** Terms joined with "and", or just written after each other. */
   const and = (): Pred => {
     let l = not();
     for (;;) {
@@ -125,10 +135,12 @@ export function compile(expr: string): Pred {
       return l;
     }
   };
+  /** A term with "not" in front. */
   const not = (): Pred => {
     if (peek() === 'not') { i++; const p = not(); return x => !p(x); }
     return atom();
   };
+  /** Brackets, or one word with its value. */
   const atom = (): Pred => {
     const t = peek();
     if (t === '(') {
@@ -152,6 +164,7 @@ export function compile(expr: string): Pred {
 }
 
 const cache = new Map<string, Pred>();
+/** The test for a filter text, worked out once. A text that no longer compiles matches nothing. */
 function cached(expr: string): Pred {
   let p = cache.get(expr);
   if (!p) {
@@ -179,6 +192,7 @@ export function passes(set: FilterSet | undefined, kind: string, x: FilterItem):
   return !anyAccept;
 }
 
+/** A user's filters from the database; a damaged text gives none. */
 export function parseFilters(json: string): FilterSet {
   try { return JSON.parse(json || '{}'); } catch { return {}; }
 }

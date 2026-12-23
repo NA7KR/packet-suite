@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User session
+ * Purpose : Every command a user can type.
+ *
  * DXSpider's commands. Names are matched the DXSpider way: each part of
  * "show/dx" may be shortened ("sh/dx"), and the aliases from cmd/Aliases
  * (a, b, d, l, r, s, t, w, sh/c, set/nobeep …) work too.
@@ -35,7 +37,9 @@ import {
 } from '../util';
 import { HELP } from './help';
 
+/** What a command does; `args` is what was typed after it. */
 type Handler = (s: UserSession, args: string, name: string) => void | Promise<void>;
+/** A command with the privilege it needs. */
 interface Cmd { name: string; priv: number; run: Handler }
 
 const commands: Cmd[] = [];
@@ -94,6 +98,7 @@ export function resolve(word: string): { cmd: Cmd; extra: string } | null {
   return hit ? { cmd: hit, extra } : null;
 }
 
+/** Do what the user typed: find the command, check the privilege, run it. */
 export async function runCommand(s: UserSession, line: string) {
   const user = s.user();
   if (Store.flag(user, 'echo') === false) { /* nothing: telnet clients echo themselves */ }
@@ -117,6 +122,7 @@ const say = (s: UserSession, ...lines: string[]) => { for (const l of lines) s.w
 const words = (a: string) => a.split(/\s+/).filter(Boolean);
 const ok = (s: UserSession, t: string) => s.writeLine(t);
 
+/** Makes a SET command for one field of the user. `transform` may refuse the value with null. */
 function setField(field: keyof User, label: string, transform: (v: string) => string | null = v => v) {
   return (s: UserSession, a: string) => {
     if (!a) { s.writeLine(`Usage: set/${label} <value>`); return; }
@@ -127,6 +133,7 @@ function setField(field: keyof User, label: string, transform: (v: string) => st
   };
 }
 
+/** Makes a SET or UNSET command for a switch. A sysop may name another user. */
 function setFlag(flag: string, on: boolean, text: string) {
   return (s: UserSession, a: string) => {
     const who = a && s.priv >= 8 && isCallsign(words(a)[0]) ? words(a)[0].toUpperCase() : s.call;
@@ -178,6 +185,7 @@ function dxQuery(s: UserSession, a: string) {
   return { where: where.join(' AND '), params, limit, offset, filtered, dxccName };
 }
 
+/** One line with where a place is, and its bearing and distance from the user. */
 function heading(s: UserSession, to: { lat: number; lon: number }, label: string) {
   const me = s.node.locatorOf(s.call) ?? { lat: s.node.myLatLon[0], lon: s.node.myLatLon[1] };
   const b = bearingDistance(me.lat, me.lon, to.lat, to.lon);
@@ -427,6 +435,7 @@ def('show/users', 0, s => {
   for (let i = 0; i < calls.length; i += 8) s.writeLine('  ' + calls.slice(i, i + 8).map(c => c.padEnd(9)).join(''));
 });
 
+/** The nodes with their users, as SH/CONFIGURATION prints them. */
 function showConfig(s: UserSession, nodesOnly: boolean) {
   s.writeLine('Node         Callsigns');
   for (const n of s.node.routeTable()) {
@@ -702,6 +711,7 @@ def('unset/isolate', 9, (s, a) => { const p = s.node.cfg.partners.find(x => x.ca
 
 // ================================================================ filters
 
+/** Makes ACCEPT, REJECT or CLEAR for one kind of traffic. The text is checked before it is kept. */
 function filterCmd(mode: 'accept' | 'reject' | 'clear', kindWord: string) {
   return (s: UserSession, a: string) => {
     const kind = FILTER_KINDS[kindWord];

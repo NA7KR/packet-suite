@@ -14,6 +14,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : Runs the DX cluster all the time on Linux.
+#
 # systemd unit: DXCluster-NG runs all the time and comes back after a crash,
 # a SHUTDOWN, or "Restart node" in the web console.
 #   sudo useradd -r -m -d /var/lib/dxcluster-ng dxc

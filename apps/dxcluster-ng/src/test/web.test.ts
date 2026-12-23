@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : What users and the sysop can reach on the web page.
+ *
  * Web sign-in for users: a sysop-set temporary password must be changed first, users only get
  * their own pages, the sysop keeps everything.
  */
@@ -42,6 +44,7 @@ fs.writeFileSync(path.join(dir, 'dxcluster.json'), JSON.stringify(cfg));
 const N = boot(dir);
 after(() => { N.web?.close(); N.node.store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${PORT}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   const body = await r.json();

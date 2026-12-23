@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Copies spots and logins to MySQL, where they are kept for years.
+ *
  * MySQL / MariaDB archive (sysop switch: Settings → MySQL archive). Every spot and every login is
  * copied from the node's own SQLite database into MySQL, where nothing is purged, so the Stats page
  * can show years. The copy follows the SQLite ids it has sent (kept in kv), so spots that arrive
@@ -30,6 +32,7 @@ import type { Config } from './config';
 import { bus } from './bus';
 import { cty } from './prefix';
 
+/** How to reach the MySQL server. */
 type MysqlCfg = Config['mysql'];
 const BATCH = 1000;
 const TICK_MS = 15_000;
@@ -72,6 +75,7 @@ const SCHEMA = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
+/** How the archive is doing, for the web console. */
 export interface ArchiveStatus {
   enabled: boolean;
   connected: boolean;
@@ -84,6 +88,7 @@ export interface ArchiveStatus {
   since?: number;
 }
 
+/** The connections to the server. Times are always UTC. */
 function makePool(c: MysqlCfg) {
   const pool = mysql.createPool({
     host: c.host, port: c.port || 3306, user: c.user, password: c.password, database: c.database,
@@ -94,6 +99,7 @@ function makePool(c: MysqlCfg) {
   return pool;
 }
 
+/** The copy to MySQL. Rows go across by their number in our own database, so nothing is lost while the server is away. */
 export class MysqlArchive {
   private pool: mysql.Pool | null = null;
   private poolKey = '';
@@ -105,19 +111,23 @@ export class MysqlArchive {
 
   constructor(private node: Cluster) {}
 
+  /** The settings as they are now; a change on the Settings page works at the next round. */
   private get cfg(): MysqlCfg { return this.node.cfg.mysql; }
 
+  /** Begin copying: soon after the start, then on a timer. */
   start() {
     this.timer = setInterval(() => { void this.tick(); }, TICK_MS);
     setTimeout(() => { void this.tick(); }, 2000);
   }
 
+  /** Stop copying and hang up. */
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     void this.closePool();
   }
 
+  /** Hang up. The next round connects again when the archive is still switched on. */
   private async closePool() {
     const p = this.pool;
     this.pool = null; this.poolKey = ''; this.schemaOk = false;
@@ -128,12 +138,14 @@ export class MysqlArchive {
   /** Usable for the Stats page: switched on, and it answered recently. */
   get ready() { return !!this.pool && this.cfg.enabled && this.st.connected; }
 
+  /** One question to the server; fails when we are not connected. */
   async query<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
     if (!this.pool) throw new Error('MySQL archive is not connected');
     const [rows] = await this.pool.query(sql, params);
     return rows as T[];
   }
 
+  /** The state for the web console. The row count is only asked for now and then. */
   async status(): Promise<ArchiveStatus> {
     const s: ArchiveStatus = { ...this.st, enabled: this.cfg.enabled, behind: this.behind() };
     if (this.ready) {
@@ -151,6 +163,7 @@ export class MysqlArchive {
   /** a new cty.dat was loaded: correct the stored country names on the next run */
   namesChanged() { this.schemaOk = false; }
 
+  /** How many rows still have to go across. */
   private behind() {
     const last = Number(this.node.store.kvGet('mysql.spotId') ?? 0);
     return Number((this.node.store.db.prepare('SELECT COUNT(*) n FROM spots WHERE id > ?').get(last) as { n: number }).n);
@@ -172,6 +185,7 @@ export class MysqlArchive {
     }
   }
 
+  /** One round: connect when needed, make the tables, send what is new. A round never runs twice at once. */
   private async tick() {
     if (this.busy) return;
     this.busy = true;
@@ -208,6 +222,7 @@ export class MysqlArchive {
     if (fixed) bus.info('mysql', `corrected the country name of ${fixed} prefixes in the archive`);
   }
 
+  /** The spots since the last one that was sent. */
   private async sendSpots() {
     const st = this.node.store;
     const call = this.node.call;

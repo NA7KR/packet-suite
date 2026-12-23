@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : The country filters of the web page and the API.
+ *
  * Country filters for spot lists: "only spots from spotters in these countries" and "only spots of DX in these
  * countries". A country is a cty.dat entity named by its primary prefix (K, 3D2, IT9 …), which stays the same when
  * AD1C renames an entity; the page shows cty.dat's name. The countries come from the same cty.lookup() that gives
@@ -26,6 +28,7 @@
 import { cty, type CountryFile, type Lookup } from './prefix';
 import { flagOf } from './flags';
 
+/** Only spots of these DX countries, by spotters in these countries. Empty means all. */
 export interface CountryFilter { dx?: string[]; spotter?: string[] }
 
 /** A spot's DX and spotter countries, from the lookup the flags use. */

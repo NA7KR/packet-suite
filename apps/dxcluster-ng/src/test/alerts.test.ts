@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Watch lists and the alerts they send.
+ *
  * Spot modes, watch-list matching, and alert delivery (email to a fake SMTP server, ntfy and
  * webhook to a fake HTTP server). Also: secrets come back masked, user webhooks need the sysop's OK.
  */
@@ -100,6 +102,7 @@ fs.writeFileSync(path.join(dir, 'dxcluster.json'), JSON.stringify(cfg));
 const N = boot(dir);
 after(() => { N.web?.close(); smtp.close(); web.close(); N.node.store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   const cookie = r.headers.get('set-cookie')?.split(';')[0] ?? '';
