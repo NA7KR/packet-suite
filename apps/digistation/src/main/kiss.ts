@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : KISS connections, with one port shared by the sessions that use it.
+ *
  * KISS TNC connections (serial TNC, or Direwolf/SoundModem's KISS TCP port)
  * with the AX.25 link layer in the app.
  *
@@ -30,6 +33,7 @@ import { serialModule, Transport } from './transports';
 import type { PacketFec, PacketSpeed } from './soundmodem';
 import { AprsStation, type AprsOptions } from './aprs';
 
+/** Which TNC, and how to reach it. The same spec means the same shared port. */
 export interface KissLinkSpec {
   /** soundcard: DigiStation's own modem, on the sound card and radio set in Settings */
   link: 'tcp' | 'serial' | 'soundcard';
@@ -66,6 +70,7 @@ class KissPort extends EventEmitter {
 
   constructor(readonly spec: KissLinkSpec) { super(); this.setMaxListeners(50); }
 
+  /** Opens the sound card modem, the TCP port or the serial port. */
   open() {
     const s = this.spec;
     const onData = (d: Buffer) => { for (const f of this.dec.push(d)) this.emit('frame', f); };
@@ -118,12 +123,14 @@ class KissPort extends EventEmitter {
     }
   }
 
+  /** Sends a KISS frame; the built-in modem gets the frame inside it. */
   write(kissFrame: Buffer) {
     if (this.sound) { for (const f of this.txDec.push(kissFrame)) this.sound.send(f.frame); return; }
     if (this.sock) this.sock.write(kissFrame);
     else if (this.serial?.isOpen) this.serial.write(kissFrame);
   }
 
+  /** Closes the TNC; 'close' tells every session on it. */
   close() {
     if (this.sound) { this.sound.close(); this.sound = null; this.isOpen = false; this.emit('close'); return; }
     this.sock?.end();
@@ -133,6 +140,7 @@ class KissPort extends EventEmitter {
 
 const ports = new Map<string, KissPort>();
 
+/** The port for this TNC, opened when nobody has it yet. Each call needs one release. */
 function acquire(spec: KissLinkSpec): KissPort {
   const key = keyOf(spec);
   let p = ports.get(key);
@@ -146,6 +154,7 @@ function acquire(spec: KissLinkSpec): KissPort {
   return p;
 }
 
+/** One user less; the last one closes the port. */
 function release(p: KissPort) {
   if (--p.users <= 0) {
     for (const [k, v] of ports) if (v === p) ports.delete(k);
@@ -153,6 +162,7 @@ function release(p: KissPort) {
   }
 }
 
+/** One session on a TNC: a link to a station, a monitor (no target) or APRS. */
 export interface KissSessionOptions extends KissLinkSpec {
   kissPort: number;
   mycall: string;
@@ -175,6 +185,7 @@ export class KissTransport extends EventEmitter implements Transport {
 
   constructor(private o: KissSessionOptions) { super(); }
 
+  /** Takes the shared port, and starts when it is ready. */
   open() {
     let p: KissPort;
     try {
@@ -204,6 +215,7 @@ export class KissTransport extends EventEmitter implements Transport {
     if (this.link && this.link.accepts(f)) this.link.receive(f);
   };
 
+  /** Starts what this session is: APRS, a monitor, or an AX.25 link. */
   private start() {
     const o = this.o;
     if (o.aprs) {
@@ -246,6 +258,7 @@ export class KissTransport extends EventEmitter implements Transport {
     link.connect();
   }
 
+  /** Gives the shared port back, once. */
   private detach() {
     if (!this.port || this.released) return;
     this.released = true;
@@ -256,13 +269,16 @@ export class KissTransport extends EventEmitter implements Transport {
     this.port = null;
   }
 
+  /** Typed text: APRS commands, or data for the link. A monitor sends nothing. */
   write(buf: Buffer) {
     if (this.aprs) { for (const l of buf.toString('latin1').split(/\r\n|\r|\n/)) this.aprs.command(l); return; }
     this.link?.write(buf);
   }
 
+  /** Bytes not sent yet. */
   queued() { return this.link?.queued() ?? 0; }
 
+  /** Disconnects the link first; its 'disconnected' ends the session. */
   close() {
     this.aprs?.stop(); this.aprs = null;
     if (this.link && this.link.state !== 'disconnected') { this.link.disconnect(); return; }

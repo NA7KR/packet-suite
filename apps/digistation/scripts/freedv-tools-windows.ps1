@@ -15,6 +15,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
+# Part of : Scripts – Build
+# Purpose : Builds the digital voice programs for Windows.
+#
 # Builds the digital-voice tools DigiStation uses, for Windows, in one folder:
 #   codec2 1.2.0 (freedv_rx, freedv_tx)        github.com/drowe67/codec2
 #   rade_c       (rade_rx_iq, rade_tx_iq, lpcnet_demo)   github.com/freedv/rade_c

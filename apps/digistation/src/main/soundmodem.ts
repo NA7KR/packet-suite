@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : A packet modem on the sound card: 1200, 300 and 9600 baud.
+ *
  * DigiStation's own packet modem: a sound card and the radio as a KISS TNC, with no Direwolf or TNC needed.
  *  - 1200 Bd: Bell 202 AFSK on 1200 / 2200 Hz (VHF/UHF FM packet, APRS).
  *  - 300 Bd: AFSK on 1600 / 1800 Hz (HF packet, on SSB).
@@ -29,8 +32,10 @@ import { EventEmitter } from 'node:events';
 import { fcs, fcsOk } from './scandetect';
 import { Fx25Receiver, Il2pReceiver, fx25Bits, il2pBytes } from './fec';
 
+/** The speeds the modem has, in baud. */
 export type PacketSpeed = '1200' | '300' | '9600';
 export const PACKET_SPEEDS: PacketSpeed[] = ['1200', '300', '9600'];
+/** A speed's tones and sample rate; 9600 has no tones (G3RUH). */
 export interface SpeedSpec { baud: number; rate: number; mark?: number; space?: number; label: string }
 export const SPEED: Record<PacketSpeed, SpeedSpec> = {
   '1200': { baud: 1200, rate: 12000, mark: 1200, space: 2200, label: '1200 Bd AFSK (VHF/UHF FM, APRS)' },
@@ -57,6 +62,7 @@ const FLAG = [0, 1, 1, 1, 1, 1, 1, 0];
 /** NRZI: a 0 changes the line level, a 1 keeps it */
 export class Nrzi {
   level = 0;
+  /** Bits to line levels: a 0 changes the level, a 1 keeps it. */
   encode(bits: ArrayLike<number>): Uint8Array {
     const out = new Uint8Array(bits.length);
     for (let i = 0; i < bits.length; i++) { if (!bits[i]) this.level ^= 1; out[i] = this.level; }
@@ -86,6 +92,7 @@ export class HdlcReceiver implements LineSink {
   lastFlagAt = -1e9;
   private count = 0;
   constructor(private onFrame: (f: Uint8Array) => void) {}
+  /** One line level in: undoes NRZI and bit stuffing, and collects a frame between flags. */
   bit(level: number) {
     this.count++;
     const b = level === this.last ? 1 : 0;
@@ -114,6 +121,7 @@ export class HdlcReceiver implements LineSink {
   }
   /** bits since the last flag */
   sinceFlag() { return this.count - this.lastFlagAt; }
+  /** A frame is coming in: the channel is busy. */
   get receiving() { return this.inFrame && this.bits.length > 0; }
 }
 
@@ -139,6 +147,7 @@ class BitClock {
   private ph = 0;
   private prev = 0;
   constructor(private step: number, private sink: LineSink, private gain = 0.3) {}
+  /** One sample in; a bit goes out each time the clock comes round. Changes of level pull the clock into step. */
   sample(v: number) {
     const s = v > 0 ? 1 : 0;
     if (s !== this.prev) { this.ph += (0.5 - this.ph) * this.gain; this.prev = s; }
@@ -155,12 +164,14 @@ export class AfskDemod {
   private pm = 0; private ps = 0;
   private dm: number; private ds: number;
   private clock: BitClock;
+  /** `sink` gets the line levels. */
   constructor(private s: SpeedSpec, sink: LineSink) {
     this.w = Math.max(2, Math.round(s.rate / s.baud));
     this.mr = new Float32Array(this.w); this.mi = new Float32Array(this.w); this.sr = new Float32Array(this.w); this.si = new Float32Array(this.w);
     this.dm = (2 * Math.PI * s.mark!) / s.rate; this.ds = (2 * Math.PI * s.space!) / s.rate;
     this.clock = new BitClock(s.baud / s.rate, sink);
   }
+  /** Takes audio: compares the energy of the two tones over one bit. */
   push(x: ArrayLike<number>) {
     const w = this.w;
     for (let i = 0; i < x.length; i++) {
@@ -182,7 +193,9 @@ export class AfskDemod {
 /** G3RUH's scrambler (1 + x^12 + x^17), as Direwolf: the NRZI line bits go through it */
 export class Scrambler {
   private r = 0;
+  /** One bit for sending. */
   scramble(b: number) { const x = (b ^ (this.r >> 16) ^ (this.r >> 11)) & 1; this.r = ((this.r << 1) | x) & 0x1ffff; return x; }
+  /** One received bit; it comes right by itself after 17 bits. */
   descramble(b: number) { const x = (b ^ (this.r >> 16) ^ (this.r >> 11)) & 1; this.r = ((this.r << 1) | b) & 0x1ffff; return x; }
 }
 
@@ -224,11 +237,13 @@ export class G3ruhDemod {
   private buf: Float32Array;
   private k = 0;
   private clock: BitClock;
+  /** `sink` gets the line levels, still scrambled. */
   constructor(sink: LineSink, s = SPEED['9600']) {
     this.h = lowPass(0.6 * s.baud, s.rate, 31);
     this.buf = new Float32Array(this.h.length);
     this.clock = new BitClock(s.baud / s.rate, sink, 0.25);
   }
+  /** Takes audio: low-pass filter, then the sign. */
   push(x: ArrayLike<number>) {
     const h = this.h, L = h.length;
     for (let i = 0; i < x.length; i++) {
@@ -243,6 +258,7 @@ export class G3ruhDemod {
 
 // ------------------------------------------------------------------ the modem
 
+/** The modem's settings. */
 export interface ModemOptions {
   speed: PacketSpeed;
   /** flags before the first frame (the radio keying up), ms */
@@ -254,6 +270,7 @@ export interface ModemOptions {
   /** how frames go out: plain AX.25, FX.25 (AX.25 inside, error correction around it) or IL2P. All three are heard. */
   fec?: PacketFec;
 }
+/** Error correction used when sending; all of them are received. */
 export type PacketFec = 'none' | 'fx25' | 'il2p';
 export const PACKET_FECS: PacketFec[] = ['none', 'fx25', 'il2p'];
 
@@ -276,6 +293,7 @@ export class SoundModem extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   /** frames sent and heard */
   sent = 0; heard = 0;
+  /** `out` plays the audio and keys the radio; `rand` is for tests. */
   constructor(private o: ModemOptions, private out: (wave: Float32Array, rate: number) => Promise<void>, private rand = Math.random) {
     super();
     this.spec = SPEED[o.speed];
@@ -295,6 +313,7 @@ export class SoundModem extends EventEmitter {
     this.heard++;
     this.emit('frame', Buffer.from(f));
   }
+  /** The sample rate it works at. */
   get rate() { return this.spec.rate; }
   /** receive audio at the modem's rate (Int16 or ±1 floats) */
   push(x: Int16Array | Float32Array) {
@@ -302,6 +321,7 @@ export class SoundModem extends EventEmitter {
   }
   /** something on the channel: flags heard in the last 0.1 s, or a frame coming in */
   get busy() { return this.rx.receiving || this.fx.receiving || this.il.receiving || this.rx.sinceFlag() < this.spec.baud / 10; }
+  /** Queues a frame; it goes out when the channel is clear. */
   send(frame: Uint8Array) {
     this.queue.push(frame);
     this.kick();
@@ -329,6 +349,7 @@ export class SoundModem extends EventEmitter {
     } else line = hdlcLine(frames, pre, 3);
     return this.o.speed === '9600' ? g3ruhWave(line, this.o.level ?? 0.5) : afskWave(line, this.spec, this.o.level ?? 0.5);
   }
+  /** Waits for a clear channel (p-persistence), then sends everything that is queued in one transmission. */
   private kick() {
     if (this.timer || this.busyTx || !this.queue.length) return;
     const slot = this.o.slotMs ?? 100, p = this.o.persist ?? 63;
@@ -342,6 +363,7 @@ export class SoundModem extends EventEmitter {
         .finally(() => { this.busyTx = false; this.kick(); });
     }, slot);
   }
+  /** Forgets what was not sent yet. */
   close() { if (this.timer) clearTimeout(this.timer); this.timer = null; this.queue = []; }
 }
 
@@ -351,10 +373,12 @@ export class Decimator {
   private buf: Float32Array;
   private k = 0;
   private phase = 0;
+  /** Keeps one sample in `n`. */
   constructor(private n: number) {
     this.h = lowPass(0.42 / n, 1, 63);
     this.buf = new Float32Array(this.h.length);
   }
+  /** Filters and thins the audio. */
   push(x: Int16Array): Int16Array {
     const out: number[] = [], h = this.h, L = h.length;
     for (let i = 0; i < x.length; i++) {

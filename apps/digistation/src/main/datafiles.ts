@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Start and settings
+ * Purpose : Downloads and checks the country file, the LoTW user list and the county list.
+ *
  * Files DigiStation keeps up to date from the internet, as WSJT-X does: AD1C's country file (cty.dat,
  * country-files.com) and ARRL's list of LoTW users (lotw-user-activity.csv), and each call's US county (county.ts), from the first use of an FT8 screen on: it is a big download. Downloaded copies live
  * in the data folder (Data/), are checked before they replace the old one, and are fetched again
@@ -52,6 +55,7 @@ export function homeCall(call: string): string {
   return parts.sort((a, b) => b.length - a.length)[0] ?? call.toUpperCase();
 }
 
+/** Keeps the three files fresh and answers questions from them. */
 export class DataFiles {
   private lotw: Map<string, number> | null = null;
   private fail: Record<DataFileKind, number> = { cty: 0, lotw: 0, county: 0 };
@@ -66,8 +70,10 @@ export class DataFiles {
   constructor(private dir: () => string, private auto: () => boolean, private changed: (k: DataFileKind) => void = () => {},
               private version = 'DigiStation') {}
 
+  /** Where a downloaded file is kept. */
   file(k: DataFileKind) { return path.join(this.dir(), { cty: 'cty.dat', lotw: 'lotw-user-activity.csv', county: 'us-county.dat' }[k]); }
 
+  /** When it was downloaded, 0 if never. */
   private mtime(k: DataFileKind) { try { return fs.statSync(this.file(k)).mtimeMs; } catch { return 0; } }
 
   /** Use a downloaded cty.dat if there is one (else the one that came with DigiStation), and check hourly. */
@@ -78,11 +84,13 @@ export class DataFiles {
     setTimeout(() => { void this.tick(); }, 30_000);
   }
 
+  /** Stops the schedule and a county list being made. */
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; void this.worker?.terminate(); }
 
   /** The FT8 screen is in use (or the downloads were just turned on): get now what is missing or old. */
   need() { this.used = true; void this.tick(); }
 
+  /** Fetches what is older than a month. After a failure it waits RETRY; the county list only once FT8 was used. */
   async tick() {
     if (!this.auto() || process.env.DIGISTATION_NO_DOWNLOADS) return;
     for (const k of ['cty', 'lotw', 'county'] as DataFileKind[]) {
@@ -105,6 +113,7 @@ export class DataFiles {
   /** The US county of a call's licence address; undefined without the list */
   countyOf(call: string): County | undefined { return this.countyList()?.of(call); }
 
+  /** The county list, read from disk once; null when there is none. */
   private countyList() {
     if (this.counties === undefined) {
       try { this.counties = CountyList.read(this.file('county')); } catch { this.counties = null; }
@@ -112,6 +121,7 @@ export class DataFiles {
     return this.counties;
   }
 
+  /** The files as Settings shows them. */
   status(): DataFilesStatus {
     const lotwDate = this.mtime('lotw'), ctyDate = this.mtime('cty');
     if (lotwDate && !this.lotw) this.isLotw('');
@@ -164,6 +174,7 @@ export class DataFiles {
     return msg;
   }
 
+  /** Downloads a text file; throws unless the server says OK. */
   private async get(url: string): Promise<string> {
     const r = await fetch(url, { headers: { 'User-Agent': this.version }, signal: AbortSignal.timeout(120_000) });
     if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status} ${r.statusText}`);
@@ -185,6 +196,7 @@ export class DataFiles {
     }).finally(() => { void this.worker?.terminate(); this.worker = null; });
   }
 
+  /** Replaces a file in one step (written beside it, then renamed), so a crash never leaves half a file. */
   private save(k: DataFileKind, text: string) {
     const f = this.file(k);
     fs.mkdirSync(path.dirname(f), { recursive: true });

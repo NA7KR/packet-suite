@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests YAPP, both ways.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,6 +38,7 @@ async function loop(data: Buffer, chunk = 0, opts: { stopAt?: number } = {}) {
   let rx: YappReceiver | null = null;
   let result: { path: string; checksums: boolean } | null = null;
   let failed = '';
+  /** Hands data over, in small pieces if asked. */
   const deliver = (b: Buffer, to: (x: Buffer) => void) => {
     setImmediate(() => {
       if (!chunk) { to(b); return; }

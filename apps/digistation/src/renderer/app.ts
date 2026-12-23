@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : User interface – Main window
+ * Purpose : The main window: sidebar, terminals, dialogs and Settings.
+ */
 import type { AiSettings, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus, LotwLogStatus } from '../shared/types';
 import { PSK_KEYBOARD_MODES, MODE_FAMILIES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
@@ -37,6 +41,7 @@ const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs', 'js8'];
 
 const kissWhere = (p: Profile) => ((p.kissLink ?? 'tcp') === 'tcp' ? `${p.host || '127.0.0.1'}:${p.port || 8001}` : p.kissLink === 'soundcard' ? `sound card, ${p.packetSpeed ?? '1200'} Bd` : `${p.serialPath || '?'}`);
 
+/** The small line under a connection's name in the sidebar. */
 function profileSub(p: Profile) {
   switch (p.kind) {
     case 'telnet': return `${p.host || '?'}:${p.port || 23}${p.loginUser ? ' · ' + p.loginUser : ''}`;
@@ -60,6 +65,7 @@ let settings: Settings;
 let lastSettingsTab = 'general';
 const transfers = new Map<string, TransferStatus>();
 
+/** A terminal tab: its elements, typed history and scroll state. */
 interface View {
   info: SessionInfo;
   profile: Profile;
@@ -98,6 +104,7 @@ function applyModeList() {
   }
 }
 
+/** Draws the sidebar's list of connections. */
 function renderProfiles() {
   applyModeList();
   const ul = $('#profiles');
@@ -134,6 +141,7 @@ function renderProfiles() {
   document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) && b4.toLowerCase() !== '#f59e0b' ? b4 : '#eab308');
 }
 
+/** Draws the list of 7PLUS transfers, with a dot for each part. */
 function renderTransfers() {
   const ul = $('#transfers');
   const list = [...transfers.values()].reverse();
@@ -173,6 +181,7 @@ function renderTransfers() {
 
 // ---------------------------------------------------------------- sessions
 
+/** Opens a connection in a new tab. */
 async function openSession(profileId: string) {
   const info = await api.openSession(profileId);
   ensureView(info);
@@ -189,6 +198,7 @@ function ensureView(info: SessionInfo, activateIt = false) {
   return views.get(info.id)!;
 }
 
+/** Takes a tab off the screen; the session itself is closed elsewhere. */
 function removeView(id: string) {
   const v = views.get(id);
   if (!v) return;
@@ -201,6 +211,7 @@ function removeView(id: string) {
   }
 }
 
+/** Makes the tab and terminal for a session. */
 function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const dot = h('span', { class: 'status-dot connecting' });
   const tab = h('div', { class: 'tab', role: 'tab', onclick: () => activate(info.id) },
@@ -249,11 +260,13 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   else $('#welcome').classList.add('hidden');
 }
 
+/** Makes the input box as high as its text. */
 function autosize(t: HTMLTextAreaElement) {
   t.style.height = '38px';
   t.style.height = Math.min(160, t.scrollHeight + 2) + 'px';
 }
 
+/** Keys in the input box: Enter sends, up and down go through what was typed before. */
 function onKey(v: View, e: KeyboardEvent) {
   const t = v.input;
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(v.info.id); return; }
@@ -270,6 +283,7 @@ function onKey(v: View, e: KeyboardEvent) {
   }
 }
 
+/** Sends what is in the input box. */
 function submit(id: string) {
   const v = views.get(id);
   if (!v || v.info.kind === 'monitor') return;
@@ -282,6 +296,7 @@ function submit(id: string) {
   api.send(id, text);
 }
 
+/** Shows a tab. */
 function activate(id: string) {
   active = id;
   for (const [vid, v] of views) {
@@ -313,6 +328,7 @@ const FREEDV_ID = 'freedv';
 let freedvScreen: ReturnType<typeof createFreeDvView> | null = null;
 let freedvOpen = false;
 
+/** Opens the digital voice screen, made on first use. */
 function openFreedv() {
   freedvScreen ??= createFreeDvView(api, () => settings, closeFreedv, () => activate(FREEDV_ID));
   if (!freedvOpen) {
@@ -375,6 +391,7 @@ let ft8Open = false;
 /** truthy while the FT8 tab is showing */
 const ft8 = { get open() { return ft8Open; } };
 
+/** Opens the FT8 screen, made on first use. */
 function openFt8() {
   ft8Screen ??= createFt8View(api, () => settings, closeFt8, () => activate(FT8_ID));
   if (!ft8Open) {
@@ -398,12 +415,14 @@ function closeFt8() {
   }
 }
 
+/** Closes a tab and its session. */
 async function closeView(id: string) {
   if (!views.has(id)) return;
   await api.closeSession(id);
   removeView(id); // other windows/browsers drop it on the 'closed' event
 }
 
+/** Connects again or disconnects. */
 function toggleConnect(id: string) {
   const v = views.get(id);
   if (!v) return;
@@ -411,6 +430,7 @@ function toggleConnect(id: string) {
   else api.disconnect(id);
 }
 
+/** Empties the terminal; the log file keeps everything. */
 function clearTerm(id: string) {
   const v = views.get(id);
   if (!v) return;
@@ -419,6 +439,7 @@ function clearTerm(id: string) {
   v.lastKind = '';
 }
 
+/** Adds text to a terminal, joined to the last piece when it is the same kind. */
 function append(v: View, kind: string, text: string, extra = '') {
   const term = v.term;
   if (kind === 'data' && v.lastKind === 'data' && v.lastSpan) {
@@ -445,6 +466,7 @@ function newlineIfNeeded(v: View) {
   return last && !last.endsWith('\n') ? '\n' : '';
 }
 
+/** Shows what the main process says about a session. */
 function onSessionEvent(e: SessionEvent) {
   const v = views.get(e.id);
   if (!v) return;
@@ -505,6 +527,7 @@ function fmtBytes(n: number) {
   return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 }
 
+/** Picks a file and sends it with YAPP. */
 async function sendYapp(sessionId: string) {
   const f = await api.pickFile('Send file with YAPP');
   if (!f) return;
@@ -517,12 +540,16 @@ function field(label: string, input: HTMLElement, cls = '', note?: string) {
   return h('label', { class: cls }, label, input, note ? h('span', { class: 'note' }, note) : null);
 }
 
+/**
+ * The dialog for a new connection or an existing one. A new kind of connection needs its fields in draw and collect.
+ */
 async function editProfile(existing?: Profile) {
   const dlg = $('#conn-dialog') as HTMLDialogElement;
   const p: Profile = existing ? { ...existing } : {
     id: crypto.randomUUID(), name: '', kind: 'telnet', host: '', port: 23, eol: 'CR', charset: 'latin1',
   };
   const inputs: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  /** An input box for one of the connection's settings. */
   const inp = (key: keyof Profile, attrs: Attrs = {}) => {
     const el = h('input', { value: (p[key] as string | number | undefined) ?? '', ...attrs }) as HTMLInputElement;
     inputs[key] = el;
@@ -532,6 +559,7 @@ async function editProfile(existing?: Profile) {
 
   const ports = await api.listSerialPorts();
 
+  /** The port, speed and flow control boxes. */
   const serialFields = (withFlow: boolean): HTMLElement[] => {
     const sel = h('select', {}, ...ports.map(sp => h('option', { value: sp.path, selected: sp.path === p.serialPath },
       `${sp.path}${sp.friendlyName || sp.manufacturer ? ' — ' + (sp.friendlyName || sp.manufacturer) : ''}`)),
@@ -583,6 +611,7 @@ async function editProfile(existing?: Profile) {
     return out;
   };
 
+  /** Draws the fields for the chosen kind of connection. */
   const draw = () => {
     for (const k of Object.keys(inputs)) delete inputs[k];
     const kindBtns = h('div', { class: 'kinds many' }, ...(['telnet', 'agw', 'kiss', 'serial', 'monitor', 'dxcluster', 'aprs', 'js8', 'ardop', 'vara'] as ConnKind[]).map(k =>
@@ -708,6 +737,7 @@ async function editProfile(existing?: Profile) {
     body.replaceChildren(...kids);
   };
 
+  /** Reads the fields into the connection. */
   const collect = () => {
     const val = (k: string) => (inputs[k] as HTMLInputElement | undefined)?.value?.trim();
     const num = (k: string) => { const s = val(k); return s === undefined || s === '' ? undefined : Number(s); };
@@ -788,6 +818,7 @@ function sendTarget(): string | null {
   return null;
 }
 
+/** Opens the send dialog for an error report or correction file. */
 async function sendTextFileFromCard(p: string) {
   const id = sendTarget();
   if (!id) { toast('Connect to the BBS first, then send the report.', 'err'); return; }
@@ -819,6 +850,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const destFields = h('div', { class: 'dest full' },
     field('To', to), field('@ BBS', at), field('Title', title, 'full', '%O file name · %P part · %Q of parts'));
 
+  /** Puts the destination in the boxes. */
   const fill = () => {
     to.value = d.to; at.value = d.at; title.value = d.title; lpp.value = String(d.linesPerPart);
     typeBox.replaceChildren(...(['SB', 'SP', 'custom'] as const).map(t => h('button', {
@@ -828,15 +860,18 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
     destFields.style.display = d.type === 'custom' ? 'none' : '';
     update();
   };
+  /** Reads the boxes into the destination. */
   const read = () => {
     d.to = to.value.trim().toUpperCase(); d.at = at.value.trim().toUpperCase();
     d.title = title.value; d.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 60));
   };
   const parts = () => file ? Math.max(1, Math.ceil(file.size / (d.linesPerPart * 62))) : 0;
+  /** The lines sent before and after each part. */
   const headFoot = () => {
     if (d.type === 'custom') return { head: settings.sevenPlusHead, foot: settings.sevenPlusFoot };
     return { head: `${d.type} ${d.to}${d.at ? ' @ ' + d.at : ''}\n${d.title}`, foot: '/EX' };
   };
+  /** Shows how many parts it makes and what the BBS will get. */
   const update = () => {
     read();
     const n = raw ? 1 : parts();
@@ -850,6 +885,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   };
   for (const el of [to, at, title, lpp]) el.addEventListener('input', update);
 
+  /** Chooses the file. */
   const pick = async () => {
     const f = await api.pickFile('Send file as 7PLUS');
     if (f) { file = f; fileLabel.textContent = `${f.name} · ${f.size.toLocaleString()} bytes`; update(); }
@@ -899,6 +935,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   if (!raw) pick();
 }
 
+/** The Settings dialog, all its tabs. It works on a copy; nothing changes before Save. */
 async function editSettings() {
   const dlg = $('#settings-dialog') as HTMLDialogElement;
   const s = { ...settings };
@@ -971,6 +1008,7 @@ async function editSettings() {
   const ctyLine = h('div', { class: 'hint' }), lotwLine = h('div', { class: 'hint' }), countyLine = h('div', { class: 'hint' });
   const dataLine = { cty: ctyLine, lotw: lotwLine, county: countyLine };
   const when = (t?: number) => t ? new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+  /** Shows how old the data files are. */
   const showFiles = (st: DataFilesStatus) => {
     ctyLine.textContent = st.cty.busy ? 'Downloading…' : [
       `${st.cty.version ? 'Version ' + st.cty.version : 'Loaded'}, ${st.cty.entities} countries`,
@@ -980,6 +1018,7 @@ async function editSettings() {
     countyLine.textContent = st.county.busy ? `Downloading… ${st.county.pct}%` : [
       st.county.downloaded ? `${st.county.calls.toLocaleString()} calls, FCC list of ${st.county.date}` : 'Not downloaded yet: it comes by itself when you open an FT8 screen', st.county.result].filter(Boolean).join(' · ');
   };
+  /** A download button for one of the data files. */
   const dlButton = (which: DataFileKind) => {
     const b = h('button', { type: 'button', class: 'ghost' }, 'Download now') as HTMLButtonElement;
     b.addEventListener('click', async () => {
@@ -1025,11 +1064,13 @@ async function editSettings() {
   const rs = { ...(s.rig ?? { kind: 'vox' as const }) };
   const rigBox = h('div', { class: 'full rig-box' });
   const rigIn: Record<string, HTMLInputElement | HTMLSelectElement> = {};
+  /** An input box for one of the radio control settings. */
   const rigInput = (k: string, attrs: Attrs, val: unknown) => {
     const el = h('input', { ...attrs, value: val === undefined || val === null ? '' : String(val) }) as HTMLInputElement;
     rigIn[k] = el;
     return el;
   };
+  /** Reads those boxes into the settings. */
   const readRig = () => {
     const v = (k: string) => rigIn[k]?.value.trim();
     if (rigIn.host) rs.host = v('host') || undefined;
@@ -1048,6 +1089,7 @@ async function editSettings() {
   };
   let models: { id: number; name: string }[] = [];
   const serialPorts = api.listSerialPorts();
+  /** Draws the fields for the chosen radio control. */
   const drawRig = async () => {
     for (const k of Object.keys(rigIn)) delete rigIn[k];
     const kinds = h('div', { class: 'kinds four' }, ...(['vox', 'share', 'hrd', 'hamlib'] as const).map(k => h('button', {
@@ -1116,6 +1158,7 @@ async function editSettings() {
   const swrPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '4533', value: swrSet.port ?? '' }) as HTMLInputElement;
   const swrLimit = h('input', { type: 'number', min: 0, max: 25, step: 0.1, value: swrSet.limit ?? 2.5 }) as HTMLInputElement;
   const swrStop = h('input', { type: 'number', min: 0, max: 25, step: 0.1, value: swrSet.stopAbove ?? 3 }) as HTMLInputElement;
+  /** Draws the fields for the chosen SWR source. */
   const drawSwr = () => {
     const kinds = h('div', { class: 'kinds' }, ...(['off', 'rig', 'net', 'share'] as const).map(k => h('button', {
       type: 'button', class: swrSet.source === k ? 'sel' : '', onclick: () => { swrSet.source = k; drawSwr(); },
@@ -1169,6 +1212,7 @@ async function editSettings() {
     field('Sound', alTone), field('Volume', alVol));
   const alLightBox = h('div', { class: 'full rig-box' }, field('Colour', alColor), field('Light', alFlash),
     field('Light\'s own sound', alTune, '', 'Played by the Blynclight Plus'), field('Its volume', alLvol));
+  /** Shows the sound and light settings only when they are on. */
   const drawAlarm = () => {
     alSoundBox.style.display = alSound.checked ? '' : 'none';
     alLightBox.style.display = alLight.checked ? '' : 'none';
@@ -1233,6 +1277,7 @@ async function editSettings() {
   const lotwPass = h('input', { type: 'password', autocomplete: 'off', placeholder: lg.hasLotwPassword ? '•••••• (saved)' : 'your LoTW website password', value: '' }) as HTMLInputElement;
   const lotwEvery = h('input', { type: 'number', min: 15, max: 1440, value: lg.lotwEveryMin ?? 30 }) as HTMLInputElement;
   const lotwLogLine = h('div', { class: 'hint' });
+  /** Shows how old the LoTW log is. */
   const showLotwLog = (st: LotwLogStatus) => {
     lotwLogLine.textContent = st.busy ? 'Downloading…' : [
       st.downloaded ? `${st.qsos.toLocaleString()} QSOs, ${st.confirmed.toLocaleString()} confirmed, downloaded ${new Date(st.downloaded).toLocaleString()}` : 'Not downloaded yet',
@@ -1328,6 +1373,7 @@ async function editSettings() {
   const aiUrl = h('input', { value: ai.endpoint ?? '', placeholder: 'https://api.openai.com/v1', spellcheck: false }) as HTMLInputElement;
   const aiKey = h('input', { type: 'password', autocomplete: 'off', placeholder: ai.hasKey ? '•••••• (saved)' : 'your API key', value: '' }) as HTMLInputElement;
   const aiUrlField = field('API address', aiUrl, 'full', 'The base URL, without /chat/completions. ChatGPT: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1');
+  /** Shows the fields for the chosen AI service. */
   const aiShow = () => {
     const p = aiProv.value;
     aiUrlField.hidden = p !== 'openai';
@@ -1429,6 +1475,7 @@ async function editSettings() {
   const clockLine = h('div', { class: 'full clock-line' }, 'Checking…');
   const sysLine = h('div', { class: 'full note' });
   const applyMsg = h('pre', { class: 'full note clock-msg', hidden: true });
+  /** Shows how far the computer's clock is off. */
   const showClock = (c: ClockStatus) => {
     if (c.error) { clockLine.className = 'full clock-line bad'; clockLine.textContent = `${c.server}: ${c.error}`; }
     else if (c.offsetMs !== undefined) {
@@ -1523,6 +1570,7 @@ async function editSettings() {
   ];
   const panes = new Map<string, HTMLElement>();
   const tabBtns = new Map<string, HTMLElement>();
+  /** Shows one tab of Settings; it opens there next time. */
   const showTab = (id: string) => {
     for (const [k, p] of panes) p.hidden = k !== id;
     for (const [k, b] of tabBtns) { b.classList.toggle('sel', k === id); b.setAttribute('aria-selected', String(k === id)); }
@@ -1663,6 +1711,7 @@ async function editSettings() {
 
 const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', linux: 'Linux', darwin: 'macOS', web: 'web interface' };
 
+/** The About dialog, with version and update. */
 async function showAbout() {
   const dlg = $('#about-dialog') as HTMLDialogElement;
   const [info, u] = await Promise.all([api.appInfo(), api.updateInfo().catch(() => null)]);
@@ -1712,6 +1761,7 @@ async function showAbout() {
 
 // ---------------------------------------------------------------- boot
 
+/** Starts the window: settings, open sessions, events, buttons. */
 async function boot() {
   settings = await api.getSettings();
   renderProfiles();
@@ -1749,6 +1799,7 @@ async function boot() {
     if (t.state === 'decoded' && prev?.state !== 'decoded') toast(`7PLUS: ${t.name} decoded`, 'ok');
   });
 
+  /** Shows the note that a newer version is out. */
   const showUpdate = async () => {
     const u = await api.updateInfo().catch(() => null);
     const a = $('#update-note') as HTMLAnchorElement;

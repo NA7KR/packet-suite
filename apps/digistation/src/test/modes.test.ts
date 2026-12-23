@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the WSJT-X modes against WSJT-X's own programs.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -76,6 +80,7 @@ async function decodeLive(mode: DigiMode, period: number, audio: Int16Array, sub
   return out;
 }
 
+/** Makes a signal with one of the WSJT-X programs. */
 function simulate(tool: string, args: string[]): Int16Array {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-sim-'));
   execFileSync(exe(tool), args, { cwd: dir, stdio: 'ignore' });

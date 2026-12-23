@@ -16,8 +16,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Draws the app icon (rounded tile with a packet "wave") as a 512x512 PNG.
-// No image libraries needed: pixels are computed directly and written with zlib.
+/*
+ * Part of : Scripts – Build
+ * Purpose : Draws the app icon.
+ *
+ * Draws the app icon (rounded tile with a packet "wave") as a 512x512 PNG.
+ * No image libraries needed: pixels are computed directly and written with zlib.
+ */
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -29,6 +34,7 @@ const SS = 3; // supersampling
 const top = [0x5f, 0xd0, 0xff], bot = [0x1a, 0x7f, 0xd6];
 const R = 110, M = 24;
 
+/** Whether a point is inside the rounded square. */
 function inTile(x, y) {
   const x0 = M, y0 = M, x1 = S - M, y1 = S - M;
   const cx = Math.min(Math.max(x, x0 + R), x1 - R);
@@ -42,6 +48,7 @@ const wave = x => {
 };
 const pts = [];
 for (let x = 110; x <= 396; x += 0.5) pts.push([x, wave(x)]);
+/** How far a point is from the wave. */
 function waveDist(x, y) {
   let best = Infinity;
   for (const [px_, py] of pts) {
@@ -72,11 +79,13 @@ for (let y = 0; y < S; y++) {
   }
 }
 
+/** The pixels as a PNG file. */
 function png(w, h, rgba) {
   const raw = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4); }
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc = b => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  /** One PNG chunk with its length and check sum. */
   const chunk = (type, data) => {
     const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
     const td = Buffer.concat([Buffer.from(type), data]);

@@ -1,4 +1,4 @@
-/*
+/**
  * File Name styles.css
  * DigiStation
  * Copyright (c) 2026 NA7KR
@@ -16,9 +16,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* Same palette, fonts and radius as the packet suite's web consoles (FBB-NG, URONode-NG,
-   DXCluster-NG, Chat-NG). DigiStation's own accent is sky blue. The theme setting sets
-   Electron's nativeTheme, which drives prefers-color-scheme below (for a browser, web.ts answers those queries). */
+/*
+ * Part of : User interface – Main window
+ * Purpose : The look of every screen, light and dark.
+ *
+ * Same palette, fonts and radius as the packet suite's web consoles (FBB-NG, URONode-NG,
+ *    DXCluster-NG, Chat-NG). DigiStation's own accent is sky blue. The theme setting sets
+ *    Electron's nativeTheme, which drives prefers-color-scheme below (for a browser, web.ts answers those queries).
+ */
 :root {
   --bg: #0b1120;
   --bg2: #0f172a;

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Downloads the user's own LoTW log.
+ *
  * The user's own log from LoTW (lotwreport.adi): every QSO they uploaded, from any program, and which of them are
  * confirmed. The decode list uses it to colour stations worked before and confirmed, on the same band and mode.
  * The login is the user's LoTW website login; ARRL's report interface takes it in the query string, over HTTPS.
@@ -65,6 +68,7 @@ export function qsoMode(mode?: string, submode?: string): string {
   return m === 'MFSK' && s ? s : m;
 }
 
+/** One QSO as the worked-before index needs it, whichever log it is from. */
 export interface LogQso { call: string; band: string; mode: string; confirmed: boolean; state?: string; grid?: string; county?: string }
 
 /**
@@ -104,6 +108,7 @@ const sinceNow = (now = Date.now()) => new Date(now - 86_400_000).toISOString().
  * minutes for a big one); after that only QSOs and confirmations since the last time, merged into the copy.
  */
 export async function downloadLotwLog(user: string, password: string, file: string, agent = 'DigiStation'): Promise<number> {
+  /** Asks LoTW's report page. LoTW says errors in a web page with status 200, so the ADIF header is checked for. */
   const get = async (p: Record<string, string>) => {
     const q = new URLSearchParams({ login: user, password, qso_query: '1', qso_qsldetail: 'yes', qso_withown: 'yes', ...p });
     const r = await fetch(`${LOTW_REPORT}?${q}`, { headers: { 'user-agent': agent }, signal: AbortSignal.timeout(3600_000) });

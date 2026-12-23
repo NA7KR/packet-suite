@@ -15,12 +15,16 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
-// Copies code shared with the rest of the NA7KR Packet Suite (packages/common/src) into
-// src/main/common/, which is not in git, so DigiStation compiles it with its own code. DigiStation is
-// not an npm workspace (the suite's installers must not pull in Electron), so it can't import the
-// package itself. Change the shared files in packages/common only.
+/*
+ * Part of : Scripts – Build
+ * Purpose : Copies the shared code of packages/common in before a build.
+ *
+ * Copies code shared with the rest of the NA7KR Packet Suite (packages/common/src) into
+ * src/main/common/, which is not in git, so DigiStation compiles it with its own code. DigiStation is
+ * not an npm workspace (the suite's installers must not pull in Electron), so it can't import the
+ * package itself. Change the shared files in packages/common only.
+ */
 const fs = require('fs');
 const path = require('path');
 

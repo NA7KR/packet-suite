@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Web and remote access
+ * Purpose : The web interface: sign-in, pages, files and the API over a WebSocket.
+ *
  * Web interface: the same screens in a browser, with a login.
  *
  *   GET  /login, POST /login, GET /logout      sign in and out (cookie session)
@@ -63,6 +66,7 @@ const PWA_HEAD = '<link rel="manifest" href="/manifest.webmanifest"><meta name="
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
+/** The web interface: pages, sign-in, files, and a WebSocket that carries the same API as the window's preload. */
 export class WebServer {
   private server: http.Server | https.Server | null = null;
   private wss: WebSocketServer | null = null;
@@ -73,6 +77,7 @@ export class WebServer {
   urls: string[] = [];
   error?: string;
 
+  /** Passes core.ts's events on to every browser. A new event for the screens must be in this list too. */
   constructor(private core: Core, private rendererDir: string) {
     for (const ev of ['session', 'transfer', 'sessions', 'ft8', 'mail', 'rtty', 'freedv', 'radio'] as const) {
       core.on(ev, (d: unknown) => this.broadcast(ev, d));
@@ -138,6 +143,7 @@ export class WebServer {
     this.urls = [`${scheme}://localhost:${w.port}/`, ...addrs.map(a => `${scheme}://${a}:${w.port}/`)];
   }
 
+  /** Closes it, with every connection. */
   async stop() {
     for (const c of this.wss?.clients ?? []) c.terminate();
     this.wss?.close();
@@ -150,10 +156,12 @@ export class WebServer {
 
   // ------------------------------------------------------------ auth
 
+  /** One cookie of a request. */
   private cookie(req: http.IncomingMessage, name: string) {
     return parseCookie(req.headers.cookie, name);
   }
 
+  /** Whether the request comes from a signed-in browser. Every private address must ask this. */
   private authed(req: http.IncomingMessage) {
     const t = this.cookie(req, 'pt_session');
     if (!t) return false;
@@ -169,8 +177,10 @@ export class WebServer {
     try { return new URL(origin).host === req.headers.host; } catch { return false; }
   }
 
+  /** The address it comes from. */
   private ip(req: http.IncomingMessage) { return req.socket.remoteAddress ?? '?'; }
 
+  /** The sign-in page. */
   private loginPage(res: http.ServerResponse, msg = '', status = 200) {
     res.writeHead(status, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -183,6 +193,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 <button class="primary" type="submit">Sign in</button></form></body></html>`);
   }
 
+  /** Checks a sign-in; too many wrong ones lock that address out for a while. */
   private async login(req: http.IncomingMessage, res: http.ServerResponse) {
     const ip = this.ip(req);
     const f = this.fails.get(ip);
@@ -209,6 +220,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 
   // ------------------------------------------------------------ requests
 
+  /** Every web request. What stands above the sign-in check is public. */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     try {
       const url = new URL(req.url ?? '/', 'http://x');
@@ -246,6 +258,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     }
   }
 
+  /** Sends a file of the user interface; the name can't lead out of its folder. */
   private static(res: http.ServerResponse, name: string, dir = this.rendererDir) {
     const file = path.join(dir, path.basename(name));
     if (path.dirname(file) !== dir || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
@@ -275,6 +288,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     res.end(html);
   }
 
+  /** Stores a file sent by the browser, in a folder of its own. */
   private async upload(req: http.IncomingMessage, res: http.ServerResponse, name: string) {
     const body = await readBody(req, MAX_UPLOAD);
     const dir = path.join(dirs.data(), 'web-uploads', randomUUID());
@@ -285,6 +299,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     json(res, this.core.fileInfo(file));
   }
 
+  /** Sends a file; only from DigiStation's own folders (insideData). */
   private download(res: http.ServerResponse, p: string) {
     const file = insideData(p);
     if (!file || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
@@ -296,6 +311,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     fs.createReadStream(file).pipe(res);
   }
 
+  /** The files in one of DigiStation's folders. */
   private listing(res: http.ServerResponse, which: string) {
     const getDir = { downloads: dirs.downloads, incoming: dirs.incoming, outgoing: dirs.outgoing, logs: dirs.logs, data: dirs.data, sstv: dirs.sstv }[which];
     if (!getDir) { res.writeHead(404); res.end(); return; }
@@ -315,6 +331,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 
   // ------------------------------------------------------------ WebSocket API
 
+  /** A browser's WebSocket: calls to the API come in, answers and events go out. */
   private client(ws: WebSocket) {
     // a socket-level error (a bad frame, a reset) is emitted as 'error'; with no listener ws throws it uncaught
     ws.on('error', () => { try { ws.terminate(); } catch { /* already gone */ } });
@@ -331,6 +348,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     });
   }
 
+  /** Sends an event to every browser. */
   private broadcast(ev: string, d: unknown) {
     if (!this.wss) return;
     const s = JSON.stringify({ ev, d });
@@ -452,6 +470,7 @@ function insideData(p: string): string | null {
   }
 }
 
+/** The request's body, or an error when it is larger than `max`. */
 function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -466,6 +485,7 @@ function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {
   });
 }
 
+/** Answers with JSON. */
 function json(res: http.ServerResponse, v: unknown) {
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(v));

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The frequency bar on every mode screen.
+ *
  * The frequency bar on the mode screens: the mode's usual frequencies that the country set allows, a box to type any
  * dial frequency and a knob to nudge it, and whether the radio's dial now is in range. The same on every mode screen.
  */
@@ -25,6 +28,7 @@ import { checkRange, choices, findCountry, sidebandAt, type ModeNow, type Sideba
 import { bandOf, readDial } from '../shared/bands.js';
 import { h, toast } from './ui.js';
 
+/** What the screen tells the frequency bar. */
 export interface FreqNow {
   mode: ModeNow;
   /** the radio's dial, Hz, when it is known */
@@ -40,6 +44,7 @@ export interface FreqNow {
   /** the radio mode to set for a sideband (the screen's own setting; none: leave it) */
   rigMode(sb: Sideband): RigTune['mode'];
 }
+/** The bar; call update when something changed. */
 export interface FreqBar { el: HTMLElement; update(): void }
 
 const mhz = (hz: number) => (hz / 1e6).toFixed(5).replace(/(\.\d{3}\d*?)0+$/, '$1');
@@ -71,6 +76,7 @@ export function createFreqBar(api: PacketApi, settings: () => Settings, now: () 
   const stepHz = () => STEPS[stepIx];
   const hasRig = () => { const k = settings().rig?.kind; return !!k && k !== 'vox'; };
 
+  /** Draws the bar again: dial, list of frequencies, and whether the signal is inside the band. */
   function update() {
     const n = now();
     if (!n) return;
@@ -165,6 +171,7 @@ export function createFreqBar(api: PacketApi, settings: () => Settings, now: () 
     const first = [...sel.options].find(o => /^\d/.test(o.value));
     return first ? Number(first.value.split(' ')[0]) : 0;
   };
+  /** A turn of the knob. The radio is tuned when the knob rests, not at every step. */
   function nudge(dir: number) {
     const n = now(); if (!n || n.busy) return;
     const base = pending ?? baseDial();
@@ -209,11 +216,13 @@ function editMine(n: FreqNow, save: (list: MyFreq[]) => Promise<void>, changed: 
   const freq = h('input', { placeholder: 'e.g. 14.090', inputmode: 'decimal' }) as HTMLInputElement;
   const name = h('input', { placeholder: 'DX', maxlength: 24 }) as HTMLInputElement;
   const rows = h('div', { class: 'full my-freqs' });
+  /** Saves the list of my own frequencies. */
   const keep = async (next: MyFreq[]) => {
     try { await save(next); } catch (e) { toast((e as Error).message, 'err'); return false; }
     list = next; draw(); changed();
     return true;
   };
+  /** Draws that list. */
   const draw = () => rows.replaceChildren(...(list.length ? list.map(x => h('div', { class: 'my-freq' },
     h('span', {}, `${bandOf(x.hz) || 'SHF'} · ${mhz(x.hz)} MHz · ${x.name || 'DX'}`),
     h('button', { type: 'button', class: 'ghost', onclick: () => { void keep(list.filter(y => y !== x)); } }, 'Remove')))

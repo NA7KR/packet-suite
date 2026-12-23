@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The FT8 screen, for all WSJT-X modes.
+ *
  * FT8 / FT4 screen: band and mode, start/stop, audio level, slot clock,
  * waterfall, and band activity. Works the same in the desktop app and in a
  * browser (all data comes through window.packet).
@@ -36,6 +39,7 @@ const ALC_HIGH = 30;
 const DX_TIP: Record<string, string> = { new: 'Something new on this band and mode', done: 'Nothing new on this band and mode' };
 /** the worked-before columns: B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
 const B4_COLS = [['b', 'B', 'This call'], ['s', 'S', 'US state'], ['c', 'C', 'US county'], ['cty', 'Cty', 'DXCC country'], ['p', 'P', 'WPX prefix']] as const;
+/** A cell that says whether something was worked before. */
 const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
   const v = d.b4?.[k];
   const what = k === 's' ? d.state : k === 'c' ? d.county : k === 'cty' ? d.country : k === 'p' ? d.b4?.pfx : undefined;
@@ -91,6 +95,7 @@ const ft8Step = (t: Ft8TxState): string => {
   return '';
 };
 
+/** The FT8 screen, as app.ts uses it. */
 export interface Ft8View {
   tab: HTMLElement;
   view: HTMLElement;
@@ -99,6 +104,7 @@ export interface Ft8View {
   refresh(): void;
 }
 
+/** Makes the screen. The QSO itself is run by main/ft8tx.ts; this only shows it and sends commands. */
 export function createFt8View(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): Ft8View {
   let status: Ft8Status = { running: false, mode: 'FT8', period: 15, dialHz: 14_074_000, jt9: null };
   let loaded = false;
@@ -142,6 +148,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const listLine = h('div', { class: 'ft8-status note ft8-lists', hidden: true }, listText, listAgain);
   let listTimer = 0;
   const listsOn = () => settings().ft8?.dataAuto !== false;
+  /** Shows how the county list's download is doing. */
   const checkLists = async () => {
     const st = listsOn() ? await api.dataFiles().catch(() => null) : null;
     const c = st?.county;
@@ -152,6 +159,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
       : `Downloading the US county list for column C${c?.busy ? `: ${c.pct}%` : '…'} (about 140 MB, the first time only)`;
     if (!c || c.calls || failed) { window.clearInterval(listTimer); listTimer = 0; }
   };
+  /** Shows or hides the worked-before columns. */
   const watchLists = () => {
     view.classList.toggle('no-lists', !listsOn());
     if (!listTimer) listTimer = window.setInterval(() => { void checkLists(); }, 1500);
@@ -204,6 +212,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   let txGain = 0.3;
   const showPct = (g: number) => { txLevelNum.textContent = pctOf(g) + '%'; };
   const sendGain = (g: number) => void api.ft8Tx({ a: 'level', level: g });          // heard at once, also during Tune
+  /** Keeps the transmit level. */
   const saveGain = async (g: number) => {
     const cur = await api.getSettings();
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: g };
@@ -220,6 +229,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const meters = h('div', { class: 'tx-meters' },
     h('div', { class: 'meter' }, h('span', { class: 'meter-label' }, 'SWR'), h('div', { class: 'meter-track' }, swrFill), swrVal),
     h('div', { class: 'meter', title: 'Drive: set the TX level so this barely lifts' }, h('span', { class: 'meter-label' }, 'ALC'), h('div', { class: 'meter-track' }, alcFill), alcVal));
+  /** Draws the SWR meter. */
   const showSwr = (st?: { tx?: boolean; swr?: number | null; high?: boolean } | null) => {
     const v = st?.swr ?? null;
     if (v === null) { swrFill.style.width = '0%'; swrFill.className = 'meter-fill'; swrVal.textContent = st?.tx ? '…' : '—'; return; }
@@ -227,6 +237,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     swrFill.className = 'meter-fill' + (st?.high || v > 2 ? ' high' : v > 1.5 ? ' warn' : '');
     swrVal.textContent = v.toFixed(1);
   };
+  /** Draws the ALC meter. */
   const showAlc = (tx: boolean, alc: number | null) => {
     if (!tx || alc === null) { alcFill.style.width = '0%'; alcFill.className = 'meter-fill'; alcVal.textContent = tx ? '…' : '—'; alcHigh = 0; return; }
     alcHigh = alc > ALC_HIGH ? alcHigh + 1 : 0;
@@ -285,6 +296,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     const f = { ...DEFAULT_FOX, ...s.ft8?.fox };
     foxSlots.value = String(f.slots); foxOrder.value = f.order; foxCq.checked = f.moreCq;
   }).catch(() => undefined);
+  /** Keeps the Fox settings. */
   const saveFox = async () => {
     const cur = await api.getSettings();
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }),
@@ -418,6 +430,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
     h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
 
+  /** Draws the transmit panel, but not a box that is being typed in. */
   const renderTx = () => {
     const t = tx;
     if (!t) return;
@@ -564,6 +577,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     catch (e) { toast((e as Error).message, 'err'); }
   };
 
+  /** The call of the station that sent this message. */
   const callOf = (msg: string, mode?: DigiMode) => {
     if (mode === 'WSPR' || mode === 'FST4W') return msg.split(/\s+/)[0].replace(/[<>]/g, '');
     // the station sending: "CQ [DX] CALL GRID" → CALL; "TO FROM ..." → FROM
@@ -573,6 +587,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     return w[1] ?? '';
   };
 
+  /** Adds decodes to the list. */
   const addDecodes = (decodes: Ft8Decode[], live: boolean) => {
     const me = settings().mycall.toUpperCase();
     for (const d of decodes) {
@@ -629,6 +644,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     }
   };
 
+  /** Adds a line to the waterfall. */
   const drawRow = (b64: string) => {
     const bin = atob(b64);
     const w = canvas.width;

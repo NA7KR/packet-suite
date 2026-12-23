@@ -1,5 +1,28 @@
-/* One name that is moved between two introduction servers (as DNS switching does; here a small forwarder), with DigiStation itself and a browser
- * as the phone. Needs Edge and a build. Run: npm run build && node scripts/remote-switch-test.js */
+/**
+ * File Name remote-switch-test.js
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : Moving a station between two introduction servers.
+ *
+ * One name that is moved between two introduction servers (as DNS switching does; here a small forwarder), with DigiStation itself and a browser
+ * as the phone. Needs Edge and a build. Run: npm run build && node scripts/remote-switch-test.js
+ */
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
 const { WebSocket } = require('ws');

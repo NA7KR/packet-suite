@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Radio
+ * Purpose : Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX.
+ *
  * Rig control for transmitting, the way WSJT-X offers it:
  *
  *   HRD     Ham Radio Deluxe's rig control over TCP (default port 7809),
@@ -34,6 +37,10 @@ import type { RigSettings } from '../shared/types';
 /** Radio modes a spot can ask for (DATA = USB-D / PKTUSB, for FT8 and other sound-card modes). */
 export type RadioMode = 'CW' | 'USB' | 'LSB' | 'DATA' | 'RTTY' | 'FM' | 'AM';
 
+/**
+ * What every kind of radio control offers. Transmitters use only this, so a new kind needs no change elsewhere but
+ * makeRig. 'close' means the link was lost.
+ */
 export interface Rig extends EventEmitter {
   readonly kind: string;
   open(): Promise<void>;
@@ -85,6 +92,7 @@ export const HAMLIB_MODES: Record<RadioMode, string[]> = {
 /** Serialises request/response exchanges on one socket. */
 class Queue {
   private chain: Promise<unknown> = Promise.resolve();
+  /** Runs jobs one after another; a job that fails does not stop the next. */
   run<T>(f: () => Promise<T>): Promise<T> {
     const p = this.chain.then(f, f);
     this.chain = p.catch(() => undefined);
@@ -92,6 +100,7 @@ class Queue {
   }
 }
 
+/** A TCP connection, or an error after `timeoutMs`. */
 export function connect(host: string, port: number, timeoutMs = 4000): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
@@ -105,6 +114,7 @@ export function connect(host: string, port: number, timeoutMs = 4000): Promise<n
 
 const HRD_MAGIC1 = 0x1234abcd, HRD_MAGIC2 = 0xabcd1234;
 
+/** A command in HRD's framing: 16-byte header, then UTF-16 text ending in NUL. */
 export function hrdFrame(text: string): Buffer {
   const payload = Buffer.from(text + '\0', 'utf16le');
   const h = Buffer.alloc(16);
@@ -125,6 +135,7 @@ export function hrdUnframe(buf: Buffer): { text: string; rest: Buffer } | null {
   return { text, rest: buf.subarray(size) };
 }
 
+/** Ham Radio Deluxe's rig control. */
 export class HrdRig extends EventEmitter implements Rig {
   readonly kind = 'HRD';
   private sock: net.Socket | null = null;
@@ -138,6 +149,7 @@ export class HrdRig extends EventEmitter implements Rig {
 
   constructor(private host: string, private port: number) { super(); }
 
+  /** Connects, and learns this radio's context and the names of its buttons. */
   async open() {
     const s = await connect(this.host, this.port);
     this.sock = s;
@@ -162,6 +174,10 @@ export class HrdRig extends EventEmitter implements Rig {
     this.modeDropdown = dds.find(d => /^(Main Mode|Mode|Mode A)$/i.test(d)) ?? null;
   }
 
+  /**
+   * Asks HRD one thing at a time. No answer means the link is dropped: a late one would be taken for the next
+   * command's.
+   */
   private cmd(text: string, withContext = true): Promise<string> {
     return this.q.run(() => new Promise<string>((resolve, reject) => {
       if (!this.sock) { reject(new Error('HRD not connected')); return; }
@@ -179,20 +195,25 @@ export class HrdRig extends EventEmitter implements Rig {
     }));
   }
 
+  /** A command that is answered with OK; anything else is an error. */
   private async simple(text: string) {
     const r = await this.cmd(text);
     if (r.toUpperCase() !== 'OK') throw new Error(`HRD: "${text}" → ${r || 'no reply'}`);
   }
 
+  /** The dial in Hz. */
   async getFreq() {
     const n = parseInt(await this.cmd('get frequency'), 10);
     return Number.isFinite(n) ? n : null;
   }
 
+  /** Sets the dial. */
   setFreq(hz: number) { return this.simple(`set frequency-hz ${Math.round(hz)}`); }
 
+  /** The data mode the digital modes use. */
   setDataMode() { return this.setMode('DATA'); }
 
+  /** Picks the mode in HRD's mode list, whose names differ from radio to radio. */
   async setMode(mode: RadioMode) {
     if (!this.modeDropdown) return;
     const list = (await this.cmd(`get dropdown-list {${this.modeDropdown}}`)).split(',').map(s => s.trim());
@@ -208,13 +229,16 @@ export class HrdRig extends EventEmitter implements Rig {
     throw new Error(`HRD: "${set}" → ${r || 'no reply'}${now ? ` (the radio shows ${now})` : ''}`);
   }
 
+  /** Presses HRD's TX button. */
   ptt(on: boolean) { return this.simple(`set button-select ${this.txButton.replace(/ /g, '~')} ${on ? 1 : 0}`); }
 
+  /** Closes the link. */
   close() { this.sock?.end(); this.sock = null; }
 }
 
 // ---------------------------------------------------------------- Hamlib rigctld
 
+/** Hamlib's rigctld. */
 export class HamlibRig extends EventEmitter implements Rig {
   readonly kind = 'Hamlib';
   private sock: net.Socket | null = null;
@@ -225,6 +249,7 @@ export class HamlibRig extends EventEmitter implements Rig {
 
   constructor(private o: { host: string; port: number; start?: { rigctld: string; model: number; device: string; baud: number; pttDevice?: string; pttType?: string } }) { super(); }
 
+  /** Starts rigctld if DigiStation is to do that, then connects to it. */
   async open() {
     if (this.o.start) {
       const st = this.o.start;
@@ -263,6 +288,7 @@ export class HamlibRig extends EventEmitter implements Rig {
     await this.getFreq(); // proves the radio answers
   }
 
+  /** Asks rigctld one thing at a time. No answer drops the link, as in HrdRig.cmd. */
   private cmd(text: string): Promise<string[]> {
     return this.q.run(() => new Promise<string[]>((resolve, reject) => {
       if (!this.sock) { reject(new Error('rigctld not connected')); return; }
@@ -278,11 +304,13 @@ export class HamlibRig extends EventEmitter implements Rig {
     }));
   }
 
+  /** A command that is answered with RPRT 0; anything else is an error. */
   private async simple(text: string) {
     const [r] = await this.cmd(text);
     if (r !== 'RPRT 0') throw new Error(`Hamlib: "${text}" → ${r ?? 'no reply'}`);
   }
 
+  /** The dial in Hz. */
   async getFreq() {
     const [r] = await this.cmd('f');
     if (r?.startsWith('RPRT')) throw new Error(`Hamlib: radio not answering (${r})`);
@@ -290,24 +318,33 @@ export class HamlibRig extends EventEmitter implements Rig {
     return Number.isFinite(n) ? n : null;
   }
 
+  /** Sets the dial. */
   setFreq(hz: number) { return this.simple(`F ${Math.round(hz)}`); }
 
+  /** The data mode the digital modes use. */
   setDataMode() { return this.setMode('DATA'); }
 
+  /**
+   * Tries the names Hamlib has for this mode until the radio takes one. When none fits, the mode stays as it is,
+   * without an error.
+   */
   async setMode(mode: RadioMode) {
     for (const m of HAMLIB_MODES[mode]) {
       try { await this.simple(`M ${m} 0`); return; } catch { /* the radio lacks it: try the next */ }
     }
   }
 
+  /** Keys or unkeys the radio. */
   ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
 
+  /** Transmits on VFO B at this frequency; null switches split off. */
   async setSplit(txHz: number | null) {
     if (txHz === null) { await this.simple('S 0 VFOA').catch(() => undefined); return; }
     await this.simple('S 1 VFOB');           // split on, transmit on VFO B
     await this.simple(`I ${Math.round(txHz)}`); // VFO B frequency
   }
 
+  /** Closes the link, and rigctld if it is ours. */
   close() {
     this.sock?.end(); this.sock = null;
     if (this.daemon) { const d = this.daemon; this.daemon = null; d.kill(); }
@@ -358,27 +395,36 @@ export const YAESU_MODES: Record<RadioMode, string> = { LSB: '1', USB: '2', CW: 
 export class ShareRig extends EventEmitter implements Rig {
   readonly kind = 'share';
   constructor(private cat: () => CatCommander | null) { super(); }
+  /** Radio sharing's command channel, asked for each time: sharing may have been restarted. */
   private c(): CatCommander {
     const c = this.cat();
     if (!c) throw new Error('radio sharing is off: turn it on in Settings → Radio');
     return c;
   }
+  /** Checks that the radio answers. */
   async open() { if ((await this.getFreq()) === null) throw new Error('the radio did not give its frequency'); }
   close() { /* the port belongs to radio sharing */ }
+  /** The dial in Hz. */
   async getFreq() {
     const m = /^FA(\d{8,11});$/.exec(await this.c().command('FA;', true));
     return m ? Number(m[1]) : null;
   }
+  /** Sets the dial. */
   async setFreq(hz: number) { await this.c().command(`FA${String(Math.round(hz)).padStart(9, '0')};`, false); }
+  /** The data mode the digital modes use. */
   setDataMode() { return this.setMode('DATA'); }
+  /** Sets the mode by its Yaesu number. */
   async setMode(m: RadioMode) { await this.c().command(`MD0${YAESU_MODES[m]};`, false); }
+  /** Keys or unkeys the radio. */
   async ptt(on: boolean) { await this.c().command(on ? 'TX1;' : 'TX0;', false); }
 }
 
+/** No radio control: the radio keys itself from the sound, so all of this does nothing. */
 export class VoxRig extends EventEmitter implements Rig {
   readonly kind = 'VOX';
   async open() { /* nothing to open */ }
   close() { /* nothing */ }
+  /** Not known. */
   async getFreq() { return null; }
   async setFreq() { /* no CAT */ }
   async setDataMode() { /* no CAT */ }
@@ -386,6 +432,7 @@ export class VoxRig extends EventEmitter implements Rig {
   async ptt() { /* the radio keys on the audio */ }
 }
 
+/** The radio control for these settings. ('share' is made in core.ts, which has radio sharing.) */
 export function makeRig(s: RigSettings): Rig {
   switch (s.kind) {
     case 'hrd': return new HrdRig(s.host || '127.0.0.1', s.port || 7809);
@@ -399,6 +446,7 @@ export function makeRig(s: RigSettings): Rig {
   }
 }
 
+/** The radio control in words, for the screen. */
 export const rigLabel = (s: RigSettings) =>
   s.kind === 'share' ? 'Radio (radio sharing)'
     : s.kind === 'hrd' ? `HRD ${s.host || '127.0.0.1'}:${s.port || 7809}`

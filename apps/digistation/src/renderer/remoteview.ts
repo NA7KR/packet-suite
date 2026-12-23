@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Remote access
+ * Purpose : The remote access part of Settings.
+ *
  * Settings → Remote access: on or off, the QR code for a new device, the devices let in, the password and the backup codes;
  * and the question that comes up when someone signed in with the password (main/remote.ts).
  */
@@ -27,6 +30,7 @@ import { h, toast } from './ui.js';
 const clean = (e: unknown) => String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
+/** The QR code as a picture. */
 function picture(text: string): HTMLCanvasElement {
   const m = qr(text), k = 5, edge = 4, n = (m.length + 2 * edge) * k;
   const c = h('canvas', { width: n, height: n, class: 'remote-qr', role: 'img', 'aria-label': 'QR code that opens the page with the code' }) as HTMLCanvasElement;
@@ -39,7 +43,9 @@ function picture(text: string): HTMLCanvasElement {
 
 const listeners = new Set<(s: RemoteStatus) => void>();
 
+/** The remote access part of Settings; read gives the settings, or what is wrong with them. */
 export interface RemoteSection { els: Node[]; read(): RemoteSettings | string; closed(): void }
+/** Makes that part. */
 export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
   const r = s.remote ?? {};
   const on = h('input', { type: 'checkbox', checked: !!r.enabled }) as HTMLInputElement;
@@ -52,6 +58,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
   const ask = async (c: Parameters<PacketApi['remote']>[0]) => { try { const a = await api.remote(c); draw(a); return a; } catch (e) { toast(clean(e), 'err'); return undefined; } };
   let codeDrawn = '', codeOn = false;
 
+  /** Draws the state, the code and the devices. */
   function draw(st: RemoteStatus) {
     const text: Record<RemoteStatus['state'], string> = {
       off: r.enabled ? 'Not running.' : 'Off. Turn it on and Save: then the QR code for your phone shows here.',

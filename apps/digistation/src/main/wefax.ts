@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Weather fax receiver.
+ *
  * WEFAX (HF weather fax), receive only: written from fldigi's src/wefax/wefax.cxx (GPL) and the WMO / ITU-T T.4
  * radio fax conventions it follows.
  *
@@ -37,6 +40,7 @@
  */
 
 export const WEFAX_MODES = ['WEFAX576', 'WEFAX288'] as const;
+/** The WEFAX modes. */
 export type WefaxMode = typeof WEFAX_MODES[number];
 export const WEFAX_DEFAULT: WefaxMode = 'WEFAX576';
 export function isWefaxMode(s: unknown): s is WefaxMode { return WEFAX_MODES.includes(s as WefaxMode); }
@@ -59,11 +63,13 @@ const APT_STOP_HZ = 450;
 
 // ---------------------------------------------------------------- transmit (for the tests)
 
+/** A received chart. */
 export interface WefaxChart {
   /** grey levels 0 (black) … 255 (white), rows of `width` */
   pixels: Uint8Array; width: number; height: number;
 }
 
+/** Chart to audio, for tests: DigiStation only receives WEFAX. */
 export class WefaxModulator {
   private phase = 0;
   private out: number[] = [];
@@ -116,9 +122,12 @@ function lowpass(taps: number, fc: number) {
   return h;
 }
 
+/** Waiting for a start tone, finding the line start, or drawing. */
 export type WefaxState = 'APT' | 'PHASING' | 'IMAGE';
+/** Receiver settings. */
 export interface WefaxDemodOptions { mode: string; lpm: number; centerHz?: number }
 
+/** Audio to charts; see the top of this file. */
 export class WefaxDemodulator {
   private mode: string = WEFAX_DEFAULT;
   private lpm = WEFAX_DEFAULT_LPM;
@@ -166,9 +175,11 @@ export class WefaxDemodulator {
     this.set(o);
     this.row = new Uint8Array(this.width);
   }
+  /** Pixels in a line. */
   get width() { return wefaxWidth(this.mode); }
   /** lines received of the picture now being received */
   get lines() { return this.state === 'IMAGE' ? this.rowNo : 0; }
+  /** Changes settings; a new mode or speed ends the chart. */
   set(o: Partial<WefaxDemodOptions>) {
     let changed = false;
     if (o.mode !== undefined && isWefaxMode(o.mode) && o.mode !== this.mode) { this.mode = o.mode; changed = true; }
@@ -176,9 +187,12 @@ export class WefaxDemodulator {
     if (o.centerHz !== undefined) this.center = o.centerHz;
     if (changed) { this.end('changed'); this.row = new Uint8Array(this.width); }
   }
+  /** Ends the chart and starts over. */
   reset() { this.end('reset'); }
+  /** Samples in a line. */
   private get spl() { return (this.rate * 60) / this.lpm; }
 
+  /** Takes audio and turns it into brightness. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     const step = (2 * Math.PI * this.center) / this.rate, n = this.fir.length;
@@ -201,6 +215,7 @@ export class WefaxDemodulator {
     }
   }
 
+  /** One sample of brightness, for the step it is at. */
   private decode(x: number) {
     this.recent[this.sampleNo % this.recent.length] = x;
     this.apt(x);
@@ -209,6 +224,7 @@ export class WefaxDemodulator {
     this.sampleNo++;
   }
 
+  /** Whether two values are within the margin. */
   private near(f: number, g: number, margin: number) { return Math.abs(f - g) <= margin; }
 
   // fldigi's decode_apt(): black-white transitions over half a second
@@ -232,6 +248,7 @@ export class WefaxDemodulator {
     }
   }
 
+  /** Starts looking for the line start. */
   private toPhasing() {
     this.state = 'PHASING';
     this.phaseLines = 0; this.phLen = this.phHi = this.phLo = 0; this.lastEdge = -1; this.histN = 0; this.histSum = 0; this.hist.fill(0);
@@ -299,6 +316,7 @@ export class WefaxDemodulator {
     if (col !== this.lastCol) { this.flushPixel(); this.lastCol = col; }
     this.pixSum += x; this.pixN++;
   }
+  /** Puts the pixel's average in the line. */
   private flushPixel() {
     if (this.pixN && this.lastCol >= 0 && this.lastCol < this.width) this.row[this.lastCol] = Math.round(this.pixSum / this.pixN);
     this.pixSum = this.pixN = 0;
@@ -322,6 +340,7 @@ function crc32(b: Uint8Array) { let c = 0xffffffff; for (const x of b) c = CRC[(
 export function wefaxPng(rows: Uint8Array[], width: number, deflate: (b: Uint8Array) => Uint8Array): Uint8Array {
   const raw = new Uint8Array(rows.length * (width + 1));
   rows.forEach((r, i) => { raw[i * (width + 1)] = 0; raw.set(r.subarray(0, width), i * (width + 1) + 1); });
+  /** One PNG chunk with its length and check sum. */
   const chunk = (type: string, data: Uint8Array) => {
     const b = new Uint8Array(12 + data.length), dv = new DataView(b.buffer);
     dv.setUint32(0, data.length);

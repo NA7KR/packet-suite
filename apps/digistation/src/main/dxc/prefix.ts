@@ -1,6 +1,6 @@
 /**
  * File Name prefix.ts
- * DigiStation (copied from the NA7KR Packet Suite, DXCluster-NG: keep the two in step)
+ * DigiStation
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,15 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : Looks up a call in cty.dat.
+ *
  * Country lookup from cty.dat (AD1C's country file, the same data DXSpider
  * ships). Gives DXCC entity, continent, CQ and ITU zones and a position for
  * any callsign, used by SH/PREFIX, SH/DXCC, the filters and the spot extras.
  */
 import fs from 'node:fs';
 
+/** A DXCC entity from cty.dat. */
 export interface Entity {
   name: string;
   prefix: string;     // primary prefix, e.g. "K", "G", "VE"
@@ -37,10 +40,13 @@ export interface Entity {
   waeOnly: boolean;
 }
 
+/** The entity of a call, and the prefix or call in cty.dat that matched. */
 export interface Lookup extends Entity { matched: string }
 
+/** What a prefix or an exact call means: its entity, and where it differs from it. */
 interface Rule { entity: Entity; cq?: number; itu?: number; cont?: string; lat?: number; lon?: number }
 
+/** cty.dat in memory. spots.ts holds the one everybody uses. */
 export class CountryFile {
   readonly entities: Entity[] = [];
   private prefixes = new Map<string, Rule>();
@@ -49,11 +55,13 @@ export class CountryFile {
   loadedFrom = '';
   version = '';
 
+  /** Reads a cty.dat file; throws when it cannot be read. */
   load(file: string) {
     this.parse(fs.readFileSync(file, 'latin1'));
     this.loadedFrom = file;
   }
 
+  /** Replaces everything with the contents of a cty.dat. */
   parse(text: string) {
     this.entities.length = 0;
     this.prefixes.clear();
@@ -115,6 +123,7 @@ export class CountryFile {
     return keep[0].length <= keep[1].length ? keep[0] : keep[1];
   }
 
+  /** The country of a call: an exact entry first, otherwise the longest prefix that fits. */
   lookup(call: string): Lookup | null {
     const full = call.toUpperCase().replace(/-\d+$/, '');
     const ex = this.exact.get(full) ?? this.exact.get(full.split('/')[0]);
@@ -128,6 +137,7 @@ export class CountryFile {
     return null;
   }
 
+  /** The entity with the rule's exceptions put over it. */
   private result(r: Rule, matched: string): Lookup {
     const e = r.entity;
     return {
@@ -150,6 +160,7 @@ export class CountryFile {
     return this.entities.find(e => e.prefix.toUpperCase() === u && !e.waeOnly) ?? this.entities.find(e => e.prefix.toUpperCase() === u);
   }
 
+  /** Entities by prefix or part of the name. */
   find(q: string): Entity[] {
     const u = q.toUpperCase();
     return this.entities.filter(e => e.prefix.toUpperCase() === u || e.name.toUpperCase().includes(u));

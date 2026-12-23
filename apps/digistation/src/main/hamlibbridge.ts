@@ -1,3 +1,25 @@
+/**
+ * File Name hamlibbridge.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Part of : Main process – Radio
+ * Purpose : Lets Ham Radio Deluxe reach a radio that Hamlib controls.
+ */
 import * as net from 'node:net';
 import { connect, YAESU_MODES, HAMLIB_MODES, type RadioMode } from './rig';
 
@@ -15,8 +37,10 @@ import { connect, YAESU_MODES, HAMLIB_MODES, type RadioMode } from './rig';
  * defensively here. One HRD client at a time.
  */
 
+/** What Settings shows about the bridge. */
 export interface HrdBridgeStatus { on: boolean; hrd: boolean; port: number; error?: string }
 
+/** Where rigctld is and where HRD connects. */
 export interface HamlibBridgeOptions {
   /** rigctld host and port (the same one DigiStation's Hamlib control uses) */
   host: string;
@@ -33,9 +57,12 @@ const YAESU_TO_RADIO: Record<string, RadioMode> = Object.fromEntries(
   Object.entries(YAESU_MODES).map(([mode, digit]) => [digit, mode as RadioMode]),
 );
 
+/** 'query' waits for the radio's own answer, 'set' for rigctld's RPRT line. */
 type RcKind = 'query' | 'set';
+/** A command for rigctld, waiting its turn. */
 interface RcJob { text: string; kind: RcKind; resolve: (reply: string) => void }
 
+/** The bridge. rigctld is asked one thing at a time, so an answer always belongs to the last question. */
 export class HamlibBridge {
   private server: net.Server | null = null;
   private error?: string;
@@ -54,11 +81,13 @@ export class HamlibBridge {
 
   constructor(private o: HamlibBridgeOptions) {}
 
+  /** Whether it listens and whether HRD is connected. */
   status(): HrdBridgeStatus {
     const bound = (this.server?.address() as net.AddressInfo | null)?.port;
     return { on: !!this.server, hrd: !!this.client, port: bound ?? this.o.listenPort, error: this.error };
   }
 
+  /** Connects to rigctld, then listens for HRD. */
   async start(): Promise<void> {
     await this.connectRigctld();
     const s = net.createServer(c => this.accept(c));
@@ -74,6 +103,7 @@ export class HamlibBridge {
     this.server = s;
   }
 
+  /** Closes everything. Waiting commands get an empty answer, so nothing hangs. */
   stop(): void {
     this.stopping = true;
     if (this.rcPending) { clearTimeout(this.rcPending.timer); if (this.rcPending.debounce) clearTimeout(this.rcPending.debounce); this.rcPending = null; }
@@ -85,6 +115,7 @@ export class HamlibBridge {
 
   // ---- rigctld side
 
+  /** A connection to rigctld of the bridge's own, apart from the one rig.ts uses. */
   private async connectRigctld(): Promise<void> {
     const sock = await connect(this.o.host, this.o.port, 4000);
     this.rc = sock;
@@ -93,10 +124,12 @@ export class HamlibBridge {
     sock.on('error', () => undefined);
   }
 
+  /** Queues a command and gives its answer; '' when there was none. */
   private rcSend(text: string, kind: RcKind): Promise<string> {
     return new Promise(resolve => { this.rcQ.push({ text, kind, resolve }); this.rcPump(); });
   }
 
+  /** Sends the next command, once the one before is answered or 1.5 s have passed. */
   private rcPump(): void {
     if (this.rcPending || !this.rcQ.length) return;
     const job = this.rcQ.shift()!;
@@ -108,6 +141,7 @@ export class HamlibBridge {
     try { sock.write(job.text + '\n', 'latin1'); } catch { this.rcDone(''); }
   }
 
+  /** The command is over: hands its answer on and sends the next. */
   private rcDone(reply: string): void {
     const p = this.rcPending;
     if (!p) return;
@@ -118,6 +152,7 @@ export class HamlibBridge {
     this.rcPump();
   }
 
+  /** Collects rigctld's answer until it is complete for the kind of command. */
   private onRcData(d: string): void {
     this.rcRx += d;
     const p = this.rcPending;
@@ -143,6 +178,7 @@ export class HamlibBridge {
 
   // ---- HRD side
 
+  /** HRD connects. A new connection replaces the old one (radio sharing, catshare.ts, refuses it instead). */
   private accept(c: net.Socket): void {
     if (this.stopping) { c.destroy(); return; }
     this.client?.destroy();            // one HRD at a time; the newest wins
@@ -156,6 +192,7 @@ export class HamlibBridge {
     this.o.notice?.(`HRD bridge: a program connected on port ${this.o.listenPort}`, 'info');
   }
 
+  /** Bytes from HRD, cut into commands at each ';'. */
   private fromHrd(d: string): void {
     this.clientRx += d;
     for (let i = this.clientRx.indexOf(';'); i >= 0; i = this.clientRx.indexOf(';')) {

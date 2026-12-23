@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : MT63 modem.
+ *
  * MT63 (Pawel Jalocha SP9VRC's 64-carrier keyboard mode), written out from fldigi's src/mt63/mt63base.cxx,
  * dsp.cxx, symbol.dat, mt63intl.dat and mt63.cxx (GPL) so it works with fldigi:
  *
@@ -39,6 +42,7 @@
 // speeds
 
 export const MT63_SPEEDS = ['MT63-500S', 'MT63-500L', 'MT63-1KS', 'MT63-1KL', 'MT63-2KS', 'MT63-2KL'] as const;
+/** A mode by name. */
 export type Mt63Speed = typeof MT63_SPEEDS[number];
 export const MT63_DEFAULT: Mt63Speed = 'MT63-1KL';
 export function isMt63Speed(s: unknown): s is Mt63Speed { return MT63_SPEEDS.includes(s as Mt63Speed); }
@@ -58,6 +62,7 @@ export function mt63Shape(speed: string): { bw: 500 | 1000 | 2000; long: boolean
 }
 /** fldigi's default place for MT63: the lowest carrier at 500 Hz */
 export function mt63DefaultHz(speed: string) { return 500 + mt63Shape(speed).bw / 2; }
+/** The mode's name for people: "MT63-1000 long". */
 export function mt63Name(s: string) {
   const m = /^MT63-(500|1K|2K)([SL])$/.exec(s);
   return m ? `MT63-${m[1] === '500' ? '500' : m[1] === '1K' ? '1000' : '2000'} ${m[2] === 'L' ? 'long' : 'short'}` : s;
@@ -107,6 +112,7 @@ class Fft {
   readonly bitRev = new Int32Array(SYMBOL_LEN);
   readonly twR = new Float64Array(SYMBOL_LEN);
   readonly twI = new Float64Array(SYMBOL_LEN);
+  /** Tables for the one size used here, 512. */
   constructor() {
     const N = SYMBOL_LEN;
     for (let i = 0; i < N; i++) { this.twR[i] = Math.cos((2 * Math.PI * i) / N); this.twI[i] = Math.sin((2 * Math.PI * i) / N); }
@@ -116,6 +122,7 @@ class Fft {
       this.bitRev[i] = r;
     }
   }
+  /** The transform in place at offset `o`. The input must already be in bit-reversed order. */
   core(re: Float64Array, im: Float64Array, o = 0) {
     const N = SYMBOL_LEN, half = N >> 1;
     for (let b = o; b < o + N; b += 2) {
@@ -140,11 +147,13 @@ class Fft {
 export const MT63_FFT = new Fft();
 const FFT = MT63_FFT;
 
+/** Walsh transform in place: 64 carriers to 64 codes (receive). */
 function walsh(d: Float64Array) {
   for (let step = 1; step < d.length; step *= 2)
     for (let p = 0; p < d.length; p += 2 * step)
       for (let q = p; q - p < step; q++) { const a = d[q], b = d[q + step]; d[q] = a + b; d[q + step] = b - a; }
 }
+/** The inverse: a code to 64 carriers (transmit). */
 function walshInv(d: Float64Array) {
   for (let step = d.length >> 1; step; step >>= 1)
     for (let p = 0; p < d.length; p += 2 * step)
@@ -178,6 +187,7 @@ function lp2(inp: number, st: Float64Array, k: number, w1: number, w2: number, w
 class QuadrSplit {
   private tap: number[] = [];
   constructor(private I: Float64Array, private Q: Float64Array, private rate: number) {}
+  /** Real audio to complex baseband at the lower rate; what is left over waits for the next call. */
   process(x: ArrayLike<number>, outR: number[], outI: number[]) {
     for (let i = 0; i < x.length; i++) this.tap.push(x[i]);
     const len = this.I.length, l = this.tap.length - len;
@@ -195,6 +205,7 @@ class QuadrComb {
   private tap: Float64Array;
   private ptr = 0;
   constructor(private I: Float64Array, private Q: Float64Array, private rate: number) { this.tap = new Float64Array(I.length); }
+  /** Complex baseband to real audio, `rate` samples for each. */
   process(re: ArrayLike<number>, im: ArrayLike<number>, out: number[]) {
     const len = this.I.length;
     for (let i = 0; i < re.length; i++) {
@@ -209,6 +220,7 @@ class OverlapWindow {
   private bR = new Float64Array(SYMBOL_LEN);
   private bI = new Float64Array(SYMBOL_LEN);
   constructor(private dist: number) {}
+  /** Adds one shaped symbol to what overlaps from the last one, and puts out what is finished. */
   block(re: Float64Array, im: Float64Array, o: number, outR: number[], outI: number[]) {
     const L = SYMBOL_LEN, D = this.dist;
     let i = 0;
@@ -216,6 +228,7 @@ class OverlapWindow {
     for (; i < L - D; i++) { this.bR[i - D] = this.bR[i] + re[o + i] * SHAPE[i]; this.bI[i - D] = this.bI[i] + im[o + i] * SHAPE[i]; }
     for (; i < L; i++) { this.bR[i - D] = re[o + i] * SHAPE[i]; this.bI[i - D] = im[o + i] * SHAPE[i]; }
   }
+  /** Puts out what overlaps, with no new symbol. */
   silence(slides: number, outR: number[], outI: number[]) {
     const D = this.dist;
     for (let s = 0; s < slides; s++) {
@@ -240,12 +253,14 @@ export class Mt63Encoder {
   private ptr = 0;
   private size: number;
   private w = new Float64Array(CARRIERS);
+  /** Without `rnd` the interleaver starts empty, with it filled with random bits as fldigi does. */
   constructor(intlv: number, pattern: number[], rnd: (() => number) | null) {
     this.size = intlv * CARRIERS;
     this.pipe = new Uint8Array(this.size);
     if (rnd) for (let i = 0; i < this.size; i++) this.pipe[i] = rnd() & 1;
     for (let p = 0, i = 0; i < CARRIERS; i++) { this.patt[i] = p * CARRIERS; p += pattern[i]; if (p >= intlv) p -= intlv; }
   }
+  /** One character: its Walsh code goes into the interleaver, and `out` gets this symbol's 64 bits. */
   process(code: number) {
     code &= 2 * CARRIERS - 1;
     const w = this.w;
@@ -284,6 +299,10 @@ export class Mt63Decoder {
   private size: number;
   private w = new Float64Array(CARRIERS);
   private snrLp: Float64Array;
+  /**
+   * `margin` carriers more on each side are decoded too, to find the right frequency offset; `integ` is the averaging
+   * in symbols.
+   */
   constructor(intlv: number, pattern: number[], margin: number, integ: number) {
     this.scanLen = 2 * margin + 1;
     this.scanSize = CARRIERS + 2 * margin;
@@ -295,6 +314,7 @@ export class Mt63Decoder {
     this.pipe = new Float64Array(this.size);
     this.snrLp = new Float64Array(2 * this.scanLen);
   }
+  /** One symbol's carriers: decodes a character at every offset and picks the best one. */
   process(data: Float64Array) {
     const S = this.scanSize, w = this.w;
     this.pipe.set(data.subarray(0, S), this.ptr);
@@ -355,6 +375,7 @@ export class Mt63Tx {
   private wbR = new Float64Array(2 * SYMBOL_LEN);
   private wbI = new Float64Array(2 * SYMBOL_LEN);
   private readonly ampl = 4 / CARRIERS;
+  /** The carriers' starting phases are spread, so the peaks stay low. */
   constructor(freq: number, bw: number, long: boolean, private rnd: () => number = mt63Random()) {
     const l = mt63Layout(freq, bw);
     this.first = l.first;
@@ -370,21 +391,25 @@ export class Mt63Tx {
   get bits() { return this.enc.out; }
   /** each carrier's phase as an index into the FFT twiddles (for tests) */
   get phases() { return this.vect; }
+  /** One character, one symbol: each carrier's phase turns by 0° or 180°. */
   char(ch: number): number[] {
     this.enc.process(ch);
     for (let i = 0; i < CARRIERS; i++) this.vect[i] = (this.vect[i] + this.corr[i] + (this.enc.out[i] ? 0 : SYMBOL_LEN / 2)) & MASK;
     return this.symbol();
   }
+  /** The last symbol: random turns of ±90°, which no receiver takes for data. */
   jam(): number[] {
     for (let i = 0; i < CARRIERS; i++) this.vect[i] = (this.vect[i] + this.corr[i] + (this.rnd() & 0x100 ? SYMBOL_LEN / 4 : (3 * SYMBOL_LEN) / 4)) & MASK;
     return this.symbol();
   }
+  /** Lets the last symbol fade out. */
   silence(): number[] {
     const r: number[] = [], i: number[] = [], out: number[] = [];
     this.win.silence(2, r, i);
     this.comb.process(r, i, out);
     return out;
   }
+  /** The carriers as audio at 8 kHz; odd ones are half a symbol later. */
   private symbol(): number[] {
     const R = this.wbR, I = this.wbI, L = SYMBOL_LEN;
     R.fill(0); I.fill(0);
@@ -475,6 +500,7 @@ export class Mt63Rx {
   private phase: Float64Array;
   private out: number[] = [];
 
+  /** `integ` is how many symbols the timing search averages over. */
   constructor(freq: number, bw: number, long: boolean, integ = 16) {
     const l = mt63Layout(freq, bw);
     this.first = l.first; this.decim = l.decim;
@@ -564,6 +590,7 @@ export class Mt63Rx {
     this.inpPtr = this.lineLen; this.inpLen = n; this.lineLen += n;
   }
 
+  /** Looks for the signal in time and frequency, from how steadily each carrier's phase turns by 0° or 180°. */
   private sync(base: number) {
     const L = SYMBOL_LEN, fbR = this.fbR, fbI = this.fbI;
     this.syncPtr = (this.syncPtr + 1) & 3;
@@ -679,6 +706,7 @@ export class Mt63Rx {
     }
   }
 
+  /** Reads one symbol at the time and frequency found, and gives it to the decoder. */
   private data(even: number, odd: number, freqOfs: number, timeDist: number) {
     const L = SYMBOL_LEN, lR = this.lineR, lI = this.lineI;
     const P0 = (-2 * Math.PI * freqOfs) / L, fr = Math.cos(P0), fi = Math.sin(P0);
@@ -772,6 +800,7 @@ export class Resampler {
   private hp = 0;
   private nIn = 0;       // inputs seen
   private t = 0;         // next output time on the up-sampled clock
+  /** Resampling by L / M with a windowed-sinc filter of K taps a phase. */
   constructor(private L: number, private M: number, cutoffHz: number, inRate: number, private K = 24) {
     const up = inRate * L, n = L * K, fc = cutoffHz / up;
     this.h = new Float64Array(n);
@@ -782,6 +811,7 @@ export class Resampler {
     }
     this.hist = new Float64Array(K);
   }
+  /** Resamples a piece; pieces join without a gap. */
   process(x: ArrayLike<number>, scale = 1): number[] {
     const out: number[] = [], L = this.L, K = this.K;
     for (let n = 0; n < x.length; n++) {
@@ -806,6 +836,7 @@ export class Resampler {
 // ---------------------------------------------------------------------------------------------
 // what the keyboard engine uses
 
+/** Mode and centre frequency. */
 export interface Mt63Params { speed: string; centerHz: number }
 
 /** the transmitter at the sound card's rate: preamble, text, idle, postamble (each returns its audio) */
@@ -814,6 +845,7 @@ export class Mt63Modulator {
   private up: Resampler;
   private max = 0;
   private shape: ReturnType<typeof mt63Shape>;
+  /** The modem runs at 8 kHz; its audio is brought up to `rate`. */
   constructor(p: Mt63Params, readonly rate: number, private level = 0.5) {
     this.shape = mt63Shape(p.speed);
     this.tx = new Mt63Tx(p.centerHz, this.shape.bw, this.shape.long);
@@ -822,6 +854,7 @@ export class Mt63Modulator {
   }
   /** one symbol, ms */
   get symbolMs() { return this.shape.symbolMs; }
+  /** Changes the level. Another mode or frequency needs a new modulator. */
   set(p: { level?: number }) { if (p.level !== undefined) this.level = p.level; }
   /** fldigi scales each symbol by the largest sample so far */
   private emit(blocks: number[][]): Float32Array {
@@ -860,6 +893,7 @@ export class Mt63Modulator {
   }
 }
 
+/** Receiver settings. */
 export interface Mt63DemodOptions extends Mt63Params { squelch?: number }
 
 const RATE_IN = 12000;
@@ -876,6 +910,7 @@ export class Mt63Demodulator {
   snrDb = 0;
   heard = false;
   constructor(o: Mt63DemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
+  /** Changes settings; a new mode or frequency starts the receiver over. */
   set(o: Partial<Mt63DemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     const speed = o.speed ?? this.speed, center = o.centerHz ?? this.center;
@@ -897,8 +932,11 @@ export class Mt63Demodulator {
     const z = new Float32Array(1200);
     for (let i = 0; i < n; i += z.length) this.push(z);
   }
+  /** How far the signal is from the frequency set. */
   get offsetHz() { return this.rx.totalFreqOffset; }
+  /** Whether a signal has been found. */
   get locked() { return this.rx.locked; }
+  /** Takes audio at 12 kHz and prints the characters that are good enough. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     const rx = this.rx, dec = rx.decoder;

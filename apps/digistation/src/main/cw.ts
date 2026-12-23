@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : CW modem.
+ *
  * CW (Morse) through the sound card: an audio tone keyed on and off, sent on USB like the other
  * keyboard modes, so the radio puts it on the dial + the tone.
  *
@@ -81,22 +84,26 @@ export const CW_DEFAULT_WPM = 20;
 export const CW_DEFAULT_HZ = 700;
 export const dotMs = (wpm: number) => 1200 / wpm;
 
+/** The tone and the speed. */
 export interface CwParams { centerHz: number; wpm: number }
 
 // ---------------------------------------------------------------- transmit
 
+/** Text to keyed tone. The phase runs on between calls, so pieces join without a click. */
 export class CwModulator {
   private phase = 0;
   /** a word gap was the last thing sent (or nothing was sent yet): another space adds nothing */
   private spaced = true;
   constructor(private p: CwParams, private rate = 48000, private level = 0.5) {}
 
+  /** Changes tone, speed or level, from the next character on. */
   set(p: Partial<CwParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.p.centerHz = p.centerHz;
     if (p.wpm !== undefined) this.p.wpm = p.wpm;
     if (p.level !== undefined) this.level = p.level;
   }
 
+  /** The speed in words a minute. */
   get wpm() { return this.p.wpm; }
   /** samples in one dot */
   private get dot() { return Math.round((this.rate * dotMs(this.p.wpm)) / 1000); }
@@ -145,6 +152,7 @@ export class CwModulator {
   silence(ms: number) { return new Float32Array(Math.round((this.rate * ms) / 1000)); }
 }
 
+/** Joins pieces of audio into one. */
 function concat(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, a) => n + a.length, 0));
   let k = 0;
@@ -154,6 +162,7 @@ function concat(parts: Float32Array[]) {
 
 // ---------------------------------------------------------------- receive
 
+/** Receiver settings. */
 export interface CwDemodOptions extends CwParams {
   /** 0..1, characters less clear than this are not printed */
   squelch: number;
@@ -164,6 +173,7 @@ const STEP_MS = 2;
 /** no keying for the first 200 ms, while the noise level settles */
 const WARMUP_MS = 200;
 
+/** Audio at 12 kHz to text; see "Receive" at the top of this file. */
 export class CwDemodulator {
   /** 0..1, how far the signal stands above the noise */
   quality = 0;
@@ -190,6 +200,7 @@ export class CwDemodulator {
   private spaced = true;
   private dot: number;
 
+  /** `onChar` gets each character with its quality, 0 to 1. */
   constructor(o: CwDemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
     this.o = { ...o };
     this.dot = dotMs(o.wpm);
@@ -201,6 +212,7 @@ export class CwDemodulator {
   /** a character has been decoded since the tone was last moved, so `wpm` is measured, not the setting */
   heard = false;
 
+  /** Changes settings while running. A new speed starts the dot length over; a new tone forgets the old signal. */
   set(p: Partial<CwDemodOptions>) {
     const speed = p.wpm !== undefined && p.wpm !== this.o.wpm;
     if (p.centerHz !== undefined && p.centerHz !== this.o.centerHz) this.heard = false;
@@ -217,6 +229,7 @@ export class CwDemodulator {
     this.step = Math.round((this.rate * STEP_MS) / 1000);
   }
 
+  /** Takes audio, mixes the tone down to 0 Hz and hands the averaged envelope on every 2 ms. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     const w = (2 * Math.PI * this.o.centerHz) / this.rate;
@@ -236,6 +249,7 @@ export class CwDemodulator {
     }
   }
 
+  /** One envelope value: follows noise and signal levels, and decides key down or up. */
   private envelope(e: number) {
     this.t += STEP_MS;
     if (this.filled < this.win) return;
@@ -255,6 +269,7 @@ export class CwDemodulator {
     this.quality = Math.max(0, Math.min(1, (Math.max(this.sig, this.noise) / Math.max(this.noise, 1e-9) - 2) / 6));
   }
 
+  /** The key went down: the gap before it may have ended a character or a word. */
   private keyDown() {
     const gap = this.t - this.since;
     // a gap far shorter than a dot is a flicker in the middle of a mark: carry on with that mark
@@ -270,6 +285,7 @@ export class CwDemodulator {
     this.prevDownSince = this.t;
   }
 
+  /** The key went up: the mark was a dot or a dash, and corrects the dot length. */
   private keyUp() {
     const mark = this.t - this.since;
     this.down = false;

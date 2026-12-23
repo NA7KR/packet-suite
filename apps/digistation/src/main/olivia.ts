@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Olivia and Contestia modem.
+ *
  * Olivia MFSK (Pawel Jalocha, SP9VRC), written from the published draft specification.
  *
  *   tones      2^bps tones (8, 16, 32 …) spread over the bandwidth: spacing = bandwidth / tones,
@@ -43,11 +46,13 @@
 
 // ------------------------------------------------------------------ parameters
 
+/** Tones and bandwidth, as people name them. */
 export type OliviaPreset = '8/250' | '8/500' | '16/500' | '16/1000' | '32/1000';
 /** tones / bandwidth (Hz), as they are named on the air and in ADIF (submode "OLIVIA 16/500") */
 export const OLIVIA_PRESETS: OliviaPreset[] = ['8/250', '8/500', '16/500', '16/1000', '32/1000'];
 export const OLIVIA_DEFAULT: OliviaPreset = '16/500';
 
+/** One preset's numbers. */
 export interface OliviaShape {
   tones: number;
   bw: number;
@@ -57,16 +62,19 @@ export interface OliviaShape {
   spacing: number;
 }
 
+/** The same for Contestia. */
 export type ContestiaPreset = '4/125' | '4/250' | '8/250' | '8/500' | '16/500' | '16/1000' | '32/1000';
 export const CONTESTIA_PRESETS: ContestiaPreset[] = ['4/125', '4/250', '8/250', '8/500', '16/500', '16/1000', '32/1000'];
 export const CONTESTIA_DEFAULT: ContestiaPreset = '8/250';
 
+/** A preset's numbers; an unknown one gives the default. */
 export function oliviaShape(p: string, contestia = false): OliviaShape {
   const list: string[] = contestia ? CONTESTIA_PRESETS : OLIVIA_PRESETS;
   const [t, b] = (list.includes(p) ? p : contestia ? CONTESTIA_DEFAULT : OLIVIA_DEFAULT).split('/').map(Number);
   return { tones: t, bw: b, bps: Math.log2(t), spacing: b / t };
 }
 
+/** Preset and centre frequency. */
 export interface OliviaParams { preset: string; centerHz: number; /** Contestia instead of Olivia */ contestia?: boolean }
 
 export const OLIVIA_BLOCK = 64;           // symbols in a block (Contestia: 32)
@@ -80,6 +88,7 @@ const CODE_CONTESTIA = 0xEDB88320n;
 
 /** the scrambling bits for vector j: bit i is code bit (13·j + i) mod 64 (Contestia: (5·j + i) mod 32) */
 const SCRAMBLE = new Map<string, Uint8Array>();
+/** The scrambling bits for character j of a block, kept once made. */
 function scramble(j: number, contestia = false): Uint8Array {
   const key = `${contestia ? 'c' : 'o'}${j}`;
   let bits = SCRAMBLE.get(key);
@@ -188,12 +197,15 @@ export class OliviaModulator {
   private shape: OliviaShape;
   private tail: Float32Array;
   private phaseSeed = 0x5EED1234;
+  /** `tail` holds the half of the last symbol that overlaps the next. */
   constructor(private p: OliviaParams, private rate = 48000, private level = 0.5) {
     this.shape = oliviaShape(p.preset, p.contestia);
     this.tail = new Float32Array(this.symbolLen());
   }
+  /** Symbols in a block: 64, Contestia 32. */
   private get L() { return blockLen(this.p.contestia); }
 
+  /** Changes settings; a new preset drops the overlap. */
   set(p: Partial<OliviaParams> & { level?: number }) {
     if ((p.preset !== undefined && p.preset !== this.p.preset) || (p.contestia !== undefined && p.contestia !== !!this.p.contestia)) {
       if (p.preset !== undefined) this.p.preset = p.preset;
@@ -204,12 +216,14 @@ export class OliviaModulator {
     if (p.level !== undefined) this.level = p.level;
   }
 
+  /** Bits a symbol, which is also the characters in a block. */
   get bps() { return this.shape.bps; }
   /** samples in a symbol, and so the time between block edges is 64 × this */
   symbolLen() { return Math.round(this.rate / this.shape.spacing); }
   /** seconds one block lasts */
   get blockSeconds() { return (this.L * this.symbolLen()) / this.rate; }
 
+  /** ±90° by chance, from a simple generator so tests repeat. */
   private coin() {
     this.phaseSeed = (Math.imul(this.phaseSeed, 1664525) + 1013904223) >>> 0;
     return this.phaseSeed >>> 31 ? Math.PI / 2 : -Math.PI / 2;
@@ -249,6 +263,7 @@ export class OliviaModulator {
 
 // ------------------------------------------------------------------ receive
 
+/** Receiver settings. */
 export interface OliviaDemodOptions extends OliviaParams {
   /** 0..1: print only blocks at least this clear (0 = everything that holds the lock) */
   squelch?: number;
@@ -304,14 +319,18 @@ export class OliviaDemodulator {
   private lastCr = false;
   quality = 0;
 
+  /** `onChar` gets each character with its quality. */
   constructor(o: OliviaDemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
     this.o = { squelch: 0, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as Required<OliviaDemodOptions>;
     this.setup();
   }
 
+  /** Whether the block timing has been found. */
   get isLocked() { return this.locked; }
+  /** The settings in use (a copy). */
   get params(): Required<OliviaDemodOptions> { return { ...this.o }; }
 
+  /** Changes settings; a new preset or frequency starts the receiver over. */
   set(p: Partial<OliviaDemodOptions>) {
     const retune = (p.preset !== undefined && p.preset !== this.o.preset) || (p.centerHz !== undefined && p.centerHz !== this.o.centerHz)
       || (p.contestia !== undefined && p.contestia !== !!this.o.contestia);
@@ -319,6 +338,7 @@ export class OliviaDemodulator {
     if (retune) this.setup();
   }
 
+  /** Sets up buffers, window and tones for the preset. */
   private setup() {
     const sh = this.shape = oliviaShape(this.o.preset, this.o.contestia);
     this.L = blockLen(this.o.contestia);
@@ -350,6 +370,7 @@ export class OliviaDemodulator {
     this.quality = 0;
   }
 
+  /** Takes audio; four times a symbol the tones are measured. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let k = 0; k < samples.length; k++) {
@@ -394,6 +415,7 @@ export class OliviaDemodulator {
     if (this.locked) this.blocks();
   }
 
+  /** Decodes the block that starts at this place, with its mean and worst quality. */
   private block(start: number) {
     const rows: Float32Array[] = [];
     for (let i = 0; i < this.L; i++) rows.push(this.soft[(start + HOPS * i) % this.hist]);
@@ -464,6 +486,7 @@ export class OliviaDemodulator {
     }
   }
 
+  /** Prints a character; CR, LF and CR LF all become one new line. */
   private emit(c: number, q: number) {
     if (c === 13) { this.lastCr = true; this.onChar('\n', q); return; }
     const afterCr = this.lastCr;

@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The HRD bridge against stand-ins for rigctld and for HRD.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the bridge between Ham Radio Deluxe and Hamlib.
+ *
+ * The HRD bridge against stand-ins for rigctld and for HRD.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';

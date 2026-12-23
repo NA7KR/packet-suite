@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mail
+ * Purpose : The Mail window.
+ *
  * Mini BBS window: the BBS's message list kept between sessions, the user's rules
  * (TO and subject words) and picks, and a reader for downloaded messages.
  * Personal mail for the user's call is always downloaded.
@@ -24,6 +27,7 @@
 import type { MailRow, MailView, PacketApi, Profile } from '../shared/types';
 import { h, toast } from './ui.js';
 
+/** Which messages the list shows. */
 type Filter = 'all' | 'wanted' | 'got' | 'unread' | 'bulletins' | 'personal';
 
 let current: { dlg: HTMLDialogElement; profileId: string; refresh: () => Promise<void>; status: HTMLElement; busy: (b: boolean) => void } | null = null;
@@ -36,6 +40,7 @@ export function mailEvent(e: { profileId: string; status: string; busy: boolean 
   void current.refresh();
 }
 
+/** The Mail window of a connection. All rules are in main/maillist.ts. */
 export async function openMail(api: PacketApi, sessionId: string | null, profile: Profile, mycall: string) {
   current?.dlg.close();
   let view: MailView = await api.mailView(profile.id);
@@ -59,6 +64,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   const saveRules = async (to: string[], subjects: string[]) => { view = await api.mailSetRules(profile.id, { to, subjects }); draw(); };
 
   const chip = (label: string, onRemove: () => void, cls = '') => h('span', { class: `chip ${cls}` }, label, h('button', { type: 'button', title: 'Remove', onclick: onRemove }, '×'));
+  /** A box and button that add an entry. */
   const adder = (placeholder: string, add: (v: string) => void, upper = false) => {
     const i = h('input', { placeholder, style: upper ? 'text-transform:uppercase' : '' }) as HTMLInputElement;
     const go = () => { const v = i.value.trim(); if (v) { add(upper ? v.toUpperCase() : v); i.value = ''; } };
@@ -66,6 +72,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     return h('span', { class: 'adder' }, i, h('button', { type: 'button', onclick: go }, 'Add'));
   };
 
+  /** Draws the rules for what is downloaded by itself. */
   function drawRules() {
     const r = view.rules;
     rulesBox.replaceChildren(
@@ -100,6 +107,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     return w ? h('span', { class: `badge want ${w}`, title: 'Downloads next time' }, { mine: 'mine', to: 'TO', subject: 'subject', pick: 'picked' }[w]) : null;
   };
 
+  /** The messages that fit the filter and the search. */
   function rowsShown() {
     const q = search.toLowerCase();
     return view.rows.filter(r => {
@@ -115,6 +123,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     });
   }
 
+  /** Draws the list. */
   function drawTable() {
     const rows = rowsShown().slice(0, 500);
     const pick = (r: MailRow) => {
@@ -148,6 +157,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   }
 
   let order: number[] = [];
+  /** Shows a message. */
   async function read(num: number) {
     const text = await api.mailRead(profile.id, num);
     if (text === null) { toast('That message is not on this computer any more.', 'err'); return; }

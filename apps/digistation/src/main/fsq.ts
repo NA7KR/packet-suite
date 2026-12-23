@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : FSQ modem.
+ *
  * FSQ (Fast Simple QSO, FSQCALL), as fldigi sends and receives it: written out from fldigi's src/fsq/fsq.cxx,
  * fsq_varicode.cxx and include/crc8.h (GPL).
  *
@@ -37,6 +40,7 @@
  */
 
 export const FSQ_SPEEDS = ['FSQ-1.5', 'FSQ-2', 'FSQ-3', 'FSQ-4.5', 'FSQ-6'] as const;
+/** A speed in baud, by name. */
 export type FsqSpeed = typeof FSQ_SPEEDS[number];
 export const FSQ_DEFAULT: FsqSpeed = 'FSQ-4.5';
 export function isFsqSpeed(s: unknown): s is FsqSpeed { return FSQ_SPEEDS.includes(s as FsqSpeed); }
@@ -140,8 +144,10 @@ function baseBin(centerHz: number) {
 
 // ---------------------------------------------------------------- transmit
 
+/** Speed, centre frequency, and the call that starts each transmission. */
 export interface FsqParams { speed: string; centerHz: number; mycall?: string }
 
+/** Text to audio. */
 export class FsqModulator {
   private speed: string;
   private center: number;
@@ -149,17 +155,21 @@ export class FsqModulator {
   private prevtone = 0;
   private phase = 0;
   private out: number[] = [];
+  /** `rate` is the output sample rate; an unknown speed gives the default. */
   constructor(p: FsqParams, readonly rate: number, private level = 0.5) {
     this.speed = isFsqSpeed(p.speed) ? p.speed : FSQ_DEFAULT;
     this.center = p.centerHz;
     this.mycall = (p.mycall ?? '').trim();
   }
+  /** Symbols a second. */
   get baud() { return fsqBaud(this.speed); }
+  /** Changes frequency, level or call; a new speed needs a new modulator. */
   set(p: Partial<FsqParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
     if (p.mycall !== undefined) this.mycall = p.mycall.trim();
   }
+  /** Hands over the audio made so far. */
   private take(): Float32Array { const w = Float32Array.from(this.out); this.out = []; return w; }
   /** fldigi's send_tone: cos(phase), the phase going down */
   private tone(tone: number) {
@@ -175,10 +185,12 @@ export class FsqModulator {
   }
   /** fldigi's send_symbol: up (symbol + 1) tones from the last */
   private symbol(sym: number) { this.tone((this.prevtone + sym + 1) % 33); }
+  /** One character as one or two symbols; 0 is the idle. */
   private char(ch: number) {
     if (!ch) { this.symbol(28); this.symbol(30); return; }
     for (const s of fsqSymbols(ch)) this.symbol(s);
   }
+  /** A string; characters beyond 8 bits are left out. */
   private string(s: string) { for (const c of s) { const code = c.charCodeAt(0); if (code < 256) this.char(code); } }
 
   /** the start: " " + " \n", the call, ':' and its CRC (fldigi's send_bot in directed mode) */
@@ -233,11 +245,13 @@ function fft(re: Float64Array, im: Float64Array) {
 class MovAvg {
   private buf: Float64Array; private i = 0;
   constructor(n: number) { this.buf = new Float64Array(n); }
+  /** Adds a value and gives the average of the last ones. */
   run(v: number) {
     this.buf[this.i] = v; this.i = (this.i + 1) % this.buf.length;
     let sum = 0; for (const x of this.buf) sum += x;
     return sum / this.buf.length;
   }
+  /** Starts over at zero. */
   reset() { this.buf.fill(0); this.i = 0; }
 }
 
@@ -259,8 +273,10 @@ const BLACKMAN = (() => {
   return w;
 })();
 
+/** Receiver settings. */
 export interface FsqDemodOptions { speed: string; centerHz: number; squelch?: number; mycall?: string }
 
+/** Audio at 12 kHz to text; see "The receiver" at the top of this file. */
 export class FsqDemodulator {
   private center = 1500;
   private squelch = 0;
@@ -290,12 +306,14 @@ export class FsqDemodulator {
   /** the last station heard with a right CRC */
   heard = '';
   constructor(o: FsqDemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
+  /** Changes settings while running. */
   set(o: Partial<FsqDemodOptions>) {
     if (o.centerHz !== undefined) this.center = o.centerHz;
     if (o.squelch !== undefined) this.squelch = o.squelch;
     if (o.mycall !== undefined) this.mycall = o.mycall.trim();
     // the speed only changes the sender's symbol length: the receiver looks for tone changes, whatever the speed
   }
+  /** Forgets the signal heard so far. */
   reset() {
     this.stream.fill(0); this.bkptr = 0;
     for (const b of this.binfilt) b.reset();
@@ -304,8 +322,10 @@ export class FsqDemodulator {
     this.prevSymbol = this.prevNibble = 0;
     this.chOpen = false; this.head = null; this.afterEot = false; this.last3 = [0, 0, 0]; this.pre = ''; this.spaces = 0;
   }
+  /** Whether text is printed: inside a transmission whose start was read, or above the squelch. */
   private open() { return this.chOpen || this.quality >= this.squelch; }
 
+  /** Takes audio; every SHIFT_SIZE samples the spectrum is made again. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let k = 0; k < samples.length; k++) {
@@ -319,6 +339,7 @@ export class FsqDemodulator {
     }
   }
 
+  /** Finds the strongest tone. It counts as a new symbol once it has stayed for some spectra. */
   private processTones() {
     let max = 0, min = 3.0e8, minbin = NUMBINS / 2;
     this.peak = NUMBINS / 2;
@@ -350,6 +371,7 @@ export class FsqDemodulator {
     this.prevPeak = this.peak;
   }
 
+  /** A tone change gives a nibble; one or two of them give a character. */
   private symbol(sym: number) {
     const d = sym - this.prevSymbol;
     if (d < -99 || d > 99) { this.prevSymbol = sym; return; }
@@ -364,6 +386,7 @@ export class FsqDemodulator {
     this.prevSymbol = sym;
   }
 
+  /** One character: watches for a transmission's start, its header (call and checksum) and its end. */
   private char(ch: number) {
     this.last3 = [this.last3[1], this.last3[2], ch];
     const [a, b, c] = this.last3;
@@ -434,5 +457,6 @@ export class FsqDemodulator {
     if (call.toLowerCase() !== this.mycall.toLowerCase()) this.heard = call;
     return call + ': ' + rest.replace(/^ +/, '');
   }
+  /** Hands text on, character by character. */
   private out(s: string) { for (const c of s) this.onChar(c, this.quality); }
 }

@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Reading an HRD Logbook SQLite file, built here as HRD lays it out. No HRD needed.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests reading HRD Logbook.
+ *
+ * Reading an HRD Logbook SQLite file, built here as HRD lays it out. No HRD needed.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,6 +32,7 @@ import { findHrdSqlite, HrdLog, readHrdSqlite } from '../main/hrdlog';
 import { B4Index } from '../main/b4index';
 import { countryOf, usPlace } from '../main/country';
 
+/** A small HRD logbook. */
 function makeLog(dir: string) {
   const file = path.join(dir, 'HRDLLC', 'HRD Logbook', 'MyLog.db');
   fs.mkdirSync(path.dirname(file), { recursive: true });

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Looks up fast what was worked before and confirmed.
+ *
  * Worked before and confirmed, by call, DXCC country, US state and county, on a band in a mode: one index per log
  * (DigiStation's own, LoTW, HRD Logbook). Looking a decode up is one Map.get per source, so 50 decodes a slot cost
  * nothing; building an index is done in slices, letting the rest of DigiStation run in between, and only when a
@@ -26,11 +29,14 @@ import type { LogQso } from './lotwlog';
 import { wpxPrefix, type UsPlace } from './country';
 import { countyNamed } from './county';
 
+/** The logs, each with an index of its own: DigiStation's, LoTW's, HRD Logbook's. */
 export type B4Source = 'own' | 'lotw' | 'hrd';
+/** Key "kind|value|band|mode" to 1 (worked) or 2 (confirmed). */
 type Index = Map<string, 1 | 2>;
 
 const breathe = () => new Promise<void>(r => setImmediate(r));
 
+/** The indexes of all logs and the look-ups on them. */
 export class B4Index {
   private maps: Record<B4Source, Index> = { own: new Map(), lotw: new Map(), hrd: new Map() };
   private builds: Record<B4Source, number> = { own: 0, lotw: 0, hrd: 0 };
@@ -49,6 +55,10 @@ export class B4Index {
     return best;
   }
 
+  /**
+   * Adds one QSO under its call, country, state and county. A confirmed QSO is never lowered to worked by a later
+   * one.
+   */
   private put(map: Index, q: LogQso) {
     const add = (k: string, lvl: 1 | 2) => { if ((map.get(k) ?? 0) < lvl) map.set(k, lvl); };
     const lvl: 1 | 2 = q.confirmed ? 2 : 1;
@@ -91,7 +101,9 @@ export class B4Index {
     this.maps[source] = map;
   }
 
+  /** Empties one log's index. Raising `builds` makes a build that is still running give up. */
   clear(source: B4Source) { this.builds[source]++; this.maps[source] = new Map(); }
 
+  /** Number of keys (not QSOs) in one log's index. */
   size(source: B4Source) { return this.maps[source].size; }
 }

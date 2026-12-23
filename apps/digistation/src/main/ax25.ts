@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : AX.25 frames, the connected-mode link and KISS framing.
+ *
  * AX.25 v2.0 frames and a connected-mode data link (modulo 8), plus KISS framing.
  *
  * Enough of AX.25 for a terminal: outgoing connects (SABM/UA), I-frames with
@@ -27,8 +30,10 @@ import { EventEmitter } from 'node:events';
 
 // ---------------------------------------------------------------- addresses and frames
 
+/** An address field. bit7 is the C bit in source and destination, the has-been-repeated bit in a digipeater. */
 export interface Addr { call: string; ssid: number; bit7: boolean }
 
+/** "CALL" or "CALL-n" into call and SSID. Throws on anything that cannot go into an AX.25 address. */
 export function parseCall(s: string): { call: string; ssid: number } {
   const [c, ssid] = s.trim().toUpperCase().split('-');
   if (!/^[A-Z0-9]{1,6}$/.test(c ?? '')) throw new Error(`Not a valid callsign: ${s}`);
@@ -40,6 +45,7 @@ export function parseCall(s: string): { call: string; ssid: number } {
 export const callText = (a: { call: string; ssid: number }) => (a.ssid ? `${a.call}-${a.ssid}` : a.call);
 const sameCall = (a: { call: string; ssid: number }, b: { call: string; ssid: number }) => a.call === b.call && a.ssid === b.ssid;
 
+/** Seven address bytes: the call shifted left one bit, then SSID, bit 7 and the end-of-addresses bit. */
 function encAddr(a: { call: string; ssid: number }, bit7: boolean, last: boolean): Buffer {
   const b = Buffer.alloc(7);
   const c = a.call.padEnd(6, ' ');
@@ -48,6 +54,7 @@ function encAddr(a: { call: string; ssid: number }, bit7: boolean, last: boolean
   return b;
 }
 
+/** Reads seven address bytes at `off`; the reverse of encAddr. */
 function decAddr(b: Buffer, off: number): Addr & { last: boolean } {
   let call = '';
   for (let i = 0; i < 6; i++) call += String.fromCharCode(b[off + i] >> 1);
@@ -58,6 +65,7 @@ function decAddr(b: Buffer, off: number): Addr & { last: boolean } {
 export const U = { SABM: 0x2f, SABME: 0x6f, DISC: 0x43, DM: 0x0f, UA: 0x63, FRMR: 0x87, UI: 0x03, XID: 0xaf, TEST: 0xe3 } as const;
 export const S = { RR: 0, RNR: 1, REJ: 2, SREJ: 3 } as const;
 
+/** A received frame, taken apart. */
 export interface Frame {
   dest: Addr;
   src: Addr;
@@ -76,6 +84,7 @@ export interface Frame {
   info: Buffer;
 }
 
+/** Takes a frame (without FCS) apart, or null when it is too short or its addresses never end. */
 export function decodeFrame(b: Buffer): Frame | null {
   if (b.length < 15) return null;
   const dest = decAddr(b, 0);
@@ -112,6 +121,7 @@ export function decodeFrame(b: Buffer): Frame | null {
   return f;
 }
 
+/** A frame to send. */
 export interface FrameOut {
   dest: { call: string; ssid: number };
   src: { call: string; ssid: number };
@@ -122,6 +132,7 @@ export interface FrameOut {
   info?: Buffer;
 }
 
+/** Builds a frame without FCS: the TNC adds that, and soundmodem.ts does for the built-in modem. */
 export function encodeFrame(f: FrameOut): Buffer {
   const digis = f.digis ?? [];
   const parts = [encAddr(f.dest, f.command, false), encAddr(f.src, !f.command, digis.length === 0)];
@@ -150,6 +161,7 @@ export function frameToText(f: Frame): string {
 
 const FEND = 0xc0, FESC = 0xdb, TFEND = 0xdc, TFESC = 0xdd;
 
+/** Wraps a frame for a KISS TNC: FEND, port and command 0 (data), the escaped frame, FEND. */
 export function kissEncode(frame: Buffer, port = 0): Buffer {
   const out: number[] = [FEND, (port & 15) << 4];
   for (const b of frame) {
@@ -167,6 +179,7 @@ export class KissDecoder {
   private esc = false;
   private inFrame = false;
 
+  /** Feeds bytes from the TNC and returns the data frames completed by them. Other KISS commands are dropped. */
   push(chunk: Buffer): { port: number; frame: Buffer }[] {
     const out: { port: number; frame: Buffer }[] = [];
     for (const b of chunk) {
@@ -194,6 +207,7 @@ export class KissDecoder {
 
 // ---------------------------------------------------------------- connected-mode link
 
+/** How to set up a link; ranges are limited in Ax25Link's constructor. */
 export interface LinkOptions {
   mycall: string;
   remote: string;
@@ -210,6 +224,7 @@ export interface LinkOptions {
   listen?: boolean;
 }
 
+/** The states of the link. Timers T1 and T3 only run outside 'disconnected'. */
 type LinkState = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
 
 /**
@@ -240,6 +255,7 @@ export class Ax25Link extends EventEmitter {
   private readonly t3ms: number;
   private readonly listen: boolean;
 
+  /** Settings are clamped to what modulo-8 AX.25 allows: PACLEN 32 to 256, window 1 to 7, 8 digipeaters. */
   constructor(o: LinkOptions) {
     super();
     this.me = parseCall(o.mycall);
@@ -258,6 +274,7 @@ export class Ax25Link extends EventEmitter {
     return sameCall(f.dest, this.me) && sameCall(f.src, this.peer) && f.digis.every(d => d.bit7);
   }
 
+  /** Sends SABM and waits for UA; T1 repeats it. */
   connect() {
     if (this.state === 'connected' || this.state === 'connecting') return;
     this.reset();
@@ -266,6 +283,7 @@ export class Ax25Link extends EventEmitter {
     this.startT1();
   }
 
+  /** Sends DISC and waits for UA. What was not sent yet is dropped; while connecting it just gives up. */
   disconnect() {
     if (this.state === 'disconnected') return;
     if (this.state === 'connecting') { this.down('cancelled'); return; }
@@ -277,6 +295,7 @@ export class Ax25Link extends EventEmitter {
     this.startT1();
   }
 
+  /** Queues data, cut into PACLEN pieces, and sends what the window allows. */
   write(data: Buffer) {
     for (let i = 0; i < data.length; i += this.paclen) {
       const c = Buffer.from(data.subarray(i, i + this.paclen));
@@ -293,6 +312,7 @@ export class Ax25Link extends EventEmitter {
     return n;
   }
 
+  /** Every frame from the other station for this link comes in here. */
   receive(f: Frame) {
     if (f.kind === 'U') return this.onU(f);
     if (this.state !== 'connected') {
@@ -307,6 +327,7 @@ export class Ax25Link extends EventEmitter {
 
   // ------------------------------------------------------------ internals
 
+  /** Sequence numbers and flags as for a new link. The transmit queue is kept. */
   private reset() {
     this.vs = this.vr = this.va = 0;
     this.retries = 0;
@@ -315,26 +336,32 @@ export class Ax25Link extends EventEmitter {
     this.rejSent = false;
   }
 
+  /** I-frames sent and not yet acked (modulo 8). */
   private outstanding() { return (this.vs - this.va + 8) % 8; }
 
+  /** Hands a finished frame to whoever owns the TNC, as a 'frame' event. */
   private emitFrame(command: boolean, control: number, pid?: number, info?: Buffer) {
     this.emit('frame', encodeFrame({ dest: this.peer, src: this.me, digis: this.path, command, control, pid, info }));
   }
 
+  /** Sends an unnumbered frame (SABM, UA, DISC, DM). */
   private sendU(type: number, command: boolean, pf: boolean) {
     this.emitFrame(command, type | (pf ? 0x10 : 0));
   }
 
+  /** Sends RR, RNR or REJ with our N(R). That acks everything received, so a waiting ack is dropped. */
   private sendS(type: number, command: boolean, pf: boolean) {
     this.emitFrame(command, (this.vr << 5) | (pf ? 0x10 : 0) | (type << 2) | 1);
     this.clearAck();
   }
 
+  /** Sends one I-frame; its N(R) acks what we received, so a waiting ack is dropped. */
   private sendI(ns: number, info: Buffer, p: boolean) {
     this.emitFrame(true, (this.vr << 5) | (p ? 0x10 : 0) | (ns << 1), 0xf0, info);
     this.clearAck();
   }
 
+  /** Unnumbered frames: the link's set-up, reset and end. */
   private onU(f: Frame) {
     switch (f.type) {
       case U.SABM:
@@ -379,6 +406,7 @@ export class Ax25Link extends EventEmitter {
     }
   }
 
+  /** The link is up. With a note it was only reset, which is a 'status' event and not a new 'connected'. */
   private up(note?: string) {
     this.state = 'connected';
     this.stopT1();
@@ -389,6 +417,7 @@ export class Ax25Link extends EventEmitter {
     this.pump();
   }
 
+  /** The link is gone: every timer stops, queued data is dropped, 'disconnected' says why. */
   private down(reason: string) {
     this.state = 'disconnected';
     this.stopT1(); this.stopT3(); this.clearAck();
@@ -408,6 +437,7 @@ export class Ax25Link extends EventEmitter {
     return true;
   }
 
+  /** RR, RNR and REJ: acks, the other side's busy state, and answers to polls. */
   private onS(f: Frame) {
     this.ackTo(f.nr);
     if (f.type === S.RNR) this.peerBusy = true;
@@ -421,6 +451,7 @@ export class Ax25Link extends EventEmitter {
     this.pump();
   }
 
+  /** Data from the other station: taken only in sequence; a gap is answered with one REJ. */
   private onI(f: Frame) {
     this.ackTo(f.nr);
     if (f.command === false && f.pf) this.retries = 0; // a response I-frame answering our poll: the link is alive
@@ -439,6 +470,7 @@ export class Ax25Link extends EventEmitter {
     this.pump();
   }
 
+  /** Sends queued data while the window has room and the other side is not busy. */
   private pump() {
     if (this.state !== 'connected') return;
     while (!this.peerBusy && this.txq.length && this.outstanding() < this.k) {
@@ -463,38 +495,45 @@ export class Ax25Link extends EventEmitter {
     if (n) this.startT1(true);
   }
 
+  /** Acks received data soon, unless a frame that carries the ack goes out first. */
   private scheduleAck() {
     if (this.ackTimer) return;
     // Wait briefly so the ack can ride on an I-frame or cover several frames.
     this.ackTimer = setTimeout(() => { this.ackTimer = null; if (this.state === 'connected') this.sendS(S.RR, false, false); }, 300);
   }
 
+  /** The ack has gone out with another frame, or is not needed any more. */
   private clearAck() {
     if (this.ackTimer) clearTimeout(this.ackTimer);
     this.ackTimer = null;
   }
 
+  /** Starts the retry timer. A running one is left alone unless `restart` is set. */
   private startT1(restart = false) {
     if (this.t1 && !restart) return;
     this.stopT1();
     this.t1 = setTimeout(() => this.onT1(), this.t1ms);
   }
 
+  /** Stops the retry timer. */
   private stopT1() {
     if (this.t1) clearTimeout(this.t1);
     this.t1 = null;
   }
 
+  /** Restarts the idle timer, which polls a quiet link to see if it is still there. */
   private startT3() {
     this.stopT3();
     if (this.state === 'connected') this.t3 = setTimeout(() => this.onT3(), this.t3ms);
   }
 
+  /** Stops the idle timer. */
   private stopT3() {
     if (this.t3) clearTimeout(this.t3);
     this.t3 = null;
   }
 
+  /** No answer in time: tries again, or gives the link up after n2 tries. */
   private onT1() {
     this.t1 = null;
     if (++this.retries > this.n2) {
@@ -510,6 +549,7 @@ export class Ax25Link extends EventEmitter {
     else { this.sendS(this.peerBusy ? S.RR : S.RR, true, true); this.startT1(); }
   }
 
+  /** The link was quiet for T3: polls with RR; T1 then waits for the answer. */
   private onT3() {
     this.t3 = null;
     if (this.state !== 'connected' || this.outstanding()) return;

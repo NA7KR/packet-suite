@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// RSID (fldigi's mode ID): our transmitter's audio, through noise, read back by our receiver.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests RSID.
+ *
+ * RSID (fldigi's mode ID): our transmitter's audio, through noise, read back by our receiver.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RSID_TABLE_1, RSID_TABLE_2, RsidDetector, rsidEncode, rsidFor, rsidWave, type RsidEntry } from '../main/rsid';

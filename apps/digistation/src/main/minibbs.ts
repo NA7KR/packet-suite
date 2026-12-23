@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mail
+ * Purpose : Lists and downloads mail on a connected BBS.
+ *
  * Mini BBS: on a connected BBS session, list the messages, keep the list, and download
  * personal mail, messages matching the user's TO / subject rules, and picked messages.
  * FBB-NG (SID [FBBNG-…]) sends them compressed with RC (one FBB B1 LZHUF block each);
@@ -33,8 +36,10 @@ import { lzhufDecode } from './lzhuf';
 const SOH = 1, STX = 2, EOT = 4;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** Thrown inside a run when the user pressed Stop. */
 class Stopped extends Error {}
 
+/** A message FBB-NG sent compressed. */
 export interface RcMessage { num: number; ts: string; from: string; to: string; at: string; bid: string; created: number; size: number; title: string; text: string }
 
 /** Parse RC output: "#RC# …" lines and B1 blocks. Throws on a damaged block. */
@@ -89,15 +94,19 @@ const atPrompt = (t: string) => {
 };
 const atMore = (t: string) => /(more|continue|next page|<cr>|\(y\/n\)|\bY\/N\b)[^\n]{0,30}$/i.test(t.replace(/\s+$/, '').slice(-60));
 
+/** Works the BBS for the user. One run at a time for each session. */
 export class MiniBbs extends EventEmitter {
   private busy = new Set<string>();
   private stopFlag = new Set<string>();
 
   constructor(private store: MailStore, private sevenPlus: SevenPlusStore, private mycall: () => string) { super(); }
 
+  /** Whether a run is going on in this session. */
   isBusy(sessionId: string) { return this.busy.has(sessionId); }
+  /** Stops the run after the command it is waiting for. */
   stop(sessionId: string) { if (this.busy.has(sessionId)) this.stopFlag.add(sessionId); }
 
+  /** Tells the mail window, and the terminal too when the session is given. */
   private status(st: MailState, status: string, busy: boolean, s?: Session) {
     this.emit('mail', { profileId: st.profileId, status, busy } satisfies MailEvent);
     if (s && status) s.notice(`Mail: ${status}`);

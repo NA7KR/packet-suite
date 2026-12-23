@@ -16,12 +16,17 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the weather fax receiver.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { WEFAX_LPMS, WEFAX_MODES, WefaxDemodulator, WefaxModulator, wefaxPng, wefaxWidth } from '../main/wefax';
 import { WEFAX_KEYBOARD_MODES } from '../shared/types';
 
+/** Random numbers that are the same at every run (mulberry32). */
 function mulberry(seed: number) {
   let a = seed | 0;
   return () => {
@@ -46,6 +51,7 @@ function chart(mode: string, height: number) {
   return { pixels, width, height };
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function receive(mode: string, lpm: number, o: { snrDb?: number; seed?: number; off?: number; height?: number; pad?: number } = {}) {
   const c = chart(mode, o.height ?? 40);
   const m = new WefaxModulator(mode, lpm, 12000, 0.5, 1900 + (o.off ?? 0));

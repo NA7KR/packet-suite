@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Copies the renderer's static files (HTML, CSS, icons) into dist/renderer.
+/*
+ * Part of : Scripts – Build
+ * Purpose : Copies pages, styles and data into the build.
+ *
+ * Copies the renderer's static files (HTML, CSS, icons) into dist/renderer.
+ */
 const fs = require('fs');
 const path = require('path');
 

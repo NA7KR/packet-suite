@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The SWR meter against a stand-in for rigctld.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the SWR meter and its transmit stop.
+ *
+ * The SWR meter against a stand-in for rigctld.
+ */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -28,6 +33,7 @@ async function until(what: string, f: () => boolean, ms = 3000) {
   for (const end = Date.now() + ms; !f();) { if (Date.now() > end) assert.fail(`timed out: ${what}`); await sleep(5); }
 }
 
+/** Stands in for rigctld. */
 async function rigctld(t: TestContext, answer: (q: string) => string | null) {
   const asked: string[] = [], socks = new Set<net.Socket>();
   const srv = net.createServer(s => {
@@ -40,6 +46,7 @@ async function rigctld(t: TestContext, answer: (q: string) => string | null) {
   return { asked, port: (srv.address() as net.AddressInfo).port };
 }
 
+/** An SWR meter with short times, and what it told. */
 function meter(t: TestContext, s: SwrSettings, rig?: Parameters<typeof rigctldOf>[0]) {
   const m = new SwrMeter({ settings: () => s, rig: () => rig, ms: { first: 10, every: 20, answer: 150, over: 60, stop: 80 } });
   const states: SwrState[] = [], notices: string[] = [];

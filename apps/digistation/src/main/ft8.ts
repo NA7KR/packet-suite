@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder.
+ *
  * Receive engine for the WSJT-X modes (FT8, FT4, JT65, JT9, JT4, Q65, FST4,
  * FST4W, MSK144, WSPR).
  *
@@ -43,6 +46,7 @@ export const RATE = 12000;
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
+/** The UTC date and time as jt9's file names want them. */
 export function utcStamp(ms: number) {
   const d = new Date(ms);
   return {
@@ -51,6 +55,7 @@ export function utcStamp(ms: number) {
   };
 }
 
+/** One line of decoder output, taken apart. */
 type Parsed = { utc: string; snr: number; dt: number; freq: number; msg: string; doubtful: boolean; drift?: number };
 
 /**
@@ -84,6 +89,7 @@ export function parseWsprdLine(line: string, dialHz: number): Parsed | null {
   };
 }
 
+/** A mono 16-bit WAV file. */
 export function wavBytes(samples: Int16Array, rate = RATE): Buffer {
   const data = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
   const h = Buffer.alloc(44);
@@ -123,12 +129,14 @@ export function findJt9(configured?: string): string | null {
   return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 }
 
+/** How to run the decoder. */
 export interface DecodeOpts {
   mode: DigiMode; period?: number; submode?: string; depth?: number; dialHz?: number;
   /** receive audio frequency, Hz (JT4 decodes only around it) */
   rxFreq?: number;
 }
 
+/** Runs a decoder and gives its output lines. It is stopped after `timeoutMs`; its folder is `cwd`. */
 function run(exe: string, args: string[], cwd: string, timeoutMs: number): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const p = spawn(exe, args, { cwd, windowsHide: true });
@@ -175,6 +183,7 @@ const WF_COLS = 640;
 /** waterfall covers 0 .. WF_MAX_HZ */
 export const WF_MAX_HZ = 3200;
 
+/** An FFT in place, length a power of two, leaving the magnitudes for the waterfall. */
 function fftMag(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
@@ -223,6 +232,7 @@ export function spectrumRow(block: Int16Array): Uint8Array {
 
 // ---------------------------------------------------------------- engine
 
+/** What the engine needs from core.ts; functions, so settings are read when they are used. */
 export interface EngineOptions {
   jt9: () => string | null;
   workDir: () => string;
@@ -235,6 +245,7 @@ export interface EngineOptions {
   sentDuring?: (from: number, to: number) => boolean;
 }
 
+/** Collects audio, runs the decoder at the end of each period and feeds the waterfall. */
 export class Ft8Engine extends EventEmitter {
   mode: DigiMode = 'FT8';
   /** T/R period, seconds */
@@ -257,11 +268,13 @@ export class Ft8Engine extends EventEmitter {
   private recent: Ft8Decode[] = [];
   private readonly now: () => number;
 
+  /** Nothing runs until start. */
   constructor(private o: EngineOptions) {
     super();
     this.now = o.now ?? Date.now;
   }
 
+  /** The screen's state; with `withRecent` also the decodes so far, for a client that joins. */
   status(withRecent = false): Ft8Status {
     return {
       running: this.running, mode: this.mode, period: this.period, submode: this.submode, dialHz: this.dialHz,
@@ -285,6 +298,7 @@ export class Ft8Engine extends EventEmitter {
     this.emit('status', this.status());
   }
 
+  /** Starts watching the clock. Audio comes in from outside. */
   start() {
     if (this.running) return;
     this.running = true;
@@ -295,6 +309,7 @@ export class Ft8Engine extends EventEmitter {
     this.emit('status', this.status());
   }
 
+  /** Stops; a decoder still running finishes. */
   stop() {
     this.running = false;
     if (this.timer) clearInterval(this.timer);
@@ -302,7 +317,9 @@ export class Ft8Engine extends EventEmitter {
     this.emit('status', this.status());
   }
 
+  /** Changes mode, with that mode's usual period. */
   setMode(mode: DigiMode) { this.configure(mode, undefined, this.submode); }
+  /** Notes the dial, and when it moved: a period with a move in it has no certain frequency. */
   setDial(hz: number) {
     if (hz !== this.dialHz) this.dialMovedAt = this.now();
     this.dialHz = hz;
@@ -314,6 +331,7 @@ export class Ft8Engine extends EventEmitter {
   /** the dial has changed since then: what was heard may be from the band before */
   dialMovedSince(ms: number) { return this.dialMovedAt > ms; }
 
+  /** Shows an error on the screen. */
   fail(msg: string) {
     this.error = msg;
     this.emit('error', msg);
@@ -346,6 +364,7 @@ export class Ft8Engine extends EventEmitter {
     }
   }
 
+  /** Audio by sample number from the ring; what is not there (too old, not yet) is silence. */
   private slice(from: number, to: number): Int16Array {
     const out = new Int16Array(to - from);
     const n = this.ring.length;
@@ -365,6 +384,7 @@ export class Ft8Engine extends EventEmitter {
     return { slotMs, decodeAt: slotMs - modeDef(this.mode).decodeEarlyMs };
   }
 
+  /** Ten times a second: decodes each period once, as soon as its signal is complete. */
   private tick() {
     const { slotMs, decodeAt } = this.timing();
     const now = this.now();
@@ -384,6 +404,7 @@ export class Ft8Engine extends EventEmitter {
     for (const s of this.decoded) if (s < slot - 4 * slotMs) this.decoded.delete(s);
   }
 
+  /** Decodes one period (`slot` is its start in ms). Tests pass `samples`; a slow decoder makes it skip, not queue. */
   async decodeSlot(slot: number, samples?: Int16Array): Promise<Ft8Decode[]> {
     const jt9 = this.o.jt9();
     if (!jt9) { this.fail('WSJT-X decoder (jt9) not found — install WSJT-X or set its path in Settings'); return []; }

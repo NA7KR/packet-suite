@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Build
+ * Purpose : Collects the digital voice programs for the Windows installer.
+ *
  * Collects the digital-voice programs for the Windows installer: codec2, rade_c and m17-tools as built by
  * scripts/freedv-tools-windows.ps1, with their licences, in .voice/voice (package.json, extraResources), and their
  * sources in .voice/DigiStation-voice-sources.zip, which has to go with every release that has the programs.

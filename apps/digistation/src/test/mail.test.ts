@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the mail list and downloads.
+ *
  * Mini BBS: list parsing, what to download, RC blocks, and a real run against FBB-NG
  * (apps/fbb-ng in this repo, if built): personal mail always, TO and subject rules,
  * picks, compressed download, 7PLUS from mail decoded, the plain R fallback.

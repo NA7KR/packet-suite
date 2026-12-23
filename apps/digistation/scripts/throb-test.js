@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : Throb on the keyboard screen.
+ *
  * End-to-end test of Throb on the keyboard screen in the real app: a Throb 2 recording (or THROB_SPEED) of K1ABC
  * calling CQ at 1000 Hz, through Chromium's fake microphone, a fake rigctld for PTT and mode, a fake HRD Logbook
  * (UDP) and a fake World Radio League API. Clicks on the signal, answers with F2, logs as THRB, changes to
@@ -37,6 +40,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

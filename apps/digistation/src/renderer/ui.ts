@@ -16,10 +16,17 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Small DOM helpers shared by the app's screens.
+/*
+ * Part of : User interface – Main window
+ * Purpose : Small helpers to build the screens.
+ *
+ * Small DOM helpers shared by the app's screens.
+ */
 
+/** Attributes and event handlers for h. */
 export type Attrs = Record<string, string | number | boolean | EventListener | undefined>;
 
+/** Makes an element. Text goes in as text, never as HTML: it may come from strangers. */
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string | null | undefined | false)[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -35,6 +42,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
 
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
+/** A short message at the edge of the window. */
 export function toast(text: string, kind: 'ok' | 'err' | '' = '') {
   const t = h('div', { class: `toast ${kind}` }, text);
   $('#toasts').append(t);

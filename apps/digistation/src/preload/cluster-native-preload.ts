@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* The native DX cluster window's API (renderer/cluster.ts). */
+/*
+ * Part of : Preload – Bridge between windows and main process
+ * Purpose : Gives DigiStation's own cluster window its API.
+ *
+ * The native DX cluster window's API (renderer/cluster.ts).
+ */
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('dxc', {

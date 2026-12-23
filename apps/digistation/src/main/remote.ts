@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Web and remote access
+ * Purpose : Remote access: phones, what they may do, and stopping when one is lost.
+ *
  * Remote control from a phone or browser away from home, without a VPN or a change in the router.
  *
  * An introduction server on the internet (remote-server/) brings the phone and this station together; after that they
@@ -66,6 +69,7 @@ const plain = (v: unknown) => typeof v === 'boolean' || (typeof v === 'number' &
 const KEYBOARD_KEYS = new Set(['mode', 'centerHz', 'shift', 'baud', 'reverse', 'squelch', 'usos', 'rttyBits', 'rttyParity', 'rttyStop', 'pskHz', 'cwHz', 'jttyHz',
   'oliviaPreset', 'oliviaHz', 'contestiaPreset', 'contestiaHz', 'thorSpeed', 'thorHz', 'dominoSpeed', 'dominoHz', 'mt63Speed', 'mt63Hz', 'throbSpeed', 'throbHz',
   'fsqSpeed', 'fsqHz', 'ifkpSpeed', 'ifkpHz', 'navtexMode', 'navtexHz', 'wefaxMode', 'wefaxLpm', 'wefaxHz', 'sstvMode', 'mfskSpeed', 'mfskHz', 'hellMode', 'hellHz', 'scanRx', 'cwWpm', 'rsidTx', 'sstvText']);
+/** Whether p is an object that has fields and each of them passes `ok`: the way requests from a phone are checked. */
 const only = (p: unknown, ok: (k: string, v: unknown) => boolean) => {
   const e = p && typeof p === 'object' && !Array.isArray(p) ? Object.entries(p) : [];
   return e.length > 0 && e.every(([k, v]) => ok(k, v));
@@ -109,6 +113,7 @@ const TRANSMIT_OTHER: Readonly<Record<string, (a: unknown[]) => boolean>> = {
 };
 /** these start nothing by themselves, so they are never too late: ending an over, and the parts of a picture */
 const NEVER_LATE = new Set(['rttyRx', 'sstvPart', 'rttyLog']);
+/** Whether a request from a phone would put us on the air, so it needs the transmit permission. */
 const transmits = (m: string, a: unknown[]) => {
   if (Object.hasOwn(TRANSMIT_OTHER, m)) return TRANSMIT_OTHER[m](a);
   const c = first(a);
@@ -136,6 +141,7 @@ export class Pulse {
     if (late <= TX_LOST_MS) this.seen = at;
     return late;
   }
+  /** Whether the phone in control has been silent too long to go on transmitting. */
   lost(at: number) { return at - this.seen > TX_LOST_MS; }
 }
 
@@ -207,6 +213,10 @@ interface Hello { phone: number; name?: string; code?: string; pass?: string; lo
 /** an introduction server this station is on: first the main one, then the backup that the main one told it of */
 interface Door { url: URL; ws: WebSocket | null; pause: number; state: RemoteStatus['state']; error?: string }
 
+/**
+ * Remote access. Every request from a phone is checked here against a list of what is allowed; nothing else may trust
+ * them.
+ */
 export class Remote {
   private state: RemoteStatus['state'] = 'off';
   private error?: string;
@@ -235,6 +245,7 @@ export class Remote {
   private watch: NodeJS.Timeout | null = null;
   private air = '';
 
+  /** `changed` tells Settings about a new status. Nothing connects before the setting is on. */
   constructor(private core: Core, private web: WebServer, private rendererDir: string, private changed: (s: RemoteStatus) => void) {
     // A device can only use this computer's IPv6 address if it is told it; only one that was let in is.
     app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
@@ -264,7 +275,9 @@ export class Remote {
 
   // ------------------------------------------------------------ settings and status
 
+  /** The settings with their defaults. */
   private cfg() { const r = getSettings().remote; return { enabled: !!r?.enabled, name: (r?.name || getSettings().mycall).trim().toUpperCase(), server: serverOf(r?.server), control: r?.control === true, transmit: r?.control === true && r?.transmit === true }; }
+  /** One line in logs/remote.log; one older file is kept. */
   private log(t: string) {
     try {
       const f = path.join(dirs.logs(), 'remote.log');
@@ -279,8 +292,10 @@ export class Remote {
     const b = this.doors.find(x => x.state === 'online') ?? this.doors[0];
     if (b) this.set(b.state, b.error);
   }
+  /** Notes the state and tells Settings. */
   private set(state: RemoteStatus['state'], error?: string) { this.state = state; this.error = error; this.changed(this.status()); }
 
+  /** What Settings shows: state, code, devices and who asks to come in. */
   status(): RemoteStatus {
     const c = this.cfg(), on = new Set([...this.linked].map(id => this.let.get(id)));
     return {
@@ -293,6 +308,7 @@ export class Remote {
     };
   }
 
+  /** The buttons in Settings. */
   command(c: RemoteCommand): RemoteStatus & { backup?: string[] } {
     let backup: string[] | undefined;
     if (c.a === 'code') { this.showCode = c.on; if (!c.on) this.gate.endCode(); }
@@ -328,6 +344,7 @@ export class Remote {
     for (const d of this.doors) this.join(want, c.name, d, key);
   }
 
+  /** Closes everything. A transmission a phone started is stopped first. */
   stop() {
     this.quiet('Remote access stopped: the phone\'s transmission too.');
     this.running = '';
@@ -350,21 +367,25 @@ export class Remote {
   /** Each server counts its phones itself, and from 1 again after a restart: here every phone gets a number of its own. */
   private routes = new Map<number, { ws: WebSocket; to: number }>();
   private lastPhone = 0;
+  /** Our own number for a phone: each introduction server counts its phones by itself, so theirs could clash. */
   private numberOf(ws: WebSocket, to: number) {
     for (const [id, r] of this.routes) if (r.ws === ws && r.to === to) return id;
     this.routes.set(++this.lastPhone, { ws, to });
     return this.lastPhone;
   }
+  /** Sends a message to a phone through the introduction server it came from. */
   private tell(m: { to?: number; [k: string]: unknown }) {
     const r = this.routes.get(Number(m.to));
     if (r?.ws.readyState === WebSocket.OPEN) r.ws.send(JSON.stringify({ ...m, to: r.to }));
   }
 
+  /** Where the backup server's address is kept. */
   private alsoFile() { return path.join(app.getPath('userData'), 'remote-server.json'); }
   /** the backup the main server told of last time, for when the main one is down at the start */
   private keptAlso(main: URL): URL | null {
     try { const k = JSON.parse(fs.readFileSync(this.alsoFile(), 'utf8')); return k.main === main.origin ? backupOf(k.also, main) : null; } catch { return null; }
   }
+  /** The main server named a backup server: remembers it and connects to it too. */
   private toldAlso(run: string, call: string, key: string, also: unknown) {
     const main = this.doors[0].url, u = backupOf(also, main), was = this.doors[1];
     if (u?.origin === was?.url.origin) return;
@@ -377,6 +398,10 @@ export class Remote {
     this.join(run, call, d, key);
   }
 
+  /**
+   * Connects to an introduction server and stays connected; `run` tells an old connection that it is no longer
+   * wanted.
+   */
   private join(run: string, call: string, d: Door, key: string) {
     const here = () => this.running === run && this.doors.includes(d), which = () => (this.doors[0] === d ? 'the introduction server' : 'the backup server');
     if (!here()) return;
@@ -413,6 +438,10 @@ export class Remote {
 
   // ------------------------------------------------------------ who may come in
 
+  /**
+   * A message from a phone that is not let in yet, or its connection details. Password, code and backup code are
+   * checked here.
+   */
   private comes(m: Hello) {
     const id = m.phone, l = this.logins.get(id);
     if (m.gone) { if (l) { clearTimeout(l.timer); this.logins.delete(id); this.asksChanged(); } return; }
@@ -444,8 +473,10 @@ export class Remote {
       else { this.gate.failed(); this.tell({ to: id, no: this.gate.locked() ? 'locked' : 'backup' }); this.decide(id, 'no', 'a wrong backup code'); }
     }
   }
+  /** Tells a phone why it is not let in. */
   private refuse(id: number, why: string) { this.tell({ to: id, no: why }); }
 
+  /** The answer to a phone that asks to come in. */
   private decide(id: number, ok: 'no' | 'once' | 'always', by: string) {
     const l = this.logins.get(id);
     if (!l) return;
@@ -456,7 +487,9 @@ export class Remote {
     if (ok === 'no') this.refuse(id, 'denied'); else if (ok === 'once') this.admit(id, '', l.name); else this.admitNew(id, l.name, by);
     this.asksChanged();
   }
+  /** Lets a new device in and gives it a pass for next time. */
   private admitNew(id: number, name: string, how: string) { const d = this.gate.add(name); this.log(`new device: ${name} (${how})`); this.admit(id, d.id, name, d.pass); }
+  /** Lets a phone in: from now on it may set up the direct connection. */
   private admit(id: number, dev: string, name: string, pass = '') {
     this.let.set(id, dev);
     this.log(`${id}: ${name}`);
@@ -472,6 +505,10 @@ export class Remote {
 
   // ------------------------------------------------------------ the direct connections (held by a window that is not shown)
 
+  /**
+   * Opens the hidden window that holds the direct connections (renderer/remotelink.ts); a crashed one is opened
+   * again.
+   */
   private async open() {
     const w = this.win = new BrowserWindow({ show: false, webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'remote-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
@@ -485,13 +522,17 @@ export class Remote {
     });
     await w.loadFile(path.join(this.rendererDir, 'remote-link.html')).catch(() => { /* closed meanwhile */ });
   }
+  /** The servers a direct connection asks for its internet address; tests set their own. */
   private stun() { return process.env.DIGISTATION_REMOTE_STUN !== undefined ? [process.env.DIGISTATION_REMOTE_STUN].filter(Boolean) : this.doors.map(d => `stun:${d.url.hostname}:3478`); }
+  /** Sends text to one phone, compressed when it is long. `live` text may be dropped when the line is slow. */
   private push(id: number, text: string, live = false) {
     if (!this.win || this.win.isDestroyed()) return;
     const big = text.length > 1024;
     this.win.webContents.send('remote:send', { id, live, zip: big, data: big ? zlib.gzipSync(text) : Buffer.from(text) });
   }
+  /** Ends a phone's connection. */
   private drop(id: number) { if (this.win && !this.win.isDestroyed()) this.win.webContents.send('remote:drop', id); this.linkState(id, 'closed'); }
+  /** A direct connection's state changed; when it closed, control and sound end with it. */
   private linkState(id: number, s: string) {
     if (!this.let.has(id)) return;
     this.log(`${id}: ${s}`);
@@ -504,6 +545,7 @@ export class Remote {
     this.changed(this.status());
   }
 
+  /** A message from a phone that is let in: hello, pulse, control, sound or an API request. */
   private heard(id: number, text: string) {
     if (!this.let.has(id)) return;
     let m: { c?: string; info?: unknown; on?: unknown; id?: unknown; ok?: unknown; w?: unknown; mic?: unknown; r?: unknown; s?: unknown } = {};
@@ -534,15 +576,20 @@ export class Remote {
     void answer(text, (n, a) => { if (!LOOK_ONLY.has(n)) this.log(`${id}: ${text.slice(0, 120)}`); return this.transmit(id, n, a); }, this.rendererDir, standing,
       () => this.log(`${id}: refused ${text.slice(0, 80)}`)).then(r => { if (r) this.push(id, r); });
   }
+  /** The device's name, for messages. */
   private nameOf(id: number) { const d = this.let.get(id); return this.gate.list().find(x => x.id === d)?.name ?? 'a device'; }
 
   // ------------------------------------------------------------ one device in control
 
+  /** Whether the FT8 screen is transmitting or may start to by itself. */
   private ft8Air() { const t = this.core.ft8TxState(); return t.enabled || t.transmitting || t.tuning || t.autoCq || t.autoCall; }
+  /** Whether a keyboard mode or digital voice is transmitting. */
   private overAir() { const k = this.core.rttyStatus(); return k.transmitting || k.queued > 0 || this.core.freedvStatus().talking; }
+  /** Either of the two. */
   private onAir() { return this.ft8Air() || this.overAir(); }
   /** on the air, or ready to, by the station's own doing (Tune always is) */
   private busy() { return (this.ft8Air() && !this.sending.ft8) || (this.overAir() && !this.sending.over) || this.core.ft8TxState().tuning; }
+  /** For the phone's display: on the air, ready to go, or neither. */
   private airNow() {
     const t = this.core.ft8TxState(), k = this.core.rttyStatus();
     return t.transmitting || t.tuning || k.transmitting || this.core.freedvStatus().talking ? 'on' : t.enabled || t.autoCq || t.autoCall || k.queued > 0 ? 'ready' : '';
@@ -552,6 +599,7 @@ export class Remote {
 
   // ------------------------------------------------------------ transmitting, for as long as the phone is there
 
+  /** A phone's request to transmit; it was checked already that this phone is in control and may. */
   private async transmit(id: number, m: string, a: unknown[]): Promise<unknown> {
     if (m === 'ft8Tx') {
       const c = a[0] as Ft8TxCommand;
@@ -575,6 +623,10 @@ export class Remote {
     if (m === 'rttySend' || m === 'rttyRx') this.mine('over');
     return this.web.call(m, a);
   }
+  /**
+   * A phone started this transmission: from now on it must be heard from, or transmitting stops. Safety: do not
+   * weaken.
+   */
   private mine(what: 'ft8' | 'over') {
     this.sending[what] = true;
     this.watch ??= setInterval(() => {
@@ -582,15 +634,18 @@ export class Remote {
       else if (this.sending.over && !this.overAir()) this.release('over');
     }, 200);
   }
+  /** That transmission is over. */
   private release(what: 'ft8' | 'over') {
     this.sending[what] = false;
     if (!this.sending.ft8 && !this.sending.over) this.done();
   }
+  /** Nothing of a phone's is on the air any more: stops watching. */
   private done() {
     this.sending = { ft8: false, over: false };
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
   }
+  /** Halt TX from a phone. Always allowed. */
   private halt() {
     this.done();
     return this.core.holdTx();
@@ -612,11 +667,13 @@ export class Remote {
     this.quiet('Nothing heard from the phone for 2 seconds: transmitting stopped.');
     if (id) this.control(id, false);
   }
+  /** Tells every phone who is in control and whether we are on the air. */
   private tellControl() {
     const air = this.airNow(), voice = this.voice();
     this.air = air + voice;
     for (const id of this.linked) this.push(id, JSON.stringify({ c: 'control', allowed: this.cfg().control, mine: this.controller === id, taken: !!this.controller && this.controller !== id, transmit: this.cfg().transmit, air, voice }));
   }
+  /** Gives control to a phone or takes it back. One at a time; transmitting stops when it is given back. */
   private control(id: number, on: boolean) {
     if (on ? this.controller || !this.cfg().control : this.controller !== id) { this.tellControl(); return; }
     if (!on) this.quiet('The phone in control left or gave control back: transmitting stopped.');

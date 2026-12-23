@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests what happens with a signal the scanner names.
+ *
  * The mode scanner's per-mode actions: which kind a signal is, what is kept,
  * and when Decode goes to a signal (only when the receiver is free).
  */

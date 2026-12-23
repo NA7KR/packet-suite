@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The frequency bar.
+ *
  * The frequency bar in the real app, with a stand-in for rigctld: every mode screen offers its usual frequencies for
  * the country set, the button puts the radio there in the right mode, and the dial is shown as in or out of range.
  * Run: npx electron scripts/freqbar-test.js [folder for screenshots]
@@ -33,6 +36,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(200); }
@@ -71,6 +75,7 @@ rigctld.listen(0, '127.0.0.1', () => {
   app.whenReady().then(run).catch(e => fail(e.stack || e));
 });
 
+/** The test itself. */
 async function run() {
   const w = await waitFor(() => BrowserWindow.getAllWindows().find(x => x.isVisible()));
   w.setContentSize(1280, 820);
@@ -80,6 +85,7 @@ async function run() {
   const bar = () => js(`(() => { const b = document.querySelector('.view.active .freq-bar'); if (!b) return null;
     const s = b.querySelector('select'), st = b.querySelector('.freq-state'), t = [...b.querySelectorAll('button')].find(x => x.textContent === 'Tune radio');
     return { list: [...s.options].map(o => o.text), value: s.value, button: !t.hidden && !t.disabled, state: st.hidden ? '' : st.textContent, cls: st.className, hint: b.querySelector('.note').textContent, right: b.scrollWidth <= b.clientWidth }; })()`);
+  /** Chooses a country in Settings. */
   const country = async code => {
     await js("document.querySelector('#open-settings').click()");
     const sel = "[...document.querySelectorAll('#settings-dialog label')].find(l => l.textContent.startsWith('Country')).querySelector('select')";

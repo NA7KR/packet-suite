@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The web interface's layout.
+ *
  * The web interface in a browser window, at the sizes it is used at: the sidebar's modes can be reached, the FT8
  * screen's Log QSO box is in sight, nothing runs off the side, and the theme is the one set in Settings.
  * Run: npx electron scripts/web-layout-test.js [folder for screenshots]
@@ -46,6 +49,7 @@ process.env.DIGISTATION_NO_DOWNLOADS = '1';   // the FT8 screen would fetch the 
 require('../dist/main/main.js');
 app.whenReady().then(run).catch(e => fail(e.stack || e));
 
+/** The test itself. */
 async function run() {
   let r;
   for (let i = 0; i < 100 && !r; i++) { r = await fetch(base + '/login').catch(() => null); if (!r) await sleep(200); }

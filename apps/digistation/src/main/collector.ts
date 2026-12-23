@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : Picks 7PLUS parts out of a connection's text.
+ *
  * Automatic 7PLUS capture.
  *
  * SevenPlusStream sits between a connection and the terminal display. Normal
@@ -40,9 +43,12 @@ const HDR = ' go_7+.';
 const GOTEXT = ' go_text.';
 const MAX_BLOCK_LINES = 600;
 
+/** A complete 7PLUS part taken out of the text. */
 export interface PartEvent { header: PartHeader; text: string }
+/** How far the part being received is. */
 export interface ProgressEvent { header: PartHeader; lines: number; expected: number }
 
+/** Splits a connection's text into terminal text and 7PLUS parts. One per connection. */
 export class SevenPlusStream extends EventEmitter {
   enabled = true;
   private pending = '';
@@ -95,6 +101,7 @@ export class SevenPlusStream extends EventEmitter {
     }
   }
 
+  /** One complete line: terminal text, or part of a 7PLUS part, error report or correction. */
   private line(content: string) {
     if (this.corBlock) {
       if (this.emitted > 0) this.emit('text', content.slice(this.emitted) + '\n');
@@ -140,6 +147,7 @@ export class SevenPlusStream extends EventEmitter {
     this.emitted = 0;
   }
 
+  /** Shows an unfinished line at once (a BBS prompt has no line end), unless it may be the start of 7PLUS. */
   private partial() {
     const p = this.pending;
     if (this.block || this.corBlock || !p) return;
@@ -156,12 +164,14 @@ export class SevenPlusStream extends EventEmitter {
     this.emitted = p.length;
   }
 
+  /** A " go_7+." header: from here on lines are held back. */
   private startBlock(headerLine: string) {
     this.block = [headerLine];
     this.header = parseHeader(headerLine);
     if (this.header) this.emit('start', this.header);
   }
 
+  /** The part is over: emits it, if its header was readable. */
   private endBlock() {
     if (this.block && this.header) {
       this.emit('part', { header: this.header, text: this.block.join('\n') + '\n' } satisfies PartEvent);
@@ -191,8 +201,10 @@ function partialNotCode(s: string): boolean {
 
 // ---------------------------------------------------------------- store
 
+/** Where a file is: a part coming in, waiting for parts, complete, or not decodable. */
 export type TransferState = 'receiving' | 'waiting' | 'decoded' | 'error';
 
+/** One file in the transfers list, as the user interface shows it. */
 export interface TransferStatus {
   key: string;
   name: string;
@@ -219,6 +231,7 @@ function partsMessage(have: number[], parts: number) {
   return `${have.length} of ${parts} parts` + (missing.length ? `, missing ${m}` : '');
 }
 
+/** Received parts on disk, and the files made from them. One for all connections. */
 export class SevenPlusStore extends EventEmitter {
   private transfers = new Map<string, TransferStatus>();
 
@@ -226,10 +239,12 @@ export class SevenPlusStore extends EventEmitter {
     super();
   }
 
+  /** Every transfer known in this run. */
   list(): TransferStatus[] {
     return [...this.transfers.values()];
   }
 
+  /** Takes decoded files off the list. The files themselves stay. */
   clearFinished() {
     for (const [k, t] of this.transfers) {
       if (t.state !== 'decoded') continue;
@@ -280,10 +295,12 @@ export class SevenPlusStore extends EventEmitter {
     } catch { return false; }
   }
 
+  /** Identifies a file: name, size and number of parts, since a name alone is used again. */
   private keyOf(h: PartHeader) {
     return `${h.hdrName.toUpperCase()}|${h.size}|${h.parts}`;
   }
 
+  /** The list entry for a part's file, made when it is new. */
   private status(h: PartHeader): TransferStatus {
     const key = this.keyOf(h);
     let t = this.transfers.get(key);
@@ -314,6 +331,7 @@ export class SevenPlusStore extends EventEmitter {
     return parsed.map(p => this.addParsed(p, text.length === 0 ? '' : source));
   }
 
+  /** The name 7plus.exe gives a part: .7pl for a single one, .p01 and up in hex. */
   private partFileName(h: PartHeader) {
     const { base } = dosName(h.hdrName);
     return h.parts === 1 ? `${base}.7pl` : `${base}.p${h.part.toString(16).padStart(2, '0')}`;
@@ -377,6 +395,7 @@ export class SevenPlusStore extends EventEmitter {
     fs.writeFileSync(uniquePath(dir, this.partFileName(h)), Buffer.from(p.raw, 'latin1'));
   }
 
+  /** Keeps a part and tries to decode its file. A file already decoded is not decoded again from the link. */
   private addParsed(p: ParsedPart, source: string): TransferStatus {
     const h = p.header;
     // Parts read from the link; files the user opens are always decoded.
@@ -396,6 +415,7 @@ export class SevenPlusStore extends EventEmitter {
     return t;
   }
 
+  /** Decodes the file if all parts are in, or a correction may fill the gaps; otherwise says what is missing. */
   private tryDecode(t: TransferStatus, h: PartHeader) {
     const copies = this.copies(h);
     t.have = [...new Set(copies.filter(c => !c.isCor).map(c => c.part.header.part))].sort((a, b) => a - b);
@@ -477,6 +497,7 @@ export class SevenPlusStore extends EventEmitter {
   }
 }
 
+/** A path in `dir` that does not exist yet: "name (1).ext" and so on, so nothing is overwritten. */
 export function uniquePath(dir: string, name: string): string {
   let target = path.join(dir, name);
   if (!fs.existsSync(target)) return target;

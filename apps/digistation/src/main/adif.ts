@@ -16,8 +16,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// ADIF (Amateur Data Interchange Format) records for logged QSOs, and sending
-// them to a logbook (HRD Logbook's QSO Forwarding, N1MM, Log4OM …) over UDP.
+/*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Writes contacts as ADIF and sends them to a logbook.
+ *
+ * ADIF (Amateur Data Interchange Format) records for logged QSOs, and sending
+ * them to a logbook (HRD Logbook's QSO Forwarding, N1MM, Log4OM …) over UDP.
+ */
 import dgram from 'node:dgram';
 import { bandOf } from '../shared/bands';
 import type { Ft8Qso, LogSettings } from '../shared/types';
@@ -26,6 +31,7 @@ export { bandOf };
 
 const field = (name: string, v: string | undefined) => (v ? `<${name}:${Buffer.byteLength(v, 'utf8')}>${v} ` : '');
 
+/** ADIF date (YYYYMMDD) and time (HHMMSS), both UTC. */
 function dateTime(ms: number) {
   const iso = new Date(ms).toISOString(); // 2026-11-17T12:00:15.000Z
   return { date: iso.slice(0, 10).replace(/-/g, ''), time: iso.slice(11, 19).replace(/:/g, '') };
@@ -52,6 +58,7 @@ const modeFields = (m: string) => (m === 'FT4' || m === 'JTTY' || /^MFSK\d+L?$/.
             : /^(SLOWHELL|HELLX5|HELLX9|FSKHELL|HFSK|HELL80)$/.test(m) ? field('mode', 'HELL') + field('submode', m)
             : /^THROBX?\d$/.test(m) ? field('mode', 'THRB') + field('submode', m.replace('THROBX', 'THRBX')) : field('mode', m));
 
+/** One QSO as an ADIF record ending in <eor>. Empty fields are left out; field lengths are in UTF-8 bytes. */
 export function adifRecord(q: Ft8Qso): string {
   const on = dateTime(q.timeOn), off = dateTime(q.timeOff);
   return field('call', q.call) + field('gridsquare', q.grid) + modeFields(q.mode)
@@ -67,6 +74,9 @@ export function adifDatagram(q: Ft8Qso): Buffer {
   return Buffer.from(`<adif_ver:5>3.1.0\n<programid:11>DigiStation\n<EOH>\n${adifRecord(q).replace(/<eor>$/, '<EOR>')}`, 'utf8');
 }
 
+/**
+ * Sends one QSO to a logbook as a single UDP datagram. Resolves when it is sent: UDP cannot tell whether it arrived.
+ */
 export function sendAdifUdp(q: Ft8Qso, host: string, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const sock = dgram.createSocket(host.includes(':') ? 'udp6' : 'udp4');
