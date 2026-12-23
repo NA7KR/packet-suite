@@ -174,7 +174,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
 5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only the Tune window's carrier is let
    through with a warning (`setTuning`); it must always be switched back when Tune ends.
-6. **FT8's watchdog** ends calling, and the automation with it, after the minutes set (6 by default).
+6. **FT8's two limits** (`limitReached()` in `ft8tx.ts`) end calling: by hand after a number of calls without an answer (10 by
+   default), Auto and the WSPR beacon after a time (60 minutes). Only an answer starts Auto's time again, never another station to call.
 7. **What a phone may do is a list of what is allowed**, never of what is forbidden.
 8. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
 9. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.

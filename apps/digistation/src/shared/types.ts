@@ -738,8 +738,10 @@ export interface Ft8Settings {
   txLevel?: number;
   /** transmit audio offset, Hz */
   txFreq?: number;
-  /** stop calling after this many minutes without an answer */
-  watchdogMin?: number;
+  /** by hand: stop after this many calls without an answer (10); 0 = no limit */
+  stopCalls?: number;
+  /** Auto CQ, Auto Call and the WSPR beacon: stop after this many minutes without an answer (60); 0 = no limit */
+  autoStopMin?: number;
   /** log QSOs without asking */
   autoLog?: boolean;
   /** Auto CQ / Auto Call options (like WSJT-Z) */
@@ -777,7 +779,7 @@ export interface AutoSettings {
   treat73AsCq?: boolean;
   /** Pounce: call the station in the DX box as soon as it's heard calling CQ or 73 */
   pounce?: boolean;
-  /** add a station to the ignore list when the watchdog stops us calling it */
+  /** add a station to the ignore list when a limit stops us calling it */
   autoIgnore?: boolean;
   /** forget auto-ignored stations after this many minutes (0 = until restart) */
   ignoreResetMin?: number;
@@ -961,7 +963,7 @@ export interface Ft8TxState {
   autoCall: boolean;
   /** QSOs left before the automation stops (when a limit is set) */
   autoLeft?: number;
-  /** stations auto-ignored after the watchdog */
+  /** stations auto-ignored after a limit stopped us calling them */
   autoIgnored?: string[];
   rig: string;
   /** the radio-control kind in force (vox | share | hrd | hamlib): the transmit panel warns only when 'hrd' and HRD is absent */

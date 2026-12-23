@@ -43,7 +43,7 @@ function station(me: string, grid: string, o: { auto?: Partial<AutoSettings>; fo
   const tx = new Ft8Tx({
     me: () => me, myGrid: () => grid, ft8code: () => 'ft8code', rig: () => null, rigLabel: () => 'test',
     encode: async m => ({ tones: [0], decoded: m, kind: '' }),
-    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, watchdogMin: () => 6, autoLog: () => true,
+    play: async () => undefined, stopPlay: () => undefined, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true,
     dialHz: () => o.dial ?? 14_074_000, log: async q => { logged.push(q); worked.add(q.call); return 'log'; }, now: () => now,
     auto: () => ({ ...DEFAULT_AUTO, ...o.auto }), worked: c => worked.has(c), fox: () => o.fox ?? { slots: 3, order: 'distance', moreCq: false },
   });

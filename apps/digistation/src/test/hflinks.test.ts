@@ -42,7 +42,7 @@ test('ARDOP data blocks: split and joined across reads; a block out has its leng
 });
 
 /** a stand-in modem: answers the call, echoes data back in upper case, disconnects when asked */
-async function standIn(modem: HfModem, answer: boolean) {
+async function standIn(modem: HfModem, answer: boolean, tries = 20): Promise<{ port: number; cmds: string[]; dataIn: Buffer[]; close(): void }> {
   const cmds: string[] = [], dataIn: Buffer[] = [];
   let dataSock: net.Socket | null = null, cmdSock: net.Socket | null = null;
   const cmd = net.createServer(c => {
@@ -80,7 +80,13 @@ async function standIn(modem: HfModem, answer: boolean) {
       void blocks;
     });
   });
-  await new Promise<void>(r => data.listen(port + 1, '127.0.0.1', r));
+  // the data port must be the next one; when another program has it, start again with another pair
+  const free = await new Promise<boolean>(r => { data.once('error', () => r(false)); data.listen(port + 1, '127.0.0.1', () => r(true)); });
+  if (!free) {
+    cmd.close();
+    if (!tries) throw new Error('no two free ports next to each other');
+    return standIn(modem, answer, tries - 1);
+  }
   return {
     port, cmds, dataIn,
     close: () => { (cmdSock as net.Socket | null)?.destroy(); (dataSock as net.Socket | null)?.destroy(); cmd.close(); data.close(); },
