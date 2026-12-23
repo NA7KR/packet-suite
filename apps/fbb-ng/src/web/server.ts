@@ -49,6 +49,8 @@ const seg0 = (p: string) => p.split('/').filter(Boolean)[1] ?? '';
 /** Why a message can't be addressed like this, or '': both fields go into space-separated forwarding lines. */
 const badFields = (to: string, at: string) => !/^[\x21-\x7e]+$/.test(to) ? 'The addressee must be one word: a call or a category.'
   : at && badAt(at) ? `"${at}" is not a valid @ address: ${badAt(at)}.` : '';
+/** What the sysop may set on a message. */
+const MSG_STATUS: unknown[] = ['N', 'Y', 'F', '$', 'K', 'H', 'A'], MSG_TYPE: unknown[] = ['P', 'B', 'T'];
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
@@ -520,6 +522,8 @@ export class WebConsole {
         // only what is changed is checked, so an old message with a bad address can still be held or killed
         const bad = badFields(f.to_call !== undefined && f.to_call !== msg.to_call ? f.to_call : 'X', f.at_bbs !== undefined && f.at_bbs !== msg.at_bbs ? f.at_bbs : '');
         if (bad) return this.json(res, 400, { error: bad });
+        if (f.status !== undefined && !MSG_STATUS.includes(f.status)) return this.json(res, 400, { error: `status must be one of ${MSG_STATUS.join(' ')}` });
+        if (f.type !== undefined && !MSG_TYPE.includes(f.type)) return this.json(res, 400, { error: `type must be one of ${MSG_TYPE.join(' ')}` });
         st.updateMessage(num, f);
         bus.info('msg', `#${num} edited by ${sess.call}: ${Object.keys(f).join(', ')}`);
         return this.json(res, 200, st.getMessage(num));
@@ -531,6 +535,7 @@ export class WebConsole {
       }
       if (seg[2] === 'fwd' && m === 'POST') {
         const { partner, state } = await this.body(req);
+        if (state && !['pending', 'sent', 'rejected', 'held', 'delete'].includes(state)) return this.json(res, 400, { error: 'state must be pending, sent, rejected, held or delete' });
         if (state === 'delete') st.db.prepare(`DELETE FROM fwd WHERE num = ? AND partner = ?`).run(num, String(partner).toUpperCase());
         else { st.queueFwd(num, String(partner).toUpperCase()); st.setFwd(num, String(partner).toUpperCase(), state || 'pending'); }
         return this.json(res, 200, st.fwdFor(num));

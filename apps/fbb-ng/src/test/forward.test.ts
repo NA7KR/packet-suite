@@ -513,6 +513,7 @@ test('an MBL partner (JNOS) that sends F> gets our mail by reverse forwarding, t
 /** A partner that takes every offered message and then says `after`, line by line; '' = it hangs up. */
 class PretendPartner extends Channel {
   sent = '';
+  private answered = 0;
   /** Nothing is sent before we do. */
   constructor(private after: string[]) { super('BB1BBB', 'test', 'telnet', '\r', true); }
   /** What we send; the end of the proposals gets its answers, and then the data has time to come. */
@@ -520,7 +521,8 @@ class PretendPartner extends Channel {
     const s = b.toString('latin1');
     this.sent += s;
     if (!/(^|\r)F>/.test(s)) return;
-    const n = (this.sent.match(/(^|\r)F[AB] /g) ?? []).length;
+    const all = (this.sent.match(/F[AB] [PBT] /g) ?? []).length, n = all - this.answered;
+    this.answered = all;
     setTimeout(() => this.feed(Buffer.from(`FS ${'+'.repeat(n)}\r`)), 5);
     setTimeout(() => { for (const l of this.after) { if (l) this.feed(Buffer.from(l + '\r')); else this.ended(); } }, 100);
   }

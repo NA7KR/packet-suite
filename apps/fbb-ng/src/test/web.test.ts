@@ -150,3 +150,16 @@ test('web socket: a message far longer than any command closes that page only', 
   const again = await open();
   again.close();
 });
+
+test('web console: a message only gets a type, a status and a forwarding state that exist', async () => {
+  B.bbs.store.updateUser('AA7WB', { password: Store.hashPassword('sysop-pass-1'), must_change: 0 });
+  const s = await signIn('AA7WB', 'sysop-pass-1');
+  const m = B.bbs.post({ type: 'B', from: 'AA7WB', to: 'KEPS', at: 'WW', subject: 'state', body: 'x' });
+  const patch = (o: object) => s.call('PATCH', `/api/messages/${m.num}`, o);
+  for (const bad of [{ status: 'Z' }, { status: '' }, { status: 5 }, { type: 'Q' }, { type: null }]) assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
+  assert.equal(B.bbs.store.getMessage(m.num)!.status, m.status);
+  assert.equal((await patch({ status: 'k', type: 'p' })).status, 200);
+  assert.equal(B.bbs.store.getMessage(m.num)!.status, 'K');
+  assert.equal((await s.call('POST', `/api/messages/${m.num}/fwd`, { partner: 'W1AW', state: 'nonsense' })).status, 400);
+  assert.equal((await s.call('POST', `/api/messages/${m.num}/fwd`, { partner: 'W1AW' })).status, 200);
+});

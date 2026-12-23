@@ -59,7 +59,7 @@ export class Forwarder {
 
   /** A partner's status, made when it is first asked for. */
   st(call: string): PartnerStatus {
-    const c = baseCall(call);
+    const c = partnerKey(call);
     let s = this.status.get(c);
     if (!s) { s = { call: c, running: false, lastAttempt: 0, lastOk: 0, lastResult: '' }; this.status.set(c, s); }
     return s;
@@ -119,7 +119,7 @@ export class Forwarder {
     const s = this.st(p.call);
     if (s.running) return null;
     // they may be connected to us right now
-    if (this.bbs.channelsFor(p.call).some(ch => !ch.outgoing && !ch.closed && ch.state.startsWith('forward'))) return null;
+    if (this.bbs.channelsFor(p.call).some(ch => this.bbs.partner(ch.call) === p && !ch.outgoing && !ch.closed && ch.state.startsWith('forward'))) return null;
     s.running = true;
     s.lastAttempt = Date.now();
     bus.emit('forward:changed');

@@ -116,6 +116,11 @@ export class Bbs {
   engines: AgwEngine[] = [];
   /** set by Forwarder */
   forwardNow: (partner?: string) => void = () => {};
+  /**
+   * Messages a partner answered with an error after it had the data, by partner and number, since the program started.
+   * The count is of the refusals in sessions where the partner took other mail, so where the message is to blame.
+   */
+  readonly refusedMail = new Map<string, Map<number, number>>();
   /** BIDs currently arriving on some channel, so a second offer gets '=' (later) */
   receiving = new Set<string>();
   conference = new Set<Channel>();

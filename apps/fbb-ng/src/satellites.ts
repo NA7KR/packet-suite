@@ -173,6 +173,8 @@ export function track(row: Pick<SatRow, 'line1' | 'line2'>, lat: number, lon: nu
 /** The list of satellites and what keeps it up to date. */
 export class Satellites {
   private lastFetch = 0;
+  /** after a failed download: not before this time */
+  private retryAt = 0;
 
   /** Make its table. */
   constructor(private bbs: Bbs) {
@@ -238,8 +240,9 @@ export class Satellites {
   async fetchCelestrak(force = false): Promise<string> {
     const g = this.cfg.celestrakGroup.trim();
     if (!this.cfg.enabled || !g) return 'CelesTrak is off';
-    if (!force && Date.now() - this.lastFetch < this.cfg.updateHours * 3600_000) return 'not due';
-    this.lastFetch = Date.now();
+    if (!force && (Date.now() < this.retryAt || Date.now() - this.lastFetch < this.cfg.updateHours * 3600_000)) return 'not due';
+    // also keeps a second one from starting while this one runs
+    this.retryAt = Date.now() + 30 * 60_000;
     const url = `https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(g)}&FORMAT=tle`;
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'FBB-NG satellite update' } });
@@ -247,6 +250,8 @@ export class Satellites {
       const sets = parseTle(await res.text());
       const r = this.upsert(sets, `CelesTrak ${g}`);
       const p = this.purge();
+      this.lastFetch = Date.now();
+      this.retryAt = 0;
       const msg = `CelesTrak ${g}: ${sets.length} sets, ${r.added} new, ${r.updated} updated${p ? `, ${p} too old dropped` : ''}`;
       bus.info('sat', msg);
       return msg;
