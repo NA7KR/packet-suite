@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Shared web pages
+ * Purpose : The look of the Stats pages.
+ */
 /* Stats page (URONode-NG, FBB-NG, Chat-NG; the same look as DXCluster-NG). Copied from packages/common at build time. */
 .filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
 .filters button.sel { border-color: var(--accent); color: var(--accent); }

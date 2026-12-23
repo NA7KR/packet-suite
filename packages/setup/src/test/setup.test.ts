@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The settings that setup makes, and the program itself.
+ *
  * Setup: answers → each app's settings, checks, merging into existing files, and the CLI end to end.
  */
 import { test } from 'node:test';

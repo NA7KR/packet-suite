@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Shared web pages
+ * Purpose : The Settings screen for the whole station.
  */
 'use strict';
 /* The Settings page of every console: one screen for the whole station (docs/suite-settings.md).
@@ -59,6 +62,7 @@ function suiteField(obj, path, label, kind = 'text', options = null, cls = '') {
 
 /** API calls to app `key`, through this console's forwarder (its own key goes the same way, so every tab works alike). */
 function suiteApi(key) {
+  /** One request; an error is thrown with the app's own words. */
   const call = async (method, path, body, raw) => {
     const r = await fetch(`/api/suite/to/${key}${path.replace(/^\/api/, '')}`, {
       method, credentials: 'same-origin',
@@ -173,6 +177,7 @@ async function suiteWaitApply(since) {
   return null;
 }
 
+/** An app's settings as JSON, to edit by hand. */
 function suiteRaw(a, done) {
   const ta = h('textarea', { rows: 30, value: JSON.stringify(a.cfg, null, 2) });
   openDrawer(drawerHead(`Raw settings: ${a.label}`), ta, h('div', { class: 'muted' }, 'Changes here go in when you press Save on the page.'),
@@ -181,6 +186,7 @@ function suiteRaw(a, done) {
 
 // ------------------------------------------------------------------ Station tab
 
+/** The Station tab. */
 function suiteStation(d, st, apps, draw) {
   const F = suiteField;
   const pill = a => !st.apps.includes(a.key) ? h('span', { class: 'pill' }, 'off')
@@ -231,6 +237,7 @@ function suiteStation(d, st, apps, draw) {
 
 // ------------------------------------------------------------------ an app's tab
 
+/** The tab of one app. `solo` = the app runs on its own, without a station. */
 function suiteAppTab(d, st, apps, a, draw, solo) {
   const name = SUITE_WHAT[a.key];
   if (solo) {

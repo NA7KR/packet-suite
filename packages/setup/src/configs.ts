@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Setup
+ * Purpose : Passes on suite.ts from packages/common, where the settings are made.
  */
 /* The station model moved to packages/common (the apps' Settings screen uses it too). */
 export * from '@na7kr/packet-common/dist/suite';

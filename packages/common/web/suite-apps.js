@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Shared web pages
+ * Purpose : The settings of each app on the Settings screen. A new setting of an app needs a field here.
  */
 'use strict';
 /* Each app's own settings cards for the Settings screen (suite-settings.js), the same in every console: these were
@@ -50,6 +53,7 @@ function suiteMysqlCard(cfg, what, x) {
     result, state);
 }
 
+/** The web console card, the same for every app. */
 const suiteWeb = (cfg, F, what) => suiteSec('Web console',
   F(cfg, 'web.enabled', 'Enabled', 'check'), F(cfg, 'web.bind', 'Listen address (127.0.0.1 = this machine only)'), F(cfg, 'web.port', 'Port', 'number'),
   F(cfg, 'web.trustProxy', `Reverse proxies in front of the ${what} (their IPs; visitor addresses then come from X-Forwarded-For)`, 'list', null, 'full'),
@@ -128,6 +132,7 @@ function suiteBbsConnectFilter(cfg, x) {
   const cf = (cfg.connectFilter ??= { mode: 'open', calls: [] });
   cf.calls ??= [];
   const box = h('div');
+  /** The calls of the filter, drawn again after a change. */
   const draw = () => box.replaceChildren(
     cf.calls.length ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Call'), h('th', {}, 'Flag'), h('th', {}, 'Password (for flag 1)'), h('th', {}))),
@@ -156,6 +161,7 @@ function suiteBbsMessageFilter(cfg, x) {
   const mf = (cfg.messageFilter ??= { rules: [] });
   mf.rules ??= [];
   const box = h('div');
+  /** The rules of the filter, drawn again after a change. */
   const draw = () => box.replaceChildren(
     ...mf.rules.map((r, i) => h('div', { class: 'card card-body', style: { marginBottom: '8px' } }, h('div', { class: 'form-grid' },
       F(r, 'name', 'Name'), F(r, 'enabled', 'Enabled', 'check'),
@@ -292,6 +298,7 @@ function suiteClusterCty(cfg, ctyIn, x) {
   const { F, A } = x;
   const line = h('div', { class: 'muted' });
   const when = t => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
+  /** The country file in use and when it is checked. */
   const show = c => {
     const parts = [`${c?.entities ?? '?'} countries, ${c?.version ? 'released ' + c.version : 'release date unknown'}.`];
     if (c?.lastCheck) parts.push(`Last checked ${when(c.lastCheck)}: ${c.lastResult}`);

@@ -14,6 +14,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : The tasks and firewall rules on Windows.
+#
 # Packet suite on Windows: each chosen app (and the landing page) runs as a SYSTEM task started at boot and
 # restarted if it stops; firewall rules open the telnet ports (and the web ports when setup said "LAN").
 #   services.ps1 install     register / update the tasks and rules from the setup answers, then start them

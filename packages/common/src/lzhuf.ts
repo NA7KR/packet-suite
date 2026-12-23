@@ -1,6 +1,6 @@
 /**
  * File Name lzhuf.ts
- * NA7KR Packet Suite - shared by FBB-NG and DigiStation (one copy: change it here only)
+ * NA7KR Packet Suite - Common
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : LZHUF compression. FBB-NG and DigiStation both use this copy.
+ *
  * LZHUF (Yoshizaki/Okumura) as used by FBB compressed forwarding.
  *
  * Adapted from FBB's lzhuf.c:
@@ -48,6 +50,7 @@ const CRCTAB = (() => {
   return t;
 })();
 
+/** The check in front of a version 1 block (CRC-16, polynomial 0x1021). */
 export function crc16(buf: Uint8Array, crc = 0): number {
   for (const b of buf) crc = ((crc << 8) ^ CRCTAB[(b & 0xff) ^ (crc >> 8)]) & 0xffff;
   return crc;
@@ -72,11 +75,13 @@ for (let i = 0; i < 64; i++) {
   for (let j = 0; j < span; j++) { d_code[p_code[i] + j] = i; d_len[p_code[i] + j] = p_len[i]; }
 }
 
+/** The Huffman tree, which changes with every character. Both sides must change it in exactly the same way. */
 class Huff {
   freq = new Uint32Array(T + 1);
   prnt = new Int32Array(T + N_CHAR);
   son = new Int32Array(T);
 
+  /** The tree both sides begin with. */
   start() {
     const { freq, son, prnt } = this;
     for (let i = 0; i < N_CHAR; i++) { freq[i] = 1; son[i] = i + T; prnt[i + T] = i; }
@@ -86,6 +91,7 @@ class Huff {
     prnt[R] = 0;
   }
 
+  /** The counts are full: halve them and build the tree again. */
   reconst() {
     const { freq, son, prnt } = this;
     let j = 0;
@@ -108,6 +114,7 @@ class Huff {
     }
   }
 
+  /** Count a character and move it up in the tree. */
   update(c: number) {
     const { freq, son, prnt } = this;
     if (freq[R] === MAX_FREQ) this.reconst();
@@ -277,6 +284,7 @@ export function lzhufEncode(input: Uint8Array, version: 0 | 1 = 1): Buffer {
   return Buffer.concat([Buffer.from([crc & 0xff, crc >>> 8]), body]);
 }
 
+/** The compressed data is damaged. */
 export class LzhufError extends Error {}
 
 /** Decompress. Throws LzhufError on CRC mismatch (version 1) or truncated data. */
@@ -300,6 +308,7 @@ export function lzhufDecode(input: Uint8Array, version: 0 | 1 = 1): Buffer {
   h.start();
   let getbuf = 0, getlen = 0;
   const getc = () => (pos < input.length ? input[pos++] : 0);
+  /** The next bit. */
   const getBit = () => {
     while (getlen <= 8) { getbuf = (getbuf | (getc() << (8 - getlen))) & 0xffff; getlen += 8; }
     const i = getbuf;
@@ -307,6 +316,7 @@ export function lzhufDecode(input: Uint8Array, version: 0 | 1 = 1): Buffer {
     getlen--;
     return (i & 0x8000) ? 1 : 0;
   };
+  /** The next 8 bits. */
   const getByte = () => {
     while (getlen <= 8) { getbuf = (getbuf | (getc() << (8 - getlen))) & 0xffff; getlen += 8; }
     const i = getbuf;
@@ -314,6 +324,7 @@ export function lzhufDecode(input: Uint8Array, version: 0 | 1 = 1): Buffer {
     getlen -= 8;
     return (i >>> 8) & 0xff;
   };
+  /** The next character, or a length. */
   const decodeChar = () => {
     let c = h.son[R];
     while (c < T) { c += getBit(); c = h.son[c]; }
@@ -321,6 +332,7 @@ export function lzhufDecode(input: Uint8Array, version: 0 | 1 = 1): Buffer {
     h.update(c);
     return c;
   };
+  /** How far back the text to repeat is. */
   const decodePosition = () => {
     let i = getByte();
     const c = d_code[i] << 6;

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : One password per callsign for all the apps, in one small database.
+ *
  * Shared accounts: one password per callsign for FBB-NG, DXCluster-NG,
  * URONode-NG and Chat-NG on the same computer, and which of them each may
  * sign in to. The same file is in all four repos; keep them identical.
@@ -38,10 +40,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { enabledApps } from './suite';
 
+/** The apps an account can be used for. */
 export type AppName = 'bbs' | 'cluster' | 'node' | 'chat';
 export const APP_NAMES: AppName[] = ['bbs', 'cluster', 'node', 'chat'];
 export const APP_LABELS: Record<AppName, string> = { bbs: 'BBS', cluster: 'DX cluster', node: 'Node', chat: 'Chat' };
 
+/** One callsign with its password and the apps it may use. */
 export interface Account {
   call: string;
   /** scrypt$salt$hash, or '' */
@@ -54,9 +58,11 @@ export interface Account {
 
 export const baseOf = (call: string) => String(call ?? '').trim().toUpperCase().replace(/-\d+$/, '');
 
+/** The accounts database. All apps have it open at the same time; `app` is the one that asks. */
 export class SharedAccounts {
   private db: DatabaseSync;
 
+  /** Open the database and make its tables. */
   constructor(readonly file: string, readonly app: AppName) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
@@ -71,12 +77,14 @@ export class SharedAccounts {
     this.db.exec(`CREATE TABLE IF NOT EXISTS handoff (token TEXT PRIMARY KEY, call TEXT NOT NULL, app TEXT NOT NULL, expires INTEGER NOT NULL)`);
   }
 
+  /** The web address of each app, for the menu at the top left. */
   links(): Record<AppName, string> {
     const out = { bbs: '', cluster: '', node: '', chat: '' } as Record<AppName, string>;
     for (const r of this.db.prepare('SELECT app, url FROM links').all() as { app: AppName; url: string }[]) if (r.app in out) out[r.app] = r.url;
     return out;
   }
 
+  /** Set those addresses. */
   setLinks(l: Partial<Record<AppName, string>>) {
     for (const a of APP_NAMES) {
       if (l[a] === undefined) continue;
@@ -133,6 +141,7 @@ export class SharedAccounts {
 
   close() { try { this.db.close(); } catch { /* closed */ } }
 
+  /** A row of the database as an Account. */
   private row(r: any): Account {
     return {
       call: r.call, password: r.password, mustChange: !!r.must_change,
@@ -141,16 +150,19 @@ export class SharedAccounts {
     };
   }
 
+  /** The account of a call; the SSID does not matter. */
   get(call: string): Account | undefined {
     const r = this.db.prepare('SELECT * FROM accounts WHERE call = ?').get(baseOf(call));
     return r ? this.row(r) : undefined;
   }
 
+  /** All accounts. */
   list(): Account[] { return this.db.prepare('SELECT * FROM accounts ORDER BY call').all().map(r => this.row(r)); }
 
   /** May this call sign in to this app with a password? */
   mayUse(call: string, app: AppName = this.app): boolean { return !!this.get(call)?.apps.includes(app); }
 
+  /** Write an account. */
   private save(a: Account) {
     this.db.prepare(`INSERT INTO accounts (call, password, must_change, apps, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(call) DO UPDATE SET password = excluded.password, must_change = excluded.must_change, apps = excluded.apps,
@@ -166,6 +178,7 @@ export class SharedAccounts {
     this.save({ ...a, apps, password: hash, mustChange: hash ? mustChange : false, updatedBy: by });
   }
 
+  /** Must they choose a new password at the next sign-in? */
   setMustChange(call: string, mustChange: boolean, by: string) {
     const a = this.get(call);
     if (a) this.save({ ...a, mustChange: a.password ? mustChange : false, updatedBy: by });
@@ -179,12 +192,14 @@ export class SharedAccounts {
     return !!a.password;
   }
 
+  /** Which apps this call may use. */
   setApps(call: string, apps: AppName[], by: string) {
     const c = baseOf(call);
     const a = this.get(c) ?? { call: c, password: '', mustChange: false, apps: [], updated: 0, updatedBy: '' };
     this.save({ ...a, apps: APP_NAMES.filter(x => apps.includes(x)), updatedBy: by });
   }
 
+  /** Remove the account; the apps keep their own user. */
   delete(call: string) { this.db.prepare('DELETE FROM accounts WHERE call = ?').run(baseOf(call)); }
 
   /** For a password check: the shared hash when this app may be used, else '' (no password sign-in here). */

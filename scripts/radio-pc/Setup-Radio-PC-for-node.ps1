@@ -14,6 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Radio PC
+# Purpose : Opens VARA and the keying of the radio to the node, and to nobody else.
 
 # Let the packet node (URONode-NG) use VARA on this PC, and key the radio, and nobody else.
 #
