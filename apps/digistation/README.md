@@ -108,6 +108,15 @@ slot's decodes fill the **decode list**:
   you are not in a QSO (what qualifies — a new DXCC, state and so on — is set from the Auto… dialog).
 - **DX call / grid / report**, the **message list**, **free text** (up to 13 characters, sent instead of the next
   message), and **TX Hz / Slots** (your transmit audio frequency, and whether you transmit in the even or the odd periods).
+- **Find clear** (beside TX Hz) moves your transmit frequency to the widest clear gap between 300 and 2700 Hz, says which
+  frequency it chose, and shows it in green on the waterfall for 20 seconds. It looks at the last periods received, up to
+  four of each slot: the decodes, and the sound itself, so carriers and signals nobody could decode count as well. The slot
+  you transmit in counts most. If you are on a clear spot already, it stays there. It needs at least one period received in
+  your own slot: after a long run of calls, stop transmitting for a few periods first. It is switched off during a QSO and
+  while transmitting. The Fox stays at 900 Hz or below, WSPR between 1400 and 1600 Hz; a Hound moves by itself and MSK144
+  fills the whole passband, so they have no button. With a narrow (CW) filter in the radio it cannot judge the band.
+- **⚙ Auto… → Find a clear TX spot before calling CQ** (off at first) does this by itself when a CQ starts, with **Call CQ**
+  and with **Auto CQ**. It moves only when somebody is on your spot in your own slot, never in the middle of a QSO.
 - A finished QSO pops up a **Log QSO** card (unless *Log completed QSOs without asking* is on in Settings → Logging).
 
 **Transmit mode and Split** (Settings → Radio, with HRD, Hamlib or radio sharing): the radio is put in **Data (DATA-U)**

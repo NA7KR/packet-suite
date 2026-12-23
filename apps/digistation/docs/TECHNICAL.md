@@ -102,6 +102,14 @@ voice stop each other, because they share one sound card and radio.
 message, has `txmodes.ts` make the audio, keys the radio and plays it at the right moment. `foxhound.ts` holds the
 DXpedition rules. What modes exist, their periods and frequencies is one table in `shared/modes.ts`.
 
+**A clear transmit frequency** (`clearspot.ts`): for each period we did not send in, `ft8.ts` emits `heard` with the sound.
+`core.ts` hands it, and later the decodes, to `HeardPeriods`, which forgets everything when dial, mode, period or submode
+change. `levelsOf()` turns the sound into dB over the noise near it, with the parts outside the radio's filter marked as
+never clear. `pickSpot()` weighs up to four heard periods of each slot, newer ones more, and wants our own slot clear, and
+the other one too if possible. `Ft8Tx.clearSpot()` asks it (command `{ a: 'clearSpot' }`) and refuses in a QSO, on the air
+and as a Hound; with the option `ft8.auto.clearSpot`, `enable()` calls it when a CQ starts. The result is in
+`Ft8TxState.clearSpot`, for the waterfall. The widths in `signalShape()` must follow `txmodes.ts`.
+
 ### Keyboard modes
 
 `rttyengine.ts` runs all of them. Each modem file has a modulator (text to audio) and a demodulator (audio to text), and
@@ -203,8 +211,9 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `mfskcore.ts` | THOR, MFSK and PSK | `thor`, `mfsk`, `psk` |
 | `rsid.ts` | Finding the mode; SSTV and the scanner use it too | `rsid`, `sstv`, `scanner` |
 | Any modem | The scanner reads several modems' tables | the modem's test and `scanner` |
-| `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, and the frequency lists | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan` |
-| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `foxhound`, `remotetx` |
+| `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, the frequency lists, finding a clear spot | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan`, `clearspot` |
+| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `foxhound`, `remotetx`, `clearspot` |
+| `clearspot.ts` | The Find clear button, and where a CQ starts with that option on | `clearspot`, `scripts/clear-spot-test.js` |
 | `transports.ts` | Every kind of connection; radio sharing loads the serial port from it | `hflinks`, `js8api`, `catshare`, `scripts/smoke.js` |
 | `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
@@ -293,10 +302,11 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `core`, `rttyengine`, `scanclip` | `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
-| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test` |
-| [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `ft8tx` | `scanner.test`, `txmodes.test` |
-| [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `foxhound.test` |
+| [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `clearspot`, `core`, `rttyengine`, `scanclip` | `clearspot.test`, `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
+| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `clearspot.test`, `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test` |
+| [main/clearspot.ts](../src/main/clearspot.ts) | Finds a clear spot in the passband to transmit on. | `core`, `ft8tx` | `clearspot.test` |
+| [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `clearspot`, `ft8tx` | `scanner.test`, `txmodes.test` |
+| [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `clearspot.test`, `foxhound.test` |
 | [main/wspr.ts](../src/main/wspr.ts) | Encodes WSPR. | `txmodes` | `modes.test` |
 | [main/ldpc174.ts](../src/main/ldpc174.ts) | The LDPC table FT8 and FT4 need. | `txmodes` | – |
 
@@ -497,6 +507,7 @@ are screens in `src/renderer`.
 | [scripts/compat-7plus.sh](../scripts/compat-7plus.sh) | Compares our 7PLUS repair files with the original program. |
 | [scripts/cluster-test.js](../scripts/cluster-test.js) | The DX cluster windows. |
 | [scripts/cluster-test-native.js](../scripts/cluster-test-native.js) | DigiStation's own cluster window, for cluster-test.js. |
+| [scripts/clear-spot-test.js](../scripts/clear-spot-test.js) | The Find clear button on the FT8 screen. |
 | [scripts/country-filter-test.js](../scripts/country-filter-test.js) | The cluster window's country filters. |
 | [scripts/freqbar-test.js](../scripts/freqbar-test.js) | The frequency bar. |
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |

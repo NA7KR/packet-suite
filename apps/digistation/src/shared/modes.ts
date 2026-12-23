@@ -30,7 +30,7 @@ export const DEFAULT_AUTO: AutoSettings = {
   cqWord: '', callMinSnr: -20, skipWorked: true, skipCallAny: false, skipGridBand: false, skipGridAny: false,
   maxCalls: 3, ignore: '', alwaysAnswer: true, priority: 'snr', treat73AsCq: false, pounce: false,
   autoIgnore: true, ignoreResetMin: 60, cqTargetMode: 'off', cqTargets: '', prefixMode: 'off', prefixes: '', stopAfter: 0,
-  callerOrder: 'distance',
+  callerOrder: 'distance', clearSpot: false,
 };
 
 export const DEFAULT_FOX: FoxSettings = { slots: 3, order: 'distance', moreCq: true };

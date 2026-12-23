@@ -29,7 +29,8 @@
  * feeds the waterfall.
  *
  * Events: 'decodes' (Ft8Decode[] for one period), 'spectrum' (Uint8Array row),
- * 'level' (dBFS), 'status' (Ft8Status), 'error' (text).
+ * 'level' (dBFS), 'status' (Ft8Status), 'error' (text), 'heard' (slot, Int16Array: the
+ * sound of a period we did not send in, for finding a clear spot).
  */
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -178,13 +179,13 @@ export function runJt9(jt9: string, wav: string, mode: DigiMode | DecodeOpts, wo
 
 // ---------------------------------------------------------------- spectrum
 
-const FFT_N = 4096;
+export const FFT_N = 4096;
 const WF_COLS = 640;
 /** waterfall covers 0 .. WF_MAX_HZ */
 export const WF_MAX_HZ = 3200;
 
 /** An FFT in place, length a power of two, leaving the magnitudes for the waterfall. */
-function fftMag(re: Float64Array, im: Float64Array) {
+export function fftMag(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -208,7 +209,7 @@ function fftMag(re: Float64Array, im: Float64Array) {
   }
 }
 
-const HANN = Float64Array.from({ length: FFT_N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
+export const HANN = Float64Array.from({ length: FFT_N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
 
 /** One waterfall row, 0..255 per column, relative to this row's noise floor. */
 export function spectrumRow(block: Int16Array): Uint8Array {
@@ -399,6 +400,7 @@ export class Ft8Engine extends EventEmitter {
       this.decoded.add(s);
       // as WSJT-X: a period we transmitted in is not decoded, or our own signal would come back as a decode
       if (this.o.sentDuring?.(s, s + slotMs)) continue;
+      if (modeDef(this.mode).tx && !this.dialMovedSince(s)) this.emit('heard', s, this.audioFor(s, slotMs));
       this.decodeSlot(s).catch(e => this.fail(`Decoder: ${(e as Error).message}`));
     }
     for (const s of this.decoded) if (s < slot - 4 * slotMs) this.decoded.delete(s);
