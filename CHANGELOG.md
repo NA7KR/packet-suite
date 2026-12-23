@@ -2,14 +2,13 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.34 — pre-release beta — 2026-12-23
 
 ### Changed
 - **FBB-NG: White Pages messages are killed when they are finished with:** read here, and taken or refused by every
   partner. WP bulletins and the BBS's own daily updates no longer pile up in the message list.
 - **DXCluster-NG: `input` filters work now.** `reject/spots <node> input on 20m` (sysop) refuses what that partner node sends;
   another partner may still bring it. They were kept and listed before, but never used.
-
 - **A web sign-in ends at once** when the user is locked out or gets a new password, and a sysop who is no longer sysop loses
   those pages at once. It took up to 12 hours before, or longer. After you change your password, your other browsers have to
   sign in again.
@@ -64,6 +63,16 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 
 **All apps**
 - A damaged web address is answered with "bad request" instead of an error.
+
+### Tested with
+- All suite tests on Windows and Debian: FBB-NG 106, URONode-NG 132 (6 of them only on Windows), DXCluster-NG 49, Chat-NG 23,
+  setup 22.
+- The installed programs on Debian 13 and Windows 11, with stand-ins for VARA and rigctld: the suite stopped while the radio
+  was keyed, and the node ended by force while the radio was keyed and started again. The radio was unkeyed each time.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running, mail each way, a White Pages
+  message killed once it was read, five wrong passwords, and the settings pages without passwords.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.33.
+- Not tested: a real radio, or the real HRD.
 
 ### Known issues
 - The update **to** this version still stops the old one the old way. Do it while the radio is not transmitting.
