@@ -67,3 +67,8 @@ test('a damaged cookie or suite key is refused without an error', async () => {
   }
   assert.deepEqual(errors, []);
 });
+
+test('a damaged address is answered with "bad request", not with an error of ours', async () => {
+  for (const url of ['/%', '/%E0%A4%A', '/api/users/%', '//']) assert.match(await send(url), /^HTTP\/1\.1 400/, url);
+  assert.match(await send('/no%20such%20file'), /^HTTP\/1\.1 [24]/);
+});

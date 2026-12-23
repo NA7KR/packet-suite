@@ -307,7 +307,9 @@ export class WebConsole {
    * change the password", then what any user may do, then sysop only.
    */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const url = new URL(req.url ?? '/', 'http://x');
+    let url: URL;
+    // an address that cannot be read ("/%", "//") is the visitor's mistake, not an error of ours
+    try { url = new URL(req.url ?? '/', 'http://x'); decodeURIComponent(url.pathname); } catch { return this.json(res, 400, { error: 'bad address' }); }
     const p = url.pathname;
     const m = req.method ?? 'GET';
     if (!p.startsWith('/api/')) return this.serveStatic(p, res);

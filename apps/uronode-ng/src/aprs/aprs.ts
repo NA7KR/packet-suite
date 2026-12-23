@@ -70,6 +70,9 @@ export class Aprs {
   /** packet → last time seen (src>dest:info) */
   private dupes = new Map<string, number>();
   private timers: NodeJS.Timeout[] = [];
+  /** the APRS-IS connection's own timers: call again, and watch whether the server is still there */
+  private retryTimer: NodeJS.Timeout | null = null;
+  private watchTimer: NodeJS.Timeout | null = null;
   private sock: net.Socket | null = null;
   private sockBuf = '';
   private reconnectMs = 15_000;
@@ -121,6 +124,8 @@ export class Aprs {
     this.stopped = true;
     for (const t of this.timers) { clearTimeout(t); clearInterval(t); }
     this.timers = [];
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.watchTimer) clearInterval(this.watchTimer);
     this.stack.aprs = null;
     if (this.listening) this.stack.unlisten(this.listening);
     this.listening = '';
@@ -296,18 +301,17 @@ export class Aprs {
       this.sock = null;
       s.removeAllListeners();
       s.destroy();
+      if (this.watchTimer) clearInterval(this.watchTimer);
       if (this.stopped) return;
       this.igateState = { ...this.igateState, state: 'down', verified: false, since: Date.now(), detail: why };
       bus.warn('aprs', `APRS-IS ${host}:${port}: ${why}; trying again in ${Math.round(this.reconnectMs / 1000)} s`);
-      const t = setTimeout(() => this.connect(), this.reconnectMs);
-      this.timers.push(t);
+      this.retryTimer = setTimeout(() => this.connect(), this.reconnectMs);
       this.reconnectMs = Math.min(this.reconnectMs * 2, 5 * 60_000);
     };
     s.on('error', e => down(e.message));
     s.on('close', () => down('connection closed'));
     // servers send a comment line every 20 s or so: nothing for 2 minutes means the link is dead
-    const watch = setInterval(() => { if (this.sock === s && Date.now() - this.lastRx > 120_000) down('nothing from the server for 2 minutes'); }, 30_000);
-    this.timers.push(watch);
+    this.watchTimer = setInterval(() => { if (this.sock === s && Date.now() - this.lastRx > 120_000) down('nothing from the server for 2 minutes'); }, 30_000);
   }
 
   /** One line to APRS-IS. Line ends inside it are taken out: they would start a new packet. */
