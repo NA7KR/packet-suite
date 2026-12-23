@@ -616,8 +616,10 @@ programs on this computer can connect. Radio sharing uses port 2001 too: give on
 pass straight through rigctld; frequency, mode and PTT writes are translated to rigctld's own commands. It runs while
 DigiStation has the radio open (an FT8 or other mode screen started). New in 0.1.44; not yet tried on a real radio.
 
-**Set the radio's TX time-out timer.** Unlike radio sharing, the bridge does not yet put the radio back to receive when HRD
-disconnects or stops while it is transmitting.
+If HRD has the radio on transmit and disconnects, is replaced by another program or says nothing for 15 seconds, or
+DigiStation closes the radio, DigiStation puts the radio back to receive. If the connection to rigctld is lost, it connects
+again by itself and puts the radio back to receive first. **Set the radio's TX time-out timer too:** nothing can be sent to
+the radio while rigctld is away, or after DigiStation is ended in Task Manager.
 
 `src/main/hamlibbridge.ts` is the bridge, with its own test.
 

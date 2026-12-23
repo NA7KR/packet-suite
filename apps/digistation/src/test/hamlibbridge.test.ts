@@ -118,3 +118,156 @@ test('HRD bridge: reads pass through rigctld `w`, writes become F/M/T', async ()
     await new Promise<void>(r => srv.close(() => r()));
   }
 });
+
+/** A pretend rigctld whose answers the test decides: null is no answer. It can be cut off and comes back on the same port. */
+async function rigd(answer: (line: string) => string | null = () => 'RPRT 0\n', delay: (line: string) => number = () => 0) {
+  const asked: string[] = [], socks: net.Socket[] = [];
+  const srv = net.createServer(c => {
+    socks.push(c);
+    let rx = '';
+    c.on('error', () => undefined);
+    c.on('data', d => {
+      rx += d.toString('latin1');
+      for (let i = rx.indexOf('\n'); i >= 0; i = rx.indexOf('\n')) {
+        const line = rx.slice(0, i); rx = rx.slice(i + 1);
+        asked.push(line);
+        const a = answer(line);
+        if (a !== null) setTimeout(() => { if (!c.destroyed) c.write(a, 'latin1'); }, delay(line));
+      }
+    });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+  return { asked, socks, port: (srv.address() as net.AddressInfo).port, end: () => { socks.forEach(s => s.destroy()); srv.close(); } };
+}
+/** A program that connects where HRD does, and what it was sent. */
+async function program(port: number) {
+  const s = net.createConnection(port, '127.0.0.1');
+  const got = { text: '' };
+  s.on('data', d => { got.text += d.toString('latin1'); });
+  s.on('error', () => undefined);
+  await new Promise<void>(r => s.once('connect', r));
+  return { s, got };
+}
+
+test('HRD bridge: HRD keys the radio and disconnects, is replaced or goes silent: back to receive', async () => {
+  const r = await rigd();
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0, silentMs: 400 });
+  await b.start();
+  const offs = () => r.asked.filter(x => x === 'T 0').length;
+  try {
+    const one = await program(b.status().port);
+    one.s.write('TX1;');
+    await until('keyed', () => r.asked.includes('T 1'));
+    one.s.destroy();
+    await until('unkeyed after a disconnect', () => offs() === 1);
+
+    const two = await program(b.status().port);
+    two.s.write('TX1;');
+    await until('keyed again', () => r.asked.filter(x => x === 'T 1').length === 2);
+    const three = await program(b.status().port);
+    await until('unkeyed when replaced', () => offs() === 2);
+
+    three.s.write('TX1;');
+    await until('unkeyed when silent', () => offs() === 3);
+    assert.ok(!three.s.destroyed, 'the silent program stays connected');
+
+    // unkeyed by HRD itself: nothing more is sent
+    three.s.write('TX1;TX0;');
+    await until('HRD unkeys', () => offs() === 4);
+    three.s.destroy();
+    await sleep(200);
+    assert.equal(offs(), 4);
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: stopped while HRD has the radio keyed: back to receive', async () => {
+  const r = await rigd();
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0 });
+  await b.start();
+  try {
+    const one = await program(b.status().port);
+    one.s.write('TX1;');
+    await until('keyed', () => r.asked.includes('T 1'));
+    b.stop();
+    await until('unkeyed', () => r.asked.at(-1) === 'T 0');
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: rigctld lost: says so, connects again, unkeys first and works', async () => {
+  const r = await rigd(l => l.startsWith('w ') ? 'FA014074000;\0RPRT 0\n' : 'RPRT 0\n');
+  const said: string[] = [];
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0, retryMs: 100, notice: t => said.push(t) });
+  await b.start();
+  try {
+    const hrd = await program(b.status().port);
+    hrd.s.write('TX1;');
+    await until('keyed', () => r.asked.includes('T 1'));
+    r.socks[0].destroy();
+    await until('the error shows', () => !!b.status().error);
+    await until('connected again', () => r.socks.length === 2 && !b.status().error);
+    await until('unkeyed', () => r.asked.at(-1) === 'T 0');
+    hrd.s.write('FA;');
+    await until('answers again', () => hrd.got.text === 'FA014074000;');
+    assert.ok(said.some(t => /lost/.test(t)), said.join('|'));
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: a late answer is not given to the next question', async () => {
+  let first = true;
+  const r = await rigd(l => l === 'w FA;' ? 'FA014074000;\0RPRT 0\n' : 'FB007040000;\0RPRT 0\n',
+    () => { const late = first; first = false; return late ? 1700 : 300; });
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0, retryMs: 50 });
+  await b.start();
+  try {
+    const hrd = await program(b.status().port);
+    hrd.s.write('FA;FB;');
+    await until('the second answer', () => hrd.got.text !== '', 4000);
+    assert.equal(hrd.got.text, 'FB007040000;');
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: a slow answer does not end a transmission, and an unkeying without an answer is sent again', async () => {
+  let mute = '';
+  const r = await rigd(l => { if (l === mute) { mute = ''; return null; } return l.startsWith('w ') ? 'FA014074000;\0RPRT 0\n' : 'RPRT 0\n'; });
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0, retryMs: 50 });
+  await b.start();
+  try {
+    const hrd = await program(b.status().port);
+    hrd.s.write('TX1;');
+    await until('keyed', () => r.asked.includes('T 1'));
+    mute = 'w FA;';
+    hrd.s.write('FA;FA;');
+    await until('the second is answered', () => hrd.got.text === 'FA014074000;');
+    assert.ok(!r.asked.includes('T 0'), 'still transmitting');
+    mute = 'T 0';
+    hrd.s.write('TX0;');
+    await until('sent again', () => r.asked.filter(x => x === 'T 0').length === 2);
+    await until('known to be on receive', () => !b.transmitting);
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: a program that connects does not get the answer of the one before', async () => {
+  const r = await rigd(() => 'FA014074000;\0RPRT 0\n', () => 300);
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0 });
+  await b.start();
+  try {
+    const one = await program(b.status().port);
+    one.s.write('FA;');
+    await until('asked', () => r.asked.length === 1);
+    const two = await program(b.status().port);
+    await sleep(600);
+    assert.equal(two.got.text, '');
+  } finally { b.stop(); r.end(); }
+});
+
+test('HRD bridge: stopped while it starts, it does not keep the port', async () => {
+  const r = await rigd();
+  const b = new HamlibBridge({ host: '127.0.0.1', port: r.port, listenPort: 0 });
+  const started = b.start().catch(() => undefined);
+  b.stop();
+  await started;
+  await sleep(50);
+  const on = b.status().on;
+  b.stop(); r.end();
+  assert.equal(on, false);
+});

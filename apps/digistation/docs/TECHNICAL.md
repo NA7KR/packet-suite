@@ -113,10 +113,13 @@ knows nothing of radio or screen. While sending, the engine makes only about 0.8
 ### The radio
 
 `rig.ts` gives every kind of radio control the same interface (`Rig`). `core.openRig()` opens the one that is set and wraps
-its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes.
+its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes. A radio lost while
+keyed sets `unkeyDue`: `reopenLater()` opens it again until it takes the unkeying. Without a keying it does so only for the
+HRD bridge, while a mode is running.
 
 - **Radio sharing** (`catshare.ts`): DigiStation owns the CAT port and lets Ham Radio Deluxe in over TCP.
-- **HRD bridge** (`hamlibbridge.ts`): the same idea when Hamlib's `rigctld` owns the port.
+- **HRD bridge** (`hamlibbridge.ts`): the same idea when Hamlib's `rigctld` owns the port. A missing answer means a new
+  connection to `rigctld` (`rcRenew`), because a late one would be taken for the next command's.
 
 ### Mail, spots and logging
 
@@ -166,7 +169,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 
 1. **Unkey first, then close.** `closeRig()` and `ft8Stop()` rely on that order.
 2. **Closing DigiStation must unkey.** `main.ts` waits up to 3 s for radio sharing to unkey, and ends the app after 8 s at most.
-3. **HRD lost while it transmits** through radio sharing: `catshare.ts` puts the radio back to receive.
+3. **HRD lost while it transmits**: `catshare.ts` (radio sharing) and `hamlibbridge.ts` (Hamlib) put the radio back to
+   receive (`toReceive`). **The radio itself lost while keyed**: `core.reopenLater()` connects again and unkeys it.
 4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
 5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only the Tune window's carrier is let
    through with a warning (`setTuning`); it must always be switched back when Tune ends.
@@ -182,8 +186,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 |---|---|---|
 | `shared/types.ts` | Everything; a changed setting also needs old `settings.json` files to load | the whole `npm test` |
 | `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
-| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `catshare`, `swr`, `hamlibbridge` |
-| `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js` |
+| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge` |
+| `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js`, `scripts/tune-lost-test.js` |
 | `swr.ts` | The high-SWR stop and the alarm | `swr`, `alarm`, `scripts/swr-alarm-test.js` |
 | `rttyengine.ts` | All keyboard modes, pictures, RSID | every modem's test, `scripts/rtty-test.js` and one more mode |
 | `mfskcore.ts` | THOR, MFSK and PSK | `thor`, `mfsk`, `psk` |
@@ -196,7 +200,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
 | `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
 | `maillist.ts`, `minibbs.ts` | What is downloaded, and what is **killed on the BBS** | `mail`, `scripts/mail-kill-test.js` |
-| `session.ts` | Terminal, login, YAPP and the mini BBS | `mail`, `yapp`, `scripts/smoke.js` |
+| `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `mail`, `yapp`, `scripts/smoke.js` |
 | `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
 | `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
 | `web.ts` | The browser **and** phones, which use its calls | `remote`, `webfixes`, `scripts/web-layout-test.js` |
@@ -224,8 +228,8 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [main/main.ts](../src/main/main.ts) | Starts the Electron app: windows, menus, IPC handlers and the hidden audio window. | – | – |
-| [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test` |
-| [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test` |
+| [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test`, `tunecarrier.test` |
+| [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test`, `tunecarrier.test` |
 | [main/settings-load.ts](../src/main/settings-load.ts) | Parses settings.json over the defaults and says whether it was damaged. | `settings` | `settings-load.test` |
 | [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
 | [main/update.ts](../src/main/update.ts) | Looks whether a newer version is out, and only says so. | `core`, `main`, `web` | – |
@@ -237,7 +241,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test` |
+| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test`, `sessiontext.test` |
 | [main/transports.ts](../src/main/transports.ts) | The connections themselves: telnet, AGW and serial TNC. | `catshare`, `core`, `hflinks`, `js8api`, `kiss`, `session` | – |
 | [main/kiss.ts](../src/main/kiss.ts) | KISS connections, with one port shared by the sessions that use it. | `core`, `session` | `aprs.test`, `soundmodem.test` |
 | [main/ax25.ts](../src/main/ax25.ts) | AX.25 frames, the connected-mode link and KISS framing. | `aprs`, `kiss`, `scandetect` | `aprs.test`, `ax25-retries.test`, `ax25.test`, `fec.test`, `scanner.test`, `soundmodem.test` |
@@ -349,7 +353,7 @@ are screens in `src/renderer`.
 | [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `tune.test`, `webfixes.test` |
 | [main/catshare.ts](../src/main/catshare.ts) | Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port. | `core` | `catshare.test` |
 | [main/hamlibbridge.ts](../src/main/hamlibbridge.ts) | Lets Ham Radio Deluxe reach a radio that Hamlib controls. | `core` | `hamlibbridge.test` |
-| [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test` |
+| [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test`, `tunecarrier.test` |
 | [main/alarm.ts](../src/main/alarm.ts) | The SWR alarm: sound and light. | `core` | `alarm.test` |
 
 ### Main process – Web and remote access
@@ -391,7 +395,7 @@ are screens in `src/renderer`.
 | [renderer/rttyview.ts](../src/renderer/rttyview.ts) | The keyboard screen, for all keyboard modes. | `app` | – |
 | [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
 | [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
-| [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | – |
+| [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
 
 ### User interface – Mail
 
@@ -486,6 +490,7 @@ are screens in `src/renderer`.
 | [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
+| [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune window, and the radio or HRD lost while the radio is keyed. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
 | [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |
 | [scripts/remote-screens-test.js](../scripts/remote-screens-test.js) | Remote access from end to end. |

@@ -68,9 +68,10 @@ function build(api: PacketApi): { open(): void } {
     warn.textContent = hot ? '⚠ High SWR — still transmitting so you can adjust the ATU. Lower power or stop if it stays high.' : '';
   };
 
-  // one listener for the shared window; it only reacts while the window is open
+  // one listener for the shared window. Whether the carrier is on counts while it is closed too: its end comes after
+  // closing, and missing it would leave the button on Stop
   api.onRadio((e: RadioEvent) => {
-    if (!dlg?.open) return;
+    if (e.type !== 'tune' && !dlg?.open) return;
     if (e.type === 'tune') { tuning = e.on; if (!e.on) { swr = null; alc = null; high = false; } paint(); }
     else if (e.type === 'swr') { swr = e.swr.swr; high = e.swr.high; paint(); }
     else if (e.type === 'alc') { alc = e.alc; paint(); }
@@ -93,8 +94,8 @@ function build(api: PacketApi): { open(): void } {
           h('label', { class: 'tune-level full' }, h('span', { class: 'note' }, 'TX level'), lvl, lvlNum),
           h('div', { class: 'full note' }, 'Keys a steady carrier to set drive or tune an ATU. It stops on its own after 30 seconds. High SWR warns but keeps transmitting so you can adjust; the radio still unkeys normal transmit on dangerous SWR.')),
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => dlg!.close() }, 'Close')));
-      // closing the window always stops the carrier, so it can never be left keyed
-      dlg.addEventListener('close', () => { if (tuning) void api.tune(false); });
+      // closing the window always stops the carrier, also when the news that it is on has not come yet
+      dlg.addEventListener('close', () => { void api.tune(false); });
       dlg.replaceChildren(form);
     }
     swr = null; alc = null; high = false; paint();
