@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Main window
+ * Purpose : The same API as the preload's, for a browser or phone.
+ *
  * window.packet for the web interface: the same API the desktop preload gives
  * the app, carried over a WebSocket. Loaded before app.js only when the page
  * is served by DigiStation's web server, or shown on a phone over the direct
@@ -24,6 +27,7 @@
  */
 import type { PacketApi, PickedFile } from '../shared/types';
 
+/** Gets one kind of event. */
 type Listener = (d: never) => void;
 const listeners: Record<string, Listener[]> = { session: [], transfer: [], sessions: [], ft8: [], mail: [], rtty: [], freedv: [], radio: [] };
 const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
@@ -36,6 +40,7 @@ let everOpen = false;
 const remote = (window as unknown as { dsRemote?: { send(m: string): void; onmessage: (m: string) => void } }).dsRemote;
 const notHere = () => Promise.reject(new Error('Not available from the phone yet.'));
 
+/** A message from DigiStation: an event, or the answer to a call. */
 function received(text: string) {
   const msg = JSON.parse(text);
   if (msg.ev) { for (const l of listeners[msg.ev] ?? []) l(msg.d as never); return; }
@@ -45,6 +50,7 @@ function received(text: string) {
   if (msg.e) p.rej(new Error(msg.e)); else p.res(msg.r);
 }
 
+/** Opens the WebSocket, and again when it closed. */
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
@@ -65,6 +71,7 @@ function connect() {
   };
 }
 
+/** Calls a method of the API. `m` must be a name that main/web.ts and main/remote.ts allow. */
 function call<T>(m: string, ...a: unknown[]): Promise<T> {
   return new Promise((res, rej) => {
     const id = nextId++;
@@ -88,6 +95,7 @@ function chooseFiles(multiple: boolean): Promise<File[]> {
   });
 }
 
+/** Sends a file to DigiStation before it is used. */
 async function upload(f: File): Promise<PickedFile> {
   const r = await fetch(`/upload?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
   if (!r.ok) throw new Error(r.status === 401 ? 'Signed out' : `Upload failed (${r.status})`);

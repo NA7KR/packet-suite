@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Every setting of the BBS with its default value, and the file they are kept in.
+ *
  * fbb.json in the data directory. Created with defaults on first run.
  * Everything here is editable from the web console (Settings).
  */
@@ -29,8 +31,10 @@ import type { MsgFilterConfig } from './msgfilter';
 import type { SatConfig } from './satellites';
 import type { EmailConfig } from './email/gateway';
 
+/** One step of a connect script: wait for a text, send a line, or both. */
 export interface ConnectStep { send?: string; expect?: string; timeoutSec?: number }
 
+/** How we reach a partner. */
 export interface PartnerConnect {
   via: 'telnet' | 'agw';
   /** telnet */
@@ -48,6 +52,7 @@ export interface PartnerConnect {
   script?: ConnectStep[];
 }
 
+/** A BBS we forward with. */
 export interface Partner {
   call: string;
   enabled: boolean;
@@ -68,6 +73,7 @@ export interface Partner {
   password?: string;
 }
 
+/** One AGW packet engine (Direwolf, SoundModem ...). */
 export interface AgwConfig {
   name: string;
   enabled: boolean;
@@ -80,6 +86,7 @@ export interface AgwConfig {
   radioPorts?: number[];
 }
 
+/** The whole of fbb.json. A new setting needs a default below; merge() then gives it to stations that update. */
 export interface Config {
   bbs: {
     call: string;
@@ -154,6 +161,7 @@ export interface Config {
   };
 }
 
+/** A new station's settings. An update never changes what a station has already saved. */
 export function defaultConfig(): Config {
   return {
     bbs: {
@@ -205,6 +213,7 @@ export function defaultConfig(): Config {
   };
 }
 
+/** Saved settings over the defaults. Lists are taken whole, not merged item by item. */
 function merge<T>(base: T, over: any): T {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) return (over ?? base) as T;
   const out: any = { ...base };
@@ -215,10 +224,12 @@ function merge<T>(base: T, over: any): T {
   return out;
 }
 
+/** fbb.json on disk and in memory. */
 export class ConfigStore {
   cfg: Config;
   readonly file: string;
 
+  /** Read the file, or write a new one with the defaults. */
   constructor(readonly dataDir: string) {
     this.file = path.join(dataDir, 'fbb.json');
     if (fs.existsSync(this.file)) {
@@ -229,17 +240,20 @@ export class ConfigStore {
     }
   }
 
+  /** Write by way of a second file, so a power cut cannot leave half a file. */
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2));
     fs.renameSync(tmp, this.file);
   }
 
+  /** New settings from the web console. */
   replace(next: Config) {
     this.cfg = merge(defaultConfig(), next);
     this.save();
   }
 
+  /** The file server's folder; a relative one is inside the data folder. */
   get filesRoot() {
     const r = this.cfg.files.root;
     return path.isAbsolute(r) ? r : path.join(this.dataDir, r);

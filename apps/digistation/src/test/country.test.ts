@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The sending station's country and flag on FT8 / WSPR decodes (cty.dat, as the DX cluster windows).
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests finding a country and flag.
+ *
+ * The sending station's country and flag on FT8 / WSPR decodes (cty.dat, as the DX cluster windows).
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Ft8Decode } from '../shared/types';

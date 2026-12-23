@@ -16,8 +16,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// LDPC(174,91) generator matrix used by FT8 and FT4: 83 rows of 91 bits as hex.
-// From WSJT-X lib/ft8/ldpc_174_91_c_generator.f90 (GPL-3).
+/*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : The LDPC table FT8 and FT4 need.
+ *
+ * LDPC(174,91) generator matrix used by FT8 and FT4: 83 rows of 91 bits as hex.
+ * From WSJT-X lib/ft8/ldpc_174_91_c_generator.f90 (GPL-3).
+ */
 export const LDPC174_GEN: readonly string[] = [
   "8329ce11bf31eaf509f27fc",
   "761c264e25c259335493132",

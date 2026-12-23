@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Setup
+ * Purpose : packet-suite-setup: the questions, and the first settings of every app.
+ *
  * packet-suite-setup: ask once (call, name, locator, which apps, SSIDs, aliases), write all the apps' settings.
  *
  *   packet-suite-setup                     ask, then write to /var/lib/<app>/<file>
@@ -50,8 +52,10 @@ const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSI
 
 The answers are kept in <data-root>/packet-suite/setup.json and offered as defaults next time.`;
 
+/** The options of the command line. */
 interface Opts { dataRoot: string; answersFile: string; dryRun: boolean; newPassword: boolean; apply: boolean }
 
+/** Read the options; an unknown one ends the program. */
 function parseArgs(argv: string[]): Opts {
   const o: Opts = { dataRoot: process.platform === 'win32' ? path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'PacketSuite') : '/var/lib', answersFile: '', dryRun: false, newPassword: false, apply: false };
   for (let i = 0; i < argv.length; i++) {
@@ -67,6 +71,7 @@ function parseArgs(argv: string[]): Opts {
   return o;
 }
 
+/** Ask the questions. What was answered before is the default. */
 async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
   // Lines are queued as they arrive: answers piped in (scripts, tests) can come before the question is asked,
   // which rl.question() would drop. At the end of the input every remaining question takes its default.
@@ -82,6 +87,7 @@ async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
   rl.on('SIGINT', () => { process.stdout.write('\nSetup cancelled; nothing was changed.\n'); process.exit(130); });
   rl.on('close', () => { ended = true; if (waiting) { const w = waiting; waiting = null; w(null); } });
   const nextLine = () => new Promise<string | null>(r => { if (lines.length) r(lines.shift()!); else if (ended) r(null); else waiting = r; });
+  /** One question; Enter gives the default. */
   const q = async (text: string, def: string) => {
     const prompt = `${text}${def ? ` [${def}]` : ''}: `;
     // at a keyboard the question goes through readline, so redrawing the line while typing keeps it
@@ -130,6 +136,7 @@ async function ask(o: Opts, prev: Answers | null): Promise<Answers> {
   return a;
 }
 
+/** Write the settings file of every chosen app. What a sysop added to an old file stays. */
 function writeAll(o: Opts, a: Answers) {
   const cfgs = buildConfigs(a);
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
@@ -205,6 +212,7 @@ function sysopAccount(o: Opts, a: Answers, fresh = false): string {
   return pwFile;
 }
 
+/** The order: --apply or --new-password alone, else ask, check, write, and tell what to do next. */
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const keep = path.join(o.dataRoot, 'packet-suite', 'setup.json');

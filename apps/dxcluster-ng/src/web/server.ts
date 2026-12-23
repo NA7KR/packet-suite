@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Web console
+ * Purpose : The cluster's web server: sign-in, the API and the live feed.
+ *
  * Web console: REST API + WebSocket live feed + static UI. The sysop signs in
  * with their callsign and password; the Console page is a real DX cluster
  * session, so every command works there exactly as on telnet.
@@ -68,22 +70,29 @@ const SYSOP_EVENTS = new Set(['log', 'pc', 'status']);
 /** A cluster session whose terminal is a browser tab. */
 class WebChannel extends Channel {
   constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  /** A line typed in the browser. */
   input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  /** Text for the browser. */
   protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  /** Nothing waits here; the web socket has its own buffer. */
   queued() { return 0; }
+  /** The terminal is closed. */
   disconnect() { this.ended('closed'); }
 }
 
+/** The web server. Users get spots, their watch list and their account; the rest is for the sysop. */
 export class WebConsole {
   private sessions = new Map<string, Sess>();
   /** the Settings screen for the whole station (packages/common suitehub.ts) */
   private suiteHub: SuiteHub | null = null;
+  /** Made when it is first needed. */
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.extra.dataDir, 'cluster')); }
   private wss: WebSocketServer;
   private server: http.Server;
   private fails = new Map<string, { n: number; until: number }>();
   private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
 
+  /** Set up the server and the web socket; listen() starts it. */
   constructor(private node: Cluster, private extra: { rbn: RbnFeed; watch: WatchService; archive: MysqlArchive; stats: Stats; ctyUpd: CtyUpdater; dataDir: string; connectPartner: (call: string) => Promise<string> }) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
@@ -107,17 +116,20 @@ export class WebConsole {
     try { fs.writeFileSync(path.join(this.extra.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only data dir */ }
   }
 
+  /** Open the port. An error (port in use) is logged and does not stop the cluster. */
   listen(bind: string, port: number) {
     this.server.on('error', e => bus.error('web', `server: ${e.message}`));
     this.server.listen(port, bind, () => bus.info('web', `console on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
   }
 
+  /** Take no more visitors. */
   close() { for (const c of this.wss.clients) c.terminate(); this.server.close(); this.wss.close(); }
 
   // ------------------------------------------------------------ live feed
 
   private wsSess = new WeakMap<WebSocket, Sess>();
 
+  /** Send an event to every open page that may see it. */
   private broadcast(type: string, data: unknown) {
     const msg = JSON.stringify({ type, data });
     for (const c of this.wss.clients) {
@@ -128,6 +140,7 @@ export class WebConsole {
     }
   }
 
+  /** A spot as the page wants it: with band, mode, countries, flags and a place on the map. */
   private spotOut(s: { id?: number; freq: number; call: string; time: number; comment: string; spotter: string; origin: string }) {
     // the same lookup decides the flags and the country filters (countries.ts); it drops a skimmer's "-#"
     const { dx: e, spotter: se } = spotCountries(s);
@@ -137,6 +150,7 @@ export class WebConsole {
       lat: e ? r2(e.lat) : null, lon: e ? r2(e.lon) : null };
   }
 
+  /** Pass the node's events on to the browsers. Many changes at once become one status message. */
   private wireEvents() {
     const n = this.node;
     n.on('spot', s => this.broadcast('spot', this.spotOut(s)));
@@ -163,6 +177,7 @@ export class WebConsole {
     });
   }
 
+  /** One browser: a greeting with the state of now, then the Terminal page's messages. */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
@@ -196,7 +211,6 @@ export class WebConsole {
 
   // ------------------------------------------------------------ helpers
 
-  /** bands (lower case, known) or modes (upper case, known) from an array or comma list */
   /** One watch from a form, an import file or DigiStation: checked and cleaned, or why not. */
   private checkWatch(b: Record<string, unknown> | null | undefined):
     { kind: 'country' | 'call'; value: string; bands: string; modes: string; email: number; push: number; active: number } | { error: string } {
@@ -213,6 +227,7 @@ export class WebConsole {
     };
   }
 
+  /** Bands (lower case) or modes (upper case) from a list or a text with commas; what we do not know is left out. */
   private cleanList(v: unknown, modes: boolean): string {
     const a = (Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => String(x).trim()).filter(Boolean);
     return [...new Set(modes
@@ -231,6 +246,7 @@ export class WebConsole {
     };
   }
 
+  /** The state of the node for the sysop. */
   private status() {
     const n = this.node;
     const total = [...n.route.values()].reduce((a, r) => a + r.users.size, 0);
@@ -249,6 +265,7 @@ export class WebConsole {
     };
   }
 
+  /** One cookie of the request, or ''. */
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
     try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
@@ -262,6 +279,7 @@ export class WebConsole {
     return priv >= SYSOP ? { call, priv, expires: Date.now() + 60_000, viaSuite: true } : null;
   }
 
+  /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, 'dxcsess');
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -277,6 +295,10 @@ export class WebConsole {
     return (this.node.cfg.web.trustProxy ?? []).includes(peer);
   }
 
+  /**
+   * The visitor's address. The forwarded one counts only from a trusted proxy, and only the last entry: that is the
+   * one the proxy added.
+   */
   private clientIp(req: http.IncomingMessage) {
     const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
     if (!this.viaProxy(req)) return peer;
@@ -284,17 +306,20 @@ export class WebConsole {
     return xff.length ? xff[xff.length - 1] : peer;
   }
 
+  /** Does the request come from our own page? A browser always says where a page is from. */
   private sameOrigin(req: http.IncomingMessage) {
     const o = req.headers.origin;
     if (!o) return true;
     try { return new URL(o).host === req.headers.host; } catch { return false; }
   }
 
+  /** Answer with JSON. */
   private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
     res.end(JSON.stringify(body));
   }
 
+  /** The request's JSON; refused above `max` bytes. */
   private async body(req: http.IncomingMessage, max = 2_000_000): Promise<any> {
     const chunks: Buffer[] = [];
     let n = 0;
@@ -303,6 +328,7 @@ export class WebConsole {
     return s ? JSON.parse(s) : {};
   }
 
+  /** A user without the password. */
   private publicUser(u: User) {
     const { password, ...rest } = u;
     const flags: Record<string, boolean> = {};
@@ -312,6 +338,10 @@ export class WebConsole {
 
   // ------------------------------------------------------------ routing
 
+  /**
+   * Every request. The order is the protection: sign-in, then the check against other sites, then "must change the
+   * password", then what any user may do, then sysop only.
+   */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;
@@ -702,6 +732,7 @@ export class WebConsole {
     this.json(res, 404, { error: 'not found' });
   }
 
+  /** A file of the web page, never from outside its folder. Anything unknown gets the page itself. */
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
     const full = path.resolve(STATIC, rel);

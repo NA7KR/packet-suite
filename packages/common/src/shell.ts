@@ -15,11 +15,13 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
- * Desktop mode: the app in its own window with a tray icon. Shared by FBB-NG and DXCluster-NG
- * (the same file is in both repos; only desktop/main.ts differs).
+ * Part of : Shared code
+ * Purpose : The desktop app: window, tray icon, and running as a service.
+ *
+ * Desktop mode: the app in its own window with a tray icon. Shared by the four apps
+ * (one copy, here; each app has its own desktop/main.ts).
  *
  *   Desktop mode   the engine (BBS or cluster) runs inside this app; closing the window can keep it in the tray
  *   Service mode   the engine runs as a Windows scheduled task (or systemd unit) and keeps running when you log
@@ -35,8 +37,10 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFile, spawnSync } from 'node:child_process';
 
+/** The running server inside this app. */
 export interface Engine { stop(): Promise<void> }
 
+/** What is different for each app. */
 export interface DesktopApp {
   /** "DXCluster-NG" — also the scheduled task's name */
   name: string;
@@ -56,8 +60,10 @@ export interface DesktopApp {
   root: string;
 }
 
+/** Kept in desktop.json: stay in the tray when the window is closed? */
 interface Prefs { background: boolean }
 
+/** The whole desktop app. Called once, from each app's desktop/main.ts. */
 export function runDesktop(A: DesktopApp) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
@@ -83,18 +89,21 @@ export function runDesktop(A: DesktopApp) {
 
   // ------------------------------------------------------------ engine
 
+  /** Does a console answer on the port? */
   const answering = () => new Promise<boolean>(resolve => {
     const req = http.get(url() + 'api/me', { timeout: 1500 }, res => { res.resume(); resolve(true); });
     req.on('error', () => resolve(false));
     req.on('timeout', () => { req.destroy(); resolve(false); });
   });
 
+  /** Wait until the console answers, or stopped answering. */
   async function waitFor(up: boolean, ms: number) {
     const end = Date.now() + ms;
     while (Date.now() < end) { if ((await answering()) === up) return true; await new Promise(r => setTimeout(r, 500)); }
     return false;
   }
 
+  /** Run the server in this program. */
   function startEngine() {
     if (engine) return;
     engine = A.boot(dataDir, code => {
@@ -106,6 +115,7 @@ export function runDesktop(A: DesktopApp) {
     refreshMenu();
   }
 
+  /** Stop it, and wait until its files are closed. */
   async function stopEngine() {
     const e = engine;
     engine = null;
@@ -115,6 +125,7 @@ export function runDesktop(A: DesktopApp) {
 
   // ------------------------------------------------------------ service (Windows scheduled task / systemd)
 
+  /** Is it set up to run without this app? */
   function serviceInstalled(): boolean {
     if (isWin) return spawnSync('schtasks', ['/Query', '/TN', A.name], { windowsHide: true }).status === 0;
     return fs.existsSync(`/etc/systemd/system/${A.slug}.service`);
@@ -141,6 +152,7 @@ export function runDesktop(A: DesktopApp) {
 
   const q = (s: string) => s.replace(/'/g, "''");
 
+  /** Hand the work to a Windows task that runs as SYSTEM. When that fails, the server runs in here again. */
   async function installService() {
     if (!isWin) { linuxServiceHelp(); return; }
     const ok = await dialog.showMessageBox({
@@ -172,6 +184,7 @@ Start-ScheduledTask -TaskName '${q(A.name)}'`);
     refreshMenu();
   }
 
+  /** Take the task away and run in here again. */
   async function removeService() {
     const ok = await dialog.showMessageBox({
       type: 'question', buttons: ['Run in this app', 'Cancel'], defaultId: 0, cancelId: 1,
@@ -189,6 +202,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
     refreshMenu();
   }
 
+  /** On Linux we only show the commands: it needs root. */
   function linuxServiceHelp() {
     const unit = `[Unit]\nDescription=${A.name}\nAfter=network-online.target\n\n[Service]\nUser=${os.userInfo().username}\n` +
       `Environment=ELECTRON_RUN_AS_NODE=1\nExecStart="${process.execPath}" "${mainJs}" --data "${dataDir}"\nRestart=always\nRestartSec=10\n\n[Install]\nWantedBy=multi-user.target\n`;
@@ -201,6 +215,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
 
   // ------------------------------------------------------------ window and tray
 
+  /** Give the window the sign-in that the server left in .desktop-session. */
   async function signIn() {
     try {
       const tok = fs.readFileSync(path.join(dataDir, '.desktop-session'), 'utf8').trim();
@@ -208,6 +223,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
     } catch { /* the service runs elsewhere or can't write here: the console shows its sign-in page */ }
   }
 
+  /** Open the window, or bring it to the front. */
   async function showConsole() {
     if (!(await waitFor(true, 15_000))) {
       dialog.showErrorBox(A.name, `The ${A.name} console is not answering on ${url()}.`);
@@ -232,10 +248,12 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
     win.focus();
   }
 
+  /** Does the app start when the user logs in? */
   function startAtLogin(): boolean {
     if (process.platform === 'linux') return fs.existsSync(path.join(os.homedir(), '.config', 'autostart', `${A.slug}.desktop`));
     return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
   }
+  /** Turn that on or off. */
   function setStartAtLogin(on: boolean) {
     if (process.platform === 'linux') {
       const f = path.join(os.homedir(), '.config', 'autostart', `${A.slug}.desktop`);
@@ -246,6 +264,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
     } else app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] });
   }
 
+  /** Make the tray menu again for the state of now. */
   function refreshMenu() {
     if (!tray) return;
     const svc = serviceInstalled();
@@ -270,6 +289,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${q(mainJs
     ]));
   }
 
+  /** Stop the server (not a service) and end. */
   async function quit() {
     quitting = true;
     await stopEngine();

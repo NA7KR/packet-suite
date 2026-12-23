@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : YAPP file transfer, both ways.
+ *
  * YAPP binary file transfer (WA7MBL), with the YAPP-C extension (file date, block checksums),
  * as used by the FBB file server (YD / YU), BPQ and most packet terminals.
  *
@@ -37,8 +40,10 @@ import path from 'node:path';
 
 export const SOH = 0x01, STX = 0x02, ETX = 0x03, EOT = 0x04, ENQ = 0x05, ACK = 0x06, NAK = 0x15, CAN = 0x18;
 
+/** How far a transfer is, in bytes. */
 export interface YappProgress { name: string; done: number; total: number }
 
+/** The message that cancels a transfer. */
 const cancelFrame = (reason: string) => {
   const r = Buffer.from(reason.slice(0, 255), 'latin1');
   return Buffer.concat([Buffer.from([CAN, r.length]), r]);
@@ -51,6 +56,7 @@ export function yappDate(d: Date) {
   return (((date << 16) | time) >>> 0).toString(16).padStart(8, '0');
 }
 
+/** The file's date from 8 hex digits (DOS format); null when it makes no sense. */
 function fromYappDate(hex: string): Date | null {
   if (!/^[0-9a-f]{8}$/i.test(hex)) return null;
   const v = parseInt(hex, 16), date = v >>> 16, time = v & 0xffff;
@@ -67,6 +73,7 @@ export function freeName(dir: string, name: string) {
   return out;
 }
 
+/** What the receiver tells its session. */
 export interface ReceiveCallbacks {
   write: (b: Buffer) => void;
   progress: (p: YappProgress) => void;
@@ -92,13 +99,16 @@ export class YappReceiver {
   private timer: NodeJS.Timeout | null = null;
   private lastProgress = 0;
 
+  /** Answers at once that it is ready to receive. */
   constructor(private dir: string, private cb: ReceiveCallbacks, private timeoutMs = 120_000, private maxBytes = 100 * 1024 * 1024) {
     this.cb.write(Buffer.from([ACK, 0x01]));   // RR
     this.arm();
   }
 
+  /** The transfer is still running. */
   get active() { return this.state !== 'over'; }
 
+  /** Starts the time limit again. */
   private arm() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.fail('nothing received for 2 minutes', true), this.timeoutMs);
@@ -107,6 +117,7 @@ export class YappReceiver {
   /** stop from our side (the user pressed Stop, or the link closed) */
   cancel(reason = 'cancelled by user', tell = true) { this.fail(reason, tell); }
 
+  /** Ends the transfer and removes the half file; `tell` cancels it at the other side too. */
   private fail(why: string, tell: boolean) {
     if (this.state === 'over') return;
     this.state = 'over';
@@ -117,6 +128,7 @@ export class YappReceiver {
     this.cb.failed(why);
   }
 
+  /** Takes data from the link and handles every whole message in it. */
   feed(d: Buffer) {
     if (this.state === 'over') return;
     this.arm();
@@ -206,6 +218,7 @@ export class YappReceiver {
   }
 }
 
+/** What the sender needs from its session. */
 export interface SendCallbacks {
   write: (b: Buffer) => void;
   /** bytes waiting in the link; the sender keeps this short so Stop works at once */
@@ -223,6 +236,7 @@ export class YappSender {
 
   constructor(private cb: SendCallbacks, private timeoutMs = 60_000) {}
 
+  /** Takes data from the link. */
   feed(d: Buffer) {
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
     this.check();
@@ -236,6 +250,7 @@ export class YappSender {
     if (this.waiter) { const w = this.waiter; this.waiter = null; clearTimeout(w.timer); w.resolve(null); }
   }
 
+  /** Gives the waiting step its answer once all of it is in. */
   private check() {
     const w = this.waiter;
     if (!w) return;
@@ -271,12 +286,14 @@ export class YappSender {
     });
   }
 
+  /** Why the other side said no, in words. */
   private refused(r: Buffer) {
     const why = r.length > 2 ? r.subarray(2).toString('latin1') : '';
     if (r[0] === CAN) this.cb.write(Buffer.from([ACK, 0x05]));
     return `${r[0] === CAN ? 'cancelled' : 'refused'} by the other side${why ? ': ' + why : ''}`;
   }
 
+  /** Sends a file. Gives '' when it went well, else what went wrong. */
   async send(name: string, data: Buffer, mtime: Date): Promise<string> {
     const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     this.cb.write(Buffer.from([ENQ, 0x01]));                                      // SI

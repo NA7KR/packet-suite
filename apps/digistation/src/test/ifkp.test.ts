@@ -16,11 +16,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the IFKP modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IFKP_BW, IFKP_SPEEDS, IfkpDemodulator, IfkpModulator, ifkpBaud, ifkpSymbols, ifkpSymlen } from '../main/ifkp';
 import { IFKP_KEYBOARD_SPEEDS } from '../shared/types';
 
+/** Random numbers that are the same at every run (mulberry32). */
 function mulberry(seed: number) {
   let a = seed | 0;
   return () => {
@@ -31,6 +36,7 @@ function mulberry(seed: number) {
   };
 }
 const gauss = (r: () => number) => Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r());
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
@@ -38,6 +44,7 @@ function join(parts: Float32Array[]) {
 }
 const TEXT = 'cq cq de k1abc k1abc, 599 in Boston? The Quick Brown Fox 0123456789';
 
+/** A transmission of this text, with noise and off tune if asked. */
 function signal(speed: string, text: string, o: { off?: number; snrDb?: number; seed?: number } = {}) {
   const m = new IfkpModulator({ speed, centerHz: 1500 + (o.off ?? 0) }, 12000, 0.5);
   const x = join([new Float32Array(12000), m.preamble(), m.text(text), m.postamble(), new Float32Array(24000)]);
@@ -47,6 +54,7 @@ function signal(speed: string, text: string, o: { off?: number; snrDb?: number; 
   }
   return x;
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function receive(speed: string, x: Float32Array, squelch = 0) {
   let text = '';
   const d = new IfkpDemodulator({ speed, centerHz: 1500, squelch }, c => { text += c; });
@@ -119,6 +127,7 @@ function fldigiIfkp(speed: string, frequency: number, text: string) {
   const sendSymlen = symlen * (speed === 'IFKP-2.0' ? 0.5 : speed === 'IFKP-0.5' ? 2.0 : 1.0);
   let txphase = 0, prevtone = 0;
   const out: number[] = [];
+  /** One tone. */
   const sendTone = (tone: number) => {
     const f = ((basetone + tone * IFKP_SPACING) * samplerate) / symlen;
     const phaseincr = (2.0 * Math.PI * f) / samplerate;
@@ -126,6 +135,7 @@ function fldigiIfkp(speed: string, frequency: number, text: string) {
     for (let i = 0; i < sendSymlen; i++) { out.push(Math.cos(txphase)); txphase -= phaseincr; if (txphase < 0) txphase += 2 * Math.PI; }
   };
   const sendSymbol = (sym: number) => sendTone((prevtone + sym + 1) % 33);
+  /** A character's symbols. */
   const sendChar = (ch: number) => {
     if (ch <= 0) { sendSymbol(0); return; }
     const s = ifkpSymbols(ch), sym1 = s[0], sym2 = s[1] ?? 0;

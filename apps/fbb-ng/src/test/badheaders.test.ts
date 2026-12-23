@@ -1,5 +1,5 @@
 /**
- * File Name channel.ts
+ * File Name badheaders.test.ts
  * NA7KR Packet Suite - FBB-NG
  * Copyright (c) 2026 NA7KR
  *
@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : Damaged request headers do not break the web server.
  */
 /* Damaged cookies and suite keys, which anyone can send without signing in, are refused without an error. */
 import { test, after } from 'node:test';

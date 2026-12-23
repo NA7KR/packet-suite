@@ -1,5 +1,28 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Personal mail you delete offline is deleted on the BBS too.** Read a downloaded personal message, press Delete, and
+  DigiStation kills it on the BBS the next time you connect, whether or not "On connect" is ticked. Until then the list
+  shows it as "deleting", with a Keep button if you change your mind. A message stays waiting until the BBS confirms.
+  Bulletins and mail to other calls are only deleted on this computer, as before.
+
+### Fixed
+- **The radio goes back to receive when HRD is lost in Hamlib mode.** When HRD has the radio on transmit through the HRD
+  bridge and then disconnects, is replaced by another program, says nothing for 15 seconds, or DigiStation closes the
+  radio, DigiStation puts the radio back to receive.
+- **A radio lost while transmitting is unkeyed.** When the connection to HRD or Hamlib breaks during a transmission,
+  DigiStation tells you, connects again by itself and puts the radio back to receive.
+- **The high-SWR stop works again after the radio was lost during Tune.** It stayed off, and Tune did not start again,
+  until DigiStation was restarted.
+- **The Tune window.** Its button no longer stays on "Stop tune" after closing the window while tuning. Closing it always
+  stops the carrier, at once, even if the sound card hangs. Tune is refused while a keyboard mode or voice is transmitting.
+- **The HRD bridge comes back by itself** when the connection to rigctld was lost, and says when it is lost. HRD no longer
+  gets an answer meant for another question or another program, and the bridge no longer keeps its port when it is
+  stopped while starting.
+- **Accented letters and colour codes in the terminal** are no longer broken when they arrive in two pieces.
+
 ## 0.1.44 — 2026-12-23
 
 ### Added

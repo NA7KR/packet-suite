@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Ports
+ * Purpose : What every radio and network port has in common.
+ *
  * A radio / network port that moves raw AX.25 frames (no FCS). AXUDP and
  * KISS-TCP ports both look like this to the AX.25 stack above.
  */
@@ -25,6 +27,7 @@ import { EventEmitter } from 'node:events';
 import type { PortConfig } from '../config';
 import { holdText, type HoldKey } from './hold';
 
+/** A port as the Ports page shows it. */
 export interface PortStatus {
   name: string; kind: string; description: string; enabled: boolean; up: boolean;
   detail: string; rxFrames: number; txFrames: number; rxErrors: number;
@@ -34,6 +37,10 @@ export interface PortStatus {
   vara?: { busy: boolean; busySince: number; sn: string; bitrate: string; keyed: boolean; heldBy?: string | null; held?: string; radio?: string; activity: { ts: number; what: string }[] };
 }
 
+/**
+ * The base of every port. Emits 'frame' (bytes) for received frames, 'up' when it can be used, and 'held' when it has
+ * to stop or may send again.
+ */
 export abstract class Port extends EventEmitter {
   up = false;
   rxFrames = 0;
@@ -47,10 +54,12 @@ export abstract class Port extends EventEmitter {
 
   constructor(public cfg: PortConfig) { super(); }
 
+  /** The short name users type ("C vhf N0CALL"). */
   get name() { return this.cfg.name; }
 
   /** the port that has the radio, or else the schedule's reason; null = this port may send */
   get heldBy(): string | null { return this.holds.get('session') ?? this.holds.get('schedule') ?? null; }
+  /** Why the port is held, in words; '' when it is free. */
   get holdText(): string { return holdText(this.holds); }
 
   /** Another port on the radio has a session, or the radio is on a channel that is not this port's: send nothing. */
@@ -60,6 +69,7 @@ export abstract class Port extends EventEmitter {
     this.emit('held', this.holdText);
   }
 
+  /** Take a hold off again. `by` null: whoever put it there; else only if it is that one's. */
   release(by: string | null, key: HoldKey = 'session') {
     if (!this.holds.has(key) || (by !== null && this.holds.get(key) !== by)) return;
     this.holds.delete(key);
@@ -68,8 +78,11 @@ export abstract class Port extends EventEmitter {
 
   /** Send one frame. `nextHop` is the call the frame goes to first (first unrepeated digi, else the destination). */
   abstract send(frame: Buffer, nextHop: string, broadcast: boolean): void;
+  /** Open the port. It keeps trying by itself until stop(). */
   abstract start(): void;
+  /** Close the port and do not open it again. */
   abstract stop(): void;
+  /** The port's address and state in a few words, for the Ports page. */
   abstract detail(): string;
 
   /** port → stack */
@@ -78,6 +91,7 @@ export abstract class Port extends EventEmitter {
     this.emit('frame', frame, meta);
   }
 
+  /** The port's state for the Ports page. */
   status(): PortStatus {
     return {
       name: this.cfg.name, kind: this.cfg.kind, description: this.cfg.description, enabled: this.cfg.enabled, up: this.up,

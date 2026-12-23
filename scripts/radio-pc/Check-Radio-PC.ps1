@@ -14,6 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Radio PC
+# Purpose : Finds out why the node cannot reach the radio programs. Changes nothing.
 
 # Why can't the packet node (URONode-NG) reach VARA, ARDOP, HRD or the PK-232 on this PC? Run in PowerShell as administrator:
 #   powershell -ExecutionPolicy Bypass -File .\Check-Radio-PC.ps1

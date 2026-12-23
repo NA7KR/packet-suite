@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Settings
+ * Purpose : The node's settings: what there is, the defaults, and the file.
+ *
  * uronode.json in the data directory. Created with defaults on first run.
  * Everything here is editable from the web console (Settings / Ports / Network).
  */
@@ -38,6 +40,7 @@ export interface AxudpPeer {
   quality?: number;
 }
 
+/** One port. Which fields count depends on `kind`. */
 export interface PortConfig {
   /** short name used in commands: "Connect udp N0CALL" */
   name: string;
@@ -197,6 +200,7 @@ export interface AprsBeacon {
   toIs: boolean;
 }
 
+/** Everything on the APRS page. */
 export interface AprsConfig {
   enabled: boolean;
   /** APRS call; empty = the node call */
@@ -223,6 +227,7 @@ export interface AprsConfig {
   positions: { fromIs: boolean; keepHours: number };
 }
 
+/** APRS as it comes: off. */
 export function defaultAprs(): AprsConfig {
   return {
     enabled: false,
@@ -267,6 +272,7 @@ export interface WinlinkConfig {
   apiKey: string;
 }
 
+/** The gateway as it comes: off. */
 export function defaultWinlink(): WinlinkConfig {
   return {
     enabled: false, call: '', password: '', cmsHost: 'cms.winlink.org', cmsPort: 8772, ports: [], maxUsers: 2, banner: '',
@@ -298,10 +304,12 @@ export interface RoseConfig {
   routes: { prefix: string; neighbours: string[] }[];
 }
 
+/** ROSE as it comes: off. */
 export function defaultRose(): RoseConfig {
   return { enabled: false, call: '', address: '', users: true, neighbours: [], routes: [] };
 }
 
+/** The whole uronode.json. A new setting needs a default in defaultConfig(), so that older files keep working. */
 export interface Config {
   node: {
     /** NET/ROM + AX.25 node callsign, e.g. NA7KR-3 */
@@ -371,6 +379,7 @@ export interface Config {
   radios: RadioConfig[];
 }
 
+/** The settings of a new node. N0CALL is a placeholder: main.ts warns about it. */
 export function defaultConfig(): Config {
   return {
     node: {
@@ -419,6 +428,7 @@ export function defaultConfig(): Config {
   };
 }
 
+/** The saved settings over the defaults. Lists are taken whole, not merged. */
 function merge<T>(base: T, over: any): T {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) return (over ?? base) as T;
   const out: any = { ...base };
@@ -429,10 +439,15 @@ function merge<T>(base: T, over: any): T {
   return out;
 }
 
+/** Reads, tidies and saves the settings file. */
 export class ConfigStore {
   cfg: Config;
   readonly file: string;
 
+  /**
+   * Read the file, or write one with defaults. A file that is no JSON stops the start: it is better than losing the
+   * settings.
+   */
   constructor(readonly dataDir: string) {
     this.file = path.join(dataDir, 'uronode.json');
     if (fs.existsSync(this.file)) {
@@ -444,6 +459,7 @@ export class ConfigStore {
     this.tidy();
   }
 
+  /** Upper-case calls, lower-case port names, no empty entries: the rest of the program relies on it. */
   private tidy() {
     const c = this.cfg;
     c.node.call = c.node.call.trim().toUpperCase();
@@ -479,12 +495,14 @@ export class ConfigStore {
     for (const l of c.links) { l.call = l.call.trim().toUpperCase(); l.digis = (l.digis ?? []).map(d => d.trim().toUpperCase()).filter(Boolean); }
   }
 
+  /** Write to a second file and rename it, so that a power cut cannot leave half a file. */
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2));
     fs.renameSync(tmp, this.file);
   }
 
+  /** Settings from the web console: complete, tidy and save them. */
   replace(next: Config) {
     this.cfg = merge(defaultConfig(), next);
     this.tidy();

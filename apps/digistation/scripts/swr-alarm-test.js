@@ -1,7 +1,27 @@
+/**
+ * File Name swr-alarm-test.js
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /*
- * DigiStation — SWR alarm check in the real app: a stand-in rigctld reads SWR 3.5 while DigiStation transmits RTTY
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The SWR alarm.
+ *
+ * SWR alarm check in the real app: a stand-in rigctld reads SWR 3.5 while DigiStation transmits RTTY
  * (no radio), the alarm sounds on the default output at low volume and lights a Blynclight if one is on USB.
- * Copyright (C) 2026 NA7KR. GPL-3.0-or-later; see LICENSE.
  *
  * Run: npm run build && npx electron scripts/swr-alarm-test.js [folder for screenshots]
  */
@@ -18,6 +38,7 @@ fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(50); }
@@ -47,6 +68,7 @@ rigctld.listen(0, '127.0.0.1', () => {
   app.whenReady().then(run).catch(e => fail(e.stack || e));
 });
 
+/** The test itself. */
 async function run() {
   const w = await waitFor(() => BrowserWindow.getAllWindows().find(x => x.isVisible()));
   w.setContentSize(1280, 820);

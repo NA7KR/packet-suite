@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : Works out the dial and mode for a spot.
+ *
  * Click a DX spot, tune the radio: where to put the dial and which mode, from the spot's
  * frequency and mode (as a DX cluster gives them: CW, SSB, FT8, FT4, RTTY, DIGI, FM, AM, or none).
  */
@@ -24,6 +27,7 @@ import type { RadioMode } from './rig';
 import type { DigiMode } from '../shared/types';
 import { modeDef } from '../shared/modes';
 
+/** What to set on the radio for a spot. */
 export interface TunePlan {
   /** dial frequency, Hz */
   hz: number;
@@ -40,6 +44,7 @@ export interface TunePlan {
 /** 60 m channels are USB although they are below 10 MHz. */
 const sixtyMetres = (hz: number) => hz >= 5_250_000 && hz <= 5_450_000;
 
+/** Works out the dial and radio mode for a spot; throws when it can't be tuned. */
 export function tunePlan(freqKHz: number, spotMode: string): TunePlan {
   const hz = Math.round(freqKHz * 1000);
   if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error(`${freqKHz} kHz is not a frequency a radio can tune`);

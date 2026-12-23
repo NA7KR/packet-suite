@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Scripts
+ * Purpose : Draws the app's icon without any picture program.
  */
 // Draws the app icon as build/icon.png (512x512) with no image libraries: pixels are computed and written with zlib.
 // usage: node scripts/make-icon.js [globe|diamond|hex|bubble]
@@ -24,11 +27,13 @@ const kind = process.argv[2] || 'globe';
 const S = 512, px = Buffer.alloc(S * S * 4), SS = 3, R = 110, M = 24;
 const top = [0x1e, 0x29, 0x3b], bot = [0x0b, 0x11, 0x20];
 const accent = kind === 'globe' ? [0xfb, 0xbf, 0x24] : kind === 'hex' ? [0x34, 0xd3, 0x99] : kind === 'bubble' ? [0xa7, 0x8b, 0xfa] : [0x22, 0xd3, 0xee];
+/** Is this point inside the square with round corners? */
 const inTile = (x, y) => {
   const cx = Math.min(Math.max(x, M + R), S - M - R), cy = Math.min(Math.max(y, M + R), S - M - R);
   return (x - cx) ** 2 + (y - cy) ** 2 <= R * R && x >= M && x <= S - M && y >= M && y <= S - M;
 };
 const C = S / 2, G = 150, W = 16;
+/** Is this point part of the sign on the tile? */
 function mark(x, y) {
   const dx = x - C, dy = y - C, r = Math.hypot(dx, dy);
   if (kind === 'globe') {
@@ -79,6 +84,7 @@ for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
   for (let k = 0; k < 3; k++) px[i + k] = Math.round(base[k] + (accent[k] - base[k]) * f);
   px[i + 3] = Math.round((a / n) * 255);
 }
+/** A PNG file from RGBA pixels: header, compressed rows, end, each with its checksum. */
 function png(w, h, rgba) {
   const raw = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y++) rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4);

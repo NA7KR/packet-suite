@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the JTTY modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -177,6 +181,7 @@ test('frame tones: 13 sync tones then 46 data tones per frame', () => {
 
 import { JttyDemodulator, jttyF0, jttyWave, type JttyFrameInfo } from '../main/jtty';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
@@ -205,6 +210,7 @@ function air(text: string, o: { hz?: number; snrDb?: number; lead?: number; seed
   return { pcm, packed: p };
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function listen(pcm: Int16Array, centerHz = 1500, chunk = 1200) {
   const got: JttyFrameInfo[] = [];
   const d = new JttyDemodulator({ centerHz }, f => got.push(f));

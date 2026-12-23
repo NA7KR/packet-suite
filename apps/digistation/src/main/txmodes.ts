@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : Makes the transmit audio for the WSJT-X modes.
+ *
  * Transmit audio for the WSJT-X modes.
  *
  * Tones come from WSJT-X's own encoders where it ships one (ft8code, jt65code,
@@ -31,6 +34,7 @@ import type { DigiMode } from '../shared/types';
 import { LDPC174_GEN } from './ldpc174';
 import { wsprSymbols } from './wspr';
 
+/** A transmission, ready to play. */
 export interface TxAudio {
   samples: Float32Array;
   rate: number;
@@ -44,12 +48,14 @@ export interface TxAudio {
 
 // ---------------------------------------------------------------- WSJT-X tools
 
+/** The path of a WSJT-X program that lies next to jt9. */
 function tool(jt9: string, name: string): string {
   const p = path.join(path.dirname(jt9), process.platform === 'win32' ? `${name}.exe` : name);
   if (!fs.existsSync(p)) throw new Error(`${name} not found next to jt9 (it comes with WSJT-X)`);
   return p;
 }
 
+/** Runs one of them with the message; gives its output. */
 function runTool(exe: string, msg: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(exe, [msg], { windowsHide: true, timeout: 5000 }, (err, out) => {
@@ -122,6 +128,7 @@ export function ft4Tones(bits77: number[]): number[] {
   return [...COSTAS4[0], ...data.slice(0, 29), ...COSTAS4[1], ...data.slice(29, 58), ...COSTAS4[2], ...data.slice(58, 87), ...COSTAS4[3]];
 }
 
+/** The error function (Abramowitz and Stegun 7.1.26). */
 function erf(x: number): number {
   const s = Math.sign(x); x = Math.abs(x);
   const t = 1 / (1 + 0.3275911 * x);
@@ -189,6 +196,7 @@ const JT4_MULT: Record<string, number> = { A: 1, B: 2, C: 4, D: 9, E: 18, F: 36,
 /** Modes we can transmit (FST4/FST4W need their own LDPC(240,…) encoders; not yet). */
 export const TX_MODES: DigiMode[] = ['FT8', 'FT4', 'JT65', 'JT9', 'JT4', 'Q65', 'MSK144', 'WSPR'];
 
+/** What to send, and how. */
 export interface TxRequest {
   jt9: string;
   mode: DigiMode;

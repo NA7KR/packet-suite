@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : MFSK modem.
+ *
  * MFSK16 and MFSK32, written out from fldigi's src/mfsk/mfsk.cxx (GPL) so they work with fldigi:
  *
  *  - 16 tones one baud apart (MFSK16: 15.625 baud, about 234 Hz wide; MFSK32: 31.25 baud, 469 Hz),
@@ -36,9 +39,11 @@ import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './
 
 /** MFSK64L and MFSK128L: MFSK64 and MFSK128 with fldigi's long interleaver (400 and 800 deep) and preamble (2500 and 5000 bits) */
 export const MFSK_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK22', 'MFSK31', 'MFSK32', 'MFSK64', 'MFSK128', 'MFSK64L', 'MFSK128L'] as const;
+/** A mode by name. */
 export type MfskSpeed = typeof MFSK_SPEEDS[number];
 export const MFSK_DEFAULT: MfskSpeed = 'MFSK16';
 
+/** One mode's numbers: fldigi's sample rate and symbol length, tones, bits a symbol, interleaver depth and preamble. */
 export interface MfskShape { rate: number; symlen: number; baud: number; spacing: number; bw: number; tones: number; bits: number; depth: number; preamble: number }
 
 /** fldigi's sample rate, symbol length, tones, bits per symbol, interleaver depth and preamble (bits) */
@@ -63,8 +68,10 @@ const gray = (x: number) => x ^ (x >> 1);
 const ungray = (g: number) => { let x = g; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1; return x; };
 const CHAR_STX = 2, CHAR_EOT = 4;
 
+/** Mode and centre frequency. */
 export interface MfskParams { speed: string; centerHz: number }
 
+/** Text to audio. */
 export class MfskModulator {
   private shape: MfskShape;
   private center: number;
@@ -75,18 +82,23 @@ export class MfskModulator {
   private reg = 0;
   private due = 0;
   private out: number[] = [];
+  /** `rate` is the output sample rate. */
   constructor(p: MfskParams, readonly rate: number, private level = 0.5) {
     this.shape = mfskShape(p.speed);
     this.center = p.centerHz;
     this.inlv = new Interleaver(this.shape.bits, this.shape.depth, true);
   }
+  /** Symbols a second. */
   get baud() { return this.shape.baud; }
+  /** Changes frequency or level; a new speed needs a new modulator. */
   set(p: Partial<MfskParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
+  /** Hands over the audio made so far. */
   private take(): Float32Array { const w = Float32Array.from(this.out); this.out = []; return w; }
 
+  /** One tone, Gray coded. `due` carries the fraction of a sample, so the speed stays exact. */
   private symbol(sym: number) {
     const s = this.shape;
     const f = this.center - s.bw / 2 + gray(sym & (s.tones - 1)) * s.spacing;
@@ -100,6 +112,7 @@ export class MfskModulator {
       if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
     }
   }
+  /** One bit of text through the code and the interleaver; a symbol goes out when it is full. */
   private bit(b: number, send = true) {
     const data = this.enc.encode(b);
     for (let i = 0; i < 2; i++) {
@@ -112,6 +125,7 @@ export class MfskModulator {
       }
     }
   }
+  /** One character in MFSK varicode. */
   private char(c: number) { for (const b of variBits(c)) this.bit(b); }
 
   /** the start of a transmission: zero bits (the receiver's sync), then CR STX CR */
@@ -150,12 +164,14 @@ export class MfskModulator {
   }
 }
 
+/** Receiver settings. */
 export interface MfskDemodOptions extends MfskParams { squelch?: number }
 
 const RATE_IN = 12000;
 const PATHS = 5;
 const EXTRA = 3;            // tones searched beyond each side of the signal
 
+/** Audio at 12 kHz to text; see "Receive" at the top of this file. */
 export class MfskDemodulator {
   private shape!: MfskShape;
   private speedName: MfskSpeed = MFSK_DEFAULT;
@@ -205,6 +221,7 @@ export class MfskDemodulator {
 
   constructor(o: MfskDemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
 
+  /** Changes settings; a new speed or frequency starts the receiver over. */
   set(o: Partial<MfskDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     const speed = o.speed ?? this.speedName;
@@ -216,6 +233,7 @@ export class MfskDemodulator {
     }
   }
 
+  /** Sets up the sliding DFTs, interleaver and decoders for the mode. */
   private init() {
     const s = this.shape = mfskShape(this.speedName);
     this.symExact = (RATE_IN * s.symlen) / s.rate;
@@ -257,6 +275,7 @@ export class MfskDemodulator {
     this.heard = false;
   }
 
+  /** Takes audio: updates every bin with each sample, and decides a symbol at each symbol's end. */
   push(samples: Int16Array | Float32Array) {
     const N = this.N, P = PATHS, bins = this.bins;
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -293,6 +312,7 @@ export class MfskDemodulator {
     }
   }
 
+  /** One symbol: follows the tones (AFC) and makes soft bits for the decoder. */
   private decide() {
     const P = PATHS, nb = this.nb;
     // AFC: the energy of every bin, averaged over many symbols; the 16 tones are where it is highest
@@ -389,6 +409,7 @@ export class MfskDemodulator {
     this.timing(burst);
   }
 
+  /** Empties interleaver and decoders, so a new signal starts clean. */
   private flushDecoder() {
     this.inlv.flush();
     for (const v of this.vit) v.reset();
@@ -401,6 +422,10 @@ export class MfskDemodulator {
   private waitStx = 0;
   private sinceFill = 1e9;
 
+  /**
+   * Soft bits go into the decoder in pairs. Where an odd number of bits a symbol leaves open which two belong
+   * together, both ways are decoded and the better one counts.
+   */
   private pairUp(v: number) {
     this.pair.push(v);
     if (this.pair.length > 2) this.pair.shift();
@@ -451,12 +476,14 @@ export class MfskDemodulator {
   private pendCr = false;
   private afterEot = false;
   private ended = false;
+  /** Hands a character on, with the quality. */
   private out(ch: string) { this.heard = true; this.onChar(ch, this.quality); }
 
   /** symbol timing as THOR's: move the decisions to where the strongest bin peaks within the symbol */
   private acc = new Float64Array(1);
   private since = 0;
   private off = 0;
+  /** Moves the symbol clock towards where the tones change. */
   private timing(burst: boolean) {
     const N = this.N;
     // a held tone (the preamble) has no tone changes to time from

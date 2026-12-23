@@ -15,6 +15,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : What the Linux package does after its files are gone.
+#
 # packet-suite: the station's data (/var/lib/<app>, /var/lib/packet-accounts) and the app users are kept,
 # even on purge: mail, spots and passwords are not something a package should throw away.
 set -e

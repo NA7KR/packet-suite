@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The bridge for programs passes every byte unchanged.
+ *
  * The byte-for-byte bridge used for programs (B1F compressed forwarding through the node):
  * every byte value, CR / LF / NUL / the escape character included, goes through unchanged.
  */
@@ -26,16 +28,23 @@ import assert from 'node:assert/strict';
 import { Channel } from '../channel';
 import { bridge } from '../shell/gateway';
 
+/** One end of the bridge: push() is what comes in from outside, all() what the bridge sent to it. */
 class Pipe extends Channel {
   got: Buffer[] = [];
   constructor(call: string) { super(call, 'test', 'local', '\r'); }
+  /** Bytes from the outside. */
   push(b: Buffer) { this.feed(b); }
+  /** Bytes from the bridge. */
   protected sendRaw(b: Buffer) { this.got.push(Buffer.from(b)); }
+  /** Nothing ever waits. */
   queued() { return 0; }
+  /** This end is gone. */
   disconnect() { this.ended('closed'); }
+  /** Everything the bridge sent here. */
   all() { return Buffer.concat(this.got); }
 }
 
+/** Wait until something is true; fail when it takes too long. */
 async function until(fn: () => boolean, ms = 3000) {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); }

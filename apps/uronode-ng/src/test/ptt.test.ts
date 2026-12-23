@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Tests
+ * Purpose : Keying the radio through HRD and rigctld, with the safety cut-off.
+ *
  * VARA HF can't key the radio: the VARA port keys it on VARA's PTT ON / OFF
  * through HRD (TCP 7809, v5 framing) or Hamlib rigctld, and unkeys it if
  * PTT OFF never comes or VARA goes away.
@@ -30,6 +33,7 @@ import type { PortConfig } from '../config';
 
 process.env.URO_QUIET = '1';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Wait until something is true; fail with `what` when it takes too long. */
 const until = async (cond: () => boolean, what: string, ms = 5000) => {
   const end = Date.now() + ms;
   while (!cond()) { if (Date.now() > end) throw new Error(`timeout: ${what}`); await sleep(20); }
@@ -54,6 +58,7 @@ async function fakeVara() {
 async function fakeHrd() {
   const h = { cmds: [] as string[], tx: false };
   const srv = net.createServer(s => {
+    s.on('error', () => undefined);
     let buf: Buffer = Buffer.alloc(0);
     s.on('data', d => {
       buf = Buffer.concat([buf, d]);
@@ -106,7 +111,7 @@ test('HRD: VARA PTT ON / OFF key and unkey the radio; a missing PTT OFF is cut o
 test('rigctld: T 1 / T 0', async () => {
   const V = await fakeVara();
   const got: string[] = [];
-  const srv = net.createServer(s => s.on('data', d => { for (const l of d.toString().split('\n')) if (l) { got.push(l); s.write(l === 't' ? '0\n' : 'RPRT 0\n'); } }));
+  const srv = net.createServer(s => s.on('error', () => undefined).on('data', d => { for (const l of d.toString().split('\n')) if (l) { got.push(l); s.write(l === 't' ? '0\n' : 'RPRT 0\n'); } }));
   const port = await listen(srv);
   const p = new VaraPort(cfg({ tcpPort: V.port, pttKind: 'rigctld', pttHost: '127.0.0.1', pttPort: port }));
   p.start();

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Ports
+ * Purpose : A 6PACK TNC as an AX.25 port.
+ *
  * 6PACK: the TNC protocol of TNC2s with 6PACK firmware (and the Linux
  * kernel's 6pack driver). The TNC sits on a serial port; the node reaches
  * it through a serial-to-TCP bridge (ser2net in raw mode, or similar).
@@ -63,6 +65,7 @@ export function encodeSixpack(frame: Buffer, txDelay10ms: number): Buffer {
   return Buffer.from(out);
 }
 
+/** What the decoder tells the port. */
 export interface SixpackEvents {
   frame(f: Buffer): void;
   status(s: number): void;
@@ -79,6 +82,7 @@ export class SixpackDecoder {
 
   constructor(private on: SixpackEvents) {}
 
+  /** Take the bytes in as they come. Status bytes may stand in the middle of a frame. */
   push(d: Buffer) {
     for (const b of d) {
       if (b === SIXP_FOUND_TNC) { this.on.found(); continue; }
@@ -104,6 +108,7 @@ export class SixpackDecoder {
     }
   }
 
+  /** Four data bytes make three bytes of the frame. More than 1024 cannot be a frame. */
   private data(b: number) {
     if (this.raw.length < 3) { this.raw.push(b); return; }
     const [r0, r1, r2] = this.raw;
@@ -112,6 +117,10 @@ export class SixpackDecoder {
     if (this.cooked.length > 1024) { this.cooked = []; this.on.bad('frame too long'); }
   }
 
+  /**
+   * SEOF both opens and closes a frame, so with nothing collected it is an opening. A frame counts only when its
+   * bytes add up to 0xFF.
+   */
   private endOfFrame() {
     if (!this.raw.length && !this.cooked.length) return;
     // the last 1 or 2 bytes come in 2 or 3 sextets: pad and unpack, then drop the padding
@@ -133,6 +142,7 @@ export class SixpackDecoder {
   }
 }
 
+/** The port: finds the TNC, watches that it is alive, and decides when to transmit. */
 export class SixpackPort extends Port {
   private sock: net.Socket | null = null;
   private dec: SixpackDecoder;
@@ -146,11 +156,13 @@ export class SixpackPort extends Port {
   /** the last thing the TNC reported wrong (bad checksum, overrun), shown in the port detail */
   lastError = '';
 
+  /** Opens nothing yet. */
   constructor(cfg: PortConfig) {
     super(cfg);
     this.dec = this.newDecoder();
   }
 
+  /** A fresh decoder for a new connection: half a frame of the old one must not stay behind. */
   private newDecoder() {
     return new SixpackDecoder({
       frame: f => this.received(f),
@@ -160,9 +172,12 @@ export class SixpackPort extends Port {
     });
   }
 
+  /** Where the serial-to-TCP bridge is. */
   private get host() { return this.cfg.host || '127.0.0.1'; }
+  /** The bridge's TCP port. */
   private get tcp() { return this.cfg.tcpPort ?? 4001; }
 
+  /** Connect to the bridge; `up` only when the TNC itself has answered. After a drop it is tried again in 15 s. */
   start() {
     this.stopped = false;
     const s = net.connect({ host: this.host, port: this.tcp });
@@ -183,6 +198,7 @@ export class SixpackPort extends Port {
     });
   }
 
+  /** Close and forget what was waiting to be sent. */
   stop() {
     this.stopped = true;
     for (const t of [this.retry, this.syncTimer, this.slotTimer]) if (t) clearTimeout(t);
@@ -193,6 +209,7 @@ export class SixpackPort extends Port {
     this.txq = [];
   }
 
+  /** Raw bytes to the TNC, if there is a connection. */
   private write(b: Buffer | number[]) { if (this.sock && !this.sock.destroyed) this.sock.write(Buffer.from(b)); }
 
   /** ask "is there a TNC?" (0xE8); asked again every 5 s until it answers 0xE9 */
@@ -202,6 +219,7 @@ export class SixpackPort extends Port {
     this.syncTimer = setTimeout(() => this.resync(), 5000);
   }
 
+  /** The TNC answered. */
   private onFound() {
     if (!this.inSync) {
       this.inSync = true;
@@ -219,6 +237,7 @@ export class SixpackPort extends Port {
     this.syncTimer = setTimeout(() => { this.down('the TNC stopped answering'); if (this.sock) this.resync(); }, 3000);
   }
 
+  /** The TNC or the bridge is gone; logged only once. */
   private down(why: string) {
     const was = this.up;
     this.up = false;
@@ -227,6 +246,7 @@ export class SixpackPort extends Port {
     if (was) { bus.warn('6pack', `${this.name}: ${why}`); bus.emit('ports:changed'); }
   }
 
+  /** A status byte: is the channel busy? Each one is answered. */
   private onStatus(cmd: number) {
     // channel busy = DCD in the latest status byte (a plain 0x80 clears it), as the kernel's status1
     this.dcd = !!(cmd & DCD);
@@ -234,6 +254,7 @@ export class SixpackPort extends Port {
     if (this.inSync) this.watch();
   }
 
+  /** Queue a frame for the air; with more than 50 waiting the oldest is dropped. */
   send(frame: Buffer) {
     if (!this.sock || !this.up) return;
     this.txq.push(frame);
@@ -257,5 +278,6 @@ export class SixpackPort extends Port {
     this.slotTimer = setTimeout(() => { this.slotTimer = null; this.tryAir(); }, Math.max(10, this.cfg.slotTime ?? 100));
   }
 
+  /** The bridge, whether there is a TNC, and its last error. */
   detail() { return `6PACK TNC through ${this.host}:${this.tcp}${this.up ? '' : this.sock ? ' (no TNC yet)' : ''}${this.lastError ? ` · last error: ${this.lastError}` : ''}`; }
 }

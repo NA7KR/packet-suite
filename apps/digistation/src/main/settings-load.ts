@@ -16,7 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
+/*
+ * Part of : Main process – Start and settings
+ * Purpose : Parses settings.json over the defaults and says whether it was damaged.
+ */
 /**
  * Parse the settings file over the defaults. `corrupt` is true only when there
  * was text that would not parse as JSON — the caller then keeps a copy of the

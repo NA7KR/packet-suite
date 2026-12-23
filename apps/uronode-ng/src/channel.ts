@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Links
+ * Purpose : One connected station, whatever link it came in on.
+ *
  * A Channel is one connected station, whatever the link (telnet, AX.25,
  * NET/ROM). Sessions read lines or raw bytes from it with async calls, which
  * keeps the BBS and forwarding code straight-line instead of state machines.
@@ -25,6 +27,7 @@
 import { EventEmitter } from 'node:events';
 import { bus } from './bus';
 
+/** The one read a session is waiting for; pump() answers it when enough has come in. Only one can be open at a time. */
 type Waiter =
   | { kind: 'line'; resolve: (s: string | null) => void; timer?: NodeJS.Timeout }
   | { kind: 'bytes'; n: number; resolve: (b: Buffer | null) => void; timer?: NodeJS.Timeout }
@@ -36,13 +39,19 @@ export const MAX_LINE = 64 * 1024;
 /** the most kept while the session is busy with something else */
 export const MAX_WAITING = 4 * 1024 * 1024;
 
+/** The kind of link; shown in the console and used as the log category. */
 export type ChannelKind = 'telnet' | 'ax25' | 'netrom' | 'rose' | 'vara' | 'ardop' | 'pactor' | 'local';
 
+/** What the web console is told about a channel. Holds no text of the session. */
 export interface ChannelInfo {
   id: number; call: string; port: string; kind: ChannelKind; started: number;
   state: string; outgoing: boolean; talk: boolean; bytesIn: number; bytesOut: number;
 }
 
+/**
+ * The base of every link. A transport calls feed() and ended() and supplies sendRaw(), disconnect() and queued(); a
+ * session uses the read and write methods and never sees which link it has.
+ */
 export abstract class Channel extends EventEmitter {
   private static seq = 0;
   readonly id = ++Channel.seq;
@@ -63,6 +72,7 @@ export abstract class Channel extends EventEmitter {
   /** sent more than we keep: nothing more is read, and the link is being closed */
   private dropped = false;
 
+  /** `call` can be filled in later, after the login; `eol` is what \n becomes on this link. */
   constructor(
     public call: string,
     readonly port: string,
@@ -107,11 +117,17 @@ export abstract class Channel extends EventEmitter {
     this.emit('closed', reason);
   }
 
+  /** Hand bytes to the transport as they are. */
   protected abstract sendRaw(b: Buffer): void;
+  /** Ask the transport to close the link; ended() follows when it is really gone. */
   abstract disconnect(): void;
   /** bytes accepted but not yet on the air / wire */
   abstract queued(): number;
 
+  /**
+   * Keep the end of the session for the console and pass the text on to whoever watches. Received control characters
+   * are left out, so a station cannot send some to the sysop's screen.
+   */
   private record(dir: 'rx' | 'tx', d: Buffer) {
     const text = d.toString('latin1');
     this.transcript += dir === 'rx' ? text.replace(/[^\r\n\t\x20-\x7e\xa0-\xff]/g, '') : text;
@@ -119,6 +135,7 @@ export abstract class Channel extends EventEmitter {
     bus.emit('channel:data', { id: this.id, dir, text });
   }
 
+  /** Answer the open read if what has arrived is enough. In sysop chat, whole lines go to the console instead. */
   private pump() {
     if (this.talk) {
       for (;;) {
@@ -163,6 +180,7 @@ export abstract class Channel extends EventEmitter {
     }
   }
 
+  /** Take one line out of the buffer (ended by CR, LF or CR LF), or null if there is none yet. */
   private takeLine(): string | null {
     if (this.skipLF && this.buf.length) {
       if (this.buf[0] === 0x0a) this.buf = this.buf.subarray(1);
@@ -193,6 +211,7 @@ export abstract class Channel extends EventEmitter {
     });
   }
 
+  /** Exactly `n` bytes, for binary transfers, or null on disconnect / timeout. */
   readBytes(n: number, timeoutMs = 0): Promise<Buffer | null> {
     if ((this.closed || this.dropped) && this.buf.length < n) return Promise.resolve(null);
     return new Promise(resolve => {
@@ -247,8 +266,10 @@ export abstract class Channel extends EventEmitter {
     this.sendRaw(b);
   }
 
+  /** One line of text with this channel's own end of line. */
   writeLine(text = '') { this.write(text + '\n'); }
 
+  /** Bytes out unchanged and not in the transcript (binary transfers). */
   writeBin(b: Buffer) {
     if (this.closed) return;
     this.bytesOut += b.length;
@@ -260,12 +281,14 @@ export abstract class Channel extends EventEmitter {
     while (!this.closed && this.queued() > limit) await new Promise(r => setTimeout(r, 200));
   }
 
+  /** Sysop chat on or off. Lines typed meanwhile go to the console; afterwards the session goes on where it was. */
   setTalk(on: boolean) {
     this.talk = on;
     bus.emit('channels:changed');
     if (!on) this.pump();
   }
 
+  /** Say what the session is doing, for the console. */
   setState(s: string) {
     this.state = s;
     bus.emit('channels:changed');
@@ -273,6 +296,7 @@ export abstract class Channel extends EventEmitter {
 
   echo(_on: boolean) { /* telnet overrides */ }
 
+  /** A copy of the channel's data for the console. */
   info(): ChannelInfo {
     return {
       id: this.id, call: this.call, port: this.port, kind: this.kind, started: this.started,

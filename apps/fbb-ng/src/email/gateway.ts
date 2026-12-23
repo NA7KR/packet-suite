@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Email gateway
+ * Purpose : Personal mail to a user's email, and their answers back.
+ *
  * Email gateway: personal (P) mail for approved users is also sent to their email, and they can
  * answer it, or write new personal mail, by email to the BBS's own mailbox.
  *
@@ -39,6 +41,7 @@ import { sendMail, type OutMail, type MailServer } from './smtp';
 import { ImapClient, imapDate } from './imap';
 import { parseMail, header, addressOf, replyText, toPacketText, type ParsedMail } from './mime';
 
+/** Settings → Email. */
 export interface EmailConfig {
   /** the gateway is on (needs address, smtp and imap) */
   enabled: boolean;
@@ -64,25 +67,31 @@ export interface EmailConfig {
   telnetHint: string;
 }
 
+/** How far a user's request is. Only "approved" gets or sends mail. */
 export type EmailStatus = 'unconfirmed' | 'requested' | 'approved' | 'refused';
+/** A user's request, their address, and their key for new messages. */
 export interface EmailUser { call: string; address: string; status: EmailStatus; token: string; requested: number; confirmed: number; decided: number; decided_by: string; mailkey: string }
 
 /** letters and digits that can't be mixed up (no 0/O, 1/I/L, 5/S, 8/B) */
 const KEY_CHARS = '234679ACDEFGHJKMNPQRTUVWXYZ';
+/** A new random key. */
 export function makeKey(n = 6): string {
   let s = '';
   for (const b of crypto.randomBytes(n)) s += KEY_CHARS[b % KEY_CHARS.length];
   return s;
 }
+/** Compare two keys without giving away by the time it takes how much was right. */
 function sameKey(a: string, b: string): boolean {
   const x = Buffer.from(a.toUpperCase()), y = Buffer.from(b.toUpperCase());
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
 }
+/** One line of the log of email that came in. */
 export interface EmailLog { id: number; ts: number; from_addr: string; call: string; subject: string; result: string; num: number }
 
 const ADDR = /^[^\s<>@,;"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const DAY = 86400_000;
 
+/** The gateway. Every rule about who may post by email is in handleIncoming(). */
 export class EmailGateway {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
@@ -90,6 +99,7 @@ export class EmailGateway {
   lastPoll = 0;
   lastPollOk = false;
 
+  /** Make its tables. `send` is replaced in the tests. */
   constructor(private bbs: Bbs, private send: (srv: MailServer, m: OutMail) => Promise<void> = sendMail) {
     bbs.store.db.exec(`
       CREATE TABLE IF NOT EXISTS email_users (
@@ -112,12 +122,16 @@ export class EmailGateway {
     if (!has('email_in', 'badkey')) bbs.store.db.exec(`ALTER TABLE email_in ADD COLUMN badkey INTEGER NOT NULL DEFAULT 0`);
   }
 
+  /** The settings of now. */
   get cfg(): EmailConfig { return this.bbs.cfg.email; }
   /** sending works: on, with our address */
   get on() { return !!(this.cfg.enabled && ADDR.test(this.cfg.address)); }
+  /** The BBS database. */
   private get db() { return this.bbs.store.db; }
+  /** The sender name with our call in it. */
   private get fromName() { return this.cfg.fromName.replace(/\$C/g, this.bbs.call); }
 
+  /** Begin looking in the mailbox. Called again after the settings change. */
   start() {
     this.stop();
     const sec = Math.max(30, this.cfg.pollSec || 60);
@@ -126,16 +140,20 @@ export class EmailGateway {
     setTimeout(() => void this.poll(), 10_000).unref();
   }
 
+  /** Stop looking. */
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   // ------------------------------------------------------------ users
 
+  /** The request of a user, if any. */
   get(call: string): EmailUser | undefined {
     return this.db.prepare('SELECT * FROM email_users WHERE call = ?').get(baseCall(call)) as EmailUser | undefined;
   }
 
+  /** Every request. */
   list(): EmailUser[] { return this.db.prepare('SELECT * FROM email_users ORDER BY status, call').all() as unknown as EmailUser[]; }
 
+  /** Send one email from our own address. */
   private mail(m: Omit<OutMail, 'from' | 'fromName'>) {
     return this.send(this.cfg.smtp, { from: this.cfg.address, fromName: this.fromName, ...m });
   }
@@ -193,6 +211,7 @@ export class EmailGateway {
     }
   }
 
+  /** Turn email off for a user and forget the address. */
   remove(call: string) {
     this.db.prepare('DELETE FROM email_users WHERE call = ?').run(baseCall(call));
     bus.info('email', `email for ${baseCall(call)} turned off`);
@@ -208,6 +227,7 @@ export class EmailGateway {
     return key;
   }
 
+  /** The email that says it is on, with the user's key. */
   private welcomeText(call: string) {
     const key = this.get(call)?.mailkey ?? '';
     return `Email is on for ${call} on the ${this.bbs.call} packet BBS.\n\n` +
@@ -218,6 +238,7 @@ export class EmailGateway {
       this.footerLinks();
   }
 
+  /** How to reach the BBS, for under an email. */
   private footerLinks() {
     const a = [this.cfg.telnetHint ? `telnet ${this.cfg.telnetHint}` : '', this.cfg.webUrl].filter(Boolean);
     return a.length ? `\nOn the BBS: ${a.join(' or ')}\n` : '';
@@ -239,6 +260,7 @@ export class EmailGateway {
     return origin && !this.bbs.isLocal(origin) ? `${m.from_call}@${origin}` : m.from_call;
   }
 
+  /** Send one message to one user, with a new code, and remember that code for the answer. */
   async mailMessage(m: Message, u: EmailUser) {
     const domain = this.cfg.address.split('@')[1];
     const msgid = `<${this.bbs.call}.${m.num}.${crypto.randomBytes(12).toString('hex')}@${domain}>`;
@@ -259,6 +281,7 @@ export class EmailGateway {
 
   // ------------------------------------------------------------ incoming: the BBS mailbox
 
+  /** Look in the mailbox once. Each email is marked read whatever came of it, so a bad one is not tried for ever. */
   async poll(): Promise<string> {
     if (!this.on || !this.cfg.imap.host || this.busy) return 'off';
     this.busy = true;
@@ -304,11 +327,13 @@ export class EmailGateway {
     }
   }
 
+  /** Write down what was done with an email; gives that text back. */
   private log(from: string, call: string, subject: string, result: string, num = 0) {
     this.db.prepare('INSERT INTO email_in (ts, from_addr, call, subject, result, num) VALUES (?,?,?,?,?,?)').run(Date.now(), from, call, subject.slice(0, 200), result, num);
     return result;
   }
 
+  /** The newest lines of that log. */
   recentLog(limit = 100): EmailLog[] {
     return this.db.prepare('SELECT * FROM email_in ORDER BY id DESC LIMIT ?').all(limit) as unknown as EmailLog[];
   }
@@ -340,10 +365,12 @@ export class EmailGateway {
     return null;
   }
 
+  /** Wrong keys of this user in the last 24 hours. */
   private badKeysToday(call: string): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_in WHERE call = ? AND badkey = 1 AND ts > ?`).get(call, Date.now() - DAY) as { n: number }).n;
   }
 
+  /** Messages by email of this user in the last 24 hours. */
   private postedToday(call: string): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM email_in WHERE call = ? AND num > 0 AND ts > ?`).get(call, Date.now() - DAY) as { n: number }).n;
   }

@@ -16,14 +16,17 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
-/**
+/*
+ * Part of : Main process – Mode scanner
+ * Purpose : Runs the scanner in a process of its own.
+ *
  * The mode scanner's own process (Electron's utilityProcess, started by main.ts): a scan takes up to about a
  * second of CPU, which must not hold up the app's audio and radio. It gets 6 s of audio and answers with what
  * scanAudio found.
  */
 import { scanAudio } from './scanner';
 
+/** The line to the main process. */
 interface Port { on(ev: 'message', fn: (e: { data: { id: number; x: Float32Array; endMs?: number } }) => void): void; postMessage(m: unknown): void }
 const port = (process as unknown as { parentPort: Port }).parentPort;
 port.on('message', ({ data }) => {

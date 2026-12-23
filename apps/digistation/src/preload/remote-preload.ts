@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// The window that holds the direct connections to phones (main/remote.ts): messages to and from the main process only.
+/*
+ * Part of : Preload – Bridge between windows and main process
+ * Purpose : Gives the window with the phone connections its API.
+ *
+ * The window that holds the direct connections to phones (main/remote.ts): messages to and from the main process only.
+ */
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('station', {

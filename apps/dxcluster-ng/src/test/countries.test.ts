@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The country filters.
+ *
  * Spot country filters: the spotter's and the DX's country come from the same lookup as the flags shown, the
  * API narrows spots by either or both, and each user's choice is kept.
  */

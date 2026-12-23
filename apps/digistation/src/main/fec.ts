@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : Error correction for packet frames: FX.25 and IL2P.
+ *
  * FX.25 and IL2P: AX.25 frames with Reed-Solomon forward error correction, as Direwolf and UZ7HO's SoundModem send
  * them, so a frame with a few bad bits is still read.
  *
@@ -43,6 +46,10 @@ const pow = (e: number) => EXP[((e % 255) + 255) % 255];
 /** an RS(255, 255−nroots) code; `fcr` the first root's power (FX.25 1, IL2P 0). Blocks are 255 bytes, the parity last. */
 export class ReedSolomon {
   private g: Uint8Array;
+  /**
+   * Makes the generator polynomial for `nroots` check bytes; `fcr` is the first root, which FX.25 and IL2P choose
+   * differently.
+   */
   constructor(readonly nroots: number, private fcr: number) {
     let g = [1];
     for (let i = 0; i < nroots; i++) {
@@ -62,6 +69,7 @@ export class ReedSolomon {
     }
     return p;
   }
+  /** All zero when the block has no errors. */
   private syndromes(b: Uint8Array): number[] {
     const s: number[] = [];
     for (let j = 0; j < this.nroots; j++) {
@@ -167,7 +175,11 @@ export class Fx25Receiver {
   /** bytes corrected in the last frame */
   corrected = 0;
   constructor(private onFrame: (f: Uint8Array, fixed: number) => void) {}
+  /** Whether a frame is coming in (the channel is busy). */
   get receiving() { return !!this.state; }
+  /**
+   * Takes one line bit: NRZI is undone, a correlation tag looked for (up to 8 wrong bits), then the block collected.
+   */
   bit(level: number) {
     const b = level === this.last ? 1 : 0;
     this.last = level;
@@ -228,11 +240,13 @@ const IL2P_SYNC = 0xf15e48;
 const RS_IL: Record<number, ReedSolomon> = {};
 const rsIl = (n: number) => (RS_IL[n] ??= new ReedSolomon(n, 0));
 
+/** Check bytes for a short block, which is padded with zeros in front to 255. */
 function ilParity(data: Uint8Array, n: number) {
   const b = new Uint8Array(255 - n);
   b.set(data, 255 - n - data.length);
   return rsIl(n).parity(b);
 }
+/** Corrects a short block; null when it has too many errors, also when a "correction" falls in the padding. */
 function ilDecode(rec: Uint8Array, size: number, n: number): Uint8Array | null {
   const b = new Uint8Array(255), off = 255 - size - n;
   b.set(rec.subarray(0, size + n), off);
@@ -255,6 +269,7 @@ export function il2pScramble(inp: Uint8Array): Uint8Array {
   for (let k = 0; k < 5; k++) emit(sbit(0));
   return out;
 }
+/** Undoes IL2P's scrambling; the register starts afresh for each block. */
 export function il2pDescramble(inp: Uint8Array): Uint8Array {
   let st = 0x1f0;
   const out = new Uint8Array(inp.length);
@@ -266,7 +281,9 @@ export function il2pDescramble(inp: Uint8Array): Uint8Array {
   return out;
 }
 
+/** How a payload is cut into blocks. */
 interface Blocks { count: number; small: number; largeCount: number; smallCount: number; parity: number; total: number }
+/** Cuts a payload as IL2P's specification says: nearly equal blocks, the larger ones first. */
 function blocks(size: number, maxFec: boolean): Blocks | null {
   if (size <= 0 || size > 1023) return null;
   const per = maxFec ? 239 : 247, count = Math.ceil(size / per), small = Math.floor(size / count);
@@ -274,6 +291,7 @@ function blocks(size: number, maxFec: boolean): Blocks | null {
   const parity = maxFec ? 16 : small <= 61 ? 2 : small <= 123 ? 4 : small <= 185 ? 6 : 8;
   return { count, small, largeCount, smallCount, parity, total: size + count * parity };
 }
+/** Scrambles each block and adds its check bytes. */
 function encPayload(p: Uint8Array, maxFec: boolean): Uint8Array {
   const k = blocks(p.length, maxFec)!, out: number[] = [];
   let at = 0;
@@ -282,6 +300,7 @@ function encPayload(p: Uint8Array, maxFec: boolean): Uint8Array {
   for (let i = 0; i < k.smallCount; i++) one(k.small);
   return Uint8Array.from(out);
 }
+/** The reverse of encPayload; null when any block cannot be corrected. */
 function decPayload(r: Uint8Array, size: number, maxFec: boolean): Uint8Array | null {
   const k = blocks(size, maxFec);
   if (!k) return null;
@@ -297,6 +316,10 @@ function decPayload(r: Uint8Array, size: number, maxFec: boolean): Uint8Array | 
 function setF(h: Uint8Array, bit: number, lsb: number, width: number, v: number) {
   for (let i = 0; i < width; i++) if ((v >> i) & 1) h[lsb - i] |= 1 << bit;
 }
+/**
+ * Reads a header field, whose bits are spread over one bit position of several bytes; `lsb` is the byte of its last
+ * bit.
+ */
 function getF(h: Uint8Array, bit: number, lsb: number, width: number) {
   let v = 0;
   for (let i = lsb - width + 1; i <= lsb; i++) v = (v << 1) | ((h[i] >> bit) & 1);
@@ -359,6 +382,7 @@ export function il2pBytes(frame: Uint8Array, maxFec = true): Uint8Array | null {
   return Uint8Array.from([IL2P_SYNC >> 16, (IL2P_SYNC >> 8) & 255, IL2P_SYNC & 255, ...sh, ...ilParity(sh, 2), ...body]);
 }
 
+/** An AX.25 address field from the header's six-bit call. */
 function addr(h: Uint8Array, at: number, ssid: number, c: number, last: boolean): number[] {
   const out: number[] = [];
   for (let i = 0; i < 6; i++) out.push(((h[at + i] & 0x3f) + 0x20) << 1);
@@ -391,7 +415,12 @@ export class Il2pReceiver {
   private need = 0;
   private hdr: Uint8Array | null = null;
   constructor(private onFrame: (f: Uint8Array) => void) {}
+  /** Whether a frame is coming in (the channel is busy). */
   get receiving() { return this.need > 0; }
+  /**
+   * Takes one line bit: looks for the sync word (either polarity, one wrong bit allowed), then the header and
+   * payload.
+   */
   bit(level: number) {
     this.acc = ((this.acc << 1) | (level & 1)) & 0xffffff;
     if (!this.need) {
@@ -417,6 +446,7 @@ export class Il2pReceiver {
     }
     this.finish(Uint8Array.from(this.buf.slice(15)));
   }
+  /** Payload complete: corrects it and hands over the AX.25 frame, if it could be put together. */
   private finish(body: Uint8Array) {
     const h = this.hdr!, size = getF(h, 7, 11, 10), t1 = getF(h, 7, 1, 1);
     this.need = 0;

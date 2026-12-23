@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mail
+ * Purpose : Keeps the message list, the rules for downloading, and the messages.
+ *
  * The mini BBS's message list: parsing BBS "L" listings (FBB, FBB-NG, BPQ and similar),
  * the user's rules (TO and subject words), picks, and what was downloaded.
  * One JSON file per connection in <data>/Mail, message texts beside it.
@@ -61,6 +64,7 @@ export function parseListLine(line: string): MailRow | null {
   return { num, ts: ts.toUpperCase(), size, to: to.toUpperCase(), at: at.toUpperCase(), from: from.toUpperCase(), date, subject, seen: Date.now() };
 }
 
+/** Every message line in a BBS's listing. */
 export function parseListing(text: string): MailRow[] {
   const out: MailRow[] = [];
   for (const line of text.split(/\r\n|\r|\n/)) { const r = parseListLine(line); if (r) out.push(r); }
@@ -69,13 +73,21 @@ export function parseListing(text: string): MailRow[] {
 
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
-/** Messages to fetch: personal mail for me always, rule matches, and picks — not yet downloaded, not killed. */
+/** What the BBS answered to "K n". '' = not understood (a node prompt, another language, a read-only port). */
+export function killAnswer(text: string): 'killed' | 'missing' | 'refused' | '' {
+  if (/only kill your own|not your (message|msg)/i.test(text)) return 'refused';
+  if (/\b(message|msg)\b[^\r\n]*(does not exist|doesn't exist|not found)|no such (message|msg)/i.test(text)) return 'missing';
+  if (/\b(killed|deleted|erased)\b/i.test(text) && !/\bnot (killed|deleted|erased)\b/i.test(text)) return 'killed';
+  return '';
+}
+
+/** Messages to fetch: personal mail for me always, rule matches, and picks — not yet downloaded, not killed or about to be. */
 export function toDownload(st: MailState, mycall: string): number[] {
   const me = base(mycall || '');
   const subj = st.rules.subjects.map(s => s.toLowerCase()).filter(Boolean);
   const tos = new Set(st.rules.to.map(t => t.toUpperCase()));
   return st.rows
-    .filter(r => !st.got[r.num] && !/K/.test(r.ts.slice(1)))
+    .filter(r => !st.got[r.num] && !st.kills?.includes(r.num) && !/K/.test(r.ts.slice(1)))
     .filter(r =>
       (r.ts[0] === 'P' && me && base(r.to) === me) ||
       tos.has(r.to) ||
@@ -94,13 +106,17 @@ export function wantReason(st: MailState, r: MailRow, mycall: string): 'mine' | 
   return '';
 }
 
+/** The lists of all BBSs, on disk and in memory. */
 export class MailStore {
   private cache = new Map<string, MailState>();
   constructor(private dir: () => string) {}
 
+  /** The list's file. The id is cleaned, so it cannot point elsewhere. */
   private file(profileId: string) { return path.join(this.dir(), `${profileId.replace(/[^\w-]/g, '_')}.json`); }
+  /** The folder of the message texts. */
   textDir(profileId: string) { return path.join(this.dir(), profileId.replace(/[^\w-]/g, '_')); }
 
+  /** One BBS's list; an empty one when it is new. What is returned is the live object: call save after changing it. */
   get(profileId: string, title = ''): MailState {
     let s = this.cache.get(profileId);
     if (!s) {
@@ -115,6 +131,7 @@ export class MailStore {
     return s;
   }
 
+  /** Writes the list in one step (written beside it, then renamed). */
   save(s: MailState) {
     fs.mkdirSync(this.dir(), { recursive: true });
     const f = this.file(s.profileId);
@@ -136,6 +153,7 @@ export class MailStore {
     return added;
   }
 
+  /** Cleans and saves the rules, at most 100 of each. */
   setRules(profileId: string, rules: MailRules) {
     const s = this.get(profileId);
     const clean = (a: string[]) => [...new Set(a.map(x => String(x).trim()).filter(Boolean))].slice(0, 100);
@@ -144,15 +162,18 @@ export class MailStore {
     return s;
   }
 
+  /** Ticks or unticks messages; ones downloaded or not in the list are left out. */
   setPicks(profileId: string, nums: number[], on: boolean) {
     const s = this.get(profileId);
     const set = new Set(s.picks);
     for (const n of nums) on ? set.add(n) : set.delete(n);
+    if (on) s.kills = (s.kills ?? []).filter(n => !nums.includes(n));   // wanted after all: don't kill it
     s.picks = [...set].filter(n => s.rows.some(r => r.num === n) && !s.got[n]).sort((a, b) => a - b);
     this.save(s);
     return s;
   }
 
+  /** Keeps a downloaded message. The caller saves the list. */
   saveText(s: MailState, num: number, text: string, compressed: boolean) {
     const d = this.textDir(s.profileId);
     fs.mkdirSync(d, { recursive: true });
@@ -162,6 +183,7 @@ export class MailStore {
     s.picks = s.picks.filter(n => n !== num);
   }
 
+  /** A message's text, now marked as read; null when it is not here. */
   readText(profileId: string, num: number): string | null {
     const s = this.get(profileId);
     const g = s.got[num];
@@ -173,10 +195,13 @@ export class MailStore {
     } catch { return null; }
   }
 
-  forget(profileId: string, nums: number[]) {
+  /** Delete the copies here. Personal mail to me that was read is also queued to be killed on the BBS. */
+  forget(profileId: string, nums: number[], mycall: string) {
     const s = this.get(profileId);
     for (const n of nums) {
       const g = s.got[n];
+      const r = s.rows.find(x => x.num === n);
+      if (g?.read && r?.ts[0] === 'P' && !/K/.test(r.ts.slice(1)) && mycall && base(r.to) === base(mycall)) s.kills = [...new Set([...(s.kills ?? []), n])];
       if (g) { try { fs.unlinkSync(g.file); } catch { /* gone */ } delete s.got[n]; }
     }
     this.save(s);

@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Main process – Start and settings
+ * Purpose : Starts the Electron app: windows, menus, IPC handlers and the hidden audio window.
+ */
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, utilityProcess, type UtilityProcess } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,6 +89,7 @@ core.on('restore-window', () => { if (win && !win.isDestroyed()) { if (win.isMin
 let audioWin: BrowserWindow | null = null;
 let devicesWaiting: ((d: AudioDevices) => void)[] = [];
 
+/** The hidden window that does all sound (renderer/audio.ts), made on first use. The main process has no audio API. */
 function audioWindow(): Promise<BrowserWindow> {
   if (audioWin && !audioWin.isDestroyed()) return Promise.resolve(audioWin);
   const w = new BrowserWindow({
@@ -116,6 +121,10 @@ ipcMain.on('audio:alarm', (e, id: number, r: AlarmResult) => {
   alarmWaiting.get(id)?.(r);
   alarmWaiting.delete(id);
 });
+/**
+ * Sends the SWR alarm to the audio window. Without that window nothing is opened just to say "off"; no answer in 5 s
+ * is an error.
+ */
 function alarm(c: AlarmCmd): Promise<AlarmResult> {
   if (!c.on && !alarmLit) return Promise.resolve({});
   alarmLit = c.on;
@@ -187,6 +196,7 @@ core.on('settings', (s: Settings) => {
   web.apply().catch(() => { /* error is reported in appInfo */ });
 });
 
+/** Makes the main window. Links open outside it and it never navigates away from DigiStation's own page. */
 function createWindow() {
   const s = core.getSettings();
   nativeTheme.themeSource = s.theme;
@@ -228,6 +238,7 @@ function createWindow() {
   });
 }
 
+/** An open-file dialog for one file; null when cancelled. */
 async function openOne(title: string, filters?: Electron.FileFilter[]) {
   if (!win) return null;
   const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters });

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User session
+ * Purpose : Every command a user can type.
+ *
  * The BPQ Chat commands (/U /N /Q /T /P /K /S /A /E /H /HISTORY …), the same
  * for telnet users and the web page. Output goes back as info lines.
  */
@@ -29,8 +31,10 @@ const pad9 = (s: string) => s.slice(0, 9).padEnd(9);
 const hhmm = (t: number) => { const d = new Date(t); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 const onOff = (b: boolean) => (b ? 'Enabled' : 'Disabled');
 
+/** What to do after a command: go on, back to the node (`bye`), or hang up (`quit`). */
 export type CmdResult = 'ok' | 'bye' | 'quit';
 
+/** /U: who is on. */
 export function usersText(server: ChatServer): string[] {
   const list = server.userList();
   const now = Date.now();
@@ -38,12 +42,14 @@ export function usersText(server: ChatServer): string[] {
     `${pad6(u.call)} at ${pad9(server.nodeAlias(u.node))} ${u.name}, ${u.qth || '?'} [${u.topic}] Idle for ${Math.floor((now - u.lastMsg) / 1000)} seconds`)];
 }
 
+/** /T: the topics with their users. */
 function topicsText(server: ChatServer): string[] {
   const out = ['Active Topics are:'];
   for (const [t, us] of server.topics()) { out.push(t); out.push('   ' + us.map(u => u.call).join(' ')); }
   return out;
 }
 
+/** Who is in this member's topic. */
 function topicUsers(server: ChatServer, m: Member): string[] {
   const t = m.user!.topic.toUpperCase();
   return ['Users in Topic:', [...server.users.values()].filter(u => u.topic.toUpperCase() === t).map(u => u.call).join(' ')];
@@ -79,6 +85,7 @@ function knownNodes(server: ChatServer): string[] {
   return ['Known Nodes:', ...[...server.nodes.values()].map(n => `${n.alias}:${n.call} ${n.version || 'Not Known'}`)];
 }
 
+/** /H: the commands, with the state of the user's switches. */
 export function helpText(m: Member): string[] {
   const f = m.account.flags;
   return [
@@ -97,6 +104,7 @@ export function helpText(m: Member): string[] {
   ];
 }
 
+/** /HISTORY: what was said in the last minutes. */
 export function historyText(server: ChatServer, minutes: number): string[] {
   const from = Date.now() - minutes * 60_000;
   return server.store.history.filter(e => e.ts > from).map(e =>

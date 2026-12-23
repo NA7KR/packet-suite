@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : The DX cluster windows.
+ *
  * DX cluster windows: each DX cluster connection opens in a window of its own, meant to live on
  * another monitor. It comes back where it was (monitor, size, maximised / full screen).
  *
@@ -30,6 +33,7 @@ import path from 'node:path';
 import type { Profile, WindowBounds } from '../shared/types';
 import { getSettings, profileSecret, setWindowBounds } from './settings';
 
+/** What the cluster windows need from the rest of DigiStation (main.ts passes it in). */
 export interface ClusterHost {
   tune(req: { freqKHz: number; mode?: string; call?: string }): Promise<{ ok: boolean; error?: string; note?: string }>;
   /** the native window's page and its preload */
@@ -60,8 +64,10 @@ function placeFor(key: string): { bounds: Partial<WindowBounds>; maximized?: boo
   return { bounds: { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height } };
 }
 
+/** Keeps a window's place and size in the settings while the user moves it. */
 function remember(key: string, w: BrowserWindow) {
   let t: NodeJS.Timeout | null = null;
+  /** Writes the window's place; called a moment after the last move. */
   const save = () => {
     if (w.isDestroyed()) return;
     const maximized = w.isMaximized(), fullScreen = w.isFullScreen();
@@ -101,6 +107,7 @@ export async function clusterSignIn(origin: URL, call: string, password: string)
   return m[1];
 }
 
+/** Opens a DXCluster-NG web console, signed in first when a call and a password are known. */
 async function openConsole(p: Profile, key: string, w: BrowserWindow) {
   const origin = clusterOrigin(p.webUrl);
   if (!origin) throw new Error('Set the cluster\'s web address (e.g. https://dxcluster.na7kr.radio/) in the connection.');
@@ -125,6 +132,7 @@ async function openConsole(p: Profile, key: string, w: BrowserWindow) {
   void key;
 }
 
+/** Registers the tuning request of these windows and returns the functions that open and close them. */
 export function setupClusterWindows(host: ClusterHost) {
   ipcMain.handle('dxc:tune', (e, req) => {
     if (![...windows.values()].some(w => !w.isDestroyed() && w.webContents === e.sender)) throw new Error('not a DX cluster window');

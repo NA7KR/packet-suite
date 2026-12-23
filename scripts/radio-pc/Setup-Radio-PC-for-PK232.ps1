@@ -14,6 +14,9 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Radio PC
+# Purpose : Passes a PK-232 on its COM port to the node.
 
 # Let the packet node (URONode-NG) use a PK-232MBX on this PC's serial port (a USB-serial adapter is fine)
 # for Pactor I, and nobody else.

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Links
+ * Purpose : AX.25 radio connections through an AGWPE engine (Direwolf, SoundModem, BPQ).
+ *
  * AGWPE TCP API client: Direwolf and SoundModem (Windows/Linux), AGW Packet
  * Engine, BPQ32/LinBPQ AGW port, QtSoundModem. One engine connection carries
  * every AX.25 session on every radio port; each becomes an Ax25Channel.
@@ -28,8 +30,10 @@ import { Channel } from '../channel';
 import { bus } from '../bus';
 import type { AgwConfig } from '../config';
 
+/** One AGWPE frame, taken apart. `kind` is the protocol's one-letter code: C connect, D data, d disconnect and so on. */
 interface Frame { port: number; kind: string; pid: number; from: string; to: string; data: Buffer }
 
+/** Build a frame to send: the 36-byte header (port, kind, PID, both calls, length, low byte first) and the data. */
 function frame(kind: string, o: { port?: number; pid?: number; from?: string; to?: string; data?: Buffer } = {}): Buffer {
   const data = o.data ?? Buffer.alloc(0);
   const h = Buffer.alloc(36);
@@ -44,6 +48,10 @@ function frame(kind: string, o: { port?: number; pid?: number; from?: string; to
 
 const cstr = (b: Buffer) => { const z = b.indexOf(0); return b.subarray(0, z < 0 ? b.length : z).toString('ascii').trim().toUpperCase(); };
 
+/**
+ * One AX.25 connection. The engine does the AX.25 protocol; this only keeps its own queue short, so that a disconnect
+ * or a new message does not wait behind minutes of data.
+ */
 export class Ax25Channel extends Channel {
   queue: Buffer[] = [];
   queuedBytes = 0;
@@ -51,15 +59,20 @@ export class Ax25Channel extends Channel {
   linkUp = false;
   private poll: NodeJS.Timeout | null = null;
 
+  /** `local` is our call and SSID on this link, `remote` the station's. */
   constructor(private eng: AgwEngine, readonly radioPort: number, readonly local: string, remote: string, outgoing: boolean) {
     super(remote, `${eng.cfg.name}:${radioPort}`, 'ax25', '\r', outgoing);
   }
 
+  /** The name this connection has in the engine's list. */
   get key() { return AgwEngine.key(this.radioPort, this.local, this.call); }
 
+  /** Data from the station. */
   rx(d: Buffer) { this.feed(d); }
+  /** The link is closed. */
   gone(reason: string) { this.stopPoll(); this.queue = []; this.queuedBytes = 0; this.ended(reason); }
 
+  /** Cut into packets of at most paclen bytes and queue them. */
   protected sendRaw(b: Buffer) {
     const paclen = this.eng.paclen;
     for (let i = 0; i < b.length; i += paclen) {
@@ -70,6 +83,10 @@ export class Ax25Channel extends Channel {
     this.pumpTx();
   }
 
+  /**
+   * Give the engine the next packets, never more than `window` unacknowledged ones. While some are out, ask once a
+   * second how many are left.
+   */
   pumpTx() {
     if (!this.linkUp) return;
     while (this.queue.length && this.outstanding < this.eng.window) {
@@ -81,16 +98,24 @@ export class Ax25Channel extends Channel {
     if (this.queue.length || this.outstanding) this.startPoll(); else this.stopPoll();
   }
 
+  /** Direwolf told us how many frames the station has not confirmed. */
   setOutstanding(n: number) { this.outstanding = n; this.pumpTx(); }
 
+  /** Ask the engine every second how many of our frames are not acknowledged yet (kind Y). */
   private startPoll() {
     if (this.poll) return;
     this.poll = setInterval(() => this.eng.send(frame('Y', { port: this.radioPort, from: this.local, to: this.call })), 1000);
   }
+  /** Stop asking how much is still on its way. */
   private stopPoll() { if (this.poll) clearInterval(this.poll); this.poll = null; }
 
+  /** Bytes that still have to go out. */
   queued() { return this.queuedBytes + this.outstanding * 64; }
 
+  /**
+   * Send what is queued (2 minutes at most), then disconnect. If the engine never confirms, the channel is closed
+   * after another minute.
+   */
   disconnect() {
     if (this.closed) return;
     // let queued text go out first, like a TNC's "disconnect after send"
@@ -109,8 +134,10 @@ export class Ax25Channel extends Channel {
   }
 }
 
+/** A monitored frame, for the heard list. */
 export interface HeardEvent { engine: string; port: number; from: string; to: string; text: string }
 
+/** The TCP connection to one engine. It carries all sessions on all its radio ports and is opened again after a loss. */
 export class AgwEngine extends EventEmitter {
   private sock: net.Socket | null = null;
   private rxb: Buffer = Buffer.alloc(0);
@@ -123,10 +150,16 @@ export class AgwEngine extends EventEmitter {
   readonly paclen = 236;
   readonly window = 4;
 
+  /** The name of a connection: port, our call and theirs. */
   static key(port: number, local: string, remote: string) { return `${port}|${local}|${remote}`.toUpperCase(); }
 
+  /** `onIncoming` gets every station that connects to one of our calls. */
   constructor(readonly cfg: AgwConfig, private onIncoming: (ch: Ax25Channel) => void) { super(); }
 
+  /**
+   * Connect, register our calls and ask for the port list. When the connection is lost every session on it ends, and
+   * it tries again after 10 s.
+   */
   start() {
     this.stopped = false;
     const { host, port } = this.cfg;
@@ -158,6 +191,7 @@ export class AgwEngine extends EventEmitter {
     });
   }
 
+  /** Give our calls back, close, and do not connect again. */
   stop() {
     this.stopped = true;
     if (this.reconnect) clearTimeout(this.reconnect);
@@ -165,8 +199,10 @@ export class AgwEngine extends EventEmitter {
     this.sock?.end();
   }
 
+  /** One frame to Direwolf or AGWPE. */
   send(b: Buffer) { this.sock?.write(b); }
 
+  /** Cut the TCP stream into frames. An error in one frame is logged and does not stop the others. */
   private onData(d: Buffer) {
     this.rxb = this.rxb.length ? Buffer.concat([this.rxb, d]) : d;
     while (this.rxb.length >= 36) {
@@ -182,6 +218,10 @@ export class AgwEngine extends EventEmitter {
     }
   }
 
+  /**
+   * Act on one frame. In C, D and d frames from the engine, `from` is the other station and `to` is our call; in Y it
+   * is the other way round.
+   */
   private handle(f: Frame) {
     switch (f.kind) {
       case 'R':

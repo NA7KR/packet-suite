@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : Band plans, usual frequencies, and whether a signal is in range.
+ *
  * The amateur bands of each country, and the usual frequencies of each mode: what the frequency bar on the
  * mode screens offers, and whether a signal is inside what the country allows.
  *
@@ -36,6 +39,7 @@ export type SignalKind = 'cw' | 'data' | 'image' | 'phone' | 'rx';
 /** from, to (kHz), the kinds allowed there (all when left out), the widest signal (Hz) */
 type Segment = readonly [from: number, to: number, kinds?: readonly SignalKind[], maxHz?: number];
 
+/** A country's band plan. */
 export interface Country {
   code: string; name: string;
   /** ITU region: 1 Europe, 2 the Americas */
@@ -114,6 +118,7 @@ export const findCountry = (code: string | undefined): Country | undefined => CO
 
 /** where a signal is in the audio: its middle and how wide it is, Hz */
 export interface AudioSignal { mid: number; width: number }
+/** How the radio must be set. */
 export type Sideband = 'USB' | 'LSB' | 'FM';
 
 /** what goes on the air: the lowest and the highest frequency, Hz */
@@ -122,6 +127,7 @@ export function onAir(dialHz: number, sb: Sideband, s: AudioSignal): [number, nu
   return [mid - s.width / 2, mid + s.width / 2];
 }
 
+/** Whether a signal is inside the band plan. */
 export interface RangeCheck { ok: boolean; /** why not, or where it is fine */ text: string }
 
 /** does the country allow this signal here? */
@@ -201,6 +207,7 @@ const FAMILY_NOTE: Record<string, string> = {
 /** what a screen is set to */
 export interface ModeNow { usual: readonly Usual[]; kind: SignalKind; signal: AudioSignal; /** the sideband it is received on, when the frequency doesn't say */ sb: Sideband; note?: string; name: string }
 
+/** What the frequency bar needs to know about a keyboard mode. */
 export function keyboardNow(mode: KeyboardMode, s: Pick<RttySettings, 'sideband'>, signal: AudioSignal): ModeNow {
   const f = modeFamily(mode) ?? '';
   const kind: SignalKind = f === 'cw' ? 'cw' : f === 'sstv' ? 'image' : f === 'navtex' || f === 'wefax' ? 'rx' : 'data';
@@ -209,12 +216,14 @@ export function keyboardNow(mode: KeyboardMode, s: Pick<RttySettings, 'sideband'
 
 /** how wide the WSJT-X modes' signals are, Hz (the widest usual submode where they differ) */
 const WSJT_WIDTH: Record<DigiMode, number> = { FT8: 50, FT4: 84, JT65: 180, JT9: 16, JT4: 18, Q65: 65, FST4: 25, FST4W: 12, MSK144: 2400, WSPR: 6 };
+/** The same for a WSJT-X mode. */
 export function wsjtNow(mode: DigiMode, audioHz = 1500): ModeNow {
   const mid = mode === 'WSPR' || mode === 'FST4W' || mode === 'MSK144' ? 1500 : audioHz;
   return { usual: modeDef(mode).bands.map(([band, hz, note]) => ({ band, dial: hz / 1000, note })), kind: 'data', signal: { mid, width: WSJT_WIDTH[mode] }, sb: 'USB', name: mode,
     note: mode === 'JT4' ? 'JT4 is used on the microwave bands, 2.3 GHz and up.' : undefined };
 }
 
+/** The same for a digital voice mode. */
 export function voiceNow(mode: FreeDvMode): ModeNow {
   if (mode === 'M17') return { usual: M17, kind: 'phone', signal: { mid: 0, width: 9000 }, sb: 'FM', name: mode, note: 'M17: the IARU Region 1 frequencies. No common one is known for the Americas: ask locally.' };
   // codec2's FSK modes are for VHF and UHF, where they have no usual frequency
@@ -222,6 +231,7 @@ export function voiceNow(mode: FreeDvMode): ModeNow {
   return { usual: FREEDV, kind: 'phone', signal: { mid: 1500, width: 2400 }, sb: 'USB', name: mode };
 }
 
+/** A frequency in the list. */
 export interface Choice { band: string; dialHz: number; sb: Sideband; note?: string }
 
 /** the sideband a mode is on at this dial: SSTV and FreeDV use LSB below 10 MHz except on 60 m, the others their own */

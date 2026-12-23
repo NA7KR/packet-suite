@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Links
+ * Purpose : Calls other chat servers, and answers when they call.
+ *
  * Links to other chat servers over telnet: straight to another Chat-NG, to a
  * BPQ telnet port (log in, then node commands, then the chat application), or
  * through a packet node such as URONode-NG (C <node>, then its chat alias).
@@ -36,6 +38,7 @@ const FAIL = ['BUSY', 'FAILURE', 'SORRY', 'INVALID', 'RETRIED', 'NO CONNECTION T
 /** Lines that mean a step of the connect script worked. */
 const STEP_OK = [' CONNECTED', 'PACLEN', 'IDLETIME', 'OK', '###LINK MADE', 'VIRTUAL CIRCUIT ESTABLISHED'];
 
+/** One link to another chat server, from the call until it closes. */
 export class LinkCircuit {
   state: 'setup' | 'wait' | 'up' | 'closed' = 'setup';
   /** chat nodes reached through this link (calls) */
@@ -57,6 +60,7 @@ export class LinkCircuit {
     this.ch.writeBin(Buffer.from(toWire(line) + '\r', 'latin1'));
   }
 
+  /** End the link. Our users are signed off at the other side first. */
   close(reason: string) {
     if (this.state === 'closed') return;
     // our users leave the other side tidily before the disconnect
@@ -78,6 +82,7 @@ export class LinkCircuit {
     if (!this.ch.closed) this.ch.disconnect();
   }
 
+  /** The link as the web page shows it. */
   info() {
     return {
       call: this.link.call, alias: this.link.alias, state: this.state, outgoing: this.outgoing, since: this.since,
@@ -93,6 +98,7 @@ const sub = (s: string, server: ChatServer) => s.replace(/\$C/g, server.call).re
 export async function dialLink(server: ChatServer, link: ChatLink): Promise<void> {
   const label = `${link.alias || link.call}:${link.call}`;
   let ch: Channel | null = null;
+  /** It did not work: note why and hang up. */
   const fail = (why: string) => {
     bus.warn('link', `chat link to ${label} failed: ${why}`);
     server.setLinkState(link, 'failed', why);

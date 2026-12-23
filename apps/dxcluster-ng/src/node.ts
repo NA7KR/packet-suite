@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The cluster itself: who is here, which nodes there are, and passing traffic on.
+ *
  * The cluster node: local users, linked nodes, the routing table, and the
  * spot / announce / talk / WWV / WCY traffic between them.
  */
@@ -44,6 +46,7 @@ export interface LocalUser {
   filters: FilterSet;
 }
 
+/** A node of the network with its users, as we heard about it. */
 export interface RouteNode {
   call: string;
   version: number;
@@ -57,10 +60,12 @@ export interface RouteNode {
   updated: number;
 }
 
+/** A spot before it is kept. */
 export interface SpotIn {
   freq: number; call: string; comment: string; spotter: string; origin: string; ip?: string; time?: number;
 }
 
+/** The one object everything else works with. It also tells the web console what happens, as events. */
 export class Cluster extends EventEmitter {
   readonly startedAt = Date.now();
   readonly locals = new Map<string, LocalUser>();
@@ -73,6 +78,7 @@ export class Cluster extends EventEmitter {
   /** set by main.ts so commands can start links */
   connectPartner?: (call: string) => Promise<string>;
 
+  /** Put ourselves in the routing table and start the clean-up every minute. */
   constructor(readonly conf: ConfigStore, readonly store: Store) {
     super();
     this.setMaxListeners(100);
@@ -80,10 +86,14 @@ export class Cluster extends EventEmitter {
     setInterval(() => this.housekeep(), 60_000).unref();
   }
 
+  /** The settings as they are now. */
   get cfg(): Config { return this.conf.cfg; }
+  /** Our own callsign. */
   get call() { return this.cfg.node.call.toUpperCase(); }
+  /** The sysop's call, without SSID. */
   get sysop() { return baseCall(this.cfg.node.sysopCall || this.call); }
 
+  /** An empty entry for the routing table. */
   private newNode(call: string, via: string): RouteNode {
     return { call, version: NODE_VERSION, here: true, via, users: new Set(), nodes: new Set(), updated: Date.now() };
   }
@@ -104,6 +114,7 @@ export class Cluster extends EventEmitter {
     return true;
   }
 
+  /** Every minute: forget what is too old, and every six hours remove old spots. */
   private housekeep() {
     const now = Date.now();
     for (const [k, v] of this.seen) if (v < now) this.seen.delete(k);
@@ -123,6 +134,7 @@ export class Cluster extends EventEmitter {
 
   // ------------------------------------------------------------ users and routing
 
+  /** A user came in: tell the other nodes. */
   userLoggedIn(u: LocalUser, addr: string) {
     this.locals.set(u.call, u);
     this.route.get(this.call)!.users.add(u.call);
@@ -131,6 +143,7 @@ export class Cluster extends EventEmitter {
     this.emit('users');
   }
 
+  /** A user left. Nothing happens for a session that was already replaced by a newer one. */
   userLoggedOut(u: LocalUser) {
     if (this.locals.get(u.call) !== u) return;
     this.locals.delete(u.call);
@@ -140,6 +153,7 @@ export class Cluster extends EventEmitter {
     this.emit('users');
   }
 
+  /** A link finished its handshake: it now takes part in the traffic. */
   linkUp(link: NodeLink) {
     this.links.set(link.call, link);
     const n = this.route.get(link.call) ?? this.newNode(link.call, link.call);
@@ -151,6 +165,7 @@ export class Cluster extends EventEmitter {
     this.emit('links');
   }
 
+  /** A link is gone, and with it every node we only knew through it. */
   linkDown(link: NodeLink) {
     if (this.links.get(link.call) !== link) return;
     this.links.delete(link.call);
@@ -176,7 +191,9 @@ export class Cluster extends EventEmitter {
     n.here = n.here || here;
     n.updated = Date.now();
   }
+  /** Learned from a link: a user left a node. */
   delRouteUser(node: string, user: string) { this.route.get(node)?.users.delete(user.toUpperCase()); }
+  /** The node's entry; made when it is new. */
   ensureRouteNode(node: string, via: string, version?: number): RouteNode {
     let n = this.route.get(node);
     if (!n) { n = this.newNode(node, via); this.route.set(node, n); }
@@ -184,6 +201,7 @@ export class Cluster extends EventEmitter {
     n.updated = Date.now();
     return n;
   }
+  /** Learned from a link: a node is gone. Our own partners stay. */
   delRouteNode(node: string) { if (node !== this.call && !this.links.has(node)) this.route.delete(node); }
 
   /** Where is this user? local, at a node, or unknown. */
@@ -292,6 +310,7 @@ export class Cluster extends EventEmitter {
     return null;
   }
 
+  /** Show a new spot to every user who wants it. */
   private deliverSpot(s: Spot) {
     const item: FilterItem = { freq: s.freq, call: s.call, info: s.comment, by: s.spotter, origin: s.origin };
     for (const u of this.locals.values()) {
@@ -364,6 +383,7 @@ export class Cluster extends EventEmitter {
 
   // ------------------------------------------------------------ WWV / WCY
 
+  /** A WWV report from a user or a link: keep it, show it, pass it on. */
   wwv(w: { time: number; sfi: number; a: number; k: number; forecast: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine?: string) {
     if (this.store.isDupeWwv(w.time, w.logger) || !this.fresh(`wwv|${w.time}|${w.logger}`)) return;
     this.store.addWwv(w);
@@ -377,6 +397,7 @@ export class Cluster extends EventEmitter {
     for (const l of this.links.values()) if (l !== fromLink && l.ready) l.sendWwv(w, fromLink ? rawLine : undefined);
   }
 
+  /** A WCY report, in the same way. */
   wcy(w: { time: number; sfi: number; a: number; k: number; expk: number; r: number; sa: string; gmf: string; aurora: string; logger: string; origin: string }, fromLink?: NodeLink, rawLine?: string) {
     if (this.store.isDupeWcy(w.time) || !this.fresh(`wcy|${w.time}`)) return;
     this.store.addWcy(w);
@@ -399,11 +420,13 @@ export class Cluster extends EventEmitter {
     return this.store.getUser(call)!;
   }
 
+  /** Is this call a node and not a person? */
   isNodeCall(call: string): boolean {
     const u = this.store.getUser(call);
     return !!u && NODE_SORTS.has(u.sort);
   }
 
+  /** The user's filters were changed: use the new ones at once. */
   reloadFilters(call: string) {
     const u = this.locals.get(call.toUpperCase());
     if (u) u.filters = parseFilters(u.user().filters);

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Forwarding
+ * Purpose : Calls the partner BBSs, by the clock or when asked.
+ *
  * Outgoing forwarding: connects to partner BBSs on schedule or on demand
  * (telnet, or AX.25 through an AGW engine with digipeaters / node script).
  */
@@ -28,6 +30,7 @@ import type { Channel } from '../channel';
 import { telnetConnect } from '../transports/telnet';
 import { fbbExchange, mblSend, negotiate, sidFor, FwdStats } from './fbb';
 
+/** How it went with a partner, for the web console. */
 export interface PartnerStatus {
   call: string;
   running: boolean;
@@ -36,6 +39,7 @@ export interface PartnerStatus {
   lastResult: string;
 }
 
+/** Makes the outgoing calls. Incoming ones are in bbs/session.ts. */
 export class Forwarder {
   private status = new Map<string, PartnerStatus>();
   private timer: NodeJS.Timeout | null = null;
@@ -44,13 +48,16 @@ export class Forwarder {
     bbs.forwardNow = (p?: string) => this.forwardNow(p);
   }
 
+  /** Look every 30 seconds whether someone is due. */
   start() {
     this.timer = setInterval(() => this.tick(), 30_000);
     setTimeout(() => this.tick(), 15_000);
   }
 
+  /** No new calls. */
   stop() { if (this.timer) clearInterval(this.timer); }
 
+  /** A partner's status, made when it is first asked for. */
   st(call: string): PartnerStatus {
     const c = baseCall(call);
     let s = this.status.get(c);
@@ -58,6 +65,7 @@ export class Forwarder {
     return s;
   }
 
+  /** Every partner with its status and queue, for the web console. */
   allStatus() {
     const counts = this.bbs.store.fwdCounts();
     return this.bbs.cfg.forwarding.partners.map(p => ({
@@ -66,6 +74,7 @@ export class Forwarder {
     }));
   }
 
+  /** Call the partners whose time has come: those with mail waiting, and those we also call to fetch mail. */
   private tick() {
     if (!this.bbs.cfg.forwarding.enabled) return;
     const counts = this.bbs.store.fwdCounts();
@@ -79,6 +88,7 @@ export class Forwarder {
     }
   }
 
+  /** Call now: this partner, or everyone with mail waiting. */
   forwardNow(call?: string) {
     const counts = this.bbs.store.fwdCounts();
     for (const p of this.bbs.cfg.forwarding.partners) {
@@ -89,6 +99,7 @@ export class Forwarder {
     }
   }
 
+  /** Make the connection. */
   private async open(p: Partner): Promise<Channel> {
     const c = p.connect;
     if (c.via === 'telnet') {
@@ -100,6 +111,10 @@ export class Forwarder {
     return eng.connect(c.radioPort ?? 0, eng.cfg.calls[0] ?? this.bbs.call, c.target || p.call, c.digis ?? []);
   }
 
+  /**
+   * One whole call: connect, the script, the SIDs, the exchange. Never two at once with the same partner. Null = not
+   * started.
+   */
   async run(p: Partner): Promise<FwdStats | null> {
     const s = this.st(p.call);
     if (s.running) return null;

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : Web links on a computer with no browser.
+ *
  * The new-version note on a computer with no web browser: clicking it must open the DigiStation page in a
  * DigiStation window. Run: npx electron scripts/link-test.js   (needs the Internet for the real page)
  * DIGISTATION_NO_BROWSER=1 is set here, so it behaves like a Linux desktop with no browser installed.
@@ -32,6 +35,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 40000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(300); }
@@ -53,6 +57,7 @@ server.listen(0, '127.0.0.1', () => {
   app.whenReady().then(run).catch(e => fail(e.message));
 });
 
+/** The test itself. */
 async function run() {
   const w = await waitFor(() => BrowserWindow.getAllWindows().find(x => x.isVisible()));
   if (!w) return fail('no main window');

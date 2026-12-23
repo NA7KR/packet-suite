@@ -107,7 +107,7 @@ sound card. **Ports → + VARA port**:
 | Host, command port | The PC running VARA and its TCP command port (8300); the data port is the next one (8301) |
 | Bandwidth | VARA HF only: 500, 2300 or 2750 Hz |
 | Stations may connect in | `LISTEN ON`. Off = the node only calls out (`C <port> <call>`) |
-| PTT | VARA HF has no CAT PTT of its own, so the node keys the radio when VARA says `PTT ON/OFF`: **HRD Rig Control** (TCP 7809) or **Hamlib rigctld** (4532). VARA FM keys the radio itself: leave this at *None*. A safety timer (60 s) unkeys a stuck transmitter. |
+| PTT | VARA HF has no CAT PTT of its own, so the node keys the radio when VARA says `PTT ON/OFF`: **HRD Rig Control** (TCP 7809) or **Hamlib rigctld** (4532). VARA FM keys the radio itself: leave this at *None*. A safety timer (60 s) unkeys a stuck transmitter. If HRD or rigctld is lost while the radio is keyed, the node unkeys it as soon as it answers again; set the radio’s own time-out timer (TOT) as well. |
 
 The node's call and its application calls (BBS, chat …, up to 5) are given to VARA as `MYCALL`, so a caller can
 connect straight to the BBS. One VARA session at a time; `C <port> <call> [via d1 d2]` (digipeaters on FM only).

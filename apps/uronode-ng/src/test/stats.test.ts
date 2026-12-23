@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Stats page.
+ *
  * Stats page from the node's own SQLite file: logins by how they came in and by port, NET/ROM
  * circuits, frames per port, stations heard; the per-user list only for the sysop, and the MySQL
  * password never sent back to the browser.
@@ -58,6 +60,7 @@ N.node.store.updateUser('TEST', { password: Store.hashPassword('sysop-pass-1'), 
 N.node.store.updateUser('K7USR', { password: Store.hashPassword('user-pass-1') });
 after(async () => { await N.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   assert.equal(r.status, 200);

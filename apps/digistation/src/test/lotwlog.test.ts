@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Reading the LoTW report and ADIF logs for worked before and confirmed. No network.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the LoTW log and worked before.
+ *
+ * Reading the LoTW report and ADIF logs for worked before and confirmed. No network.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

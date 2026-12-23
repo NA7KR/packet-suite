@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : APRS: positions, digipeater rules, iGate.
+ *
  * APRS: position parsing, WIDEn-N digipeating, iGate lines, and the service on a stack with a
  * stand-in radio port and a stand-in APRS-IS server.
  */
@@ -38,6 +40,7 @@ import { digiPath, fmtLat, fmtLon, locatorToLatLon, objectInfo, parsePosition, r
 
 const near = (a: number, b: number, eps = 0.001) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
 
+/** A UI frame as it would be heard. */
 function ui(src: string, dest: string, path: string[], info: string): Frame {
   return {
     src: parseCall(src)!, dest: parseCall(dest)!, cmd: true, type: 'UI', pf: false, ns: 0, nr: 0, pid: PID_NONE, info: Buffer.from(info, 'latin1'),
@@ -108,16 +111,23 @@ test('iGate lines: qAR, nothing for NOGATE / RFONLY / queries / internet third p
 
 // ---------------------------------------------------------------- the service
 
+/** A port without a radio: keeps what is sent, and hear() plays a received frame. */
 class FakePort extends Port {
   sent: { frame: Frame; broadcast: boolean }[] = [];
   constructor(cfg: PortConfig) { super(cfg); this.up = true; }
+  /** Keep the frame for the test to look at. */
   send(frame: Buffer, _next: string, broadcast: boolean) { this.sent.push({ frame: decode(frame)!, broadcast }); this.txFrames++; }
+  /** Nothing to open. */
   start() {}
+  /** Nothing to close. */
   stop() {}
+  /** Not looked at. */
   detail() { return 'fake'; }
+  /** As if this frame came in over the air. */
   hear(f: Frame) { this.received(encode(f)); }
 }
 
+/** APRS on one fake port, with these settings. */
 function rig(t: { after: (fn: () => void) => void }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-aprs-'));
   const cfg = defaultConfig();

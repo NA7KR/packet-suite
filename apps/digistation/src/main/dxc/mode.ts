@@ -1,6 +1,6 @@
 /**
  * File Name mode.ts
- * DigiStation (copied from the NA7KR Packet Suite, DXCluster-NG: keep the two in step)
+ * DigiStation
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,15 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : The mode of a spot.
+ *
  * The mode of a spot: what the comment says (FT8, CW, SSB, …), otherwise the
  * part of the band plan the frequency is in (see bands.ts).
  */
 import { BANDS, bandOf, freqIn } from './bands';
 
 export const MODES = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'DIGI', 'FM', 'AM'] as const;
+/** A spot's mode; empty when neither comment nor band plan tells. */
 export type Mode = typeof MODES[number] | '';
 
 const WORDS: [RegExp, Mode][] = [
@@ -37,6 +40,7 @@ const WORDS: [RegExp, Mode][] = [
   [/\bAM\b/i, 'AM'],
 ];
 
+/** The mode of a spot, `freq` in kHz. */
 export function spotMode(freq: number, comment = ''): Mode {
   for (const [re, m] of WORDS) if (re.test(comment)) return m;
   const band = bandOf(freq);

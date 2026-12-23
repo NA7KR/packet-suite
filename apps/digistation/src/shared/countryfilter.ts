@@ -17,12 +17,16 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : The country filters of the cluster window.
+ *
  * The DX cluster Spots view's country filters: only spots whose spotter is in some countries (e.g.
  * spots posted from the United States) and/or whose DX station is (e.g. Fiji). Countries are cty.dat's
  * country names, the same ones the spot's Country column and flags come from (spots.ts enrich()), so
  * a filter always agrees with the flag shown. An empty list is no filter.
  */
 
+/** Countries to show spots of; none means all. */
 export interface CountryFilter {
   /** spotter's country names */
   spotter: string[];
@@ -58,6 +62,7 @@ export function countryFilterLabel(sel: string[], all = 'All countries'): string
 export function searchCountries<T extends { name: string; prefix: string }>(list: T[], q: string, chosen: string[] = []): T[] {
   const u = q.trim().toUpperCase();
   const sel = new Set(chosen);
+  /** How well a country fits the search: 1 is best, 0 is not at all. */
   const rank = (c: T) => {
     const n = c.name.toUpperCase(), p = c.prefix.toUpperCase();
     if (!u) return 3;

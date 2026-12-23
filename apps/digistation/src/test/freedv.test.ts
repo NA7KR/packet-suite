@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests digital voice.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -76,6 +80,7 @@ else process.stdin.pipe(process.stdout);
 process.stdin.on('end', () => setTimeout(() => process.exit(0), 50));
 `;
 
+/** Fake voice programs, so that the test needs none installed. */
 function standIns() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fdv-'));
   const exe = process.platform === 'win32' ? '.exe' : '';
@@ -210,6 +215,7 @@ function voice(rate: number, seconds: number) {
   return out;
 }
 
+/** Voice through the transmitter and back through the receiver. */
 async function roundTrip(mode: FreeDvMode, tools: ReturnType<typeof findTools>) {
   const rate = mode.startsWith('RADE') ? 16000 : 8000, mr = modemRate(mode), card = mode === 'M17' ? 48000 : 12000;
   const opts = { mycall: 'N0CALL', m17Can: 10 };

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Finds the US county of a call.
+ *
  * US county of a station, for the decode list's C column. FT8 gives no county, so it is that of the licence address:
  * the FCC's public licence list (EN.dat, HD.dat in l_amat.zip) gives each call's ZIP code, and a table made from Census
  * Bureau files (data/counties.dat) the ZIP code's county. What is kept is only call → county, 6 bytes a call: no names
@@ -29,10 +32,12 @@ import { Readable } from 'node:stream';
 
 export const FCC_URL = process.env.DIGISTATION_FCC_LIST || 'https://data.fcc.gov/download/pub/uls/complete/l_amat.zip';
 
+/** A US county with its state's two letters. */
 export interface County { state: string; name: string }
 
 // ---- county names and ZIP codes
 
+/** The counties, and their numbers by name and by ZIP code. */
 interface Tables { list: County[]; byName: Map<string, number>; byZip: Map<string, number> }
 let tables: Tables | null = null;
 
@@ -41,6 +46,7 @@ const plain = (s: string) => s.toUpperCase().normalize('NFD').replace(/-/g, ' ')
   .replace(/\bSAINT\b/g, 'ST').replace(/\bSAINTE\b/g, 'STE')
   .replace(/ (COUNTY|PARISH|CITY AND BOROUGH|BOROUGH|CENSUS AREA|MUNICIPALITY)$/, '').replace(/ /g, '');
 
+/** Reads counties.dat (state|name|ZIP codes, made by scripts/make-counties.js). */
 export function parseCounties(text: string): Tables {
   const t: Tables = { list: [], byName: new Map(), byZip: new Map() };
   for (const line of text.split(/\r?\n/)) {
@@ -53,6 +59,7 @@ export function parseCounties(text: string): Tables {
   return t;
 }
 
+/** The county tables, read once. Without the file no county is shown. */
 function loadTables(): Tables {
   if (!tables) {
     try { tables = parseCounties(fs.readFileSync(path.join(__dirname, 'data', 'counties.dat'), 'utf8')); }
@@ -87,9 +94,11 @@ function callKey(call: string): number {
 
 const MAGIC = 'DigiStation call to county 1';
 
+/** Call to county, sorted for a binary search. */
 export class CountyList {
   private constructor(readonly date: string, private names: County[], private keys: Uint32Array, private idx: Uint16Array) {}
 
+  /** Number of calls in the list. */
   get size() { return this.keys.length; }
 
   /** The county of a call's licence address; nothing for a portable call, which is somewhere else. */
@@ -116,6 +125,10 @@ export class CountyList {
     fs.renameSync(file + '.tmp', file);
   }
 
+  /**
+   * Reads a list this program made: a JSON line, then 4-byte keys and 2-byte county numbers. Throws when it is
+   * damaged.
+   */
   static read(file: string): CountyList {
     const b = fs.readFileSync(file);
     const nl = b.indexOf(10);
@@ -129,6 +142,7 @@ export class CountyList {
 
 // ---- made from the FCC's list
 
+/** One file in the FCC's ZIP archive. */
 interface Entry { name: string; method: number; crc: number; packed: number; size: number; at: number }
 
 /** The files in a ZIP, from its last part (which starts at `from` in the whole file). */
@@ -162,6 +176,7 @@ export async function buildCountyList(file: string, progress: (pct: number) => v
                                       url = FCC_URL, atLeast = 100_000): Promise<number> {
   const host = new URL(url).host;
   let total = 0, date = '';
+  /** Fetches a byte range of the archive, and makes sure it is still the same file as for the range before. */
   const part = async (range: string) => {
     const r = await fetch(url, { headers: { 'user-agent': agent, range: `bytes=${range}` }, signal: AbortSignal.timeout(3600_000) });
     if (r.status !== 206 || !r.body) { void r.body?.cancel(); throw new Error(`${host} answered ${r.status} ${r.statusText}`.trim()); }

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Rules that hold, archive or kill a new message.
+ *
  * Message filter, like FBB's M_FILTER (Settings → Message filter): every new
  * message, typed here or forwarded in, is checked before it is stored.
  *
@@ -40,6 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+/** One rule. An empty field is not looked at. */
 export interface MsgRule {
   enabled: boolean;
   /** shown in the log */
@@ -56,8 +59,10 @@ export interface MsgRule {
   action: 'kill' | 'archive' | 'hold';
 }
 
+/** Settings → Message filter. */
 export interface MsgFilterConfig { rules: MsgRule[]; program: string }
 
+/** What the rules look at. `now` is set in the tests only. */
 export interface MsgFacts { type: string; from: string; to: string; at: string; subject: string; body: string; headers: string; now?: number }
 
 const DAY = 86_400_000;
@@ -77,17 +82,23 @@ export function originDate(headers: string): number | null {
   return best;
 }
 
+/** Does the value fit one of the patterns (split by spaces or commas)? */
 const wild = (pat: string, v: string) => {
   const re = new RegExp('^(' + pat.split(/[\s,]+/).filter(Boolean)
     .map(p => p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')).join('|') + ')$', 'i');
   return re.test(v);
 };
+/** Is the text in it, or does the /expression/ fit? An expression that is not valid never fits. */
 const contains = (pat: string, v: string) => {
   const m = /^\/(.+)\/([a-z]*)$/.exec(pat.trim());
   if (m) { try { return new RegExp(m[1], m[2].includes('i') ? m[2] : m[2] + 'i').test(v); } catch { return false; } }
   return v.toLowerCase().includes(pat.trim().toLowerCase());
 };
 
+/**
+ * Do all the filled-in fields of the rule fit? A rule with nothing filled in fits nothing, so an empty one cannot
+ * kill all mail.
+ */
 export function ruleMatches(r: MsgRule, f: MsgFacts): boolean {
   if (!r.enabled) return false;
   if (!(r.type || r.from || r.to || r.at || r.subject || r.text || (r.olderThanDays ?? 0) > 0)) return false;

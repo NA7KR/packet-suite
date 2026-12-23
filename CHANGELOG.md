@@ -8,6 +8,35 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **FBB-NG: White Pages messages are killed when they are finished with:** read here, and taken or refused by every
   partner. WP bulletins and the BBS's own daily updates no longer pile up in the message list.
 
+## 0.1.33 — pre-release beta — 2026-12-23
+
+### Fixed
+- **FBB-NG: mail is no longer lost when a partner refuses it after it was sent.** After an error such as `*** Erreur checksum`,
+  or a line that made no sense, the mail was marked as sent and never offered again. It now stays in the queue until the
+  partner has really gone on, and is offered again at the next connection. The log names the messages.
+- **URONode-NG: the radio no longer stays on transmit when HRD or rigctld is lost.** If the connection broke while the
+  node was keying the radio for VARA, ARDOP, Mercury or FreeDATA, or "PTT off" was not answered, nothing unkeyed the
+  radio afterwards. The node now connects again every second and sends "PTT off" before anything else. Until that has
+  worked, the log and the Ports page say that the radio may still be transmitting. Stopping the port or the node waits up
+  to 10 seconds for it.
+- **URONode-NG: a late answer from HRD or rigctld to "PTT on" is no longer taken for the answer to the next command.**
+
+### Tested with
+- All suite tests on Windows and Debian: FBB-NG 85, URONode-NG 113, DXCluster-NG 32, Chat-NG 16, setup 22.
+- The installed programs on Debian 13 and Windows 11, with stand-ins for VARA, rigctld and a partner BBS: rigctld lost while
+  the radio was keyed, the node stopped meanwhile (Debian), and mail refused once and taken the next time.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, every app running, mail each way, the
+  node, cluster and chat links.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.32.
+- Not tested: a real radio, or the real HRD. HRD was tested with a stand-in only.
+
+### Known issues
+- FBB-NG: a message that a partner refuses every time also holds up the later mail for that partner. The log shows which one.
+- When HRD, rigctld or their computer stays away, the node cannot reach the radio at all. Set the time-out timer (TOT) in
+  the radio too, a little longer than your longest transmission.
+- On Windows, stopping or updating the suite while it transmits ends the node at once, without "PTT off". The time-out timer
+  helps here too.
+
 ## 0.1.32 — pre-release beta — 2026-12-22
 
 ### Fixed

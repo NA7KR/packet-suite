@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : 6PACK packing, and two nodes over a stand-in radio.
+ *
  * 6PACK: the byte packing (checked against a frame worked out by hand from
  * the Linux driver's rules), every frame length, bad checksums, and two
  * nodes on 6PACK ports talking through a stand-in "radio": a TCP server
@@ -36,6 +38,7 @@ import { encodeSixpack, SixpackDecoder, SIXP_INIT, SIXP_FOUND_TNC } from '../tra
 
 process.env.URO_QUIET = '1';
 
+/** A decoder that collects what it finds. */
 function decoder() {
   const got = { frames: [] as Buffer[], bad: [] as string[], status: [] as number[], found: 0 };
   const d = new SixpackDecoder({ frame: f => got.frames.push(f), bad: w => got.bad.push(w), status: s => got.status.push(s), found: () => got.found++ });
@@ -101,11 +104,13 @@ function standInRadio(ports: number[]) {
   return { counts, close: () => { clearInterval(t); for (const s of socks) s?.destroy(); for (const sv of servers) sv.close(); } };
 }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 15000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 30)); }
 }
 
+/** Settings for one of the two nodes. */
 function nodeConfig(call: string, alias: string, tcp: number): Config {
   const c = defaultConfig();
   c.node.call = call; c.node.alias = alias; c.node.sysopCall = call.replace(/-\d+$/, '');
@@ -117,6 +122,7 @@ function nodeConfig(call: string, alias: string, tcp: number): Config {
 
 const radio = standInRadio([41401, 41402]);
 const dirs: string[] = [];
+/** A node in a folder of its own. */
 function start(cfg: Config) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-6pack-'));
   dirs.push(d);

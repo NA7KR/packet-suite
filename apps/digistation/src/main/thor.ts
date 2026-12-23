@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : THOR modem.
+ *
  * THOR (fldigi's IFK+ keyboard mode), written out from fldigi's src/thor/thor.cxx (GPL) so it works
  * with fldigi:
  *
@@ -36,10 +39,12 @@
 import { ConvEncoder, Interleaver, SoftViterbi, VariDecoder, variBits } from './mfskcore';
 
 export const THOR_SPEEDS = ['THOR-M', 'THOR4', 'THOR5', 'THOR8', 'THOR11', 'THOR16', 'THOR22', 'THOR25X4', 'THOR50X1', 'THOR50X2', 'THOR100'] as const;
+/** The THOR modes. */
 export type ThorSpeed = typeof THOR_SPEEDS[number];
 export const THOR_DEFAULT: ThorSpeed = 'THOR16';
 export const THOR_TONES = 18;
 
+/** A THOR mode's rate, tones, bandwidth and error correction. */
 export interface ThorShape { rate: number; symlen: number; spaced: number; baud: number; spacing: number; bw: number; depth: number; flush: number; k15: boolean; micro: boolean }
 
 /** fldigi's sample rate, symbol length, tone spacing (in tone widths), interleaver depth and flush (NULs) */
@@ -56,6 +61,7 @@ export function thorName(s: string) { return s === 'THOR-M' ? 'THOR Micro' : s.i
 
 export function isThorSpeed(s: unknown): s is ThorSpeed { return THOR_SPEEDS.includes(s as ThorSpeed); }
 
+/** The numbers for a mode; the default for one it does not know. */
 export function thorShape(speed: string): ThorShape {
   const sp = isThorSpeed(speed) ? speed : THOR_DEFAULT;
   const [rate, symlen, spaced, depth, flush] = RAW[sp];
@@ -65,8 +71,10 @@ export function thorShape(speed: string): ThorShape {
 
 const CHAR_STX = 2, CHAR_EOT = 4;
 
+/** Mode and centre frequency. */
 export interface ThorParams { speed: string; centerHz: number }
 
+/** Text to audio. */
 export class ThorModulator {
   private shape: ThorShape;
   private center: number;
@@ -78,19 +86,24 @@ export class ThorModulator {
   private reg = 0;
   private due = 0;           // fractional samples owed to the symbol clock
   private out: number[] = [];
+  /** `rate` is the audio's sample rate, `level` its amplitude. */
   constructor(p: ThorParams, readonly rate: number, private level = 0.5) {
     this.shape = thorShape(p.speed);
     this.center = p.centerHz;
     this.enc = this.shape.k15 ? new ConvEncoder(THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2) : new ConvEncoder();
     this.inlv = new Interleaver(4, this.shape.depth, true);
   }
+  /** Symbols a second. */
   get baud() { return this.shape.baud; }
+  /** Changes frequency or level, from the next symbol on. */
   set(p: Partial<ThorParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
+  /** Gives the audio made so far. */
   private take(): Float32Array { const w = Float32Array.from(this.out); this.out = []; return w; }
 
+  /** Adds one tone; its phase runs on from the last. */
   private tone(t: number) {
     const s = this.shape;
     const f = this.center - s.bw / 2 + (t + 0.5) * s.spacing;
@@ -104,10 +117,12 @@ export class ThorModulator {
       if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
     }
   }
+  /** Adds a symbol: IFK+, the tone moves up by the symbol + 2. */
   private symbol(sym: number) {
     this.prevTone = (this.prevTone + 2 + sym) % THOR_TONES;
     this.tone(this.prevTone);
   }
+  /** A character through varicode, error correction and interleaver. */
   private char(c: number) {
     for (const b of variBits(c)) {
       const data = this.enc.encode(b);
@@ -163,12 +178,14 @@ export class ThorModulator {
   }
 }
 
+/** Receiver settings. */
 export interface ThorDemodOptions extends ThorParams { squelch?: number }
 
 const RATE_IN = 12000;
 const PATHS = 5;
 const EXTRA = 9;            // tones searched beyond each side of the signal
 
+/** Audio to text; see the top of this file. */
 export class ThorDemodulator {
   private shape!: ThorShape;
   private center = 1500;
@@ -213,6 +230,7 @@ export class ThorDemodulator {
     this.set(o);
   }
 
+  /** Changes settings; a new mode or frequency starts the receiver over. */
   set(o: Partial<ThorDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     const speed = o.speed ?? this.speedName;
@@ -225,6 +243,7 @@ export class ThorDemodulator {
   }
   private speedName: ThorSpeed = THOR_DEFAULT;
 
+  /** Sets up the filters, tables and decoder for the mode. */
   private init() {
     const s = this.shape = thorShape(this.speedName);
     this.symExact = (RATE_IN * s.symlen) / s.rate;
@@ -267,6 +286,7 @@ export class ThorDemodulator {
     this.heard = false;
   }
 
+  /** Takes audio: a sliding DFT of every tone, and a decision once a symbol. */
   push(samples: Int16Array | Float32Array) {
     const N = this.N, P = PATHS, nb = this.nb, bins = this.bins, klo = this.klo;
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -308,11 +328,13 @@ export class ThorDemodulator {
     }
   }
 
+  /** A bin's magnitude `age` samples ago. */
   private mag(age: number, i: number) {
     const N2 = 2 * this.N;
     return this.pipe[(((this.pp - age) % N2 + N2) % N2) * this.nb + i];
   }
 
+  /** Picks the symbol's tone. */
   private decide() {
     const nb = this.nb, P = PATHS;
     let avg = 0;
@@ -345,6 +367,7 @@ export class ThorDemodulator {
     this.prev1 = cur;
   }
 
+  /** The step from the last tone as four soft bits, for the interleaver. */
   private softSymbol(cur: number, burst: boolean, silent = false) {
     const P = PATHS, sp = this.shape.spaced;
     const diff = cur - this.prev1;
@@ -396,6 +419,7 @@ export class ThorDemodulator {
    * the sender's flush, cut off: fldigi's Micro sends 4 NULs), so it is not printed.
    */
   private quietRun = 0;
+  /** Symbols between hearing a character and decoding it. */
   private get delaySymbols() { return this.shape.depth + Math.floor(this.vit.delay / 2); }
 
   /** a transmission starts: empty the interleaver and the decoder, so nothing from before prints */
@@ -411,6 +435,7 @@ export class ThorDemodulator {
   /** after a preamble: characters still to drop unless STX comes first */
   private waitStx = 0;
 
+  /** Two soft bits make one for the Viterbi decoder; its bits make characters. */
   private pairUp(v: number) {
     this.pair.push(v);
     if (this.pair.length < 2) return;
@@ -455,6 +480,7 @@ export class ThorDemodulator {
   }
   private pendCr = false;
   private afterEot = false;
+  /** Passes a character on. */
   private out(ch: string) { this.heard = true; this.onChar(ch, this.quality); }
 
   /**
@@ -466,6 +492,7 @@ export class ThorDemodulator {
   private acc = new Float64Array(1);
   private since = 0;
   private off = 0;
+  /** Moves the decisions to the middle of the symbols. */
   private timing(burst: boolean) {
     const N = this.N;
     if (burst || this.quality < 0.15) return;

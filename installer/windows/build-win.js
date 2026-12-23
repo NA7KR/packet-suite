@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Installing
+ * Purpose : Makes the Windows installer.
+ *
  * Build release/PacketSuite-Setup-<version>.exe on Windows:
  *   node installer/windows/build-win.js
  * Stages the built suite (runtime modules only), its own node.exe (Node 24 from nodejs.org, checksum checked,
@@ -38,6 +40,7 @@ const stage = path.join(win, '.stage');
 const cache = path.join(win, '.cache');
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', shell: process.platform === 'win32', ...opts });
 
+/** The Node.js that goes in the installer. Its checksum must be the one nodejs.org gives. */
 async function nodeExe() {
   fs.mkdirSync(cache, { recursive: true });
   const base = 'https://nodejs.org/dist/latest-v24.x/';
@@ -61,11 +64,13 @@ async function nodeExe() {
   return path.join(dir, 'node.exe');
 }
 
+/** Put a file or folder of the suite in the installer, when it is there. */
 function copy(rel) {
   const from = path.join(top, rel);
   if (fs.existsSync(from)) fs.cpSync(from, path.join(stage, 'app', rel), { recursive: true });
 }
 
+/** Where the program is that makes the installer. */
 function makensis() {
   if (process.env.MAKENSIS) return process.env.MAKENSIS;
   const c = path.join(process.env.LOCALAPPDATA ?? '', 'electron-builder', 'Cache');

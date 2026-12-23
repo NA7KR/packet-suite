@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the cluster window's country filters.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSpotLine, enrich, spotCountries } from '../main/dxc/spots';

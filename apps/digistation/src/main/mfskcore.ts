@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : What THOR, MFSK and others share: varicode, error correction, interleaver.
+ *
  * The parts THOR and MFSK share, written out from fldigi (GPL, w1hkj/fldigi src/mfsk, src/thor,
  * src/viterbi) so the signals are the same:
  *
@@ -80,6 +83,7 @@ export class VariDecoder {
     if (this.sh > 0x7fffffff >>> 8) { this.sh = 4 | (this.sh & 3); this.lost = true; }
     return null;
   }
+  /** Starts at the next character's beginning. */
   reset() { this.sh = 1; this.lost = false; }
 }
 
@@ -94,6 +98,7 @@ export class ConvEncoder {
   private reg = 0;
   private out: Uint8Array;
   private mask: number;
+  /** Tabulates both output bits for every state of the register. */
   constructor(readonly k = NASA_K, poly1 = NASA_POLY1, poly2 = NASA_POLY2) {
     this.mask = (1 << k) - 1;
     this.out = new Uint8Array(1 << k);
@@ -104,6 +109,7 @@ export class ConvEncoder {
     this.reg = ((this.reg << 1) | (bit ? 1 : 0)) & this.mask;
     return this.out[this.reg];
   }
+  /** The table: bit 0 is the first polynomial's output, bit 1 the second's. */
   table() { return this.out; }
 }
 
@@ -123,6 +129,7 @@ export class SoftViterbi {
   private fit = 0.5;
   /** the best path's cost for the last pair (0 perfect … 510 all wrong): which of two pairings fits */
   cost = 0;
+  /** `delay` is how many bits back a decision is made. */
   constructor(readonly k = NASA_K, poly1 = NASA_POLY1, poly2 = NASA_POLY2, readonly delay = 45) {
     this.states = 1 << (k - 1);
     this.out = new ConvEncoder(k, poly1, poly2).table();
@@ -131,6 +138,7 @@ export class SoftViterbi {
     this.surv = Array.from({ length: delay }, () => new Uint8Array(this.states));
     this.reset();
   }
+  /** Forgets every path. */
   reset() {
     this.metric.fill(0);
     this.filled = 0;
@@ -176,20 +184,25 @@ export class SoftViterbi {
   }
   /** feed the fit of a decided pair, from the caller's re-encoding (0 … 1) */
   noteFit(f: number) { this.fit += 0.05 * (f - this.fit); }
+  /** How well the soft bits fit the code. */
   get quality() { return this.fit; }
+  /** The code's output table. */
   decided() { return this.out; }
 }
 
 /** fldigi's interleaver: size symbols at a time, depth blocks of size × size */
 export class Interleaver {
   private table: Uint8Array;
+  /** `forward` interleaves (transmit), otherwise it undoes that (receive). */
   constructor(readonly size: number, readonly depth: number, readonly forward: boolean) {
     this.table = new Uint8Array(size * size * depth);
     this.flush();
   }
+  /** Empties it: zeros for sending, "nothing known" (128) for receiving. */
   flush() { this.table.fill(this.forward ? 0 : 128); }
   /** fill with this soft value (0: the coded zeros fldigi's transmitter starts with) */
   fill(v: number) { this.table.fill(v); }
+  /** A cell's place in the table. */
   private at(k: number, i: number, j: number) { return this.size * this.size * k + this.size * i + j; }
   /** size symbols in, size out (in place) */
   symbols(sy: number[] | Uint8Array) {

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User session
+ * Purpose : One connection: login, greeting and the prompt.
+ *
  * A user (or a node) connecting by telnet or AX.25: login, then the command
  * loop. Node calls are handed to a NodeLink after the login.
  */
@@ -31,6 +33,7 @@ import { SOFTWARE, VERSION } from '../protocol';
 import { cldate, ztime, isCallsign, uptime } from '../util';
 import { runCommand } from './commands';
 
+/** One user who is logged in. */
 export class UserSession implements LocalUser {
   call = '';
   here = true;
@@ -46,22 +49,28 @@ export class UserSession implements LocalUser {
 
   constructor(readonly node: Cluster, readonly channel: Channel, addr: string) { this.addr = addr; }
 
+  /** The user as the database has them now. */
   user(): User { return this.node.store.getUser(this.call) ?? this.node.store.ensureUser(this.call); }
 
+  /** Columns on the screen. */
   get width() { return 80; }
 
+  /** One line to the user. */
   writeLine(s = '') { this.channel.writeLine(s); }
 
+  /** A spot or another line of traffic. It waits while the user types a message or a password. */
   deliver(_kind: string, text: string) {
     if (this.holding) { this.held.push(text); return; }
     this.channel.writeLine(text);
   }
 
+  /** The typing is done: show what waited. */
   releaseHeld() {
     this.holding = false;
     for (const l of this.held.splice(0)) this.channel.writeLine(l);
   }
 
+  /** The prompt. Logging programs look for its form, so keep it as DXSpider has it. */
   prompt() {
     const u = this.user();
     if (!Store.flag(u, 'prompt')) return;
@@ -74,8 +83,10 @@ export class UserSession implements LocalUser {
   readLine(timeoutMs = 0) { return this.channel.readLine(timeoutMs); }
 }
 
-/** Run one inbound connection to completion. */
-/** authed: the privilege of a web console sign-in (no password asked), or false */
+/**
+ * Run one inbound connection to completion.
+ * authed: the privilege of a web console sign-in (no password asked), or false
+ */
 export async function runInbound(node: Cluster, ch: Channel, addr: string, presetCall = '', authed: number | false = false) {
   const cfg = node.cfg;
   let call = presetCall.toUpperCase();

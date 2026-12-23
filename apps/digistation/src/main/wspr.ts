@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : Encodes WSPR.
+ *
  * WSPR encoder: message → 162 channel symbols (0–3), and the 4-FSK waveform.
  * Port of WSJT-X lib/wsprd/wsprsim_utils.c (type 1 messages: "CALL GRID4 dBm")
  * and the K=32, rate 1/2 convolutional code with the Layland-Lushbaugh
@@ -35,6 +38,7 @@ const POLY1 = 0xf2d05351, POLY2 = 0xe4613c47;
 const callCode = (ch: string) => (ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 48 : ch === ' ' ? 36 : ch.charCodeAt(0) - 55);
 const locCode = (ch: string) => (ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 48 : ch.charCodeAt(0) - 65);
 
+/** The callsign as a 28-bit number. */
 function packCall(call: string): number {
   // the digit must land in the third position: "K1ABC" → " K1ABC"
   let c6: string;
@@ -51,6 +55,7 @@ function packCall(call: string): number {
   return n;
 }
 
+/** 1 when an odd number of bits is set. */
 function parity(x: number): number {
   x ^= x >>> 16;
   x ^= x >>> 8;

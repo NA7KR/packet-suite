@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Part of : Ports
+ * Purpose : A PK-232 as a Pactor port.
  *
-/*
-/*
  * An AEA / Timewave PK-232MBX (firmware 7.x) as a Pactor I port.
  *
  * The PK-232 is a hardware modem on a serial port; on the radio's computer a small relay
@@ -49,6 +51,7 @@ const STATES = ['STANDBY', 'PHASING', 'CHANGEOVER', 'IDLE', 'TRAFFIC', 'ERROR', 
 const INIT = ['EXPERT ON', 'PTHUFF 0', 'PT200 ON', 'WIDESHFT OFF', 'ARQT 30', 'XMITOK ON', 'XFLOW OFF', 'RXREV OFF', 'FLOW OFF',
   'AWLEN 8', 'AUTOBAUD OFF', '8BITCONV ON', 'ALFPAC OFF', 'ALFDISP OFF', 'ACRRTTY 0', 'HPOLL ON', 'EAS ON', 'CONMODE TRANS', 'PTOVER $1A'];
 
+/** Pack a host-mode message: SOH, the bytes with DLE before special ones, ETB. */
 export function aeaFrame(body: Buffer | string): Buffer {
   const b = typeof body === 'string' ? Buffer.from(body, 'latin1') : body;
   const out = [SOH];
@@ -57,8 +60,13 @@ export function aeaFrame(body: Buffer | string): Buffer {
   return Buffer.from(out);
 }
 
+/** Something to send, and what has to come back before the next may go. */
 type Item = { frame: Buffer; wait: 'reply' | 'ack' | 'none'; what: string };
 
+/**
+ * A VARA port in its sessions and radio sharing, but with one serial connection for everything and the PK-232's own
+ * language.
+ */
 export class Pk232Port extends VaraPort {
   override readonly channelKind: ChannelKind = 'pactor';
   protected override label = 'PK-232';
@@ -85,8 +93,10 @@ export class Pk232Port extends VaraPort {
   private acked = 0;
   private needOver = false;
 
+  /** The call Pactor answers to. */
   private get pactorCall() { return (this.cfg.pactorCall || this.myCalls[0] || '').toUpperCase(); }
 
+  /** Hang up and close. */
   override stop() {
     if (this.tick) { clearInterval(this.tick); this.tick = null; }
     // leave the PK-232 in terminal mode for whoever uses it next
@@ -94,6 +104,7 @@ export class Pk232Port extends VaraPort {
     super.stop();
   }
 
+  /** Connect to the relay on the radio's computer. After a drop it is tried again in 30 s. */
   protected override open() {
     if (this.stopped) return;
     const s = net.connect({ host: this.host, port: this.cmdPort });
@@ -120,8 +131,10 @@ export class Pk232Port extends VaraPort {
     s.on('close', () => down('closed'));
   }
 
+  /** Bytes to this connection. `s` is passed along because init() may outlive its own connection. */
   private raw(s: net.Socket, b: Buffer | string) { if (!s.destroyed) s.write(b); }
 
+  /** Wait until the terminal-mode text matches; false after `ms`, or when the connection was replaced. */
   private async waitText(s: net.Socket, re: RegExp, ms: number) {
     const end = Date.now() + ms;
     while (Date.now() < end && this.sock === s) {
@@ -168,6 +181,7 @@ export class Pk232Port extends VaraPort {
     this.emit('up');
   }
 
+  /** Set the Pactor call, pass all bytes unchanged, and go into standby if we answer calls. */
   protected override hello() {
     this.send(`OMf${this.pactorCall}`);
     this.send('OCETRANS');
@@ -177,8 +191,10 @@ export class Pk232Port extends VaraPort {
   /** Pactor standby (answers calls) or packet mode (doesn't) */
   protected override listenCmd(on: boolean) { return on ? 'OPt' : 'OPA'; }
 
+  /** Why this path cannot be used; '' = it can. */
   protected override digiProblem(digis: string[]): string { return digis.length ? 'Pactor cannot go via digipeaters' : ''; }
 
+  /** The Pactor call. Its from-call was set by hello(). */
   protected override connectCmd(_from: string, target: string) { return `@PG${target}`; }
 
   /** commands from the shared code (DISCONNECT / ABORT) and our own host-mode commands */
@@ -189,12 +205,14 @@ export class Pk232Port extends VaraPort {
     this.pump();
   }
 
+  /** Queue data in blocks of 100 bytes; pump() sends them when it is our turn. */
   override sendData(b: Buffer) {
     for (let i = 0; i < b.length; i += 100) this.txQueue.push(b.subarray(i, i + 100));
     this.needOver = true;
     this.pump();
   }
 
+  /** Bytes the other station has not acknowledged yet. */
   override dataQueued() { return this.txQueue.reduce((n, b) => n + b.length, 0) + Math.max(0, this.txed - this.acked); }
 
   /** Send the next thing: a queued command, link data, a status query, or a poll. One at a time. */
@@ -235,6 +253,7 @@ export class Pk232Port extends VaraPort {
 
   protected override onDataBytes(_d: Buffer) { /* everything comes through onBytes */ }
 
+  /** Text while setting up, afterwards host-mode frames. Bytes between frames are thrown away. */
   private onBytes(d: Buffer) {
     if (!this.hostMode) { this.text = (this.text + d.toString('latin1')).slice(-2000); return; }
     for (const c of d) {
@@ -247,6 +266,7 @@ export class Pk232Port extends VaraPort {
     }
   }
 
+  /** One host-mode frame. It also decides whether the PK-232 has answered what we sent last. */
   private onFrame(f: Buffer) {
     this.lastRx = Date.now();
     this.rxFrames++;
@@ -285,6 +305,7 @@ export class Pk232Port extends VaraPort {
     this.pump();
   }
 
+  /** A link message in words: connected, disconnected, or a note for the activity list. */
   private onLink(text: string) {
     const m = /NNECTED to\s+(\S+)/i.exec(text);
     if (m && !/DISCONNECTED/i.test(text)) {
@@ -314,6 +335,7 @@ export class Pk232Port extends VaraPort {
     if (text) this.note(text.toLowerCase());
   }
 
+  /** Also shows the Pactor state and who is sending. */
   override detail() {
     return super.detail() + (this.current && this.state ? ` · ${this.state}${this.sender ? ' (sending)' : ' (receiving)'}` : '');
   }

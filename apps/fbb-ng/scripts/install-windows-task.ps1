@@ -14,6 +14,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : Runs the BBS all the time on Windows, without the desktop app.
+#
 # Runs FBB-NG at Windows startup as a scheduled task (no extra software needed).
 # Run from an elevated PowerShell in the fbb-bbs folder:
 #   powershell -ExecutionPolicy Bypass -File scripts\install-windows-task.ps1 -DataDir C:\FBB-NG\data

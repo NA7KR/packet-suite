@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Web console
+ * Purpose : Counts spots and logins for the Stats page.
+ *
  * Stats page: spots and logins over a day, week, month, year, or all years, in UTC.
  * Reads the MySQL archive when it is switched on and connected (it keeps everything), otherwise
  * this node's own SQLite database (which keeps spots for spots.keepDays). The same queries run on
@@ -28,12 +30,14 @@ import type { MysqlArchive } from './archive';
 import { sqlTime } from './archive';
 import { cty } from './prefix';
 
+/** The time the page shows. */
 export type Range = 'day' | 'week' | 'month' | 'year' | 'years';
 export const RANGES: Range[] = ['day', 'week', 'month', 'year', 'years'];
 
 const FMT: Record<Range, string> = { day: '%Y-%m-%d %H', week: '%Y-%m-%d', month: '%Y-%m-%d', year: '%Y-%m', years: '%Y' };
 const TTL: Record<Range, number> = { day: 60_000, week: 300_000, month: 600_000, year: 3600_000, years: 3600_000 };
 
+/** What is different between MySQL and SQLite, so that each query is written once. */
 interface Dialect {
   name: 'mysql' | 'sqlite';
   run(sql: string, params: unknown[]): Promise<any[]>;
@@ -50,6 +54,7 @@ interface Dialect {
   secs: string;
 }
 
+/** Everything the page shows. */
 export interface StatsResult {
   range: Range;
   source: 'mysql' | 'sqlite';
@@ -71,6 +76,7 @@ export interface StatsResult {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
+/** The name of the bucket a time is in. It must be the same as what the database makes with FMT. */
 const label = (d: Date, r: Range) => {
   const y = d.getUTCFullYear(), m = pad(d.getUTCMonth() + 1), day = pad(d.getUTCDate()), hr = pad(d.getUTCHours());
   return r === 'day' ? `${y}-${m}-${day} ${hr}` : r === 'week' || r === 'month' ? `${y}-${m}-${day}` : r === 'year' ? `${y}-${m}` : String(y);
@@ -99,11 +105,13 @@ export function bucketsFor(r: Range, now: number, firstYear?: number): { from: n
   return { from: from.getTime(), keys };
 }
 
+/** The counts, remembered for a while because they take time. */
 export class Stats {
   private cache = new Map<string, { at: number; v: Promise<StatsResult> }>();
 
   constructor(private node: Cluster, private archive: MysqlArchive) {}
 
+  /** Which database to ask now. */
   private dialect(): Dialect {
     if (this.archive.ready) {
       return {
@@ -128,6 +136,7 @@ export class Stats {
     };
   }
 
+  /** The counts for a range. Only a sysop gets the list of users. */
   get(range: Range, sysop: boolean): Promise<StatsResult> {
     const d = this.dialect();
     const key = `${range}|${d.name}`;
@@ -139,6 +148,7 @@ export class Stats {
     return v.then(r => this.strip(r, sysop));
   }
 
+  /** Take the list of users out for anyone else. */
   private strip(r: StatsResult, sysop: boolean): StatsResult {
     if (sysop) return r;
     const { users, ...rest } = r;
@@ -146,6 +156,7 @@ export class Stats {
     return rest;
   }
 
+  /** Ask the database everything at once. */
   private async compute(range: Range, d: Dialect): Promise<StatsResult> {
     const now = Date.now();
     const S = d.t('spots'), C = d.t('connects');

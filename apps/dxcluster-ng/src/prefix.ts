@@ -15,15 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : Which country a call is in, from cty.dat.
+ *
  * Country lookup from cty.dat (AD1C's country file, the same data DXSpider
  * ships). Gives DXCC entity, continent, CQ and ITU zones and a position for
  * any callsign, used by SH/PREFIX, SH/DXCC, the filters and the spot extras.
  */
 import fs from 'node:fs';
 
+/** A country (DXCC entity) of the country file. */
 export interface Entity {
   name: string;
   prefix: string;     // primary prefix, e.g. "K", "G", "VE"
@@ -37,10 +40,13 @@ export interface Entity {
   waeOnly: boolean;
 }
 
+/** The country of a call, with the zones of that call and the prefix that matched. */
 export interface Lookup extends Entity { matched: string }
 
+/** A prefix or a whole call in the file, with what is different from its country. */
 interface Rule { entity: Entity; cq?: number; itu?: number; cont?: string; lat?: number; lon?: number }
 
+/** The country file in memory. */
 export class CountryFile {
   readonly entities: Entity[] = [];
   private prefixes = new Map<string, Rule>();
@@ -49,11 +55,13 @@ export class CountryFile {
   loadedFrom = '';
   version = '';
 
+  /** Read a file. */
   load(file: string) {
     this.parse(fs.readFileSync(file, 'latin1'));
     this.loadedFrom = file;
   }
 
+  /** Take the text of cty.dat apart. All that was loaded before is dropped first. */
   parse(text: string) {
     this.entities.length = 0;
     this.prefixes.clear();
@@ -115,6 +123,7 @@ export class CountryFile {
     return keep[0].length <= keep[1].length ? keep[0] : keep[1];
   }
 
+  /** The country of a call: the whole call first, then the longest prefix that fits. */
   lookup(call: string): Lookup | null {
     const full = call.toUpperCase().replace(/-(\d+|#)$/, '');
     const ex = this.exact.get(full) ?? this.exact.get(full.split('/')[0]);
@@ -128,6 +137,7 @@ export class CountryFile {
     return null;
   }
 
+  /** The country with what the rule changes. */
   private result(r: Rule, matched: string): Lookup {
     const e = r.entity;
     return {
@@ -143,13 +153,13 @@ export class CountryFile {
     return i + 1;
   }
 
-  /** Entities whose name or primary prefix matches (for SH/DXCC, filters given a country name). */
   /** The DXCC entity whose primary prefix is exactly this (not a name search like find()). */
   byPrefix(prefix: string): Entity | undefined {
     const u = prefix.toUpperCase();
     return this.entities.find(e => e.prefix.toUpperCase() === u && !e.waeOnly) ?? this.entities.find(e => e.prefix.toUpperCase() === u);
   }
 
+  /** Entities whose name or primary prefix matches (for SH/DXCC, filters given a country name). */
   find(q: string): Entity[] {
     const u = q.toUpperCase();
     return this.entities.filter(e => e.prefix.toUpperCase() === u || e.name.toUpperCase().includes(u));

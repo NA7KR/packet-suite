@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : Which flag belongs to which country.
+ *
  * Flag for each DXCC entity, keyed by cty.dat's primary prefix (it stays the
  * same when AD1C renames an entity). Values are flag-icons names (ISO 3166-1
  * alpha-2, plus gb-eng/gb-sct/gb-wls/gb-nir, sh-ac/sh-hl/sh-ta, ic, xk, un);

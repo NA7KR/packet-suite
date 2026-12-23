@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Forwarding
+ * Purpose : LZHUF compression; the code is in packages/common/src/lzhuf.ts.
  */
 
 // LZHUF is shared with DigiStation: it lives in packages/common (one copy).

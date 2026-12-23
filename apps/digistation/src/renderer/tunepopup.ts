@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The Tune window.
+ *
  * One Tune window for every digital mode: it keys a steady carrier (to set drive or an ATU), shows the SWR and ALC
  * live, and stops on its own after 30 s. High SWR is warned but still transmits, so an ATU can be adjusted; the radio's
  * own high-SWR stop still unkeys normal transmit. One shared instance, so there is one radio listener.
@@ -31,6 +34,7 @@ export function tunePopup(api: PacketApi): { open(): void } {
   return shared ??= build(api);
 }
 
+/** Makes the Tune window. */
 function build(api: PacketApi): { open(): void } {
   let dlg: HTMLDialogElement | null = null;
   let tuning = false, swr: number | null = null, high = false, alc: number | null = null;
@@ -51,6 +55,7 @@ function build(api: PacketApi): { open(): void } {
     } catch { /* the live level still applies even if saving fails */ }
   });
 
+  /** Draws the state. */
   const paint = () => {
     goBtn.textContent = tuning ? 'Stop tune' : 'Start tune';
     goBtn.classList.toggle('danger', tuning);
@@ -63,9 +68,10 @@ function build(api: PacketApi): { open(): void } {
     warn.textContent = hot ? '⚠ High SWR — still transmitting so you can adjust the ATU. Lower power or stop if it stays high.' : '';
   };
 
-  // one listener for the shared window; it only reacts while the window is open
+  // one listener for the shared window. Whether the carrier is on counts while it is closed too: its end comes after
+  // closing, and missing it would leave the button on Stop
   api.onRadio((e: RadioEvent) => {
-    if (!dlg?.open) return;
+    if (e.type !== 'tune' && !dlg?.open) return;
     if (e.type === 'tune') { tuning = e.on; if (!e.on) { swr = null; alc = null; high = false; } paint(); }
     else if (e.type === 'swr') { swr = e.swr.swr; high = e.swr.high; paint(); }
     else if (e.type === 'alc') { alc = e.alc; paint(); }
@@ -73,6 +79,7 @@ function build(api: PacketApi): { open(): void } {
 
   goBtn.onclick = () => { void api.tune(!tuning); };
 
+  /** Opens it. */
   const open = () => {
     if (!dlg) {
       dlg = document.body.appendChild(h('dialog', { class: 'modal tune-modal' }) as HTMLDialogElement);
@@ -87,8 +94,8 @@ function build(api: PacketApi): { open(): void } {
           h('label', { class: 'tune-level full' }, h('span', { class: 'note' }, 'TX level'), lvl, lvlNum),
           h('div', { class: 'full note' }, 'Keys a steady carrier to set drive or tune an ATU. It stops on its own after 30 seconds. High SWR warns but keeps transmitting so you can adjust; the radio still unkeys normal transmit on dangerous SWR.')),
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => dlg!.close() }, 'Close')));
-      // closing the window always stops the carrier, so it can never be left keyed
-      dlg.addEventListener('close', () => { if (tuning) void api.tune(false); });
+      // closing the window always stops the carrier, also when the news that it is on has not come yet
+      dlg.addEventListener('close', () => { void api.tune(false); });
       dlg.replaceChildren(form);
     }
     swr = null; alc = null; high = false; paint();

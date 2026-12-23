@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : How old a message is, for the filter and the clean-up.
+ *
  * Message age: the original date from R: lines, the "older than N days" filter condition,
  * and housekeeping counting lifetimes from arrival (default) or from the original date.
  */

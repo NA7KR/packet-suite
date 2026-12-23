@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : RTTY modem.
+ *
  * RTTY: 5-bit Baudot (ITA2, US figures), start-stop framing, two-tone FSK through the sound card.
  *
  *   character   1 start bit (space), 5 data bits (least significant first, 1 = mark), 1.5 stop bits (mark)
@@ -51,6 +54,7 @@ const ENCODE = (() => {
   return m;
 })();
 
+/** usos: unshift on space. */
 export interface BaudotOptions { usos?: boolean }
 
 /** Text to Baudot codes, with LTRS/FIGS shifts. `state` carries the shift between calls. */
@@ -73,9 +77,11 @@ export function encodeBaudot(text: string, state: { figs: boolean }, o: BaudotOp
   return out;
 }
 
+/** Baudot codes to characters; it remembers letters or figures. */
 export class BaudotDecoder {
   private figs = false;
   constructor(public usos = true) {}
+  /** Back to letters. */
   reset() { this.figs = false; }
   /** One received code: the character, or '' for a shift or nothing. */
   decode(code: number): string {
@@ -92,6 +98,7 @@ export class BaudotDecoder {
 
 export const RTTY_BITS_LIST = [5, 7, 8] as const;
 export const RTTY_PARITIES = ['none', 'even', 'odd', 'zero', 'one'] as const;
+/** The kinds of parity bit. */
 export type RttyParity = typeof RTTY_PARITIES[number];
 export const RTTY_STOPS = [1, 1.5, 2] as const;
 
@@ -129,6 +136,7 @@ export const rttyIdle = (bits?: number) => (framing({ bits }).bits === 5 ? LTRS 
 
 // ---------------------------------------------------------------- transmit
 
+/** Tones, speed and framing. */
 export interface RttyParams {
   /** audio frequency halfway between the tones, Hz */
   centerHz: number;
@@ -143,6 +151,7 @@ export interface RttyParams {
   stop?: number;
 }
 
+/** The two tones; `reverse` swaps them. */
 export function tones(p: RttyParams): { mark: number; space: number } {
   const lo = p.centerHz - p.shift / 2, hi = p.centerHz + p.shift / 2;
   return p.reverse ? { mark: hi, space: lo } : { mark: lo, space: hi };
@@ -154,6 +163,7 @@ export class RttyModulator {
   private carry = 0;          // fractional samples, so long runs keep exact bit timing
   constructor(private p: RttyParams, private rate = 48000, private level = 0.5) {}
 
+  /** Changes settings, from the next character on. */
   set(p: Partial<RttyParams> & { level?: number }) { Object.assign(this.p, p); if (p.level !== undefined) this.level = p.level; }
 
   /** Bits (1 = mark) of each code: start, the data bits, the parity bit if any, the stop bits; returned as
@@ -197,6 +207,7 @@ export class RttyModulator {
 
 // ---------------------------------------------------------------- receive
 
+/** Receiver settings. */
 export interface DemodOptions extends RttyParams {
   /** 0..1: print only characters whose bits were at least this clear (0 = everything) */
   squelch?: number;
@@ -209,17 +220,21 @@ class Boxcar {
   private i = 0;
   sum = 0;
   constructor(n: number) { this.buf = new Float64Array(Math.max(1, n)); }
+  /** Adds a value; gives the sum of the last n. */
   push(v: number) { this.sum += v - this.buf[this.i]; this.buf[this.i] = v; this.i = (this.i + 1) % this.buf.length; return this.sum; }
 }
 
+/** The energy of one tone over the last bit. */
 class ToneDetector {
   private ph = 0;
   private step: number;
   private i: Boxcar; private q: Boxcar;
+  /** `n` is a bit's length in samples. */
   constructor(freq: number, n: number, rate: number) {
     this.step = (2 * Math.PI * freq) / rate;
     this.i = new Boxcar(n); this.q = new Boxcar(n);
   }
+  /** One sample in, the energy out. */
   push(x: number): number {
     const I = this.i.push(x * Math.cos(this.ph)), Q = this.q.push(-x * Math.sin(this.ph));
     this.ph += this.step;
@@ -240,6 +255,7 @@ function asciiChar(c: number): string {
   return String.fromCharCode(c);
 }
 
+/** Audio to text; see "Receiving" at the top of this file. */
 export class RttyDemodulator {
   private o: Required<DemodOptions>;
   private mark!: ToneDetector; private space!: ToneDetector;
@@ -255,20 +271,24 @@ export class RttyDemodulator {
   private baudot: BaudotDecoder;
   quality = 0;
 
+  /** `onChar` gets each character with its quality. */
   constructor(o: DemodOptions, private onChar: (ch: string, quality: number) => void, private rate = 12000) {
     this.o = { squelch: 0, usos: true, reverse: false, bits: 5, parity: 'none', stop: 1.5, ...o };
     this.baudot = new BaudotDecoder(this.o.usos);
     this.setup();
   }
 
+  /** Changes settings; new tones or framing start the receiver over. */
   set(p: Partial<DemodOptions>) {
     const retune = ['centerHz', 'shift', 'baud', 'reverse', 'bits', 'parity', 'stop'].some(k => k in p && (p as any)[k] !== (this.o as any)[k]);
     Object.assign(this.o, p);
     this.baudot.usos = this.o.usos;
     if (retune) this.setup();
   }
+  /** The settings in use (a copy). */
   get params(): Required<DemodOptions> { return { ...this.o }; }
 
+  /** Sets up the tone detectors. */
   private setup() {
     this.spb = this.rate / this.o.baud;
     const n = Math.round(this.spb);
@@ -292,6 +312,7 @@ export class RttyDemodulator {
     return s / (2 * half + 1);
   }
 
+  /** Takes audio; each sample gives a decision between mark (+1) and space (-1). */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let k = 0; k < samples.length; k++) {
@@ -304,6 +325,7 @@ export class RttyDemodulator {
     }
   }
 
+  /** Follows the framing: mark, start bit, data bits, stop bit. */
   private step(i: number, d: number) {
     const spb = this.spb;
     switch (this.state) {

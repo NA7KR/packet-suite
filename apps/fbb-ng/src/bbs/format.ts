@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : BBS session
+ * Purpose : How message lists, message headers and dates look to a user.
  */
 import type { Message } from '../db';
 
@@ -31,11 +34,13 @@ const shortAt = (at: string) => at.split('.')[0];
 
 export const LIST_HEADER = 'Msg#   TSL   Size To     @BBS   From   Date   Subject';
 
+/** One message in a list, in the columns of LIST_HEADER. Terminal programs read these columns, so keep their widths. */
 export function listLine(m: Message): string {
   const ts = `${m.type}${m.status}`;
   return `${String(m.num).padEnd(6)} ${ts.padEnd(3)} ${String(m.size).padStart(6)} ${m.to_call.padEnd(6).slice(0, 6)} ${shortAt(m.at_bbs).padEnd(6).slice(0, 6)} ${m.from_call.padEnd(6).slice(0, 6)} ${ddmon(m.created).slice(0, 6)} ${m.subject}`.slice(0, 120);
 }
 
+/** The lines above a message when it is read. */
 export function readHeader(m: Message): string[] {
   return [
     `From: ${m.from_call}`,
@@ -49,6 +54,7 @@ export function readHeader(m: Message): string[] {
   ];
 }
 
+/** A length of time in one or two units. */
 export function fmtAge(ms: number) {
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;

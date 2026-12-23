@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : RSID on the keyboard screen.
+ *
  * End-to-end test of RSID (fldigi's mode ID) in the real app: a recording of K1ABC sending fldigi's RSID for
  * Olivia 8/250, then calling CQ on Olivia 8/250 at 1504 Hz, through Chromium's fake microphone. The keyboard
  * screen is on PSK31, with Olivia hidden in Settings → Modes and RxID set to switch: it has to name the mode,
@@ -36,6 +39,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

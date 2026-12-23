@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Alerts
+ * Purpose : Sends an alert by email or to a phone or another program.
+ *
  * Alert delivery: email over plain SMTP (on the lab VM: the local Postfix, which relays
  * like every other host) and ntfy push notifications (free phone app, ntfy.sh or self-hosted).
  * No packages needed.
@@ -25,6 +27,7 @@
 import net from 'node:net';
 import os from 'node:os';
 
+/** Where to hand in email, and who it is from. */
 export interface MailServer { host: string; port: number; from: string }
 
 /** Send one plain-text email. Resolves when the server accepted it; throws with its answer otherwise. */
@@ -83,6 +86,7 @@ export interface PushPrefs {
 /** Fields that are secrets: never sent back to the browser in full. */
 export const PUSH_SECRETS = ['pushoverUser', 'pushoverToken', 'telegramToken', 'discordUrl', 'webhookUrl'] as const;
 
+/** One request to a service; fails with what the service said. */
 async function post(url: string, body: string | URLSearchParams, headers: Record<string, string>, what: string) {
   const r = await fetch(url, { method: 'POST', body, headers, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`${what} answered ${r.status} ${(await r.text()).slice(0, 160)}`);

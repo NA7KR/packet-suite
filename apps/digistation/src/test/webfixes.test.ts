@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests earlier faults in the web interface and radio control, so they stay fixed.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -31,9 +35,13 @@ class ShiftingRig extends EventEmitter {
   mode: 'LSB' | 'DATA' | 'USB' = 'USB';
   async open() { /* */ }
   close() { /* */ }
+  /** The dial. */
   async getFreq() { return this.hz; }
+  /** Sets the dial. */
   async setFreq(hz: number) { this.hz = hz; }
+  /** The data mode. */
   async setDataMode() { return this.setMode('DATA'); }
+  /** Changes the mode; the dial moves with it, as on some radios. */
   async setMode(m: string) {
     const at = { LSB: 0, DATA: 700, USB: 1400 };
     this.hz += at[this.mode] - at[m as 'LSB'];

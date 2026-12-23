@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The NET/ROM table survives a restart.
+ *
  * The NET/ROM routing table survives a restart: saved on stop / each interval, loaded at start.
  */
 import { test } from 'node:test';

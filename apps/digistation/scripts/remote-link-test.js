@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The direct connection between phone and station.
+ *
  * Remote control without a VPN, step 1: can a browser reach the station directly (WebRTC), with a small server that only
  * introduces the two, and does transmitting stop when the link is lost?
  * There are two introduction servers, a main one and a backup: the station is on both, the phone takes the first that answers.
@@ -91,6 +94,7 @@ async function route(pc) {
   return p ? { local: c(p.localCandidateId), remote: c(p.remoteCandidateId) } : null;
 }`;
 
+/** The page the phone opens. */
 const phonePage = (urls, stun) => `<!doctype html><meta charset="utf-8"><title>Phone</title><script>${COMMON}
 const t0 = performance.now(); let done = false, server = -1;
 const L = link(${JSON.stringify(urls)}, '${stun}', 'phone', {
@@ -121,6 +125,7 @@ function channel(ch) {
 }
 </script>`;
 
+/** The station's side, in an Electron window. */
 const stationPage = (urls, stun) => `<!doctype html><meta charset="utf-8"><title>Station</title><script>${COMMON}
 const { ipcRenderer } = require('electron'); let ch, L, acked = 0, wake = null;
 function start() {
@@ -216,6 +221,7 @@ ipcMain.on('st', (_e, m) => {
 // ------------------------------------------------------------ the test
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Waits until `f` gives something; an error when it takes too long. */
 async function until(what, f, ms = 20000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const v = f(); if (v) return v; }
   throw new Error('waited too long for: ' + what);
@@ -225,6 +231,7 @@ let bad = 0;
 const check = (ok, text) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); };
 
 let phone = null, phoneNo = 0;
+/** Starts a browser as the phone. */
 function openPhone(url) {
   phone = spawn(BROWSER, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
     `--user-data-dir=${path.join(tmp, 'phone' + ++phoneNo)}`, url], { stdio: 'ignore', detached: process.platform !== 'win32' });
@@ -235,6 +242,7 @@ function phonePids() {
   const q = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(tmp)}*phone${phoneNo}*' -and $_.Name -match 'msedge|chrome' } | ForEach-Object ProcessId`;
   return spawnSync('powershell', ['-NoProfile', '-Command', q], { encoding: 'utf8' }).stdout.split(/\s+/).filter(Boolean);
 }
+/** Closes that browser. */
 function killPhone(pids = phone ? phonePids() : []) {
   if (!phone) return;
   if (process.platform === 'win32') { if (pids.length) spawnSync('taskkill', ['/F', ...pids.flatMap(p => ['/PID', p])], { stdio: 'ignore' }); }
@@ -242,6 +250,7 @@ function killPhone(pids = phone ? phonePids() : []) {
   phone = null;
 }
 
+/** The test itself. */
 async function main() {
   if (!BROWSER) throw new Error('needs Edge or Chrome');
   const stun = await stunServer(), intro = await introServer(), backup = await introServer();
@@ -253,6 +262,7 @@ async function main() {
   const win = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
   await win.loadFile(file);
 
+  /** Connects the phone anew. */
   const connect = async (meanwhile, from = url) => {
     killPhone(); seen.length = 0; intro.clear(); backup.clear();
     win.webContents.send('start'); await take('ready'); await sleep(300);

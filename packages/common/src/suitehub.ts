@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : The server side of the Settings screen, and how the apps on one computer reach each other.
+ *
  * The Settings screen's server side, the same in all four apps' web servers (sysop only):
  *
  *   GET  /api/suite                 the station, every app (on/off, running, its settings), the last apply result
@@ -66,6 +68,7 @@ export function suiteCaller(req: http.IncomingMessage, dataDir: string): string 
   return /^[A-Z0-9]{3,7}$/.test(call) ? call : null;
 }
 
+/** One request for the Settings screen. */
 export interface HubRequest {
   /** the signed-in sysop (base call) */
   call: string;
@@ -77,13 +80,16 @@ export interface HubRequest {
   res: http.ServerResponse;
 }
 
+/** What the apply step said the last time. */
 export interface ApplyResult { at: number; ok: boolean; lines: string[]; by?: string }
 
+/** The Settings screen of one app's console. The app checks that it is a sysop before it calls handle(). */
 export class SuiteHub {
   readonly dir: string;
   /** how the apply step is started (tests replace it) */
   runApply: (by: string) => void;
 
+  /** `self` = the app this runs in. */
   constructor(readonly dataDir: string, readonly self: AppKey) {
     this.dir = suiteDirFor(dataDir);
     this.runApply = by => this.startApply(by);
@@ -92,6 +98,7 @@ export class SuiteHub {
   /** Is this app part of a suite (a station file next to its data folder)? */
   get inSuite() { return fs.existsSync(path.join(this.dir, 'setup.json')) || fs.existsSync(path.join(this.dir, 'suite.key')); }
 
+  /** One request under /api/suite. */
   async handle(h: HubRequest): Promise<void> {
     const { method: m, rest } = h;
     try {
@@ -107,6 +114,7 @@ export class SuiteHub {
 
   // ---------------------------------------------------------------- overview
 
+  /** Everything the screen shows: the station and each app with its settings. */
   private async overview(h: HubRequest) {
     const call = h.call;
     const file = readStation(this.dir);
@@ -148,6 +156,7 @@ export class SuiteHub {
 
   // ---------------------------------------------------------------- station → setup.json → apply
 
+  /** Save the station and let the apply step do the rest. What was applied before is kept, so only changes are written. */
   private async saveStation(h: HubRequest): Promise<[number, unknown]> {
     const body = await readBody(h.req);
     const next = normalize(body?.station ?? {});
@@ -177,6 +186,7 @@ export class SuiteHub {
     return [200, { ok: true, applying: true }];
   }
 
+  /** What the apply step said the last time, or null. */
   applyResult(): ApplyResult | null {
     try { return JSON.parse(fs.readFileSync(path.join(this.dir, 'apply-result.json'), 'utf8')); } catch { return null; }
   }
@@ -246,6 +256,7 @@ export class SuiteHub {
     });
   }
 
+  /** Pass a request on to an app, and its answer back. */
   private async forward(h: HubRequest, to: AppKey, apiPath: string) {
     const station = readStation(this.dir) ?? normalize({ call: '' });
     const t = this.route(station, to, h.call, h);
@@ -269,12 +280,14 @@ export class SuiteHub {
     });
   }
 
+  /** Answer with JSON. */
   private json(res: http.ServerResponse, code: number, body: unknown) {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
   }
 }
 
+/** The body of a request; refused above `max` bytes. */
 async function readRaw(req: http.IncomingMessage, max = 5_000_000): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let n = 0;

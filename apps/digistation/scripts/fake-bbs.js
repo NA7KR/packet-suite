@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Demos and stand-ins
+ * Purpose : A pretend BBS, for tests without a radio.
+ *
  * Fake BBS for testing without a radio.
  *
  *   node scripts/fake-bbs.js            telnet on 2323, AGW on 18000
@@ -30,6 +33,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { encode7plus, parseAllParts, decode7plus, parseErrReport, makeCorrection } = require(path.join(__dirname, '..', 'dist', 'main', 'sevenplus.js'));
 
+/** A file that is the same at every run. */
 function makeFile() {
   const seed = crypto.createHash('sha256').update('packet-terminal').digest();
   const data = Buffer.alloc(24_000);
@@ -41,6 +45,7 @@ const FILE_NAME = 'Station Photo 2026.jpg';
 const FILE2 = Buffer.from(FILE.map((b, i) => b ^ (i & 0x55)));
 const FILE2_NAME = 'Antenna Farm.jpg';
 
+/** One caller of the BBS: login, 7PLUS and YAPP. Takes data in, answers through `write`. */
 function bbs(write, close) {
   const prompt = () => write('de N0BBS>\r');
   let state = 'user';
@@ -112,6 +117,7 @@ function bbs(write, close) {
   };
 }
 
+/** Cuts data into lines. */
 function lineSplitter(onLine) {
   let buf = '';
   return chunk => {
@@ -124,6 +130,7 @@ function lineSplitter(onLine) {
   };
 }
 
+/** The BBS on a telnet port. */
 function startTelnet(port = 2323) {
   const srv = net.createServer(sock => {
     // Send data in odd-sized chunks with small gaps, like a slow link would.
@@ -154,6 +161,7 @@ function startTelnet(port = 2323) {
   return srv;
 }
 
+/** An AGW message. */
 function agwFrame(kind, { port = 0, from = '', to = '', data = Buffer.alloc(0) } = {}) {
   const h = Buffer.alloc(36);
   h[0] = port; h[4] = kind.charCodeAt(0);
@@ -162,6 +170,7 @@ function agwFrame(kind, { port = 0, from = '', to = '', data = Buffer.alloc(0) }
   return Buffer.concat([h, data]);
 }
 
+/** The BBS behind an AGW engine. */
 function startAgw(port = 18000) {
   const srv = net.createServer(sock => {
     let rx = Buffer.alloc(0);
@@ -211,6 +220,7 @@ function startAgw(port = 18000) {
  */
 function startKiss(port = 18001) {
   const ax = require(path.join(__dirname, '..', 'dist', 'main', 'ax25.js'));
+  /** The frame as a digipeater sends it on: its path marked as used. */
   const markRepeated = buf => {
     const b = Buffer.from(buf);
     let off = 7;

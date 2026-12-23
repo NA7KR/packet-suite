@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Spots
+ * Purpose : Spots from the Reverse Beacon Network, for the users who want them.
+ *
  * Reverse Beacon Network: CW/RTTY (port 7000) and FT8/FT4 (7001) skimmer
  * spots. They go only to local users who SET/SKIMMER, never to other nodes.
  * Skimmers report the same station over and over, so each call is passed on
@@ -28,6 +30,7 @@ import type { Cluster } from './node';
 import { bus } from './bus';
 import { bandOf } from './bands';
 
+/** The connection to the skimmers. */
 export class RbnFeed {
   private socks: net.Socket[] = [];
   private stopped = false;
@@ -36,6 +39,7 @@ export class RbnFeed {
 
   constructor(private node: Cluster) {}
 
+  /** Connect, when it is switched on. */
   start() {
     const r = this.node.cfg.rbn;
     if (!r.enabled) return;
@@ -43,8 +47,10 @@ export class RbnFeed {
     if (r.ft8Port) this.open(r.host, r.ft8Port);
   }
 
+  /** Hang up and stay away. */
   stop() { this.stopped = true; for (const s of this.socks) s.destroy(); this.socks = []; }
 
+  /** One connection; it comes back a minute after a drop. */
   private open(host: string, port: number) {
     if (this.stopped) return;
     const call = (this.node.cfg.rbn.call || this.node.call).replace(/-\d+$/, '');
@@ -70,6 +76,7 @@ export class RbnFeed {
     });
   }
 
+  /** One line: when it is a spot we did not just have, give it to the node. */
   private line(l: string) {
     const m = /^DX de (\S+?):?\s+([\d.]+)\s+(\S+)\s+(.*?)\s+(\d{2})(\d{2})Z/.exec(l);
     if (!m) return;

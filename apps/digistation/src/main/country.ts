@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : Finds the country and flag of a call.
+ *
  * The sending station's country for each WSJT-X-mode decode, from cty.dat (AD1C's country file,
  * the same lookup the DX cluster windows use) and its flag.
  */
@@ -46,6 +49,7 @@ export function parseGridDat(text: string): Map<string, string> {
   return m;
 }
 
+/** The grid-to-state table, read once. Without the file no state is shown. */
 export function loadStates(file = path.join(__dirname, 'dxc', 'grid.dat')) {
   if (states) return states;
   try { states = parseGridDat(fs.readFileSync(file, 'latin1')); } catch { states = new Map(); }
@@ -58,6 +62,7 @@ export function stateOf(grid: string | undefined, file?: string): string | undef
   return loadStates(file).get(grid.slice(0, 4).toUpperCase())?.split('-')[0];
 }
 
+/** US state and county of a station, as far as known. */
 export interface UsPlace { state?: string; county?: County }
 
 /**
@@ -127,6 +132,7 @@ export function dxStatus(call: string, country: string | undefined, state: strin
   return { dx: [f.b, f.s, f.c, f.cty, f.p].includes(0) ? 'new' : 'done', b4: f };
 }
 
+/** What to add to each decode besides the country. */
 export interface CountryOptions {
   /** the log, to colour stations by worked before and confirmed */
   b4?: B4Fn;

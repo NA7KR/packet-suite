@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The main path: connect, read and decode 7PLUS.
+ *
  * End-to-end smoke test: runs the real app against the fake BBS in a throwaway
  * profile, reads a message carrying 7PLUS over Telnet and over AGW, and checks
  * the decoded files. Screenshots go to the folder given as the first argument.
@@ -92,6 +95,7 @@ const fail = msg => { console.error('SMOKE FAIL:', msg); app.exit(1); };
 // never hang: anything that throws ends the run
 process.on('uncaughtException', e => fail(e.stack || String(e)));
 setTimeout(() => fail('timed out'), 420_000).unref();
+/** Asks again and again until `fn` gives something, or gives up. */
 const waitFor = async (cond, ms = 20000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await cond()) return true;
   return false;

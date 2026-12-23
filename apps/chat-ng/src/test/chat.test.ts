@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Two whole chat servers that are linked, and a stand-in BPQ chat server.
+ *
  * End to end over telnet: two Chat-NG servers linked to each other, users on
  * both, and a fake BPQ chat server speaking the raw node protocol both ways.
  */
@@ -33,11 +35,13 @@ import { defaultConfig } from '../config';
 process.env.CHAT_QUIET = '1';
 const PA = 17601, PB = 17602, PBPQ = 17603;
 
+/** A data folder with these settings. */
 function mkData(name: string, cfg: any) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `chatng-${name}-`));
   fs.writeFileSync(path.join(dir, 'chat.json'), JSON.stringify(cfg, null, 2));
   return dir;
 }
+/** Settings for one of the chat servers. */
 function cfgFor(call: string, alias: string, port: number, links: any[]) {
   const c: any = defaultConfig();
   c.chat.call = call; c.chat.alias = alias; c.chat.sysopCall = call.replace(/-\d+$/, '');
@@ -58,14 +62,18 @@ const B = boot(mkData('b', cfgFor('BB1BB-4', 'BCHAT', PB, [
 
 after(() => { A.chat.stop(); B.chat.stop(); setTimeout(() => process.exit(0), 300).unref(); });
 
+/** A telnet user: send() types a line, wait() waits for a text. */
 class Term {
   buf = '';
   sock: net.Socket;
+  /** Connect to a chat server. */
   constructor(port: number) {
     this.sock = net.connect(port, '127.0.0.1');
     this.sock.on('data', d => { this.buf += d.toString('latin1'); });
   }
+  /** One line and Enter. */
   send(s: string) { this.sock.write(s + '\r'); }
+  /** Wait until this text has come; gives everything up to there. */
   async wait(re: RegExp, ms = 8000): Promise<string> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -75,9 +83,11 @@ class Term {
     }
     throw new Error(`timeout waiting for ${re} in: ${JSON.stringify(this.buf.slice(-400))}`);
   }
+  /** Hang up. */
   close() { this.sock.destroy(); }
 }
 
+/** Connect, and answer the questions a new user gets. */
 async function login(port: number, call: string, name: string) {
   const t = new Term(port);
   await t.wait(/Callsign : /);
@@ -89,6 +99,7 @@ async function login(port: number, call: string, name: string) {
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Wait until something is true. */
 async function until(f: () => boolean, ms = 8000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (f()) return; await sleep(50); }

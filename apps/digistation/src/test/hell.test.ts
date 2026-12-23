@@ -16,20 +16,27 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the Hell modems.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HELL_COLUMN, HELL_DOT_RATE, HELL_MODES, HellDemodulator, HellModulator, hellColumns, hellGlyph, hellName, hellShape } from '../main/hell';
 import { HELL_KEYBOARD_MODES, HELL_WIDTH_HZ } from '../shared/types';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
   return out;
 }
+/** A transmission of this text, with noise and off tune if asked. */
 function signal(text: string, o: { centerHz?: number; snrDb?: number } = {}) {
   const m = new HellModulator({ centerHz: o.centerHz ?? 1000 }, 12000, 0.5);
   const x = join([new Float32Array(1500), m.preamble(), m.text(text), m.postamble(), new Float32Array(3000)]);
@@ -39,6 +46,7 @@ function signal(text: string, o: { centerHz?: number; snrDb?: number } = {}) {
   }
   return x;
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function receive(x: Float32Array, o: { centerHz?: number; squelch?: number } = {}) {
   const cols: Uint8Array[] = [];
   const d = new HellDemodulator({ centerHz: o.centerHz ?? 1000, squelch: o.squelch ?? 0 }, c => cols.push(c));
@@ -137,6 +145,7 @@ test('engine: Feld Hell keys up, sends, echoes, keys down after <RX>, and paints
 
 // ---------------- the variants: Slow Hell, Feld Hell X5 and X9, FSK Hell-245 and -105, Hell 80
 
+/** Random numbers that are the same at every run (mulberry32). */
 function mulberry(seed: number) {
   let a = seed | 0;
   return () => {
@@ -148,6 +157,7 @@ function mulberry(seed: number) {
 }
 /** the wide modes (Hell X9 is 2.6 kHz wide) sit higher up */
 const placeOf = (mode: string) => (hellShape(mode).width > 1500 ? 1700 : 1000);
+/** A transmission in one of the other Hell modes. */
 function variant(mode: string, text: string, o: { off?: number; snrDb?: number; seed?: number } = {}) {
   const c = placeOf(mode), lead = Math.round(((12000 * HELL_COLUMN) / hellShape(mode).dotRate) * 3);
   const m = new HellModulator({ centerHz: c + (o.off ?? 0), mode }, 12000, 0.5);
@@ -158,6 +168,7 @@ function variant(mode: string, text: string, o: { off?: number; snrDb?: number; 
   }
   return x;
 }
+/** Receives it. */
 function receiveVariant(mode: string, x: Float32Array, squelch = 0) {
   const cols: Uint8Array[] = [];
   const d = new HellDemodulator({ centerHz: placeOf(mode), mode, squelch }, c => cols.push(c));
@@ -231,6 +242,7 @@ function fldigiFeld(mode: string, txfreq: number, text: string) {
   let txphacc = 0, txcounter = 0, prevsymb = 0;
   const out: number[] = [];
   const nco = (freq: number) => { const x = Math.sin(txphacc); txphacc += (2.0 * Math.PI * freq) / samplerate; if (txphacc > 2 * Math.PI) txphacc -= 2 * Math.PI; return x; };
+  /** One dot, as fldigi's transmitter shapes it. */
   const sendSymbol = (currsymb: number, nextsymb: number) => {
     let tone = txfreq, outlen = 0, Amp = 1.0;
     if (bandwidth) tone += (currsymb ? -1 : 1) * bandwidth / 2.0;

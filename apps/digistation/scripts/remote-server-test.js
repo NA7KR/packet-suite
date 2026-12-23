@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* The introduction server (remote-server/server.js) on this computer: who gets in, what is passed on, and its limits. Run: node scripts/remote-server-test.js */
+/*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The introduction server.
+ *
+ * The introduction server (remote-server/server.js) on this computer: who gets in, what is passed on, and its limits. Run: node scripts/remote-server-test.js
+ */
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const dgram = require('dgram');

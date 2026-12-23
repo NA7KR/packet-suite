@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : User session
+ * Purpose : The help texts. A new command needs one here.
  */
 /* Help texts for HELP <command>. The first line of each is the one-line summary APROPOS shows. */
 export const HELP: Record<string, string> = {

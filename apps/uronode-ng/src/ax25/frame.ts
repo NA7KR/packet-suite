@@ -15,15 +15,19 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : AX.25
+ * Purpose : AX.25 frames: take apart, put together, and check.
+ *
  * AX.25 v2.0 frames: addresses, control field (modulo 8), encode / decode,
  * and the CRC-16 (HDLC FCS) that AXUDP and AXIP carry after each frame.
  */
 
+/** A callsign and its SSID (0 to 15). */
 export interface Addr { call: string; ssid: number }
 
+/** One AX.25 frame, taken apart. `ns` and `nr` are only meant on the frame types that have them. */
 export interface Frame {
   dest: Addr;
   src: Addr;
@@ -41,6 +45,7 @@ export interface Frame {
   info?: Buffer;
 }
 
+/** The frame types of AX.25 v2; '?' is a control byte we do not know. */
 export type FrameType = 'I' | 'RR' | 'RNR' | 'REJ' | 'SABM' | 'SABME' | 'DISC' | 'DM' | 'UA' | 'FRMR' | 'UI' | 'XID' | 'TEST' | '?';
 
 export const PID_NONE = 0xf0;
@@ -62,6 +67,7 @@ export function parseCall(s: string): Addr | null {
   return { call: m[1].toUpperCase(), ssid };
 }
 
+/** The call as people write it: no "-0". */
 export function callStr(a: Addr): string { return a.ssid ? `${a.call}-${a.ssid}` : a.call; }
 
 /** Normalise "n0call-0" → "N0CALL", or '' when it is not a callsign. */
@@ -70,8 +76,13 @@ export function normCall(s: string): string {
   return a ? callStr(a) : '';
 }
 
+/** Is it the same station and SSID? Two texts that are no callsigns are never the same. */
 export function sameCall(a: string, b: string): boolean { return normCall(a) === normCall(b) && normCall(a) !== ''; }
 
+/**
+ * The 7 bytes of an address field: each letter shifted one bit up, then the SSID byte. NET/ROM and INP3 use the same
+ * form.
+ */
 export function encodeAddr(a: Addr, cbit: boolean, last: boolean, hbit = false): Buffer {
   const b = Buffer.alloc(7);
   const c = a.call.toUpperCase().padEnd(6, ' ');
@@ -80,6 +91,10 @@ export function encodeAddr(a: Addr, cbit: boolean, last: boolean, hbit = false):
   return b;
 }
 
+/**
+ * Read the 7-byte address field at `off`. `bit7` is the C bit (or "has been repeated" for a digipeater); the caller
+ * sees to it that the bytes are there.
+ */
 export function decodeAddr(b: Buffer, off: number): { a: Addr; bit7: boolean; last: boolean } {
   let call = '';
   for (let i = 0; i < 6; i++) call += String.fromCharCode((b[off + i] >> 1) & 0x7f);
@@ -87,6 +102,7 @@ export function decodeAddr(b: Buffer, off: number): { a: Addr; bit7: boolean; la
   return { a: { call: call.trim(), ssid: (s >> 1) & 0x0f }, bit7: (s & 0x80) !== 0, last: (s & 1) !== 0 };
 }
 
+/** A frame as bytes, without FCS. Throws for a type that cannot be sent. */
 export function encode(f: Frame): Buffer {
   const parts: Buffer[] = [];
   const nd = f.digis.length;
@@ -106,6 +122,10 @@ export function encode(f: Frame): Buffer {
   return Buffer.concat(parts);
 }
 
+/**
+ * Take a received frame apart (no FCS), or null when it is too short or its address field does not end. The bytes
+ * come from the air: every length is checked first.
+ */
 export function decode(b: Buffer): Frame | null {
   if (b.length < 15) return null;
   const d = decodeAddr(b, 0), s = decodeAddr(b, 7);
@@ -148,6 +168,7 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
+/** The CRC-16 of an HDLC frame. */
 export function fcs(b: Buffer): number {
   let crc = 0xffff;
   for (const x of b) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ x) & 0xff];
@@ -170,6 +191,7 @@ export function checkFcs(b: Buffer): Buffer | null {
 
 // ---------------------------------------------------------------- display (monitor)
 
+/** The frame in one line for the monitor, in the form TNCs show it. */
 export function describe(f: Frame): string {
   const path = f.digis.length ? ' via ' + f.digis.map(d => callStr(d) + (d.h ? '*' : '')).join(',') : '';
   let ctl: string = f.type;

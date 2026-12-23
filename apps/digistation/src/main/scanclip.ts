@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mode scanner
+ * Purpose : Saves and lists recordings of signals.
+ *
  * Clips of signals the mode scanner heard: 6 s of just that signal (a band-pass
  * around it) saved as a WAV, a picture of it (a spectrogram, as a PNG) and what
  * the scanner measured (JSON), in the data folder's "Scan clips" folder. Only
@@ -67,6 +70,7 @@ export function toInt16(y: Float32Array): Int16Array {
   return out;
 }
 
+/** An FFT in place; the length must be a power of two. */
 function fft(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
@@ -89,6 +93,7 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
+/** A picture's data: one row of levels for each step in time. */
 export interface Spectrogram { rows: Uint8Array[]; width: number; loHz: number; hiHz: number; rowMs: number; binHz: number }
 
 /**
@@ -140,6 +145,7 @@ export function saveClip(folder: string, x: Float32Array, d: Detection, now = ne
 
 export const writeClip = (folder: string, c: ScanClip) => fs.writeFileSync(path.join(folder, `${c.id}.json`), JSON.stringify(c, null, 2));
 
+/** What was measured for a clip. The id becomes a file name, so it may hold only safe characters. */
 export function readClip(folder: string, id: string): ScanClip | null {
   if (!/^[\w.-]+$/.test(id)) return null;
   try { return JSON.parse(fs.readFileSync(path.join(folder, `${id}.json`), 'utf8')) as ScanClip; } catch { return null; }

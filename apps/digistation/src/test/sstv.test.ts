@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the SSTV modem.
+ *
  * SSTV: every mode sent (sstvWave) and received (SstvReceiver), with its VIS code (8 bits, MMSSTV's 16, or FAX480's
  * start signal): the right mode is named, and the picture comes back close to what was sent; a sound card a little
  * fast (slant) and a signal off tune are corrected; noise finds nothing; a picture started by hand finds its lines.
@@ -74,6 +77,7 @@ function shifted(w: Float32Array, hz: number, noise: number): Float32Array {
   }
   return out;
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function receive(audio: Float32Array, start?: string): { pics: SstvPicture[]; names: string[]; rows: number } {
   const pics: SstvPicture[] = []; let rows = 0;
   const r = new SstvReceiver(RATE, { image: p => pics.push(p), rows: (_f, rs) => { rows += rs.length; } });

@@ -1,6 +1,6 @@
 /**
  * File Name sevenplus.ts
- * NA7KR Packet Suite - shared by FBB-NG and DigiStation (one copy: change it here only)
+ * NA7KR Packet Suite - Common
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Shared code
+ * Purpose : 7PLUS files. FBB-NG and DigiStation both use this copy.
+ *
  * An implementation of the 7PLUS v2.2 file format (by Axel Bauda, DG1BBQ), written from the
  * format description in docs/7plus-format.md only.
  *
@@ -151,6 +153,7 @@ function encodeCodeLine(bytes: Buffer, lineNo: number): string {
   return first67 + tailCheck(first67);
 }
 
+/** The 62 bytes of a code line and its number, or null when the check is wrong. */
 export function readCodeLine(line: string): { lineNo: number; data: Buffer } | null {
   if (line.length < 67) return null;
   for (let i = 0; i < 67; i++) {
@@ -186,6 +189,7 @@ function markerLine(text62: string, x: string): string {
   return first67 + tailCheck(first67);
 }
 
+/** Is the check character of a marker line right? */
 export function mcrcOk(line: string): boolean {
   const at = line.indexOf('\xb0\xb1');
   if (at < 0) return false;
@@ -197,6 +201,7 @@ export function mcrcOk(line: string): boolean {
 // ------------------------------------------------------------------------------------------
 // 8.3 names (section 7)
 
+/** The name as 8 + 3 characters, as the original program makes it. */
 export function dosName(file: string): { base: string; ext: string } {
   const name = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
   const dot = name.lastIndexOf('.');
@@ -218,8 +223,10 @@ function headerName(file: string): string {
 // ------------------------------------------------------------------------------------------
 // Encoding (section 5)
 
+/** One part of an encoded file, ready to send. */
 export interface EncodedPart { name: string; part: number; parts: number; text: string }
 
+/** Make the 7PLUS parts of a file. */
 export function encode(data: Buffer, fileName: string, opts: { linesPerPart?: number; timestamp?: number } = {}): EncodedPart[] {
   if (!data.length) throw new Error('7plus: cannot encode an empty file');
   const totalLines = Math.ceil(data.length / BYTES_PER_LINE);
@@ -259,6 +266,7 @@ export function encode(data: Buffer, fileName: string, opts: { linesPerPart?: nu
   return out;
 }
 
+/** The usual file name of a part: name.p01, or name.7pl for a file in one part. */
 function partFileName(base: string, part: number, parts: number): string {
   const b = base.toLowerCase();
   return parts > 1 ? `${b}.p${part.toString(16).padStart(2, '0')}` : `${b}.7pl`;
@@ -267,9 +275,12 @@ function partFileName(base: string, part: number, parts: number): string {
 // ------------------------------------------------------------------------------------------
 // Reading a part (section 6)
 
+/** What the first and last lines of a part say. */
 export interface PartHeader { part: number; parts: number; hdrName: string; length: number; blockLines: number; fullName: string; timestamp: number }
+/** A part that was read: the good lines, and how many were damaged. */
 export interface ParsedPart extends PartHeader { lines: Map<number, Buffer>; damaged: number }
 
+/** Read a part, or null when there is no good header in this text. */
 export function parsePart(text: string): ParsedPart | null {
   const lines = splitLines(text);
   let i = lines.findIndex(l => l.startsWith(' go_7+. '));
@@ -313,8 +324,10 @@ export function parsePart(text: string): ParsedPart | null {
 // ------------------------------------------------------------------------------------------
 // Error reports (section 8)
 
+/** An error report: which lines the other side misses. */
 export interface ErrReport { hdrName: string; fullName: string; blockLines: number; length: number; timestamp: number; missing: Map<number, number[]> }
 
+/** Write an error report. */
 export function makeErr(info: { hdrName: string; fullName: string; blockLines: number; length: number; timestamp: number }, missing: number[]): string {
   const bl = info.blockLines;
   const byPart = new Map<number, number[]>();
@@ -342,6 +355,7 @@ export function makeErr(info: { hdrName: string; fullName: string; blockLines: n
   return joinLines([` go_text. ${dosName(info.hdrName).base.toUpperCase()}.ERR`, ...body, `CRC ${hex(crc, 4)}`, ' stop_text.']);
 }
 
+/** Read an error report, or null. */
 export function parseErr(text: string): ErrReport | null {
   const lines = splitLines(text);
   const start = lines.findIndex(l => l.startsWith('7PLUS error report:'));
@@ -387,8 +401,10 @@ export function parseErr(text: string): ErrReport | null {
 // ------------------------------------------------------------------------------------------
 // Correction files (section 9)
 
+/** A correction file that was read. */
 export interface ParsedCor { hdrName: string; length: number; blockLines: number; timestamp: number; lines: Map<number, Buffer> }
 
+/** Write the correction file that answers an error report. */
 export function makeCor(data: Buffer, err: ErrReport, timestamp?: number): string {
   if (err.length && err.length !== data.length) throw new Error(`7plus: error report is for a ${err.length} byte file, this one has ${data.length}`);
   const bl = err.blockLines;
@@ -410,6 +426,7 @@ export function makeCor(data: Buffer, err: ErrReport, timestamp?: number): strin
   return joinLines([` go_text. ${dosName(err.hdrName).base.toUpperCase()}.COR`, ...body, `CRC ${hex(crc, 4)}`, ' stop_text.']);
 }
 
+/** Read a correction file, or null. */
 export function parseCor(text: string): ParsedCor | null {
   const lines = splitLines(text);
   const start = lines.findIndex(l => l.startsWith('7PLUS correction:'));
@@ -448,8 +465,10 @@ export function parseCor(text: string): ParsedCor | null {
 // ------------------------------------------------------------------------------------------
 // Putting a file together (section 10)
 
+/** A file put together, and the lines that still miss. */
 export interface AssembleResult { hdrName: string; fullName: string; length: number; blockLines: number; parts: number; timestamp: number; data: Buffer; missing: number[]; partsSeen: number[] }
 
+/** Put a file together from its parts and corrections. A line that is there twice counts once. */
 export function assemble(parts: ParsedPart[], cors: ParsedCor[] = []): AssembleResult | null {
   if (!parts.length) return null;
   const ref = parts.find(p => p.part === 1) ?? parts[0];
@@ -492,11 +511,13 @@ export function assemble(parts: ParsedPart[], cors: ParsedCor[] = []): AssembleR
 // ------------------------------------------------------------------------------------------
 // Finding 7PLUS pieces inside a message (section 11)
 
+/** A piece of 7PLUS found in a message. */
 export type Segment =
   | { kind: 'part'; name: string; text: string; header: ParsedPart }
   | { kind: 'cor'; name: string; text: string; cor: ParsedCor }
   | { kind: 'err'; name: string; text: string; err: ErrReport };
 
+/** Every piece of 7PLUS in a message. */
 export function scanMessage(body: string): Segment[] {
   const lines = splitLines(body);
   const out: Segment[] = [];

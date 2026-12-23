@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The DX cluster windows.
+ *
  * End-to-end test of the DX cluster windows against a real DXCluster-NG (built in
  * apps/dxcluster-ng in this repo, run under the system Node) and a fake rigctld:
  *   console  signs in by itself, shows spots, a click on a frequency tunes the radio
@@ -39,6 +42,7 @@ fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const fail = m => { console.error('CLUSTER FAIL: ' + m); cleanup(); app.exit(1); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

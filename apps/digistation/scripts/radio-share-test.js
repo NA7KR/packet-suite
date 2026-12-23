@@ -17,7 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
-/*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : Radio sharing and the SWR meter.
+ *
  * The SWR meter and radio sharing in the real app, with a simulated FTDX10 in place of the COM port, a stand-in for HRD
  * and one for rigctld. Ends by closing DigiStation while HRD has the radio keyed: it must be put back to receive.
  * Run: npx electron scripts/radio-share-test.js [folder for screenshots]
@@ -36,6 +38,7 @@ fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(50); }
@@ -45,13 +48,20 @@ const fail = m => { console.error('RADIO SHARE FAIL: ' + m); app.exit(1); };
 
 // the radio, behind the serialport module
 const radio = { tx: false, rm6: 39, log: [], open: false };
+/** Stands in for the serial port, with a radio behind it. */
 class SimPort extends EventEmitter {
+  /** The ports to choose from. */
   static async list() { return [{ path: 'COM91', friendlyName: 'CP2105: Enhanced COM Port (COM91)' }, { path: 'COM92', friendlyName: 'CP2105: Standard COM Port (COM92)' }]; }
   isOpen = false;
+  /** Opens it. */
   open(cb) { this.isOpen = radio.open = true; setImmediate(cb, null); }
+  /** Sets its control lines: nothing to do. */
   set(_o, cb) { setImmediate(cb, null); }
+  /** Everything is sent at once. */
   drain(cb) { setImmediate(cb, null); }
+  /** Closes it. */
   close(cb) { this.isOpen = radio.open = false; setImmediate(() => { cb?.(null); this.emit('close'); }); }
+  /** Answers a CAT command as the radio would. */
   write(b, cb) {
     for (const c of b.toString('latin1').match(/[^;]*;/g) ?? []) {
       radio.log.push(c);
@@ -99,6 +109,7 @@ const free = net.createServer().listen(0, '127.0.0.1', () => {
   }));
 });
 
+/** The test itself. */
 async function run() {
   const w = await waitFor(() => BrowserWindow.getAllWindows().find(x => x.isVisible()));
   w.setContentSize(1280, 820);
@@ -121,16 +132,19 @@ async function run() {
 
   // sharing, switched on in Settings
   const label = t => `[...document.querySelectorAll('#settings-dialog label')].find(l => l.textContent.startsWith('${t}')).querySelector('input')`;
+  /** Opens the Radio tab of Settings. */
   const openSettings = async () => {
     await js("document.querySelector('#open-settings').click()");
     await waitFor(() => js('!!' + label('Share the radio')));
     await js("[...document.querySelectorAll('#settings-dialog .tab-btn')].find(b => b.textContent === 'Radio').click()");
   };
+  /** Switches radio sharing on, on this port. */
   const setShare = async port => {
     await openSettings();
     await js(`${label('Share the radio')}.checked || ${label('Share the radio')}.click()`);
     await js(`${label('CAT port')}.value = '${port}'; ${label('Port for HRD')}.value = '${hrdPort}'`);
-    await js("[...document.querySelectorAll('#settings-dialog .kinds button')].find(b => b.textContent === 'Radio sharing').click()");
+    // the SWR meter's choice: Radio control has a button of the same name above it
+    await js("[...document.querySelectorAll('#settings-dialog .kinds button')].filter(b => b.textContent === 'Radio sharing').at(-1).click()");
     await js("document.querySelector('#settings-dialog button[type=submit]').click()");
     await waitFor(() => js("!document.querySelector('#settings-dialog').open"));
   };

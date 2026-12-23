@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Updating the country file.
+ *
  * Country file updates: a newer cty.dat is fetched, saved and loaded; the same version is left alone;
  * something that is not cty.dat is refused and the old file stays.
  */

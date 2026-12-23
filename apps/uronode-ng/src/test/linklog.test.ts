@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests
+ * Purpose : Which link closes are worth a line in the log.
+ *
  * Neighbour link logging: a link that closes normally (idle close, DISC from either side) and opens
  * again is not news; a link that is lost (no answer, retries used up, busy, FRMR) is.
  */

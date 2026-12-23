@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the scanner's recordings.
+ *
  * Scan clips: the band-pass keeps only the signal, the picture shows it where it
  * is, the files are saved and found again, and the AI request has the right shape.
  */
@@ -29,6 +32,7 @@ import { bandPass, clipBand, listClips, readClip, saveClip, spectrogram, askText
 import { askAi, askOpenAi, CLAUDE_DEFAULT_MODEL } from '../main/scanai';
 
 const tones = (...hz: number[]) => Float32Array.from({ length: 6 * CLIP_RATE }, (_, i) => hz.reduce((s, f) => s + Math.sin((2 * Math.PI * f * i) / CLIP_RATE), 0) / hz.length);
+/** The power at one frequency. */
 const power = (x: Float32Array, hz: number) => {
   let re = 0, im = 0;
   for (let i = 0; i < x.length; i++) { re += x[i] * Math.cos((2 * Math.PI * hz * i) / CLIP_RATE); im += x[i] * Math.sin((2 * Math.PI * hz * i) / CLIP_RATE); }

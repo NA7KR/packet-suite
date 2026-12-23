@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Radio
+ * Purpose : Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port.
+ *
  * Radio sharing: DigiStation opens a Yaesu radio's CAT port and lets Ham Radio Deluxe connect to it as raw CAT over
  * TCP (tcp://127.0.0.1:2001), while DigiStation asks the radio itself whether it transmits and what the SWR is.
  *
@@ -45,6 +48,7 @@ export interface RadioLink extends EventEmitter {
 /** Hamlib's FTDX10 table (rigs/yaesu/ftdx10.h): the meter's 0-255 and the SWR it stands for. */
 const SWR_CAL: [number, number][] = [[0, 1], [26, 1.2], [52, 1.5], [89, 2], [126, 3], [173, 4], [236, 5], [255, 25]];
 
+/** The FTDX10's raw SWR meter reading (RM6) as a ratio, interpolated in Hamlib's table. */
 export function rm6ToSwr(raw: number): number {
   if (raw <= 0) return 1;
   for (let i = 1; i < SWR_CAL.length; i++) {
@@ -94,8 +98,10 @@ export async function openCatPort(port: string, baud: number, SP = serialModule(
 
 // ---------------------------------------------------------------- sharing
 
+/** A command of DigiStation's own, waiting to be sent or for its answer. */
 interface OwnCmd { cmd: string; answer: boolean; resolve: (r: string) => void; reject: (e: Error) => void }
 
+/** A command on its way to the radio. Answers carry no address, so the order of this list says whose they are. */
 interface Sent { cmd: string; at: number; /** who asked: DigiStation itself, or that connection */ by: 'own' | net.Socket }
 
 /** commands on their way to the radio at once */
@@ -105,6 +111,7 @@ const QUESTION_MS = 1000;
 /** a longer one may be a setting, which gets no answer */
 const SETTING_MS = 150;
 
+/** `open` gives the radio's port, so tests can pass a simulated radio. */
 export interface CatShareOptions {
   open(): Promise<RadioLink>;
   port: number;
@@ -171,13 +178,17 @@ export class CatShare extends EventEmitter {
 
   constructor(private o: CatShareOptions) { super(); }
 
+  /** Whether HRD holds the radio keyed, by TX or by MOX. */
   get keyed() { return this.keyedTx || this.keyedMox; }
+  /** The port really listened on (differs from the option when that is 0, as in tests). */
   get port() { return (this.server?.address() as net.AddressInfo | null)?.port ?? this.o.port; }
 
+  /** What Settings shows about radio sharing. */
   status(): CatShareStatus {
     return { on: !!this.server, radio: !!this.link, hrd: !!this.client, port: this.port, error: this.error };
   }
 
+  /** Listens for HRD and opens the radio. A port that is in use is reported in the status, not thrown. */
   async start(): Promise<void> {
     const s = net.createServer(c => this.accept(c));
     await new Promise<void>((resolve, reject) => {
@@ -204,6 +215,7 @@ export class CatShare extends EventEmitter {
     return new Promise((resolve, reject) => { this.own.push({ cmd, answer, resolve, reject }); this.pump(); });
   }
 
+  /** Fails every command of our own that still waits, so no caller hangs. */
   private ownFail(why: string) {
     const all = [...this.own, ...(this.ownAsk ? [this.ownAsk] : [])];
     this.own = []; this.ownAsk = null;
@@ -235,6 +247,7 @@ export class CatShare extends EventEmitter {
 
   // ---- the radio
 
+  /** Opens the radio's serial port; when that fails it tries again later. */
   private async openRadio() {
     this.retry = null;
     let l: RadioLink;
@@ -258,10 +271,12 @@ export class CatShare extends EventEmitter {
     this.pump();
   }
 
+  /** One retry at a time. */
   private openLater() {
     if (!this.stopping && !this.retry) this.retry = setTimeout(() => void this.openRadio(), this.o.retryMs ?? 3000);
   }
 
+  /** The serial link broke: cleans up, tells the user and tries again. */
   private lost(why: string) {
     const l = this.link;
     if (!l) return;
@@ -274,6 +289,7 @@ export class CatShare extends EventEmitter {
     this.openLater();
   }
 
+  /** Forgets everything that was under way on the serial link. */
   private dropRadio() {
     this.link = null;
     this.rx = '';
@@ -290,6 +306,7 @@ export class CatShare extends EventEmitter {
     this.meter();
   }
 
+  /** Writes to the radio and counts writes not finished, so pump notices a port that takes no more data. */
   private write(s: string, done?: () => void) {
     const l = this.link;
     if (!l) return;
@@ -302,6 +319,7 @@ export class CatShare extends EventEmitter {
     });
   }
 
+  /** Sends one command and remembers who asked, for the answer. */
   private send(cmd: string, by: Sent['by']) {
     this.sent.push({ cmd, by, at: Date.now() });
     this.write(cmd);
@@ -313,6 +331,9 @@ export class CatShare extends EventEmitter {
     if (this.link) this.write('MX0;TX0;');
   }
 
+  /**
+   * Puts a radio that HRD left keyed back to receive, now or as soon as it is connected again. Safety: do not weaken.
+   */
   private toReceive(why: string) {
     if (!this.keyed || this.unkeying === this.keyings) return;
     if (!this.link) {
@@ -331,6 +352,7 @@ export class CatShare extends EventEmitter {
     });
   }
 
+  /** Bytes from the radio, cut into messages at each ';'. */
   private fromPort(d: string) {
     this.rx += d;
     for (let i = this.rx.indexOf(';'); i >= 0; i = this.rx.indexOf(';')) {
@@ -342,6 +364,7 @@ export class CatShare extends EventEmitter {
     this.pump();
   }
 
+  /** One message from the radio: reads our own meters from it, then passes it to whoever asked. */
   private answer(m: string) {
     const now = Date.now();
     // HRD's own questions serve here too
@@ -393,6 +416,7 @@ export class CatShare extends EventEmitter {
 
   // ---- one place decides what goes to the radio next
 
+  /** Whether the radio said within the last 2 s that it transmits. */
   private get transmitting() { return this.txState !== '0' && Date.now() - this.txSeen < 2000; }
 
   /** what we need to ask now */
@@ -404,10 +428,15 @@ export class CatShare extends EventEmitter {
     return swr ? 'RM6;' : alc ? 'RM4;' : null;
   }
 
+  /** Commands the radio is probably still busy with; ones older than their time limit no longer count. */
   private inFlight(now: number) {
     return this.sent.reduce((n, x) => n + (now - x.at < (x.cmd.length <= 3 ? QUESTION_MS : SETTING_MS) ? 1 : 0), 0);
   }
 
+  /**
+   * The heart, run by a timer and after each answer: checks the safety limits, then sends the next command, HRD's or
+   * ours.
+   */
   private pump() {
     const now = Date.now();
     if (this.ownWaits && now - this.ownSent > 250) this.ownWaits = false;
@@ -451,6 +480,7 @@ export class CatShare extends EventEmitter {
     this.meter();
   }
 
+  /** Follows HRD's commands to know whether it keyed the radio (TX, MOX) and switched auto information on. */
   private watchKeying(c: string) {
     if (/^TX[12];$/.test(c)) { this.keyedTx = true; this.keyings++; }
     else if (c === 'TX0;') this.keyedTx = false;
@@ -459,6 +489,7 @@ export class CatShare extends EventEmitter {
     else if (/^AI\d;$/.test(c)) this.autoInfo = c !== 'AI0;';
   }
 
+  /** Emits 'meter' when transmit state, SWR or ALC changed. Readings older than a second are not shown. */
   private meter() {
     const tx = !!this.link && this.transmitting;
     const swr = tx && this.swrRaw >= 0 && Date.now() - this.swrSeen < 1000 ? rm6ToSwr(this.swrRaw) : null;
@@ -471,6 +502,7 @@ export class CatShare extends EventEmitter {
 
   // ---- HRD
 
+  /** A program connects. Only one at a time: two could not tell their answers apart. */
   private accept(c: net.Socket) {
     c.on('error', () => undefined);
     if (this.client || this.stopping) { this.notice('Radio sharing: a second connection was refused', 'info'); c.destroy(); return; }
@@ -507,7 +539,9 @@ export class CatShare extends EventEmitter {
     this.changed();
   }
 
+  /** A line for the user. */
   private notice(text: string, level: 'info' | 'error') { this.emit('notice', text, level); }
+  /** Tells the settings screen that the status changed. */
   private changed() { this.emit('status', this.status()); }
 }
 

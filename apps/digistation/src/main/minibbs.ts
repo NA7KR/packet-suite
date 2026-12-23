@@ -17,24 +17,30 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mail
+ * Purpose : Lists and downloads mail on a connected BBS.
+ *
  * Mini BBS: on a connected BBS session, list the messages, keep the list, and download
  * personal mail, messages matching the user's TO / subject rules, and picked messages.
  * FBB-NG (SID [FBBNG-…]) sends them compressed with RC (one FBB B1 LZHUF block each);
- * other BBSs are read with R. Downloaded text goes through the 7PLUS collector, so
- * 7PLUS parts in mail become files by themselves.
+ * other BBSs are read with R. Before that, personal mail the user read and deleted here is
+ * killed on the BBS (K). Downloaded text goes through the 7PLUS collector, so 7PLUS parts in
+ * mail become files by themselves.
  */
 import { EventEmitter } from 'node:events';
 import type { MailEvent, MailState } from '../shared/types';
 import type { Session } from './session';
-import { MailStore, parseListing, toDownload } from './maillist';
+import { MailStore, killAnswer, parseListing, toDownload } from './maillist';
 import { SevenPlusStream, SevenPlusStore, PartEvent } from './collector';
 import { lzhufDecode } from './lzhuf';
 
 const SOH = 1, STX = 2, EOT = 4;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** Thrown inside a run when the user pressed Stop. */
 class Stopped extends Error {}
 
+/** A message FBB-NG sent compressed. */
 export interface RcMessage { num: number; ts: string; from: string; to: string; at: string; bid: string; created: number; size: number; title: string; text: string }
 
 /** Parse RC output: "#RC# …" lines and B1 blocks. Throws on a damaged block. */
@@ -89,15 +95,19 @@ const atPrompt = (t: string) => {
 };
 const atMore = (t: string) => /(more|continue|next page|<cr>|\(y\/n\)|\bY\/N\b)[^\n]{0,30}$/i.test(t.replace(/\s+$/, '').slice(-60));
 
+/** Works the BBS for the user. One run at a time for each session. */
 export class MiniBbs extends EventEmitter {
   private busy = new Set<string>();
   private stopFlag = new Set<string>();
 
   constructor(private store: MailStore, private sevenPlus: SevenPlusStore, private mycall: () => string) { super(); }
 
+  /** Whether a run is going on in this session. */
   isBusy(sessionId: string) { return this.busy.has(sessionId); }
+  /** Stops the run after the command it is waiting for. */
   stop(sessionId: string) { if (this.busy.has(sessionId)) this.stopFlag.add(sessionId); }
 
+  /** Tells the mail window, and the terminal too when the session is given. */
   private status(st: MailState, status: string, busy: boolean, s?: Session) {
     this.emit('mail', { profileId: st.profileId, status, busy } satisfies MailEvent);
     if (s && status) s.notice(`Mail: ${status}`);
@@ -124,14 +134,42 @@ export class MiniBbs extends EventEmitter {
     });
   }
 
-  /** List, then download. Safe to call again while running (ignored). */
-  async run(s: Session, why: 'connect' | 'user' = 'user'): Promise<void> {
+  /** Kill what the user read and deleted here. A message leaves the queue only when the BBS has answered for it. */
+  private async sendKills(s: Session, st: MailState, check: () => void): Promise<number> {
+    const nums = [...(st.kills ?? [])];
+    if (!nums.length) return 0;
+    this.status(st, `deleting ${nums.length} on the BBS…`, true, s);
+    let killed = 0;
+    for (const n of nums) {
+      check();
+      if (!st.kills?.includes(n)) continue;   // the user changed their mind meanwhile
+      const a = killAnswer((await this.command(s, `K ${n}`)).toString('latin1'));
+      if (!a) { s.notice(`Mail: no clear answer to "K ${n}"; will try again next time`, 'warn'); break; }
+      st.kills = (st.kills ?? []).filter(x => x !== n);
+      if (a === 'refused') s.notice(`Mail: the BBS would not delete message ${n}`, 'warn');
+      else { const row = st.rows.find(x => x.num === n); if (row) row.ts = row.ts[0] + 'K'; }
+      if (a === 'killed') killed++;
+      this.store.save(st);
+    }
+    return killed;
+  }
+
+  /** Kill, list, then download (killsOnly: just the first). Safe to call again while running (ignored). */
+  async run(s: Session, why: 'connect' | 'user' = 'user', killsOnly = false): Promise<void> {
     if (this.busy.has(s.id) || !s.connected) return;
     this.busy.add(s.id);
     this.stopFlag.delete(s.id);
     const st = this.store.get(s.profile.id, s.profile.name);
     const check = () => { if (this.stopFlag.has(s.id)) throw new Stopped(); if (!s.connected) throw new Error('link closed'); };
     try {
+      const killed = await this.sendKills(s, st, check);
+      const gone = killed ? `${killed} deleted on the BBS` : '';
+      if (killsOnly) {
+        this.status(st, gone ? `✔ ${gone}` : 'nothing deleted on the BBS', false, s);
+        if (why === 'connect') s.writeCmd('');
+        return;
+      }
+      check();
       const greet = s.greetingText();
       const fbbng = /\[FBBNG-/i.test(greet);
       const fbbFamily = fbbng || /\[FBB-/i.test(greet);
@@ -193,7 +231,7 @@ export class MiniBbs extends EventEmitter {
       }
       this.store.save(st);
       const saved = plain > wire && wire > 0 ? ` — ${(wire / 1024).toFixed(1)} kB on the link for ${(plain / 1024).toFixed(1)} kB of text` : '';
-      this.status(st, got ? `✔ ${got} downloaded${saved}` : `✔ list up to date (${st.rows.length} messages)`, false, s);
+      this.status(st, (got ? `✔ ${got} downloaded${saved}` : `✔ list up to date (${st.rows.length} messages)`) + (gone && `, ${gone}`), false, s);
       if (why === 'connect') s.writeCmd('');   // fresh prompt for the user
     } catch (e) {
       this.status(st, e instanceof Stopped ? 'stopped' : `stopped: ${(e as Error).message}`, false, s);
@@ -217,13 +255,18 @@ export class MiniBbs extends EventEmitter {
     st.flush();
   }
 
-  /** After connecting: wait for the first BBS prompt (login done), then run. */
+  /** After connecting: wait for the first BBS prompt (login done), then run. Without "On connect" only waiting deletes are sent. */
   async whenReady(s: Session) {
+    const pending = () => !!this.store.get(s.profile.id, s.profile.name).kills?.length;
+    if (!s.profile.mailAuto && !pending()) return;
     const t0 = Date.now();
     while (Date.now() - t0 < 90_000) {
       await sleep(500);
       if (!s.connected) return;
-      if (Date.now() - s.lastRx > 1500 && atPrompt(s.tailText())) { await this.run(s, 'connect'); return; }
+      if (Date.now() - s.lastRx > 1500 && atPrompt(s.tailText())) {
+        if (s.profile.mailAuto || pending()) await this.run(s, 'connect', !s.profile.mailAuto);
+        return;
+      }
     }
   }
 }

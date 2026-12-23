@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the mail list and downloads.
+ *
  * Mini BBS: list parsing, what to download, RC blocks, and a real run against FBB-NG
  * (apps/fbb-ng in this repo, if built): personal mail always, TO and subject rules,
  * picks, compressed download, 7PLUS from mail decoded, the plain R fallback.
@@ -26,7 +29,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseListLine, parseListing, toDownload, MailStore } from '../main/maillist';
+import net from 'node:net';
+import { killAnswer, parseListLine, parseListing, toDownload, MailStore } from '../main/maillist';
 import { parseRc, MiniBbs } from '../main/minibbs';
 import { lzhufEncode } from '../main/lzhuf';
 import { Session } from '../main/session';
@@ -86,6 +90,81 @@ test('RC output: lines and B1 blocks decode; NONE and END', () => {
   assert.throws(() => parseRc(bad), /checksum/);
 });
 
+test('answers to K: killed, missing, refused, or not understood', () => {
+  assert.equal(killAnswer('Msg #12 killed.\r(12) TEST BBS >'), 'killed');
+  assert.equal(killAnswer('Message #12 Killed\rde N0BBS>'), 'killed');
+  assert.equal(killAnswer('Msg #12 does not exist.\r>'), 'missing');
+  assert.equal(killAnswer('Msg #12: you can only kill your own messages.\r>'), 'refused');
+  assert.equal(killAnswer('Unknown command: K 12\rNODE>'), '');
+  assert.equal(killAnswer('bash: K: command not found\r>'), '');
+});
+
+test('delete offline: only read personal mail to me is queued, it survives a restart, Keep takes it back', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-kill-'));
+  const store = new MailStore(() => dir);
+  const st = store.get('p');
+  store.merge(st, parseListing(['1 PN 10 K7ME-5 K7EK 23-Nov mine', '2 PN 10 K7ME K7EK 23-Nov unread', '3 B$ 10 WW WW K7EK 23-Nov bull', '4 PN 10 K7XX K7EK 23-Nov other'].join('\n')));
+  for (const n of [1, 2, 3, 4]) store.saveText(st, n, 'text', false);
+  for (const n of [1, 3, 4]) store.readText('p', n);
+  store.forget('p', [1, 2, 3, 4], 'K7ME');
+  const again = new MailStore(() => dir).get('p');
+  assert.deepEqual(again.kills, [1]);
+  assert.deepEqual(toDownload(again, 'K7ME'), [2], 'a message waiting to be killed is not downloaded again');
+  store.setPicks('p', [1], true);
+  assert.deepEqual(store.get('p').kills, []);
+  assert.deepEqual(toDownload(store.get('p'), 'K7ME'), [1, 2]);
+});
+
+test('next connect sends K without "On connect"; an unclear answer keeps it waiting', async () => {
+  const seen: string[] = [];
+  let understands = false;
+  const srv = net.createServer(sock => {
+    sock.on('error', () => undefined);
+    sock.write('Welcome\rde N0BBS>\r');
+    let buf = '';
+    sock.on('data', d => {
+      buf += d.toString('latin1');
+      for (let m = /\r\n|\r|\n/.exec(buf); m; m = /\r\n|\r|\n/.exec(buf)) {
+        const l = buf.slice(0, m.index); buf = buf.slice(m.index + m[0].length);
+        if (l) seen.push(l);
+        const k = /^K (\d+)$/.exec(l);
+        sock.write(`${k ? (!understands ? 'Unknown command\r' : k[1] === '2' ? 'Message 2 not found\r' : `Message #${k[1]} Killed\r`) : ''}de N0BBS>\r`);
+      }
+    });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-kill-'));
+  const settings = { mycall: 'K7ME', auto7plus: false, logSessions: false } as unknown as Settings;
+  const profile: Profile = { id: 'p', name: 'N0BBS', kind: 'telnet', host: '127.0.0.1', port: (srv.address() as net.AddressInfo).port, eol: 'CR', charset: 'latin1' };
+  const sp = new SevenPlusStore(() => tmp, () => tmp);
+  const store = new MailStore(() => path.join(tmp, 'Mail'));
+  const st = store.get('p');
+  store.merge(st, parseListing('1 PN 10 K7ME K7EK 23-Nov a\n2 PN 10 K7ME K7EK 23-Nov b\n'));
+  for (const n of [1, 2]) { store.saveText(st, n, 'x', false); store.readText('p', n); }
+  store.forget('p', [1, 2], 'K7ME');
+  const mini = new MiniBbs(store, sp, () => 'K7ME');
+  const connect = async () => {
+    const s = new Session('s', profile, () => settings, sp, () => undefined, () => undefined, () => tmp);
+    s.start();
+    for (let i = 0; i < 50 && !s.connected; i++) await new Promise(r => setTimeout(r, 50));
+    await mini.whenReady(s);
+    s.dispose();
+  };
+  try {
+    await connect();
+    assert.deepEqual(seen, ['K 1'], 'stops at the first unclear answer');
+    assert.deepEqual(store.get('p').kills, [1, 2]);
+    understands = true; seen.length = 0;
+    await connect();
+    assert.deepEqual(seen, ['K 1', 'K 2'], 'kills only: no listing');
+    assert.deepEqual(store.get('p').kills, []);
+    assert.ok(store.get('p').rows.every(r => r.ts === 'PK'));
+    seen.length = 0;
+    await connect();
+    assert.deepEqual(seen, [], 'nothing waiting, nothing sent');
+  } finally { srv.close(); }
+});
+
 // ------------------------------------------------------------------ against the real FBB-NG
 
 const fbbMain = path.resolve(__dirname, '../../../fbb-ng/dist/main.js');
@@ -117,7 +196,7 @@ test('a real FBB-NG: list, rules, compressed download, 7PLUS from mail, then the
   for (const p of enc.parts) post({ type: 'B', from: 'K7EK', to: 'ALL', at: 'WW', subject: `7P mailtest.bin ${p.part}/${p.parts}`, body: p.lines.join('\n') });
 
   const settings = { mycall: 'K7ME', auto7plus: true, logSessions: false } as unknown as Settings;
-  const profile: Profile = { id: 'p1', name: 'TEST-1', kind: 'telnet', host: '127.0.0.1', port: 16398, loginUser: 'K7ME', eol: 'CR', charset: 'latin1' };
+  const profile: Profile = { id: 'p1', name: 'TEST-1', kind: 'telnet', host: '127.0.0.1', port: 16398, loginUser: 'K7ME', eol: 'CR', charset: 'latin1', mailAuto: true };
   const dl = path.join(tmp, 'dl'), inc = path.join(tmp, 'in');
   const sp = new SevenPlusStore(() => inc, () => dl);
   const notes: string[] = [];
@@ -155,5 +234,11 @@ test('a real FBB-NG: list, rules, compressed download, 7PLUS from mail, then the
   st = store.get('p1');
   assert.ok(st.got[plain.num] && !st.got[plain.num].compressed);
   assert.match(store.readText('p1', plain.num)!, /read with R/);
+
+  // read and deleted here: killed there on the next run, and not downloaded again
+  store.forget('p1', [plain.num], 'K7ME');
+  await mini.run(s);
+  assert.equal(fbb.bbs.store.getMessage(plain.num).status, 'K');
+  assert.ok(!store.get('p1').got[plain.num] && !store.get('p1').kills?.length);
   s.dispose();
 });

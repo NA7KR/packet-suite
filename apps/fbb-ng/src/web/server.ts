@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Web console
+ * Purpose : The BBS's web server: sign-in, the API and the live feed.
+ *
  * Web sysop console: REST API + WebSocket live feed + static UI.
  * Replaces the fbbW Windows GUI and works the same on Linux.
  */
@@ -58,16 +60,22 @@ interface Sess { call: string; expires: number; sysop: boolean; mustChange?: boo
 /** A BBS session whose terminal is a browser tab (the Terminal page). */
 class WebChannel extends Channel {
   constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  /** A line typed in the browser. */
   input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  /** Text for the browser. */
   protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  /** Nothing waits here; the web socket has its own buffer. */
   queued() { return 0; }
+  /** The terminal is closed. */
   disconnect() { this.ended('closed'); }
 }
 
+/** The web server. Users get the Terminal, Stats and My account pages; everything else is for the sysop. */
 export class WebConsole {
   private sessions = new Map<string, Sess>();
   /** the Settings screen for the whole station (packages/common suitehub.ts) */
   private suiteHub: SuiteHub | null = null;
+  /** Made when it is first needed. */
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.bbs.conf.dataDir, 'bbs')); }
   private fails = new Map<string, { n: number; until: number }>();
   private wss: WebSocketServer;
@@ -75,6 +83,7 @@ export class WebConsole {
   private pages: { id: number; call: string; text: string; ts: number }[] = [];
   private monitor: { ts: number; engine: string; port: number; from: string; to: string; text: string }[] = [];
 
+  /** Set up the server and the web socket; listen() starts it. */
   constructor(private bbs: Bbs, private fwd: Forwarder) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
@@ -101,11 +110,13 @@ export class WebConsole {
     try { fs.writeFileSync(path.join(this.bbs.conf.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only data dir */ }
   }
 
+  /** Open the port. An error (port in use) is logged and does not stop the BBS. */
   listen(bind: string, port: number) {
     this.server.on('error', e => bus.error('web', `server: ${e.message}`));
     this.server.listen(port, bind, () => bus.info('web', `sysop console on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
   }
 
+  /** Take no more visitors. */
   close() { this.server.close(); this.wss.close(); }
 
   /** First run: make sure the sysop can log in. */
@@ -134,6 +145,7 @@ export class WebConsole {
     for (const c of this.wss.clients) if (c.readyState === WebSocket.OPEN && this.wsSess.get(c)?.sysop) c.send(msg);
   }
 
+  /** Pass the program's events on to the browsers. Many channel changes at once become one message. */
   private wireBus() {
     let chTimer: NodeJS.Timeout | null = null;
     const chChanged = () => {
@@ -159,6 +171,7 @@ export class WebConsole {
     });
   }
 
+  /** One browser: a greeting with the state of now, then the Terminal page's messages. */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
@@ -183,10 +196,12 @@ export class WebConsole {
 
   // ------------------------------------------------------------ helpers
 
+  /** Who is connected. */
   private channels() {
     return [...this.bbs.channels].map(c => c.info());
   }
 
+  /** The AGW engines and whether they are up. */
   private engines() {
     return this.bbs.engines.map(e => ({ name: e.cfg.name, host: e.cfg.host, port: e.cfg.port, up: e.up, ports: e.ports, calls: e.cfg.calls }));
   }
@@ -197,6 +212,10 @@ export class WebConsole {
     return (this.bbs.cfg.web.trustProxy ?? []).includes(peer);
   }
 
+  /**
+   * The visitor's address. The forwarded one counts only from a trusted proxy, and only the last entry: that is the
+   * one the proxy added.
+   */
   private clientIp(req: http.IncomingMessage) {
     const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
     if (!this.viaProxy(req)) return peer;
@@ -204,6 +223,7 @@ export class WebConsole {
     return xff.length ? xff[xff.length - 1] : peer;
   }
 
+  /** One cookie of the request, or ''. */
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
     try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
@@ -216,6 +236,7 @@ export class WebConsole {
     return this.bbs.store.getUser(call)?.is_sysop ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
   }
 
+  /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, 'fbbsess');
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -225,12 +246,14 @@ export class WebConsole {
     return s;
   }
 
+  /** Answer with JSON. */
   private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
     const b = JSON.stringify(body);
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
     res.end(b);
   }
 
+  /** The request's JSON; refused above `max` bytes. */
   private async body(req: http.IncomingMessage, max = 2_000_000): Promise<any> {
     const chunks: Buffer[] = [];
     let n = 0;
@@ -239,6 +262,7 @@ export class WebConsole {
     return s ? JSON.parse(s) : {};
   }
 
+  /** A user without the password. */
   private publicUser(u: User) {
     const { password, ...rest } = u;
     return { ...rest, has_password: !!password };
@@ -246,6 +270,10 @@ export class WebConsole {
 
   // ------------------------------------------------------------ routing
 
+  /**
+   * Every request. The order is the protection: sign-in, then the header that other sites cannot send, then "must
+   * change the password", then what any user may do, then sysop only.
+   */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;
@@ -681,6 +709,7 @@ export class WebConsole {
     this.json(res, 404, { error: 'not found' });
   }
 
+  /** A file of the web page, never from outside its folder. Anything unknown gets the page itself. */
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
     const full = path.resolve(STATIC, rel);

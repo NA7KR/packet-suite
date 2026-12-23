@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : 7PLUS against files made by the real program, the collector and the mail servers.
+ *
  * 7PLUS: codec against files made by the real 7PLUS v2.25, the collector, automatic error
  * reports, correction files, and the REQDIR / REQFIL / 7PLSRV servers.
  */
@@ -108,6 +110,7 @@ test('error report round trip and damaged lines', () => {
 /** One data-less part as another station could send it, with a valid header check. */
 function falsePart(length: string, parts = '001', block = '200') {
   const { DIGIT_CHARS, crcOf, tailCheck, RADIX } = c7.internals;
+  /** The check at the end of a 7PLUS header line. */
   const marker = (text: string, x: string) => {
     const head = text + '\xb0\xb1\xb2' + x, all = head + DIGIT_CHARS[crcOf(head) % RADIX];
     return all + tailCheck(all.slice(0, 67));

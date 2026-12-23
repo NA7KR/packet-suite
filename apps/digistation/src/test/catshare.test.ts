@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Radio sharing with a simulated FTDX10 and a stand-in for HRD. No real radio or COM port.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests radio sharing, and that the radio is always unkeyed.
+ *
+ * Radio sharing with a simulated FTDX10 and a stand-in for HRD. No real radio or COM port.
+ */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -48,6 +53,7 @@ class SimRadio {
   private busy: string[] = [];
   private working = false;
 
+  /** Whether it transmits, for whatever reason. */
   get tx() { return this.cat || this.mox || this.mic; }
 
   open = async (): Promise<RadioLink> => {
@@ -67,6 +73,7 @@ class SimRadio {
     return l;
   };
 
+  /** Answers the commands one after another, as slowly as asked. */
   private async work() {
     if (this.working) return;
     this.working = true;
@@ -81,6 +88,7 @@ class SimRadio {
     this.working = false;
   }
 
+  /** One CAT command; gives the answer. */
   private run(c: string): string | null {
     this.log.push(c);
     if (c === 'TX;') return `TX${this.cat ? 1 : this.mox || this.mic ? 2 : 0};`;
@@ -100,19 +108,23 @@ class SimRadio {
   }
 }
 
+/** Stands in for Ham Radio Deluxe. */
 class Hrd {
   got: string[] = [];
   closed = false;
   private buf = '';
+  /** Collects what it is told. */
   constructor(readonly s: net.Socket) {
     s.on('data', d => { this.buf += d.toString('latin1'); const p = this.buf.split(';'); this.buf = p.pop()!; this.got.push(...p.map(x => x + ';')); });
     s.on('close', () => { this.closed = true; });
     s.on('error', () => undefined);
   }
+  /** Sends commands. */
   send(t: string) { this.s.write(t); }
 }
 const connectHrd = (port: number) => new Promise<Hrd>((res, rej) => { const s = net.connect(port, '127.0.0.1', () => res(new Hrd(s))); s.once('error', rej); });
 
+/** Radio sharing with a simulated radio. */
 async function setup(t: TestContext, o: { silentMs?: number; radio?: SimRadio } = {}) {
   const radio = o.radio ?? new SimRadio();
   const share = new CatShare({ open: radio.open, port: 0, retryMs: 60, silentMs: o.silentMs });

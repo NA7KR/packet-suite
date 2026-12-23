@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Stats page.
+ *
  * Stats page: messages in (personal / bulletins, written here or forwarded in), forwarded out,
  * forwarding sessions per partner, logins; what fbb.db had before is copied in once; the per-user
  * list only for the sysop, and the MySQL password never sent back to the browser.
@@ -55,6 +57,7 @@ fs.writeFileSync(path.join(dir, 'fbb.json'), JSON.stringify(cfg));
 const B = boot(dir);
 after(async () => { await B.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+/** Sign in to the web console; gives back the cookie. */
 async function signIn(call: string, password: string) {
   const r = await fetch(`http://127.0.0.1:${WEB}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ call, password }) });
   assert.equal(r.status, 200);

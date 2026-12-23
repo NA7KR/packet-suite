@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Web console
+ * Purpose : The node's web pages, one function in VIEWS for each.
  */
 'use strict';
 /* URONode-NG sysop console. Plain JS, no build step. All text goes in
@@ -23,6 +26,10 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 
+/**
+ * Make an element: attributes, "on..." handlers, then its children. Text is always put in as text, so nothing heard
+ * on the air can become HTML.
+ */
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -34,6 +41,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'checked') el.checked = !!v;
     else el.setAttribute(k, v === true ? '' : v);
   }
+  /** A child: an element, a text, a list of them, or nothing. */
   const add = k => {
     if (k === null || k === undefined || k === false) return;
     if (Array.isArray(k)) k.forEach(add);
@@ -45,6 +53,7 @@ function h(tag, attrs, ...kids) {
 
 // ------------------------------------------------------------------ api
 
+/** One request to the server. A 401 brings back the sign-in; any other error is thrown with the server's own words. */
 async function api(method, url, body) {
   const r = await fetch(url, {
     method,
@@ -59,6 +68,7 @@ async function api(method, url, body) {
 }
 const get = u => api('GET', u);
 
+/** A short message in the corner; an error stays longer. */
 function toast(text, err = false) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, text);
   $('#toasts').append(t);
@@ -71,6 +81,7 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 const pad = n => String(n).padStart(2, '0');
 const utc = t => { const d = new Date(t); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z`; };
 const utcDate = t => { const d = new Date(t); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${utc(t)}`; };
+/** How long ago, in one unit. */
 function ago(t) {
   if (!t) return 'never';
   const s = Math.max(0, (Date.now() - t) / 1000);
@@ -79,6 +90,7 @@ function ago(t) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+/** How long since, in one or two units. */
 function dur(t) {
   const s = Math.floor((Date.now() - t) / 1000);
   if (s < 60) return `${s}s`;
@@ -92,6 +104,7 @@ const pill = (ok, yes, no, warn = true) => h('span', { class: 'pill ' + (ok ? 'o
 
 const S = { me: null, status: null, view: 'dashboard', live: {}, logs: [], ws: null, termBuf: '', termOpen: false, mon: [], monOn: false };
 
+/** Back to the sign-in, and stop the live feed. */
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
@@ -110,6 +123,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', guard(async () => { await api('POST', '/api/logout', {}); showLogin(); }));
 
+/** Dark or light, remembered in this browser. */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('uro-theme', t); } catch { /* private mode */ }
@@ -138,6 +152,7 @@ function pasteLines(e, input, sendLine, { skipBlank = false } = {}) {
 
 function wsSend(o) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); }
 
+/** The live feed. It connects again after a drop, and reloads the page when the server is a new version. */
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   S.ws = ws;
@@ -168,6 +183,7 @@ function connectWs() {
   };
 }
 
+/** The numbers in the menu and the title. */
 function setStatus(s) {
   S.status = s;
   $('#node-id').textContent = `${s.alias}:${s.call}`;
@@ -190,6 +206,7 @@ function applyRole() {
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('hidden', !isSysop() && !USER_VIEWS.has(a.dataset.view));
 }
 
+/** Draw the page named in the address. Whatever the old page had live is dropped first. */
 async function render() {
   const home = isSysop() ? 'dashboard' : 'terminal';
   const v = (location.hash.replace(/^#\/?/, '') || home).split('?')[0];
@@ -211,6 +228,10 @@ function actions(...btns) { $('#top-actions').replaceChildren(...btns); }
 function card(title, body, extra) {
   return h('div', { class: 'card' }, h('div', { class: 'card-head' }, title, h('span', { class: 'spacer' }), extra), body);
 }
+/**
+ * A table from column definitions (`t` title, `f` cell, `num` right-aligned, `cls` class), or a line of text when it
+ * is empty.
+ */
 function table(cols, rows, onclick, empty = 'Nothing here yet.') {
   if (!rows.length) return h('div', { class: 'empty' }, empty);
   return h('div', { class: 'table-wrap' }, h('table', {},
@@ -225,6 +246,7 @@ $('#drawer').addEventListener('click', e => { if (e.target.id === 'drawer') clos
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 const drawerHead = (title, ...extra) => h('div', { class: 'drawer-head' }, h('h2', {}, title), ...extra, h('button', { class: 'btn ghost x', onclick: closeDrawer }, '✕'));
 
+/** One line of the log, in the browser's own time. */
 function logRow(e) {
   const d = new Date(e.ts);
   return h('div', { class: 'row' }, h('span', { class: 'muted' }, `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`),
@@ -384,6 +406,7 @@ VIEWS.heard = async view => {
 // ------------------------------------------------------------------ APRS
 
 const SVGNS = 'http://www.w3.org/2000/svg';
+/** Make an SVG element. */
 function svgEl(tag, attrs, ...kids) {
   const el = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
@@ -449,6 +472,7 @@ VIEWS.aprs = async view => {
   view.replaceChildren(...parts);
 };
 
+/** The APRS settings, filled in and saved as part of the whole settings. */
 async function aprsSettings() {
   const cfg = await get('/api/config');
   const a = cfg.aprs;
@@ -456,12 +480,14 @@ async function aprsSettings() {
   for (const n of radioPorts) if (!a.ports.some(p => p.name === n)) a.ports.push({ name: n, digi: 'off', maxHops: 2, igate: false, isToRf: false, _new: true });
   const portsBox = h('div'), beaconsBox = h('div');
   const sec = (title, ...kids) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } }, h('b', { class: 'full' }, title), ...kids);
+  /** The APRS choices of each port. */
   const drawPorts = () => portsBox.replaceChildren(...a.ports.filter(p => radioPorts.includes(p.name)).map(p => sec(`Port ${p.name}`,
     field(p, 'digi', 'Digipeater', 'select', [['off', 'Off'], ['fillin', 'Fill-in (WIDE1-1 and its own call)'], ['wide', 'Wide (WIDE1-1 and WIDEn-N)']]),
     field(p, 'maxHops', 'Largest WIDEn-N repeated (wide)', 'number'),
     field(p, 'igate', 'iGate what is heard here to APRS-IS', 'check'),
     field(p, 'isToRf', 'Send APRS-IS messages for local stations here', 'check'))));
   const newBeacon = () => ({ enabled: true, kind: 'station', name: '', lat: null, lon: null, symbol: '/#', comment: 'URONode-NG', everyMin: 30, ports: radioPorts.slice(0, 1), path: 'WIDE2-1', toIs: true });
+  /** The beacons with their fields. */
   const drawBeacons = () => beaconsBox.replaceChildren(...a.beacons.map((b, i) => sec(`Beacon ${i + 1}`,
     field(b, 'enabled', 'On', 'check'), field(b, 'kind', 'What', 'select', [['station', 'This station'], ['object', 'An object (repeater, net, event)']]),
     field(b, 'name', 'Object name (up to 9 characters)'), field(b, 'symbol', 'Symbol (table + code: /# digi, I& iGate, /r repeater)'),
@@ -585,6 +611,7 @@ VIEWS.monitor = async view => {
 function getPath(o, p) { return p.split('.').reduce((a, k) => (a == null ? a : a[k]), o); }
 function setPath(o, p, v) { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => (a[k] ??= {}), o); t[last] = v; }
 
+/** One form field tied to a value in the settings: `path` may go deeper ("perms.rf"), `kind` is the type of field. */
 function field(obj, path, label, kind = 'text', options = null, cls = '') {
   const v = getPath(obj, path);
   let input;
@@ -599,6 +626,7 @@ function field(obj, path, label, kind = 'text', options = null, cls = '') {
   return h('label', { class: cls }, label, input);
 }
 
+/** Save the whole settings. The server restarts the ports, which ends the links on them. */
 async function saveConfig(cfg) {
   const r = await api('POST', '/api/config', cfg);
   toast(r.needRestart ? 'Saved. Restart the node for callsign, alias, telnet or web changes.' : 'Saved; ports restarted.');
@@ -610,6 +638,7 @@ async function saveConfig(cfg) {
 const KIND_NAME = { axudp: 'AXUDP', 'kiss-tcp': 'KISS-TCP', sixpack: '6PACK', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor (PK-232)' };
 /** session modems (VARA, ARDOP): no AX.25 or NET/ROM settings of their own */
 const isModem = p => p.kind === 'vara' || p.kind === 'ardop' || p.kind === 'pk232';
+/** A new port of a kind with sensible values. */
 const newPort = kind => kind === 'pk232'
   ? { name: 'pactor', enabled: true, kind, description: 'HF Pactor I (PK-232)', host: '127.0.0.1', tcpPort: 8232, pactorCall: '', radio: '', pttKind: 'none', paclen: 236, maxframe: 4, frack: 7, retries: 10, quality: 0, nodesBroadcast: false, users: false, digipeat: false, beacon: '', beaconMin: 0 }
   : kind === 'ardop'
@@ -667,12 +696,14 @@ VIEWS.ports = async view => {
 
 /** A VARA port's live view: channel busy or clear, link quality, and what VARA has reported. */
 const varaBoxes = new Map();
+/** The live box of a modem port; remembered so that only this box is redrawn. */
 function varaBox(name, st) {
   const el = h('div', { style: { marginTop: '12px' } });
   varaBoxes.set(name, el);
   drawVara(el, st);
   return el;
 }
+/** Fill the live box: the channel, the link and what the modem reported. */
 function drawVara(el, st) {
   const v = st?.vara;
   if (!v) { el.replaceChildren(h('div', { class: 'muted' }, st ? 'The modem is not connected.' : 'Port off.')); return; }
@@ -689,11 +720,13 @@ function drawVara(el, st) {
       : h('div', { class: 'muted' }, st.kind === 'pk232' ? 'Nothing yet. The PK-232 reports calls in and out, connects and disconnects.' : st.kind === 'ardop' ? 'Nothing heard yet. ARDOP reports signals on the frequency, station IDs and pings it decodes, and stations calling the node (while "Stations may connect in" is on).' : 'Nothing heard yet. VARA reports signals on the frequency, VARA CQs it decodes, and stations calling the node (while "Stations may connect in" is on).'));
 }
 
+/** The form of one port. It works on a copy; nothing changes before Save. */
 function editPort(cfg, idx, isNew = false) {
   const p = JSON.parse(JSON.stringify(cfg.ports[idx]));
   p.peers ??= [];
   const sec = (title, ...kids) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, title), h('div', { class: 'card-body form-grid' }, ...kids));
   const peersBox = h('div');
+  /** The AXUDP partners with their fields. */
   const drawPeers = () => peersBox.replaceChildren(
     ...p.peers.map((x, i) => h('div', { class: 'card-body form-grid', style: { borderTop: '1px solid var(--line)' } },
       field(x, 'call', 'Peer node call (e.g. W7XYZ-2)'), field(x, 'host', 'Host name or IP (empty = learn it from their frames)'),
@@ -771,6 +804,7 @@ const mhz = k => `${(Number(k) / 1000).toFixed(4).replace(/0+$/, '').replace(/\.
 const newRadio = name => ({ name, rigKind: 'none', rigHost: '', rigPort: 0, rigMode: '', dwellSec: 60, channels: [] });
 const newChannel = () => ({ enabled: true, label: '', freqKhz: 0, ports: [], days: [], from: '', to: '' });
 
+/** What a shared radio does now. */
 function drawRadioLive(el, r) {
   if (!r) { el.replaceChildren(h('div', { class: 'muted' }, 'Not running: none of its ports is on.')); return; }
   el.replaceChildren(h('div', { class: 'kv' },
@@ -883,6 +917,7 @@ VIEWS.winlink = async view => {
 // ------------------------------------------------------------------ ROSE
 
 const roseAddr = a => a && a.length > 4 ? `${a.slice(0, 4)} ${a.slice(4)}` : a;
+/** The table of ROSE calls. */
 const roseCalls = r => table([
   { t: 'On this node', cls: 'call', f: c => c.localCall }, { t: 'With', cls: 'call', f: c => c.remoteCall }, { t: 'Address', cls: 'mono', f: c => roseAddr(c.remoteAddress) },
   { t: 'Neighbour', f: c => c.neighbour }, { t: 'State', f: c => pill(c.state === 'data', 'connected', c.state) }, { t: 'Direction', f: c => c.outgoing ? 'out' : 'in' },
@@ -963,6 +998,7 @@ VIEWS.users = async view => {
   h('div', { class: 'muted' }, 'Everyone who connects gets a record. Over telnet a password is needed (Settings → Telnet). On RF and NET/ROM the callsign is enough; sysop rights need telnet with a password or this web page.'));
 };
 
+/** The form of one user. The password is only sent when one is typed. */
 async function editUser(call) {
   const u = await get(`/api/users/${encodeURIComponent(call)}`);
   const cfg = await get('/api/config');
@@ -1002,6 +1038,7 @@ VIEWS.log = async view => {
 
 // ------------------------------------------------------------------ my account
 
+/** Choose a new password; `forced` = the sysop had set a temporary one. */
 function passwordForm(onDone, forced) {
   const f = { old: '', new: '', again: '' };
   const err = h('div', { class: 'error' });
@@ -1027,6 +1064,7 @@ VIEWS.account = async view => {
     card('Forgot your password?', h('div', { class: 'card-body muted' }, 'Ask the sysop. They set a temporary password, and you choose your own the next time you sign in.')));
 };
 
+/** Nothing else is shown until a password of their own is chosen. */
 function forcedChange() {
   $('#login').classList.add('hidden');
   $('#app').classList.add('hidden');
@@ -1039,6 +1077,7 @@ function forcedChange() {
 
 // ------------------------------------------------------------------ boot
 
+/** Signed in: show the pages this user may see. */
 async function start() {
   if (S.me?.mustChange) { forcedChange(); return; }
   $('#login').classList.add('hidden');

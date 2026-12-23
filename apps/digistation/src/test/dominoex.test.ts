@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the DominoEX modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMINO_SPEEDS, DominoDemodulator, DominoModulator, dominoDecode, dominoNibbles, dominoShape } from '../main/dominoex';
@@ -24,16 +28,19 @@ import { DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS } from '../shared/types';
 const TEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Kevin, QTH Salem OR 73! [test] 100%\n';
 const SHORT = 'CQ DE K1ABC 73\n';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
   return out;
 }
+/** Adds noise for this signal-to-noise ratio. */
 function addNoise(x: Float32Array, snrDb: number, seed = 1) {
   // SNR in 3 kHz: signal power 0.125, noise spread over 6 kHz
   const r = rng(seed), sigma = Math.sqrt((0.125 / 10 ** (snrDb / 10)) * 2);
@@ -46,6 +53,7 @@ function signal(text: string, o: { speed?: string; centerHz?: number; lead?: num
   const x = join([new Float32Array(o.lead ?? 2000), m.preamble(), m.text(text), m.postamble(), new Float32Array(9000)]);
   return o.snrDb === undefined ? x : addNoise(x, o.snrDb, o.seed);
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(x: Float32Array, o: { speed?: string; centerHz?: number; squelch?: number } = {}) {
   let text = '';
   const d = new DominoDemodulator({ speed: o.speed ?? 'DOM16', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0 }, ch => { text += ch; });
@@ -151,16 +159,19 @@ const FLDIGI_PRIMARY: number[][] = [
 ];
 const FLDIGI_SECONDARY_NUL = [6, 15, 9];
 
+/** fldigi's DominoEX transmitter, written again from its source to check ours against. */
 function fldigiDominoEx(o: { rate: number; symlen: number; doublespaced: number; txfreq: number; micro?: boolean }, text: string) {
   const NUMTONES = 18, tonespacing = (o.rate * o.doublespaced) / o.symlen, bandwidth = NUMTONES * tonespacing;
   let txprevtone = 0, txphase = 0;
   const out: number[] = [];
+  /** One tone. */
   const sendtone = (tone: number) => {
     const f = (tone + 0.5) * tonespacing + o.txfreq - bandwidth / 2;
     const phaseincr = (2 * Math.PI * f) / o.rate;
     for (let i = 0; i < o.symlen; i++) { out.push(0.5 * Math.cos(txphase)); txphase -= phaseincr; if (txphase < 0) txphase += 2 * Math.PI; }
   };
   const sendsymbol = (sym: number) => { const tone = (txprevtone + 2 + sym) % NUMTONES; txprevtone = tone; sendtone(tone); };
+  /** A character's symbols. */
   const sendcode = (code: number[]) => {
     sendsymbol(code[0]);
     for (let sym = 1; sym < 3; sym++) { if (code[sym] & 0x8) sendsymbol(code[sym]); else break; }
@@ -175,6 +186,7 @@ function fldigiDominoEx(o: { rate: number; symlen: number; doublespaced: number;
   for (let i = 0; i < 4; i++) sendidle();
   return Float32Array.from(out);
 }
+/** The audio at another sample rate. */
 function resample(x: Float32Array, from: number, to: number, tail: number) {
   const k = from / to, y = new Float32Array(Math.floor(x.length / k) + tail);
   for (let i = 0; i < x.length / k - 2; i++) { const t = i * k, j = Math.floor(t), a = t - j; y[i] = x[j] * (1 - a) + x[j + 1] * a; }

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : Every setting of the chat server with its default value, and the file they are kept in.
+ *
  * chat.json in the data directory. Created with defaults on first run and
  * editable from the web console (Settings, Links).
  */
@@ -57,6 +59,7 @@ export interface ChatLink {
   password: string;
 }
 
+/** All settings. A new one needs a default in defaultConfig() too. */
 export interface Config {
   chat: {
     /** this chat server's callsign, e.g. NA7KR-4 */
@@ -91,6 +94,7 @@ export interface Config {
   mysql: MysqlCfg;
 }
 
+/** What a new chat server starts with. */
 export function defaultConfig(): Config {
   return {
     chat: {
@@ -108,6 +112,7 @@ export function defaultConfig(): Config {
   };
 }
 
+/** Fill in $C, $A, $U and $W in a text of the sysop. */
 export function expand(text: string, c: Config, user = ''): string {
   return String(text ?? '')
     .replace(/\$W/g, '\n').replace(/\$C/g, c.chat.call).replace(/\$A/g, c.chat.alias).replace(/\$U/g, user);
@@ -124,6 +129,7 @@ function merge(base: any, over: any): any {
   return over === undefined ? base : over;
 }
 
+/** A link with every field there and the calls in upper case. */
 export function normLink(l: Partial<ChatLink>): ChatLink {
   const c: any = l.connect ?? {};
   return {
@@ -142,10 +148,12 @@ export function normLink(l: Partial<ChatLink>): ChatLink {
   };
 }
 
+/** The settings in memory and in chat.json. */
 export class ConfigStore {
   readonly file: string;
   cfg: Config;
 
+  /** Read the file, or write one with the defaults on the first start. */
   constructor(dir: string) {
     this.file = path.join(dir, 'chat.json');
     let raw: any = null;
@@ -155,12 +163,14 @@ export class ConfigStore {
     if (!raw) this.save();
   }
 
+  /** Write to a second file and rename it, so a power cut cannot leave half a file. */
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2) + '\n');
     fs.renameSync(tmp, this.file);
   }
 
+  /** New settings from the web page. */
   replace(next: Config) {
     const c = merge(defaultConfig(), next);
     c.links = (c.links ?? []).map(normLink);

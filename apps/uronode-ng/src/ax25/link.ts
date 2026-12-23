@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : AX.25
+ * Purpose : One AX.25 connection: numbering, acknowledging, sending again.
+ *
  * One AX.25 v2.0 connected-mode link (modulo 8), the layer-2 state machine
  * a TNC or the Linux kernel would normally run: SABM/UA set-up, I frames
  * with a sliding window, RR/RNR/REJ, T1 retries with polling, T3 keep-alive,
@@ -27,8 +29,10 @@ import { EventEmitter } from 'node:events';
 import { Addr, Frame, callStr, PID_NONE } from './frame';
 import type { Port } from '../transports/port';
 
+/** 'recovery' means that T1 ran out and we have asked the other end where it is; nothing new is sent meanwhile. */
 export type LinkState = 'connecting' | 'connected' | 'recovery' | 'disconnecting' | 'closed';
 
+/** What a link needs from the stack. */
 export interface LinkSink {
   /** send a frame on this link's port */
   sendFrame(port: Port, f: Frame): void;
@@ -36,12 +40,17 @@ export interface LinkSink {
   linkClosed(l: Ax25Link): void;
 }
 
+/** An I frame's contents, kept until it is acknowledged. */
 interface Sent { pid: number; data: Buffer }
 
 const T3_MS = 180_000;
 /** AXUDP: least time between a frame with one N(R) and a frame with a newer one (see out()). */
 const NR_GAP_MS = 50;
 
+/**
+ * The layer-2 state machine. `vs` is the next number to send, `va` the oldest not acknowledged, `vr` the next we
+ * expect. Emits 'connected', 'data' (pid, bytes) and 'closed' (reason).
+ */
 export class Ax25Link extends EventEmitter {
   state: LinkState = 'connecting';
   vs = 0;
@@ -73,6 +82,7 @@ export class Ax25Link extends EventEmitter {
   private held: Frame[] = [];
   private gap: NodeJS.Timeout | null = null;
 
+  /** Sends nothing yet: call connect() for an outgoing link, accept() for an incoming one. */
   constructor(
     private sink: LinkSink,
     readonly port: Port,
@@ -83,21 +93,32 @@ export class Ax25Link extends EventEmitter {
     readonly outgoing: boolean,
   ) { super(); }
 
+  /** This link's name in the stack's table. */
   get key() { return Ax25Link.key(this.port.name, callStr(this.local), callStr(this.remote)); }
+  /** The name of a link in the stack's table: port, our call, their call. */
   static key(port: string, local: string, remote: string) { return `${port}|${local}|${remote}`; }
 
+  /** Our callsign on this link; not always the node's own call. */
   get localCall() { return callStr(this.local); }
+  /** The station at the other end. */
   get remoteCall() { return callStr(this.remote); }
+  /** I frames sent and not acknowledged (modulo 8). */
   get outstanding() { return (this.vs - this.va + 8) % 8; }
+  /** Bytes not acknowledged yet, sent or waiting. A sender waits for this to go down. */
   get queued() { return this.bytesQueued; }
 
+  /** T1 from the port's "frack" setting, longer for each digipeater on the path. */
   private get t1ms() { return Math.max(1, this.port.cfg.frack) * 1000 * (1 + 2 * this.digis.length); }
+  /** How long an acknowledgement is held back for more frames or data of our own. */
   private get t2ms() { return this.port.cfg.kind === 'axudp' ? 30 : 600; }
+  /** The window: at most 7, because the numbers run from 0 to 7. */
   private get maxframe() { return Math.min(7, Math.max(1, this.port.cfg.maxframe)); }
+  /** Tries before the link is given up. */
   private get n2() { return Math.max(1, this.port.cfg.retries); }
 
   // ---------------------------------------------------------------- sending
 
+  /** A frame of this link with our N(R) of this moment. */
   private frame(type: Frame['type'], cmd: boolean, pf: boolean, extra: Partial<Frame> = {}): Frame {
     return {
       dest: this.remote, src: this.local, digis: this.digis.map(d => ({ ...d, h: false })),
@@ -132,11 +153,13 @@ export class Ax25Link extends EventEmitter {
     this.put(f);
   }
 
+  /** Hand a frame to the port now. Everything but out() and releaseHeld() must go through out(). */
   private put(f: Frame) {
     this.framesOut++;
     this.sink.sendFrame(this.port, f);
   }
 
+  /** The gap is over: send what waited, all with the newest N(R). */
   private releaseHeld() {
     const held = this.held;
     this.dropHeld();
@@ -147,6 +170,7 @@ export class Ax25Link extends EventEmitter {
     for (const f of held) this.put({ ...f, type: f.type === 'REJ' && !this.rejSent ? 'RR' : f.type, nr: this.vr });
   }
 
+  /** Throw away what waited for the gap (the link is reset or over). */
   private dropHeld() { if (this.gap) clearTimeout(this.gap); this.gap = null; this.held = []; }
 
   /** Start an outgoing connection. */
@@ -202,10 +226,12 @@ export class Ax25Link extends EventEmitter {
     this.close(reason);
   }
 
+  /** Send DISC if a disconnect was asked for and everything has been acknowledged. */
   private maybeClose() {
     if (this.closeWhenDrained && !this.txq.length && this.outstanding === 0 && (this.state === 'connected')) this.sendDisc();
   }
 
+  /** Start clearing the link down; T1 repeats the DISC until it is answered. */
   private sendDisc() {
     this.state = 'disconnecting';
     this.retries = 0;
@@ -214,6 +240,7 @@ export class Ax25Link extends EventEmitter {
     this.startT1();
   }
 
+  /** Send queued data as far as the window allows. Nothing in recovery or while the other end is busy (RNR). */
   private pump() {
     if (this.state !== 'connected' || this.peerBusy) return;
     let any = false;
@@ -239,6 +266,7 @@ export class Ax25Link extends EventEmitter {
     this.txq.unshift(...back);
   }
 
+  /** Send every unacknowledged frame again, from number `n` on. */
   private resendFrom(n: number) {
     let k = n;
     let first = true;
@@ -253,16 +281,26 @@ export class Ax25Link extends EventEmitter {
 
   // ---------------------------------------------------------------- timers
 
+  /** Wait for an answer; when it does not come, onT1 asks or sends again. */
   private startT1() { this.stopT1(); this.t1 = setTimeout(() => { this.t1 = null; this.onT1(); }, this.t1ms); }
+  /** The answer came. */
   private stopT1() { if (this.t1) clearTimeout(this.t1); this.t1 = null; }
+  /** A quiet link is polled now and then, to notice that the other end is gone. */
   private startT3() { this.stopT3(); this.t3 = setTimeout(() => { this.t3 = null; this.onT3(); }, T3_MS); }
+  /** No quiet-link check while T1 runs. */
   private stopT3() { if (this.t3) clearTimeout(this.t3); this.t3 = null; }
+  /** Acknowledge after T2, so that a burst gets one answer, or none when our own data carries it. */
   private scheduleAck() {
     if (this.t2) return;
     this.t2 = setTimeout(() => { this.t2 = null; if (this.state === 'connected' || this.state === 'recovery') this.out(this.frame('RR', false, false)); }, this.t2ms);
   }
+  /** The acknowledgement has gone out some other way. */
   private cancelT2() { if (this.t2) clearTimeout(this.t2); this.t2 = null; }
 
+  /**
+   * No answer in time: call again, or ask where the other end is. After the port's number of retries the link is
+   * given up.
+   */
   private onT1() {
     switch (this.state) {
       case 'connecting':
@@ -300,6 +338,7 @@ export class Ax25Link extends EventEmitter {
     this.startT1();
   }
 
+  /** Nothing heard for 3 minutes: ask whether the other end is still there. */
   private onT3() {
     if (this.state !== 'connected') return;
     this.state = 'recovery';
@@ -309,6 +348,7 @@ export class Ax25Link extends EventEmitter {
 
   // ---------------------------------------------------------------- receiving
 
+  /** Everything before `nr` has arrived there. False when `nr` is outside of what we have sent; it is then ignored. */
   private ackUpTo(nr: number): boolean {
     const out = this.outstanding;
     const n = (nr - this.va + 8) % 8;
@@ -325,6 +365,7 @@ export class Ax25Link extends EventEmitter {
     return true;
   }
 
+  /** A frame for this link has come in. */
   handle(f: Frame) {
     this.framesIn++;
     this.lastActivity = Date.now();
@@ -405,6 +446,10 @@ export class Ax25Link extends EventEmitter {
     this.maybeClose();
   }
 
+  /**
+   * Data. In order: pass it on and acknowledge. Behind us: only say where we are. Ahead of us: ask once (REJ) for
+   * what is missing.
+   */
   private onI(f: Frame) {
     if (this.state === 'recovery' && !f.cmd) return;
     this.ackUpTo(f.nr);
@@ -440,6 +485,7 @@ export class Ax25Link extends EventEmitter {
     this.out(this.frame('RR', false, true));
   }
 
+  /** RR, RNR or REJ: how far they are, whether they are busy, and in recovery the answer to our poll. */
   private onS(f: Frame) {
     this.peerBusy = f.type === 'RNR';
     if (f.cmd && f.pf) { this.cancelT2(); this.out(this.frame('RR', false, true)); }
@@ -465,6 +511,7 @@ export class Ax25Link extends EventEmitter {
     this.pump();
   }
 
+  /** The end of the link, once: stop all timers, forget the queue and tell the stack and the owner. */
   private close(reason: string) {
     if (this.state === 'closed') return;
     this.state = 'closed';
@@ -475,6 +522,7 @@ export class Ax25Link extends EventEmitter {
     this.emit('closed', reason);
   }
 
+  /** The link's state for the web console. */
   info() {
     return {
       port: this.port.name, local: this.localCall, remote: this.remoteCall, via: this.digis.map(callStr).join(','),

@@ -16,18 +16,24 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the CW modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CwDemodulator, CwModulator, MORSE, morseToText, textToMorse, dotMs } from '../main/cw';
 
 const TEXT = 'CQ CQ DE N0CALL N0CALL K UR RST 599 NAME BOB QTH SALEM OR = TNX 73 <SK>';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
 
+/** How the test signal is made. */
 interface Sig { wpm?: number; hz?: number; snrDb?: number; seed?: number }
 
 /** Our transmitter at 12 kHz with half a second of quiet either side, noise added (SNR in 3 kHz). */
@@ -45,6 +51,7 @@ function signal(text: string, o: Sig = {}) {
   return out;
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(audio: Float32Array, o: { wpm?: number; hz?: number; squelch?: number } = {}) {
   let text = '';
   const d = new CwDemodulator({ centerHz: o.hz ?? 700, wpm: o.wpm ?? 20, squelch: o.squelch ?? 0 }, ch => { text += ch; });

@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* The native DX cluster window part of cluster-test.js. */
+/*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : DigiStation's own cluster window, for cluster-test.js.
+ *
+ * The native DX cluster window part of cluster-test.js.
+ */
 module.exports = async function nativeTest({ mjs, others, waitFor, sleep, shot, dxcSend, dxcOut, radio }) {
   const fail = m => { throw new Error(m); };
   const watchesOnServer = async () => {

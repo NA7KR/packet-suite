@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : JS8 messages through JS8Call.
+ *
  * JS8 through JS8Call's API (Settings → Reporting → "Enable TCP Server API" and "Accept TCP Requests", port 2442):
  * a connection tab that shows directed messages (and, if asked, band activity), and sends what is typed as a JS8
  * message. JS8Call does the modem, the timing and the radio; DigiStation talks to it as one more connection.
@@ -30,6 +33,7 @@ import type { Transport } from './transports';
 export const JS8_SPEEDS: Record<string, number> = { normal: 0, fast: 1, turbo: 2, slow: 4, ultra: 8 };
 const SPEED_NAME: Record<number, string> = { 0: 'Normal', 1: 'Fast', 2: 'Turbo', 4: 'Slow', 8: 'Ultra' };
 
+/** One line of the API. */
 export interface Js8Message { type: string; value?: string; params?: Record<string, unknown> }
 
 const mhz = (hz: number) => (hz / 1e6).toFixed(6).replace(/0{1,3}$/, '');
@@ -37,6 +41,7 @@ const mhz = (hz: number) => (hz / 1e6).toFixed(6).replace(/0{1,3}$/, '');
 /** one line for the screen from what JS8Call sends, or null for what is not shown */
 export function js8Line(m: Js8Message, showActivity: boolean): { text: string; kind: 'data' | 'system' } | null {
   const p = m.params ?? {}, n = (k: string) => (typeof p[k] === 'number' ? (p[k] as number) : undefined);
+  /** SNR and audio frequency of a message, in words. */
   const where = () => {
     const snr = n('SNR'), off = n('OFFSET');
     return [snr !== undefined ? `${snr > 0 ? '+' : ''}${snr} dB` : '', off !== undefined ? `${off} Hz` : ''].filter(Boolean).join(', ');
@@ -95,6 +100,7 @@ export class Js8Transport extends EventEmitter implements Transport {
   private id = Date.now();
   constructor(private host: string, private port: number, activity = false) { super(); this.state.activity = activity; }
 
+  /** Connects, and asks for the call, the frequency and the speed. */
   open() {
     const s = net.connect({ host: this.host, port: this.port });
     this.sock = s;
@@ -122,10 +128,12 @@ export class Js8Transport extends EventEmitter implements Transport {
     s.on('close', () => { this.sock = null; this.emit('close'); });
   }
 
+  /** Sends one API message; _ID numbers it. */
   private post(m: Js8Message) {
     this.sock?.write(JSON.stringify({ type: m.type, value: m.value ?? '', params: { ...(m.params ?? {}), _ID: ++this.id } }) + '\n');
   }
 
+  /** Typed lines: each becomes a JS8 message or a command. */
   write(buf: Buffer) {
     for (const line of buf.toString('utf8').split(/\r\n|\r|\n/)) {
       const r = js8Command(line, this.state);
@@ -133,6 +141,8 @@ export class Js8Transport extends EventEmitter implements Transport {
       if (r.say) this.emit('system', r.say);
     }
   }
+  /** Always 0: JS8Call does the sending. */
   queued() { return 0; }
+  /** Closes the connection; JS8Call goes on. */
   close() { if (this.sock) this.sock.end(); else this.emit('close'); }
 }

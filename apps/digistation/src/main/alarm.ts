@@ -1,6 +1,26 @@
+/**
+ * File Name alarm.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /*
- * DigiStation — SWR alarm: a sound on a sound card and/or an Embrava Blynclight, while the SWR is over the limit.
- * Copyright (C) 2026 NA7KR. GPL-3.0-or-later; see LICENSE.
+ * Part of : Main process – Radio
+ * Purpose : The SWR alarm: sound and light.
+ *
+ * SWR alarm: a sound on a sound card and/or an Embrava Blynclight, while the SWR is over the limit.
  *
  * It only alarms: it never stops a transmission. It starts with the high-SWR warning and stops when the SWR drops
  * below the limit, the radio goes back to receive, or Silence is pressed (until the next transmission).
@@ -10,6 +30,10 @@ export { blynclightReport } from '../shared/blynclight';
 
 export const ALARM_DEFAULT = { tone: 'beep', volume: 60, color: '#ff0000', flash: 'fast', tune: 0, lightVolume: 8 } as const;
 
+/**
+ * The command for the audio window: the user's settings with every value checked and missing ones set to
+ * ALARM_DEFAULT.
+ */
 export function alarmCmd(on: boolean, a: SwrAlarmSettings | undefined): AlarmCmd {
   const color = /^#[0-9a-f]{6}$/i.test(a?.color ?? '') ? a!.color! : ALARM_DEFAULT.color;
   const clamp = (v: number | undefined, lo: number, hi: number, d: number) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v!))) : d;
@@ -29,6 +53,7 @@ export class SwrAlarm {
 
   constructor(private readonly o: { settings: () => SwrAlarmSettings | undefined; send: (c: AlarmCmd) => unknown; changed?: (on: boolean) => void }) {}
 
+  /** Whether the alarm sounds now for a real high SWR (a test does not count). */
   get on() { return this.sounding; }
 
   /** the SWR meter's state */
@@ -39,6 +64,7 @@ export class SwrAlarm {
     this.set(st.tx && st.high && !this.silenced && !!(a?.sound || a?.light));
   }
 
+  /** Silence button: ends a test, otherwise quiet until this transmission is over. */
   silence() {
     if (this.testTimer) { this.endTest(); return; }
     if (this.last.tx) this.silenced = true;
@@ -60,6 +86,7 @@ export class SwrAlarm {
     return r;
   }
 
+  /** Ends a test and goes back to what the real SWR asks for. */
   private endTest() {
     if (this.testTimer) clearTimeout(this.testTimer);
     this.testTimer = null;
@@ -74,6 +101,7 @@ export class SwrAlarm {
     this.o.send(alarmCmd(false, this.o.settings()));
   }
 
+  /** Starts or stops the alarm, only when that changes. During a test the command waits for endTest. */
   private set(on: boolean) {
     if (on === this.sounding) return;
     this.sounding = on;

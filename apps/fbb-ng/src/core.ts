@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The BBS itself: who is connected, taking in a message, and deciding where it goes.
+ *
  * The BBS itself: config + store + live channels, message posting and routing.
  */
 import { bus } from './bus';
@@ -91,6 +93,7 @@ export function wireText(m: Pick<Message, 'headers' | 'body'>): string {
   return m.headers ? `${m.headers}\n\n${body}\n` : `${body}\n`;
 }
 
+/** A new message as it comes in; post() fills in the rest. */
 export interface PostInput {
   type: MsgType;
   from: string;
@@ -105,6 +108,7 @@ export interface PostInput {
   hold?: boolean;
 }
 
+/** One BBS. main.ts makes it and hangs the other parts on it. */
 export class Bbs {
   channels = new Set<Channel>();
   /** shutting down: new connections are turned away while the open ones finish */
@@ -126,14 +130,22 @@ export class Bbs {
 
   constructor(readonly conf: ConfigStore, readonly store: Store) {}
 
+  /** The settings of now. */
   get cfg() { return this.conf.cfg; }
+  /** The call on the air, with its SSID. */
   get call() { return this.cfg.bbs.call.toUpperCase(); }
   /** the call in mail addresses, BIDs and forwarding logins: no SSID, as in FBB (NA7KR-1 on the air is NA7KR in addresses) */
   get mailCall() { return this.call.replace(/-\d+$/, ''); }
+  /** Our full address, such as W1AW.#CT.CT.USA.NOAM. */
   get hierarchy() { return (this.cfg.bbs.hierarchy || this.mailCall).toUpperCase(); }
 
+  /**
+   * The line that tells another BBS what we are and can do. The letters are read by other programs; see negotiate()
+   * in forward/fbb.ts.
+   */
   sid() { return `[${SOFTWARE.replace('-', '')}-${VERSION}-B1FHM$]`; }
 
+  /** Keep a list of who is connected, until the channel closes. */
   addChannel(ch: Channel) {
     this.channels.add(ch);
     bus.emit('channels:changed');
@@ -144,10 +156,12 @@ export class Bbs {
     });
   }
 
+  /** Every connection of a station, whatever its SSID. */
   channelsFor(call: string) {
     return [...this.channels].filter(c => baseCall(c.call) === baseCall(call));
   }
 
+  /** The partner with this call: exactly this one first, else one with the same call and another SSID. */
   partner(call: string): Partner | undefined {
     const ps = this.cfg.forwarding.partners;
     return ps.find(p => partnerKey(p.call) === partnerKey(call)) ?? ps.find(p => baseCall(p.call) === baseCall(call));
@@ -160,6 +174,10 @@ export class Bbs {
     return first === this.mailCall || first === this.call;
   }
 
+  /**
+   * The R: line this BBS puts on top of a message: when, where, our number and the BID. Other BBSs read it, so its
+   * form is fixed.
+   */
   makeRLine(num: number, bid: string, when = new Date()): string {
     const p = (n: number) => String(n).padStart(2, '0');
     const d = `${p(when.getUTCFullYear() % 100)}${p(when.getUTCMonth() + 1)}${p(when.getUTCDate())}/${p(when.getUTCHours())}${p(when.getUTCMinutes())}Z`;
@@ -184,6 +202,7 @@ export class Bbs {
     return null;
   }
 
+  /** The partners that want bulletins for this area, without the ones that had it already. */
   routeBulletin(at: string, exclude: string[]): Partner[] {
     const parts = at.toUpperCase().split('.');
     return this.cfg.forwarding.partners.filter(p =>
@@ -241,6 +260,10 @@ export class Bbs {
     return msg;
   }
 
+  /**
+   * Put a message in the queue of the right partners. A bulletin never goes back to a BBS in its R: lines; `force`
+   * (re-route by the sysop) leaves that check out.
+   */
   queueForward(msg: Message, force = false) {
     if (msg.status === 'K' || msg.status === 'A' || msg.status === 'H') return [];
     const exclude = [...rPath(msg.headers).filter(c => c !== this.call), baseCall(msg.source || '')].filter(Boolean);

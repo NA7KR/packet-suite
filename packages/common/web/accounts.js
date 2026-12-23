@@ -15,17 +15,22 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Shared web pages
+ * Purpose : The shared accounts card, and the menu to the other apps.
  */
 'use strict';
-/* Shared accounts card (Users page). The same file is in FBB-NG, DXCluster-NG, URONode-NG and Chat-NG; keep them identical.
+/* Shared accounts card (Users page). Copied into each app's web folder at build time; keep one copy.
    Uses the app's own h(), card(), api(), toast(), guard(), ago(), openDrawer(), drawerHead() and closeDrawer(). */
 
+/** The list of accounts, for a sysop. Nothing when the apps do not share them. */
 async function sharedAccountsCard(onChange) {
   const r = await api('GET', '/api/accounts');
   if (!r.enabled) return null;
   const apps = Object.keys(r.labels);
   const body = h('div');
+  /** The table. */
   const draw = list => {
     body.replaceChildren(list.length ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Call'), apps.map(a => h('th', {}, r.labels[a])), h('th', {}, 'Password'), h('th', {}, 'Changed'))),
@@ -44,6 +49,7 @@ async function sharedAccountsCard(onChange) {
     h('button', { class: 'btn small', onclick: () => { const c = prompt('Callsign:'); if (c) editSharedAccount({ call: c.trim().toUpperCase().replace(/-\d+$/, ''), apps: [r.app], hasPassword: false, isNew: true }, r, () => reload()); } }, '+ Add account'));
 }
 
+/** The form of one account. */
 function editSharedAccount(a, r, done) {
   const st = { apps: new Set(a.apps), password: '' };
   const apps = Object.keys(r.labels);
@@ -72,6 +78,7 @@ function editSharedAccount(a, r, done) {
 
 // ------------------------------------------------------------------ page addresses (Users → Shared accounts)
 
+/** The web address of each app. */
 function sharedLinksForm(r, done) {
   const l = { ...(r.links || {}) };
   return h('div', { class: 'card-body form-grid' },

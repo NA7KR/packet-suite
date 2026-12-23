@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : Two whole nodes linked by AXUDP: NODES, users, NET/ROM, applications.
+ *
  * Two URONode-NG nodes on this computer linked by AXUDP: NODES broadcasts,
  * an AX.25 user connecting into a node, and a NET/ROM circuit from one
  * node's user to the other node.
@@ -36,20 +38,27 @@ import { NetRom, NrCircuit } from '../netrom/netrom';
 
 process.env.URO_QUIET = '1';
 
+/** A user at a keyboard: type() is what they type, `out` what they see. */
 class TestChannel extends Channel {
   out = '';
   constructor(call: string) { super(call, 'test', 'local', '\n'); }
+  /** One line and Enter. */
   type(line: string) { this.feed(Buffer.from(line + '\r')); }
+  /** What the node sends to the user. */
   protected sendRaw(b: Buffer) { this.out += b.toString('latin1'); }
+  /** Nothing ever waits. */
   queued() { return 0; }
+  /** The user is gone. */
   disconnect() { this.ended('closed'); }
 }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 15000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 30)); }
 }
 
+/** Settings for one of the two nodes, with the other as its AXUDP peer. */
 function nodeConfig(call: string, alias: string, udp: number, peerCall: string, peerUdp: number): Config {
   const c = defaultConfig();
   c.node.call = call; c.node.alias = alias; c.node.sysopCall = call.replace(/-\d+$/, '');
@@ -60,6 +69,7 @@ function nodeConfig(call: string, alias: string, udp: number, peerCall: string, 
 }
 
 const dirs: string[] = [];
+/** A node in a folder of its own. */
 function start(cfg: Config) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-net-'));
   dirs.push(d);
@@ -166,6 +176,7 @@ test('an alias telnets out, answers the login prompt, and Ctrl-T comes back', as
 
 function aLink(remote: string) { return [...A.node.stack.links.values()].find(l => l.remoteCall === remote); }
 
+/** Give node A a NODES broadcast from a neighbour that does not exist. */
 async function nodesFrom(call: string, alias: string) {
   const { PID_NETROM } = await import('../ax25/frame');
   const info = Buffer.concat([Buffer.from([0xff]), Buffer.from(alias.padEnd(6, ' '), 'latin1')]);

@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Desktop program
+ * Purpose : Starts this app as a desktop program: its name, settings file, ports and boot function.
  */
 /* URONode-NG desktop app (Electron). `npm run desktop`, or the installer from `npm run dist:win`. */
 import path from 'node:path';

@@ -14,6 +14,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Part of : Installing
+# Purpose : Runs the DX cluster all the time on Windows, without the desktop app.
+#
 # Runs DXCluster-NG all the time on Windows: a scheduled task that starts at boot
 # (before anyone logs in) and restarts it if it stops with an error or a restart request.
 # Run from an elevated PowerShell in the dxcluster-ng folder:

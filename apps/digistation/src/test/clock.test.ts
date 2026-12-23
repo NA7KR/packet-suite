@@ -16,13 +16,19 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Settings → Clock: SNTP offset (against a local fake NTP server) and the system time service scripts.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the clock check.
+ *
+ * Settings → Clock: SNTP offset (against a local fake NTP server) and the system time service scripts.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { sntp, systemScript, validServer } from '../main/clock';
 
 const NTP_EPOCH = 2_208_988_800;
+/** Writes a time as NTP does. */
 function writeTs(b: Buffer, off: number, ms: number) {
   const s = ms / 1000 + NTP_EPOCH;
   b.writeUInt32BE(Math.floor(s) >>> 0, off);

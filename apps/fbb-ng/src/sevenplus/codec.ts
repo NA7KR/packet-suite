@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : 7PLUS
+ * Purpose : The 7PLUS decoder and encoder; the code is in packages/common/src/sevenplus.ts.
  */
 // The 7PLUS codec is shared with DigiStation: it lives in packages/common (one copy).
 export * from '@na7kr/packet-common/dist/sevenplus';

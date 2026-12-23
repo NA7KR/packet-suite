@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Shared web pages
+ * Purpose : The parts the Stats pages are made of: charts, tables and the buttons for the range.
  */
 'use strict';
 /* The Stats page of URONode-NG, FBB-NG and Chat-NG (the same look as DXCluster-NG's), and the
@@ -27,6 +30,7 @@ const STATS_PER = { day: 'hour', week: 'day', month: 'day', year: 'month', years
 const STATS_SVG = 'http://www.w3.org/2000/svg';
 let statsRange = 'day';
 
+/** Make an SVG element, as h() does for HTML. */
 function statsSvg(tag, attrs, ...kids) {
   const el = document.createElementNS(STATS_SVG, tag);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);

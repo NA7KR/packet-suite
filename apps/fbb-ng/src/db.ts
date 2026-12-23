@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Program core
+ * Purpose : The database: messages, users, white pages, the forwarding queue and what was heard.
+ *
  * SQLite storage (node:sqlite, no native modules, same on Windows and Linux).
  * Replaces FBB's DIRMES.SYS / INF.SYS / WP.SYS / mail folders.
  */
@@ -25,10 +27,12 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { SharedAccounts } from './accounts';
 
+/** Private, bulletin or NTS traffic. */
 export type MsgType = 'P' | 'B' | 'T';
 /** N new, Y read, F forwarded, $ bulletin, K killed, H held, A archived */
 export type MsgStatus = 'N' | 'Y' | 'F' | '$' | 'K' | 'H' | 'A';
 
+/** One message, as in the table. */
 export interface Message {
   num: number;
   type: MsgType;
@@ -51,6 +55,7 @@ export interface Message {
   changed: number;
 }
 
+/** One user, as in the table. The flags are 0 or 1. */
 export interface User {
   call: string;
   name: string;
@@ -75,11 +80,14 @@ export interface User {
   must_change: number;
 }
 
+/** One white pages entry: where a station reads its mail. */
 export interface WpEntry { call: string; home_bbs: string; name: string; zip: string; qth: string; updated: number; source: string }
+/** One message for one partner, and how far it got. */
 export interface FwdRow { num: number; partner: string; state: 'pending' | 'sent' | 'rejected' | 'held'; updated: number }
 
 const now = () => Date.now();
 
+/** Everything the BBS keeps. Times are in ms since 1970, UTC. */
 export class Store {
   db: DatabaseSync;
   /** shared accounts (Settings → accounts.file): users' passwords live there, not in this database */
@@ -97,6 +105,10 @@ export class Store {
     return { ...u, password: p.password, must_change: p.mustChange ? 1 : 0 };
   }
 
+  /**
+   * Open the database and make what is missing. A new column must be added here for old databases too, as must_change
+   * is.
+   */
   constructor(file: string, firstMsg = 1) {
     this.db = new DatabaseSync(file);
     this.db.exec(`
@@ -152,19 +164,23 @@ export class Store {
     }
   }
 
+  /** Close the database and the shared accounts. */
   close() { this.shared?.close(); this.db.close(); }
 
   // ------------------------------------------------------------ messages
 
+  /** The number the next message will get. */
   nextNumber(): number {
     const r = this.db.prepare(`SELECT seq FROM sqlite_sequence WHERE name='messages'`).get() as { seq: number } | undefined;
     return (r?.seq ?? 0) + 1;
   }
 
+  /** Did we ever have a message with this BID? This is what stops duplicates. */
   bidExists(bid: string): boolean {
     return !!this.db.prepare(`SELECT 1 FROM bids WHERE bid = ?`).get(bid.toUpperCase());
   }
 
+  /** Store a message and remember its BID. */
   addMessage(m: Omit<Message, 'num' | 'read_count' | 'size' | 'received' | 'changed'> & { received?: number }): Message {
     const size = Buffer.byteLength(m.body, 'latin1');
     const r = this.db.prepare(`INSERT INTO messages (type,status,from_call,to_call,at_bbs,bid,subject,headers,body,size,created,received,source,changed)
@@ -175,14 +191,20 @@ export class Store {
     return this.getMessage(Number(r.lastInsertRowid))!;
   }
 
+  /** One message with its text. */
   getMessage(num: number): Message | undefined {
     return this.db.prepare(`SELECT * FROM messages WHERE num = ?`).get(num) as Message | undefined;
   }
 
+  /** The message with this BID, if it is still here. */
   getByBid(bid: string): Message | undefined {
     return this.db.prepare(`SELECT * FROM messages WHERE bid = ?`).get(bid.toUpperCase()) as Message | undefined;
   }
 
+  /**
+   * Change some fields. The size and the time of the last status change follow by themselves. The field names go into
+   * the SQL: never pass on names from outside.
+   */
   updateMessage(num: number, fields: Partial<Message>) {
     const keys = Object.keys(fields).filter(k => k !== 'num');
     if (!keys.length) return;
@@ -193,17 +215,21 @@ export class Store {
       .run(...keys.map(k => f[k]), num);
   }
 
+  /** Change only the status. */
   setStatus(num: number, status: MsgStatus) { this.updateMessage(num, { status }); }
 
+  /** Remember who read it, and count it. */
   markRead(num: number, call: string) {
     this.db.prepare(`INSERT OR IGNORE INTO reads (num, call, ts) VALUES (?,?,?)`).run(num, call, now());
     this.db.prepare(`UPDATE messages SET read_count = read_count + 1 WHERE num = ?`).run(num);
   }
 
+  /** Has this user read it? */
   hasRead(num: number, call: string) {
     return !!this.db.prepare(`SELECT 1 FROM reads WHERE num = ? AND call = ?`).get(num, call);
   }
 
+  /** Who read it, and when. */
   readers(num: number): { call: string; ts: number }[] {
     return this.db.prepare(`SELECT call, ts FROM reads WHERE num = ? ORDER BY ts`).all(num) as any;
   }
@@ -233,6 +259,7 @@ export class Store {
     return this.db.prepare(sql).all(...a) as unknown as Message[];
   }
 
+  /** How many there are of each type and status: { PN: 3, "B$": 120 ... }. */
   countMessages(): Record<string, number> {
     const rows = this.db.prepare(`SELECT type, status, COUNT(*) AS n FROM messages GROUP BY type, status`).all() as any[];
     const out: Record<string, number> = {};
@@ -240,28 +267,34 @@ export class Store {
     return out;
   }
 
+  /** Remove it for good. Its BID stays, so a copy does not come back. */
   deleteMessage(num: number) { this.db.prepare(`DELETE FROM messages WHERE num = ?`).run(num); }
 
   // ------------------------------------------------------------ forwarding queue
 
+  /** Put a message in a partner's queue, unless it is there already. */
   queueFwd(num: number, partner: string, state: FwdRow['state'] = 'pending') {
     this.db.prepare(`INSERT OR IGNORE INTO fwd (num, partner, state, updated) VALUES (?,?,?,?)`).run(num, partner, state, now());
   }
 
+  /** Change where it stands with one partner. */
   setFwd(num: number, partner: string, state: FwdRow['state']) {
     this.db.prepare(`UPDATE fwd SET state = ?, updated = ? WHERE num = ? AND partner = ?`).run(state, now(), num, partner);
     if (state === 'sent') this.onFwdSent?.(num, partner);
   }
 
+  /** What waits for a partner: private mail first, then bulletins, oldest first. */
   pendingFor(partner: string): Message[] {
     return this.db.prepare(`SELECT m.* FROM fwd f JOIN messages m ON m.num = f.num
       WHERE f.partner = ? AND f.state = 'pending' AND m.status NOT IN ('K','H','A') ORDER BY m.type = 'B', m.num`).all(partner) as unknown as Message[];
   }
 
+  /** Where one message stands with every partner. */
   fwdFor(num: number): FwdRow[] {
     return this.db.prepare(`SELECT * FROM fwd WHERE num = ?`).all(num) as unknown as FwdRow[];
   }
 
+  /** How many are waiting and sent, by partner. */
   fwdCounts(): Record<string, { pending: number; sent: number }> {
     const rows = this.db.prepare(`SELECT partner, state, COUNT(*) AS n FROM fwd f JOIN messages m ON m.num = f.num
       WHERE m.status NOT IN ('K','A') GROUP BY partner, state`).all() as any[];
@@ -274,6 +307,7 @@ export class Store {
     return out;
   }
 
+  /** Is nothing waiting any more for this message? */
   allForwarded(num: number): boolean {
     const r = this.db.prepare(`SELECT COUNT(*) AS n FROM fwd WHERE num = ? AND state = 'pending'`).get(num) as { n: number };
     return r.n === 0;
@@ -281,6 +315,7 @@ export class Store {
 
   // ------------------------------------------------------------ users
 
+  /** One user, with the password from the shared accounts when they are on. */
   getUser(call: string): User | undefined {
     let r = this.db.prepare(`SELECT * FROM users WHERE call = ?`).get(call.toUpperCase()) as User | undefined;
     // a shared account made in another app's page: the first sign-in here creates the user
@@ -291,6 +326,7 @@ export class Store {
     return this.overlay(r);
   }
 
+  /** The user, made now if new. */
   ensureUser(call: string): { user: User; isNew: boolean } {
     const u = this.getUser(call);
     if (u) return { user: u, isNew: false };
@@ -298,6 +334,10 @@ export class Store {
     return { user: this.getUser(call)!, isNew: true };
   }
 
+  /**
+   * Change some fields; a password goes to the shared accounts when they are on. The field names go into the SQL:
+   * never pass on names from outside.
+   */
   updateUser(call: string, fields: Partial<User>) {
     if (this.shared && ('password' in fields || 'must_change' in fields)) {
       const u = this.db.prepare(`SELECT is_bbs, is_sysop FROM users WHERE call = ?`).get(call.toUpperCase()) as { is_bbs?: number; is_sysop?: number } | undefined;
@@ -313,18 +353,22 @@ export class Store {
       .run(...keys.map(k => (fields as any)[k]), call.toUpperCase());
   }
 
+  /** Every user, by call. */
   listUsers(): User[] {
     return (this.db.prepare(`SELECT * FROM users ORDER BY call`).all() as unknown as User[]).map(u => this.overlay(u)!);
   }
 
+  /** Remove a user here; a shared account stays. */
   deleteUser(call: string) { this.db.prepare(`DELETE FROM users WHERE call = ?`).run(call.toUpperCase()); }
 
+  /** What is stored instead of a password: scrypt with its own salt. The other apps read the same form. */
   static hashPassword(pw: string): string {
     const salt = crypto.randomBytes(16);
     const h = crypto.scryptSync(pw, salt, 32);
     return `scrypt$${salt.toString('hex')}$${h.toString('hex')}`;
   }
 
+  /** Is this the password? */
   static checkPassword(stored: string, pw: string): boolean {
     const [kind, salt, hash] = stored.split('$');
     if (kind !== 'scrypt' || !salt || !hash) return false;
@@ -334,6 +378,7 @@ export class Store {
 
   // ------------------------------------------------------------ white pages
 
+  /** The white pages entry of a station. */
   wpGet(call: string): WpEntry | undefined {
     return this.db.prepare(`SELECT * FROM wp WHERE call = ?`).get(call.toUpperCase()) as WpEntry | undefined;
   }
@@ -362,45 +407,55 @@ export class Store {
     return true;
   }
 
+  /** White pages by call, home BBS or name; * stands for anything. */
   wpSearch(pattern: string, limit = 200): WpEntry[] {
     const p = pattern.toUpperCase().replace(/\*/g, '%');
     return this.db.prepare(`SELECT * FROM wp WHERE call LIKE ? OR home_bbs LIKE ? OR name LIKE ? ORDER BY call LIMIT ?`)
       .all(p, p, p, limit) as unknown as WpEntry[];
   }
 
+  /** Entries from one source that changed after a time, for the WP updates. */
   wpChangedSince(ts: number, source: string): WpEntry[] {
     return this.db.prepare(`SELECT * FROM wp WHERE updated > ? AND source = ? ORDER BY call`).all(ts, source) as unknown as WpEntry[];
   }
 
   // ------------------------------------------------------------ connects / heard / kv
 
+  /** Someone connected; gives the number for endConnect(). */
   logConnect(call: string, port: string, kind: string): number {
     const r = this.db.prepare(`INSERT INTO connects (call, port, kind, start) VALUES (?,?,?,?)`).run(call, port, kind, now());
     return Number(r.lastInsertRowid);
   }
 
+  /** They are gone. */
   endConnect(id: number) { this.db.prepare(`UPDATE connects SET end = ? WHERE id = ?`).run(now(), id); }
 
+  /** The last connections, newest first. */
   lastConnects(limit = 20, kind?: string) {
     return this.db.prepare(`SELECT * FROM connects ${kind ? 'WHERE kind = ?' : ''} ORDER BY id DESC LIMIT ?`)
       .all(...(kind ? [kind, limit] : [limit])) as { call: string; port: string; kind: string; start: number; end: number | null }[];
   }
 
+  /** A station was heard on a port. */
   heard(call: string, port: string) {
     this.db.prepare(`INSERT INTO heard (call, port, last, count) VALUES (?,?,?,1)
       ON CONFLICT(call, port) DO UPDATE SET last = excluded.last, count = count + 1`).run(call, port, now());
   }
 
+  /** The stations heard last. */
   heardList(limit = 30) {
     return this.db.prepare(`SELECT * FROM heard ORDER BY last DESC LIMIT ?`).all(limit) as { call: string; port: string; last: number; count: number }[];
   }
 
+  /** A single remembered value. */
   kvGet(k: string): string | undefined {
     return (this.db.prepare(`SELECT v FROM kv WHERE k = ?`).get(k) as { v: string } | undefined)?.v;
   }
 
+  /** Remember a single value. */
   kvSet(k: string, v: string) { this.db.prepare(`INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)`).run(k, v); }
 
+  /** Forget old BIDs of messages that are gone. */
   purgeBids(olderThan: number) {
     return Number(this.db.prepare(`DELETE FROM bids WHERE ts < ? AND bid NOT IN (SELECT bid FROM messages)`).run(olderThan).changes);
   }

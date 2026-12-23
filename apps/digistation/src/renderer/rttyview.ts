@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The keyboard screen, for all keyboard modes.
+ *
  * The keyboard screen (RTTY, PSK31 … PSK1000, QPSK31 … QPSK500, PSK125R … PSK1000R, PSK63RC4 … PSK1000RC2, PSK63F, PSK125C12 … PSK1000C2, 8PSK125 … 8PSK1000, 8PSK125F … 8PSK1200F, OFDM500F … OFDM3500, Olivia, Contestia, JTTY, CW, THOR, DominoEX, MT63, Throb, FSQ, IFKP, NAVTEX, WEFAX, SSTV, MFSK, Hell): waterfall (click to put the tones on a signal), received text with what we sent
  * in between, the QSO line (call, reports, name, QTH, notes → Log), the typing box (live while
  * transmitting) and the macro keys F1–F8.
@@ -33,6 +36,7 @@ import { PALETTE } from './ft8view.js';
 
 const WF_MAX_HZ = 3200;
 
+/** The keyboard screen, as app.ts uses it. */
 export interface RttyView { tab: HTMLElement; view: HTMLElement; shown(): void; setMode(m: KeyboardMode): Promise<void>; refresh(): void }
 
 const CALL_RE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]{1,4})?$/;
@@ -45,6 +49,7 @@ function framingText(s: RttySettings): string {
   return `${bits} bits${parity === 'none' ? '' : `, ${parity} parity`}, ${stop} stop, `;
 }
 
+/** Makes the screen, for every keyboard mode. A new mode needs its settings row here. */
 export function createRttyView(api: PacketApi, settings: () => Settings, onClose: () => void, onActivate: () => void): RttyView {
   let st: RttyStatus | null = null;
   let loaded = false;
@@ -186,6 +191,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const key = modeHzKey(d.mode);
     void set({ mode: d.mode, ...(d.settings ?? {}), ...(key ? { [key]: Math.round(d.hz) } : {}) }, auto);
   };
+  /** Shows a mode that RSID or a VIS code named, or goes to it. */
   const detected = (d: Detection) => {
     if (d.eot) return;
     const t = new Date(d.at), when = `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}:${String(t.getUTCSeconds()).padStart(2, '0')}Z`;
@@ -284,6 +290,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   // the mode scanner: what each signal is, over it on the waterfall and in a list under it (click one to go to it)
   const scanMarks = h('div', { class: 'wf-scan' });
   const scanList = h('div', { class: 'scan-list', hidden: true });
+  /** Shows what the scanner found, or goes to it. */
   const showScan = (signals: Detection[]) => {
     // Decode: go to a sure signal of a kind set to decode, when the receiver is free; Ignore: leave it out
     const plan = st ? scanPlan(signals, rs().scanActions, tunedOf(st.settings), { now: Date.now(), userAt, transmitting: st.transmitting }) : { shown: signals };
@@ -323,6 +330,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
     void set(isMfsk() ? { mfskHz: hz } : isHell() ? { hellHz: hz } : isThor() ? { thorHz: hz } : isDomino() ? { dominoHz: hz } : isMt63() ? { mt63Hz: hz } : isThrob() ? { throbHz: hz } : isFsq() ? { fsqHz: hz } : isIfkp() ? { ifkpHz: hz } : isNavtex() ? { navtexHz: hz } : isWefax() ? { wefaxHz: hz } : isCw() ? { cwHz: hz } : isJtty() ? { jttyHz: hz } : isContestia() ? { contestiaHz: hz } : isOlivia() ? { oliviaHz: hz } : isPsk() ? { pskHz: hz } : { centerHz: hz });
   });
+  /** Adds a line to the waterfall. */
   const drawRow = (b64: string) => {
     const bin = atob(b64);
     const w = canvas.width;
@@ -342,6 +350,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const hg = hellCanvas.getContext('2d')!;
   hg.fillStyle = '#05070f';
   hg.fillRect(0, 0, hellCanvas.width, hellCanvas.height);
+  /** Adds columns to the Hell picture. */
   const drawHell = (b64: string) => {
     const bin = atob(b64);
     const n = Math.floor(bin.length / 14);
@@ -366,6 +375,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   fg.fillStyle = '#05070f';
   fg.fillRect(0, 0, WEFAX_W, WEFAX_H);
   let wefaxY = 0;
+  /** Adds lines to the WEFAX chart. */
   const drawWefax = (width: number, first: number, b64: string) => {
     const bin = atob(b64), n = Math.floor(bin.length / width);
     if (first === 0) { fg.fillStyle = '#05070f'; fg.fillRect(0, 0, WEFAX_W, WEFAX_H); wefaxY = 0; }
@@ -385,6 +395,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const sstvCanvas = h('canvas', { width: 320, height: 256, class: 'sstv-pic', title: "SSTV: the picture coming in. Each one is saved as a PNG in the data folder's SSTV folder when it ends." }) as HTMLCanvasElement;
   const sg = sstvCanvas.getContext('2d')!;
   sg.fillStyle = '#05070f'; sg.fillRect(0, 0, 320, 256);
+  /** Draws lines of an SSTV picture. */
   const drawSstv = (e: Extract<RttyEvent, { type: 'sstv' }>) => {
     if (e.first === 0) {
       if (sstvCanvas.width !== e.width || sstvCanvas.height !== e.height) { sstvCanvas.width = e.width; sstvCanvas.height = e.height; }
@@ -403,6 +414,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const rx = h('div', { class: 'rtty-rx', title: 'Double-click a call to put it in the QSO line' });
   let rxSpan: HTMLElement | null = null, rxKind = '';
   const stickToEnd = () => rx.scrollTop + rx.clientHeight >= rx.scrollHeight - 40;
+  /** Adds received or sent text. */
   const addText = (t: string, kind: 'rx' | 'tx') => {
     const stick = stickToEnd();
     if (!rxSpan || rxKind !== kind) {
@@ -450,6 +462,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       EXCH: (rs().exch ?? '').toUpperCase(),
     };
   };
+  /** Fills in a macro's fields, such as MYCALL. */
   const fill = (text: string) => text.replace(/<([A-Z]+)>/gi, (all, k: string) => {
     const key = k.toUpperCase();
     if (key === 'TX' || key === 'RX') return `<${key}>`;
@@ -457,6 +470,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     if (key === 'TIME') return new Date().toISOString().slice(11, 16).replace(':', '') + 'Z';
     return fields()[key] ?? all;
   });
+  /** Sends text; starts the receiver first if needed. */
   const send = async (text: string) => {
     try {
       if (!st?.running) st = await api.rttyStart();
@@ -464,6 +478,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     } catch (e) { toast(clean(e), 'err'); }
   };
   const macroBar = h('div', { class: 'rtty-macros' });
+  /** Draws the macro buttons. */
   const drawMacros = () => macroBar.replaceChildren(
     ...rs().macros.slice(0, 8).map((m, i) => h('button', { title: m.text.replace(/\n/g, ' ⏎ '), onclick: () => void send(fill(m.text)) },
       h('b', {}, `F${i + 1}`), ` ${m.label}`)),
@@ -528,6 +543,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     if (m) { e.preventDefault(); const mac = rs().macros[Number(m[1]) - 1]; if (mac) void send(fill(mac.text)); }
   });
 
+  /** The dialog for the macros. */
   function editMacros() {
     const dlg = h('dialog', { class: 'modal' }) as HTMLDialogElement;
     const s = rs();

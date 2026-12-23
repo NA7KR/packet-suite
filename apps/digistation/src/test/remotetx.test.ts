@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* Whose transmission it is (main/remote.ts), with the real FT8 transmitter; and the station's key. Electron is not here, so a stand-in is. */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests transmitting from a phone, and that it stops.
+ *
+ * Whose transmission it is (main/remote.ts), with the real FT8 transmitter; and the station's key. Electron is not here, so a stand-in is.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
