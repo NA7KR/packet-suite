@@ -35,6 +35,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-freq-'));
 const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');   // a PC without a sound card too
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
@@ -84,7 +85,7 @@ async function run() {
   await waitFor(() => js("!!document.querySelector('#open-freedv')?.onclick"));
   const bar = () => js(`(() => { const b = document.querySelector('.view.active .freq-bar'); if (!b) return null;
     const s = b.querySelector('select'), st = b.querySelector('.freq-state');
-    return { list: [...s.options].map(o => o.text), value: s.value, canTune: !s.disabled && !!b.querySelector('.freq-type') && !!b.querySelector('.freq-knob'), state: st.hidden ? '' : st.textContent, cls: st.className, hint: b.querySelector('.note').textContent, right: b.scrollWidth <= b.clientWidth }; })()`);
+    return { list: [...s.options].map(o => o.text), value: s.value, canTune: !s.disabled && !!b.querySelector('.freq-type') && !!b.querySelector('.freq-knob'), state: st.hidden ? '' : st.textContent, cls: st.className, hint: b.querySelector(':scope > .note').textContent, right: b.scrollWidth <= b.clientWidth }; })()`);
   /** Chooses a country in Settings. */
   const country = async code => {
     await js("document.querySelector('#open-settings').click()");
