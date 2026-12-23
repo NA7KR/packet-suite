@@ -871,6 +871,8 @@ export type RadioEvent =
   | { type: 'share'; status: CatShareStatus }
   /** the radio's ALC while transmitting, 0-100 % of its meter (radio sharing only); null when not known */
   | { type: 'alc'; tx: boolean; alc: number | null }
+  /** a deliberate carrier Tune started or stopped */
+  | { type: 'tune'; on: boolean }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
 
 export interface Ft8Qso {
@@ -1271,6 +1273,10 @@ export interface PacketApi {
   onFreedv(cb: (e: FreeDvEvent) => void): void;
   /** put the radio on a frequency (the mode screens' usual ones); not while transmitting */
   rigTune(p: RigTune): Promise<{ ok: boolean; error?: string }>;
+  /** key a steady carrier to set drive / an ATU (true), or stop it (false); from any mode */
+  tune(on: boolean): Promise<void>;
+  /** set the transmit audio level (0 to 1) live, heard at once during a transmission or Tune; from any mode */
+  setTxGain(level: number): Promise<void>;
   /** radio sharing with HRD: is the radio's port open, is HRD connected */
   catShareStatus(): Promise<CatShareStatus>;
   /** sound the SWR alarm for 4 s with these settings (Settings' Test button) */

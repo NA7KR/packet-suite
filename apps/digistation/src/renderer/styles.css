@@ -512,6 +512,19 @@ body.hl-bold .ft8-row.cq, body.hl-bold .ft8-row.me { font-weight: 700; }
 .ft8-foot label.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .ft8-foot label.check input { width: auto; }
 .wf-tx { position: absolute; top: 0; bottom: 18px; width: 0; border-left: 2px solid var(--err); pointer-events: none; }
+/* overlays in the waterfall's bottom corners: a hint, and the live QSO step (FT8/FT4) */
+.wf-hint { position: absolute; left: 8px; bottom: 24px; font: 11px var(--mono); color: var(--muted); background: rgba(8, 12, 28, .62); padding: 1px 7px; border-radius: 8px; pointer-events: none; }
+.wf-progress { position: absolute; right: 8px; bottom: 24px; max-width: 80%; font-size: 12px; font-weight: 600; color: #dce7ff; background: rgba(8, 12, 28, .85); border: 1px solid rgba(120, 160, 255, .35); padding: 2px 9px; border-radius: 10px; pointer-events: none; }
+/* the shared Tune window */
+.tune-modal .body { grid-template-columns: 1fr; justify-items: center; gap: 14px; text-align: center; }
+.tune-readout { display: flex; gap: 22px; align-items: baseline; }
+.tune-val { font: 700 22px var(--mono); color: var(--text); }
+.tune-swr.bad { color: var(--err); }
+.tune-go { min-width: 170px; padding: 10px 20px; font-size: 15px; }
+.tune-warn { max-width: 44ch; }
+.tune-level { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 44ch; margin: 2px auto 0; }
+.tune-level-range { flex: 1; }
+.tune-level-num { font-family: var(--mono); min-width: 3.5em; text-align: right; }
 .wf-tx::after { content: 'TX'; position: absolute; top: 2px; left: 3px; font: 600 9.5px var(--mono); color: var(--err); }
 .wf { cursor: crosshair; }
 /* RTTY screen */
@@ -870,6 +883,15 @@ body.login-page, body.files-page { overflow: auto; }
 .freq-state.ok { color: var(--ok); }
 .freq-state.bad { color: var(--err); font-weight: 600; }
 .freq-bar [hidden] { display: none; }
+/* type any dial frequency, and a knob to nudge it */
+.freq-tuner { display: inline-flex; align-items: center; gap: 6px; }
+.freq-type { width: 8.5ch; text-align: right; font-family: var(--mono); padding: 3px 6px; }
+.freq-unit { margin-left: -2px; }
+.freq-knob { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #2a3550, #141b2c); border: 1px solid var(--border); position: relative; cursor: ns-resize; touch-action: none; flex: none; }
+.freq-knob:focus-visible { outline: 2px solid var(--accent, #38bdf8); outline-offset: 2px; }
+.freq-knob .freq-knob-dot { position: absolute; left: 50%; top: 3px; width: 2px; height: 8px; border-radius: 1px; background: var(--accent, #38bdf8); transform: translateX(-50%) rotate(var(--spin, 0deg)); transform-origin: 50% 10px; }
+.freq-knob.disabled { opacity: .5; pointer-events: none; }
+.freq-step { min-width: 4.5em; font-family: var(--mono); padding: 3px 6px; }
 .my-freqs { display: grid; gap: 4px; }
 .my-freq { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 13px var(--mono); }
 

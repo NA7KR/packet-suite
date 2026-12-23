@@ -949,7 +949,6 @@ async function editSettings() {
       ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
       ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
   });
-  const txLevel = h('input', { type: 'range', min: 1, max: 100, value: Math.round((f8.txLevel ?? 0.3) * 100) }) as HTMLInputElement;
   const watchdog = h('input', { type: 'number', min: 0, max: 60, value: f8.watchdogMin ?? 6 }) as HTMLInputElement;
   const autoLog = h('input', { type: 'checkbox', checked: !!f8.autoLog }) as HTMLInputElement;
   const wsprDbm = h('select', {}, ...[0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60].map(d =>
@@ -1000,7 +999,6 @@ async function editSettings() {
     field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
     field('Radio audio output', audioOut, '', 'Transmit audio goes here'),
     h('label', { class: 'check full' }, distKm, 'Show distances in km (off: miles). The decode list shows the distance when a message gives the station\'s grid.'),
-    field('Transmit level', txLevel, '', 'Set it so ALC barely moves; use Tune on the FT8 screen'),
     field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
     field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
     field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
@@ -1574,7 +1572,7 @@ async function editSettings() {
     s.ft8 = {
       ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
-      txLevel: Number(txLevel.value) / 100, watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
+      watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
       b4Color: b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked, wantCounty: wantCounty.checked, wantPfx: wantPfx.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,

@@ -121,6 +121,10 @@ export class SwrMeter extends EventEmitter {
   private stopped = false;
   private warned = false;
   private said = '';
+  private tuning = false;
+
+  /** While a deliberate Tune is running, warn on high SWR but do not cut transmit, so an ATU can be adjusted. */
+  setTuning(on: boolean) { this.tuning = on; if (!on) this.stopped = false; }
 
   constructor(private d: {
     settings(): SwrSettings;
@@ -195,7 +199,7 @@ export class SwrMeter extends EventEmitter {
     if (!tx || !was.tx) this.warned = this.stopped = false;
     // over the stop limit for a second: stop transmitting (once a transmission)
     const stopAt = this.d.settings().stopAbove ?? SWR_STOP;
-    const stop = tx && swr !== null && stopAt > 0 && swr > stopAt;
+    const stop = tx && swr !== null && stopAt > 0 && swr > stopAt && !this.tuning;
     if (!stop && this.stopTimer) { clearTimeout(this.stopTimer); this.stopTimer = null; }
     if (stop && !this.stopTimer && !this.stopped) {
       this.stopTimer = setTimeout(() => {
