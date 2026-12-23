@@ -1045,6 +1045,8 @@ async function editSettings() {
     if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
     if (rigIn.mode) rs.mode = (rigIn.mode as HTMLSelectElement).value as 'USB' | 'DATA';
     if (rigIn.split) rs.split = (rigIn.split as HTMLSelectElement).value as 'none' | 'fake' | 'rig';
+    if (rigIn.hrdBridge) rs.hrdBridge = (rigIn.hrdBridge as HTMLInputElement).checked;
+    if (rigIn.hrdBridgePort) rs.hrdBridgePort = Number(v('hrdBridgePort')) || undefined;
   };
   let models: { id: number; name: string }[] = [];
   const serialPorts = api.listSerialPorts();
@@ -1086,6 +1088,11 @@ async function editSettings() {
         kids.push(field('rigctld host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
           field('Port', rigInput('port', { type: 'number', placeholder: '4532' }, rs.port)));
       }
+      const bridge = h('input', { type: 'checkbox', checked: !!rs.hrdBridge }) as HTMLInputElement;
+      rigIn.hrdBridge = bridge;
+      bridge.onchange = () => { readRig(); rs.hrdBridge = bridge.checked; drawRig(); };
+      kids.push(h('label', { class: 'check full' }, bridge, 'Serve HRD (and other Yaesu-CAT programs) on a TCP port, through rigctld'));
+      if (rs.hrdBridge) kids.push(field('HRD port', rigInput('hrdBridgePort', { type: 'number', placeholder: '2001' }, rs.hrdBridgePort), '', 'Point HRD at this TCP port on this PC (Yaesu CAT over TCP). Works while a Hamlib radio is connected.'));
     }
     if (rs.kind !== 'vox') {
       const mode = h('select', {}, ...(['DATA', 'USB'] as const).map(m => h('option', { value: m, selected: (rs.mode ?? 'DATA') === m }, m === 'DATA' ? 'Data (DATA-U)' : 'USB'))) as HTMLSelectElement;
