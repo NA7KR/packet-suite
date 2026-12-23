@@ -71,9 +71,11 @@ function station(port: number, bridgePort?: number) {
   const stopPlay = () => { plays.on = false; done?.(); };
   const c = Object.create(Core.prototype) as Record<string, unknown>;
   EventEmitter.call(c as never);
+  // Auto ALC has its own tests: here only what Tune tells it
+  const autoAlc = { sound: () => undefined, silence: () => undefined };
   const events: { type: string; on?: boolean; text?: string }[] = [];
   Object.assign(c, {
-    tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
+    autoAlc, tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
     swr: new SwrMeter({ settings: () => ({ source: 'off' }) as never, rig: () => undefined }),
     tx: Object.assign(new EventEmitter(), { state: () => ({ transmitting: false, tuning: false }), halt: stopPlay }),
     ft8: { running: !!bridgePort, dialHz: 14_074_000, setDial: () => undefined }, rtty: { transmitting: false }, freedv: { status: () => ({ talking: false }), isRunning: false },

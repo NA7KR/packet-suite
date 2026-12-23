@@ -45,6 +45,7 @@ import { CatShare, makeCatShare } from './catshare';
 import { HamlibBridge } from './hamlibbridge';
 import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
+import { AutoAlc } from './autoalc';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
 import { getSettings, saveSettings, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
 import { downloadLotwLog, qsoMode, readAdifQsos } from './lotwlog';
@@ -196,8 +197,8 @@ export class Core extends EventEmitter {
       rig: () => this.rig,
       split: () => getSettings().rig?.split ?? 'none',
       rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
-      play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel, f().txLevel ?? 0.3) : Promise.reject(new Error('Audio is not available')),
-      stopPlay: () => this.audio?.stopPlay(),
+      play: (s, r, at) => this.audio ? this.playTx(s, r, at) : Promise.reject(new Error('Audio is not available')),
+      stopPlay: () => { this.audio?.stopPlay(); this.autoAlc.silence(); },
       level: () => 1, // the audio window sets the level, so that it can be moved on the air
       stopCalls: () => f().stopCalls ?? 10,
       autoStopMin: () => f().autoStopMin ?? 60,
@@ -227,8 +228,8 @@ export class Core extends EventEmitter {
       settings: rs,
       audioStart: () => this.audioUse('rtty', true),
       audioStop: () => this.audioUse('rtty', false),
-      stream: (w, rate) => this.audio?.stream(w, rate, f().outputLabel),
-      streamStop: () => this.audio?.streamStop(),
+      stream: (w, rate) => this.streamTx(w, rate),
+      streamStop: () => this.streamTxStop(),
       txLevel: () => f().txLevel ?? 0.3,
       ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
       mycall: () => getSettings().mycall ?? '',
@@ -252,8 +253,8 @@ export class Core extends EventEmitter {
       speak: (s, rate) => { this.audio?.speak?.(s, rate, fd().speakerLabel || undefined); this.emit('speech', s, rate); },
       speakStop: () => this.audio?.speakStop?.(),
       mic: (on, rate) => { if (on && this.phoneTalks) return; if (on) this.audio?.micStart?.(fd().micLabel || undefined, rate); else this.audio?.micStop?.(); },
-      radioOut: (s, rate) => this.audio?.stream(s, rate, f().outputLabel),
-      radioOutStop: () => this.audio?.streamStop(),
+      radioOut: (s, rate) => this.streamTx(s, rate),
+      radioOutStop: () => this.streamTxStop(),
       ptt: async on => { const r = this.rig; if (r) await r.ptt(on); },
       openRig: async () => { if (!this.rig) await this.openRig(false); },
     });
@@ -357,6 +358,9 @@ export class Core extends EventEmitter {
       const src = this.swrSettings().source;
       if (src === 'rig' || src === 'net') radio({ type: 'alc', tx: swr.tx, alc: swr.alc ?? null });
     });
+    // with radio sharing its own reading counts (setShare)
+    this.swr.on('alc', (alc: number) => this.autoAlc.reading(alc));
+    this.applyAutoAlc();
     this.swr.on('notice', (text: string, level: 'info' | 'error') => radio({ type: 'notice', text, level }));
     // SWR over the stop limit: halt FT8 and the rest, and unkey the radio, whoever keyed it
     this.swr.on('stop', () => {
@@ -364,6 +368,63 @@ export class Core extends EventEmitter {
       void this.rig?.ptt(false).catch(() => undefined);
       this.share?.unkey();
     });
+  }
+
+  // ------------------------------------------------------------ transmit level and Auto ALC
+
+  /** Auto ALC: sets the transmit level from the radio's ALC, in every mode but packet (its bursts are too short). */
+  readonly autoAlc = new AutoAlc({
+    on: () => !!getSettings().ft8?.autoAlc,
+    sending: () => this.tuning || this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking,
+    level: () => getSettings().ft8?.txLevel ?? 0.3,
+    set: level => {
+      const s = getSettings();
+      this.userLevel = null;
+      // a settings file that cannot be written must not end the SWR meter's round, which brings the readings
+      try { saveSettings({ ...s, ft8: { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: level } }); } catch (e) { console.error('Auto ALC: the level was not saved', e); return; }
+      this.levelChanged();
+    },
+    band: () => bandOf(this.rigDial ?? this.ft8.dialHz),
+    swrHigh: () => this.swr.state.high || (this.swr.state.swr ?? 1) > 2,
+    show: (state, text) => this.emit('radio', { type: 'autoalc', on: !!getSettings().ft8?.autoAlc, level: getSettings().ft8?.txLevel ?? 0.3, state, text } satisfies RadioEvent),
+    notice: (text, level) => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent),
+  });
+  private alcTimer: NodeJS.Timeout | null = null;
+  /** Follows Auto ALC's switch; its clock runs only while it is on. */
+  private applyAutoAlc() {
+    const on = !!getSettings().ft8?.autoAlc;
+    if (!on && this.alcTimer) { clearInterval(this.alcTimer); this.alcTimer = null; }
+    if (on && !this.alcTimer) { this.alcTimer = setInterval(() => this.autoAlc.tick(), 250); this.alcTimer.unref(); }
+    this.autoAlc.tick();
+  }
+  /**
+   * The saved level, for what is on the air now. Sound that is played whole gets it in the audio window; the keyboard
+   * modes and voice put it in the samples they make next. Never both.
+   */
+  private levelChanged() {
+    this.audio?.setGain?.(getSettings().ft8?.txLevel ?? 0.3);
+    if (this.rtty.running) this.rtty.applySettings();
+    this.freedv.levelChanged();
+  }
+  /** Plays a whole transmission at the transmit level. */
+  private playTx(s: Float32Array, rate: number, at: number): Promise<void> {
+    const f = getSettings().ft8, from = Math.max(at, Date.now());
+    this.autoAlc.sound(from, from + (s.length / rate) * 1000, true);
+    return this.audio!.play(s, rate, at, f?.outputLabel, f?.txLevel ?? 0.3);
+  }
+  private streamEnd = 0;
+  /** Queues sound of a keyboard mode or voice, which has the level in it. */
+  private streamTx(s: Float32Array, rate: number) {
+    const from = Math.max(this.streamEnd, Date.now() + 100), quiet = (getSettings().ft8?.txLevel ?? 0.3) * 0.05;
+    this.streamEnd = from + (s.length / rate) * 1000;
+    this.autoAlc.sound(from, this.streamEnd, false, s.some(v => Math.abs(v) > quiet));
+    this.audio?.stream(s, rate, getSettings().ft8?.outputLabel);
+  }
+  /** Drops what is queued. */
+  private streamTxStop() {
+    this.streamEnd = 0;
+    this.autoAlc.silence();
+    this.audio?.streamStop();
   }
 
   /** SWR while transmitting */
@@ -409,6 +470,10 @@ export class Core extends EventEmitter {
       s.on('meter', (m: { tx: boolean; swr: number | null; alc: number | null }) => {
         this.swr.shared(m);
         this.emit('radio', { type: 'alc', tx: m.tx, alc: m.alc } satisfies RadioEvent);
+      });
+      s.on('alc', (alc: number) => {
+        const src = this.swrSettings().source;
+        if (src !== 'rig' && src !== 'net') this.autoAlc.reading(alc);
       });
       s.on('notice', (text: string, level: 'info' | 'error') => this.emit('radio', { type: 'notice', text, level } satisfies RadioEvent));
       let hrdWas = false;
@@ -701,8 +766,13 @@ export class Core extends EventEmitter {
    * While it runs the SWR meter warns but does not cut, so an ATU can be adjusted; normal transmit keeps the hard stop.
    */
   setTxGain(level: number): void {
-    this.audio?.setGain?.(Math.min(1, Math.max(0, Number(level) || 0)));
+    const g = Math.min(1, Math.max(0, Number(level) || 0));
+    this.userLevel = g;
+    this.audio?.setGain?.(g);
+    this.autoAlc.manual(g); // the user takes over at once
   }
+  /** where the user last put the slider, until it is saved or Auto ALC moves on */
+  private userLevel: number | null = null;
   /** The Tune window's steady carrier. It ends by itself after its time limit, or with tuneCarrier(false). */
   async tuneCarrier(on: boolean): Promise<void> {
     if (!on) { this.stopTuneFn?.(); return; }
@@ -710,7 +780,6 @@ export class Core extends EventEmitter {
     if (!this.rig) { this.emit('radio', { type: 'notice', text: 'Tune needs radio control (Settings → Radio).', level: 'error' } satisfies RadioEvent); return; }
     if (!this.audio) { this.emit('radio', { type: 'notice', text: 'Tune needs a transmit audio device (Settings → Digital modes).', level: 'error' } satisfies RadioEvent); return; }
     if (this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking) { this.emit('radio', { type: 'notice', text: 'Already transmitting — wait until it ends.', level: 'error' } satisfies RadioEvent); return; }
-    const fs8 = getSettings().ft8;
     const rig = this.rig; // the one that is keyed is the one to unkey: this.rig is null once it is lost
     const freq = 1500; // a mid-passband audio tone; the RF carrier sits this far from the dial
     this.tuning = true;
@@ -718,10 +787,10 @@ export class Core extends EventEmitter {
     this.emit('radio', { type: 'tune', on: true } satisfies RadioEvent);
     let stopped = false;
     // a stop unkeys at once: it never waits for the sound card, which may not answer
-    const stop = new Promise<void>(done => { this.stopTuneFn = () => { stopped = true; this.audio?.stopPlay(); done(); }; });
+    const stop = new Promise<void>(done => { this.stopTuneFn = () => { stopped = true; this.audio?.stopPlay(); done(); this.autoAlc.silence(); }; });
     try {
       await rig.ptt(true);
-      if (!stopped) await Promise.race([stop, this.audio?.play(toneWave(freq, 30, 48000, 1), 48000, Date.now() + 150, fs8?.outputLabel, fs8?.txLevel ?? 0.3)]);
+      if (!stopped) await Promise.race([stop, this.playTx(toneWave(freq, 30, 48000, 1), 48000, Date.now() + 150)]);
     } catch (e) {
       this.emit('radio', { type: 'notice', text: `Tune: ${(e as Error).message}`, level: 'error' } satisfies RadioEvent);
     } finally {
@@ -814,7 +883,7 @@ export class Core extends EventEmitter {
       case 'enable': this.tx.enable(c.on); break;
       case 'halt': this.tx.halt(); break;
       case 'tune': void this.tx.tune(c.on); break;
-      case 'level': this.audio?.setGain?.(Math.min(1, Math.max(0, Number(c.level) || 0))); break;
+      case 'level': this.setTxGain(c.level); break;
       case 'cq': this.tx.callCq(); break;
       case 'call': this.tx.callStation(c.decode); break;
       case 'set': this.tx.set(c.p); break;
@@ -1397,13 +1466,17 @@ export class Core extends EventEmitter {
   /** Saves the settings and restarts only what they changed. */
   saveSettings(s: Settings): Settings {
     const prev = getSettings();
+    // Auto ALC moves the level while a window may hold an older copy of the settings: only the slider may change it then
+    if (s.ft8 && s.ft8.autoAlc && prev.ft8?.autoAlc && s.ft8.txLevel !== prev.ft8.txLevel && s.ft8.txLevel !== this.userLevel) s = { ...s, ft8: { ...s.ft8, txLevel: prev.ft8.txLevel } };
     const saved = saveSettings(s);
     if (saved.ft8?.inputLabel !== prev.ft8?.inputLabel) this.audioUse('', false, true);
     if (this.ft8.running && JSON.stringify(saved.rig) !== JSON.stringify(prev.rig)) void this.openRig();
     if (saved.ft8?.txLevel !== prev.ft8?.txLevel) {
-      this.audio?.setGain?.(saved.ft8?.txLevel ?? 0.3);
-      if (this.rtty.running) this.rtty.applySettings();
+      this.userLevel = null;
+      this.levelChanged();
     }
+    this.applyAutoAlc();
+    if (saved.ft8?.txLevel !== prev.ft8?.txLevel) this.autoAlc.refresh(); // both sliders follow
     this.tx.set({}); // my call / grid may have changed: rebuild the messages
     if (saved.updateCheck !== false && prev.updateCheck === false) void this.update.check();
     if (JSON.stringify(saved.clock ?? {}) !== JSON.stringify(prev.clock ?? {})) { this.clock.schedule(); void this.clock.check(); }

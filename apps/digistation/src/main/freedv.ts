@@ -335,6 +335,9 @@ export class FreeDvTx extends EventEmitter {
     });
   }
 
+  /** a new transmit level, for what comes out from now on */
+  setLevel(level: number) { this.level = level; }
+
   /** microphone audio (int16 at any rate) */
   push(s: Int16Array, rate: number) {
     const want = speechRate(this.mode);
@@ -523,6 +526,9 @@ export class FreeDvStation extends EventEmitter {
     if (this.running) { try { this.openRx(); } catch (e) { this.fail(e as Error); } }
     this.changed();
   }
+
+  /** the transmit level changed: also for the over that is on the air */
+  levelChanged() { this.tx?.setLevel(this.d.level()); }
 
   /** talk (key the radio, microphone through the encoder) or go back to receiving */
   async talk(on: boolean): Promise<FreeDvStatus> {

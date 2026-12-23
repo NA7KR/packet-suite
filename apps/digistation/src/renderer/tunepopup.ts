@@ -25,6 +25,7 @@
  * own high-SWR stop still unkeys normal transmit. One shared instance, so there is one radio listener.
  */
 import type { PacketApi, RadioEvent } from '../shared/types';
+import { autoAlcBox } from './autoalcbox.js';
 import { h } from './ui.js';
 
 let shared: { open(): void } | null = null;
@@ -46,7 +47,10 @@ function build(api: PacketApi): { open(): void } {
   // transmit level, set it here while the carrier is keyed and ALC/SWR show above
   const lvl = h('input', { type: 'range', min: 1, max: 100, class: 'tune-level-range', title: 'Transmit audio level: set it so ALC barely moves' }) as HTMLInputElement;
   const lvlNum = h('span', { class: 'tune-level-num' }, '—');
-  lvl.addEventListener('input', () => { lvlNum.textContent = lvl.value + '%'; void api.setTxGain(Number(lvl.value) / 100); });
+  /** Puts the slider on a level that was set elsewhere; it may be under the slider's 1 %. */
+  const showLevel = (g: number) => { lvl.value = String(Math.round(g * 100)); lvlNum.textContent = Math.round(g * 1000) / 10 + '%'; };
+  const autoAlc = autoAlcBox(api, showLevel);
+  lvl.addEventListener('input', () => { autoAlc.touched(); lvlNum.textContent = lvl.value + '%'; void api.setTxGain(Number(lvl.value) / 100); });
   lvl.addEventListener('change', async () => {
     try {
       const cur = await api.getSettings();
@@ -92,6 +96,7 @@ function build(api: PacketApi): { open(): void } {
           goBtn,
           warn,
           h('label', { class: 'tune-level full' }, h('span', { class: 'note' }, 'TX level'), lvl, lvlNum),
+          h('div', { class: 'full' }, autoAlc.el),
           h('div', { class: 'full note' }, 'Keys a steady carrier to set drive or tune an ATU. It stops on its own after 30 seconds. High SWR warns but keeps transmitting so you can adjust; the radio still unkeys normal transmit on dangerous SWR.')),
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => dlg!.close() }, 'Close')));
       // closing the window always stops the carrier, also when the news that it is on has not come yet
@@ -99,7 +104,8 @@ function build(api: PacketApi): { open(): void } {
       dlg.replaceChildren(form);
     }
     swr = null; alc = null; high = false; paint();
-    void api.getSettings().then(s => { const v = Math.round((s.ft8?.txLevel ?? 0.3) * 100); lvl.value = String(v); lvlNum.textContent = v + '%'; });
+    void api.getSettings().then(s => showLevel(s.ft8?.txLevel ?? 0.3));
+    autoAlc.load();
     dlg.showModal();
   };
   return { open };

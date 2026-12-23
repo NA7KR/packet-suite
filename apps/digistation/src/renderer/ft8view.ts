@@ -29,6 +29,7 @@ import { MODES, modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes.js';
 import { wsjtNow } from '../shared/bandplan.js';
 import { bandOf } from '../shared/bands.js';
 import { createFreqBar } from './freqbar.js';
+import { autoAlcBox } from './autoalcbox.js';
 import { tunePopup } from './tunepopup.js';
 import { h, toast } from './ui.js';
 
@@ -218,8 +219,11 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: g };
     await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
   };
-  void api.getSettings().then(s => { txGain = s.ft8?.txLevel ?? 0.3; txLevel.value = String(gainToPos(txGain)); showPct(txGain); });
-  txLevel.addEventListener('input', () => { txGain = posToGain(Number(txLevel.value)); showPct(txGain); sendGain(txGain); });
+  /** Puts the slider on a level that was set elsewhere. */
+  const showGain = (g: number) => { txGain = g; txLevel.value = String(gainToPos(g)); showPct(g); };
+  void api.getSettings().then(s => showGain(s.ft8?.txLevel ?? 0.3));
+  const autoAlc = autoAlcBox(api, showGain);
+  txLevel.addEventListener('input', () => { autoAlc.touched(); txGain = posToGain(Number(txLevel.value)); showPct(txGain); sendGain(txGain); });
   txLevel.addEventListener('change', () => void saveGain(txGain));
   // SWR and ALC meters — always on, in a fixed spot, so the panel never jumps (set the TX level so the ALC bar barely lifts)
   const swrFill = h('div', { class: 'meter-fill' });
@@ -415,6 +419,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     txBanner,
     // what is needed while on the air comes first, in sight without scrolling
     h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    autoAlc.el,
     meters,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
