@@ -46,6 +46,7 @@ export interface Ptt {
   /** what it's connected to, for the Ports page */
   detail(): string;
   start(): void;
+  /** Let go of the radio. One that may still transmit is unkeyed first; radiosReleased() tells when that is done. */
   stop(): void;
   set(on: boolean): Promise<void>;
   /** Tune the radio (Radios page: channel schedule). Rejects when it can't. */
@@ -65,37 +66,83 @@ class Queue {
   }
 }
 
-/** No reply in time. */
-class NoAnswer extends Error {}
+/** How long to wait between tries to connect: normally, and while the radio may still be transmitting. */
+const RETRY_MS = 15_000, RETRY_KEYED_MS = 1000;
+/** How long stop() goes on trying to unkey a radio that cannot be reached. */
+const LET_GO_MS = 10_000;
+/** The radios that stop() still has to unkey. */
+const leaving = new Set<Promise<void>>();
+
+/** Resolves when every stopped rig control has unkeyed its radio, or has given up after 10 s. Wait for it before the program ends. */
+export async function radiosReleased(): Promise<void> { while (leaving.size) await Promise.all(leaving); }
 
 /**
  * What HRD and rigctld have in common: one connection kept open, tried again every 15 s, one question at a time. `up`
  * only after hello() has worked.
+ *
+ * Safety: once PTT ON was sent, the radio counts as transmitting until the program has confirmed a PTT OFF
+ * (`mustUnkey`). If the connection is lost in between, the next one begins with PTT OFF. Do not weaken this: nothing
+ * else takes the radio off the air then.
  */
 abstract class TcpPtt implements Ptt {
   abstract readonly kind: PttKind;
   up = false;
+  /** PTT ON was sent and no PTT OFF has been confirmed since: the radio may be transmitting */
+  protected mustUnkey = false;
+  /** counts the PTT ONs, so that an earlier PTT OFF does not clear `mustUnkey` for a later one */
+  private keyings = 0;
+  /** the user was told that the radio may still be transmitting */
+  private told = false;
   protected sock: net.Socket | null = null;
   protected q = new Queue();
+  /** who waits for the next reply */
+  private waiting: { reply: (r: string) => void; fail: (e: Error) => void } | null = null;
   private stopped = true;
+  /** stop() was called, but the radio has to be unkeyed first; called when that is over */
+  private letGo: (() => void) | null = null;
   private retry: NodeJS.Timeout | null = null;
   private warned = false;
 
   constructor(protected who: string, protected host: string, protected port: number, protected role = 'keying') {}
 
   /** Which program, where, and whether it answers. */
-  detail() { return `${this.kind === 'hrd' ? 'HRD' : 'rigctld'} ${this.host}:${this.port}${this.up ? '' : ' (not connected)'}`; }
+  detail() { return `${this.kind === 'hrd' ? 'HRD' : 'rigctld'} ${this.host}:${this.port}${this.up ? '' : this.mustUnkey ? ' (not connected: the radio may still be transmitting)' : ' (not connected)'}`; }
 
   /** Connect, and keep connecting. */
   start() { this.stopped = false; this.open(); }
 
-  /** Let go of the radio. This does not unkey it: the caller sends set(false) first. */
+  /**
+   * Let go of the radio. When it may still be transmitting, that is put right first, for at most 10 s; the caller does
+   * not have to wait, but the program must not end before radiosReleased().
+   */
   stop() {
+    if (this.stopped || this.letGo) return;
+    if (!this.mustUnkey) { this.close(); return; }
+    leaving.add(this.unkeyThenClose());
+  }
+
+  /** The end of stop() for a radio that may be keyed: go on until PTT OFF is confirmed, or give up. */
+  private unkeyThenClose(): Promise<void> {
+    const p = new Promise<void>(resolve => {
+      const giveUp = setTimeout(() => {
+        bus.error('ptt', `${this.who}: ${this.kind} at ${this.host}:${this.port} did not answer for ${LET_GO_MS / 1000} s: check the radio, it may still be transmitting`);
+        this.letGo?.();
+      }, LET_GO_MS);
+      this.letGo = () => { clearTimeout(giveUp); this.letGo = null; this.close(); leaving.delete(p); resolve(); };
+    });
+    if (this.up) void this.set(false);
+    return p;
+  }
+
+  /** Hang up and stay away. */
+  private close() {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     this.sock?.destroy();
     this.sock = null;
     this.up = false;
+    this.waiting?.fail(new Error('stopped'));
   }
 
   /** Bytes from the program: put them together into replies. */
@@ -112,23 +159,58 @@ abstract class TcpPtt implements Ptt {
   /** Tune, in whole Hz. */
   async setFreq(hz: number) {
     if (!this.up) throw new Error(`${this.detail()}`);
-    await this.answered(this.freq(Math.round(hz)));
+    await this.freq(Math.round(hz));
   }
 
   /** Set the mode by the program's own name for it. */
   async setMode(mode: string) {
     if (!this.up) throw new Error(`${this.detail()}`);
-    await this.answered(this.mode(mode));
+    await this.mode(mode);
   }
 
   /**
-   * Replies carry nothing that says which command they are for. When one is late, the next command
-   * would take it for its own and the radio would be thought to be on a frequency it is not on yet.
-   * So after a missing reply start over on a new connection.
+   * One command and its reply, at most 3 s. Replies carry nothing that says which command they are for. When one is
+   * late, the next command would take it for its own, and the radio would be thought to be on a frequency, or off the
+   * air, when it is not yet. So after a missing reply start over on a new connection. A command that waited its turn
+   * is not sent on a later connection than the one it was meant for.
    */
-  private async answered(p: Promise<void>) {
-    try { await p; }
-    catch (e) { if (e instanceof NoAnswer) { this.up = false; this.sock?.destroy(); } throw e; }
+  protected ask(data: string | Buffer, what: string): Promise<string> {
+    const s = this.sock;
+    return this.q.run(() => new Promise<string>((resolve, reject) => {
+      if (!s || s !== this.sock || s.destroyed) { reject(new Error('not connected')); return; }
+      const t = setTimeout(() => {
+        this.waiting = null;
+        this.up = false;
+        s.destroy();
+        reject(new Error(`${this.kind === 'hrd' ? 'HRD' : 'rigctld'} did not answer "${what}"`));
+      }, 3000);
+      this.waiting = {
+        reply: r => { clearTimeout(t); this.waiting = null; resolve(r); },
+        fail: e => { clearTimeout(t); this.waiting = null; reject(e); },
+      };
+      s.write(data);
+    }));
+  }
+
+  /** A whole reply came in: it is for the command that waits. */
+  protected replied(text: string) { this.waiting?.reply(text); }
+
+  /** PTT OFF. `mustUnkey` is only cleared when the program says that it worked, and nothing was keyed meanwhile. */
+  private async unkey() {
+    const n = this.keyings;
+    await this.key(false);
+    if (n !== this.keyings) return;
+    this.mustUnkey = false;
+    if (this.told) bus.info('ptt', `${this.who}: the radio is back to receive`);
+    this.told = false;
+    this.letGo?.();
+  }
+
+  /** Say once that the radio may be left transmitting. */
+  private tell(why: string) {
+    if (this.told) return;
+    this.told = true;
+    bus.error('ptt', `${this.who}: ${why}: the radio may still be transmitting; it is unkeyed as soon as ${this.kind === 'hrd' ? 'HRD' : 'rigctld'} answers`);
   }
 
   /** One connection. The first failure is logged, the following ones are not, until it has worked again. */
@@ -137,37 +219,57 @@ abstract class TcpPtt implements Ptt {
     const s = net.connect({ host: this.host, port: this.port });
     this.sock = s;
     s.setNoDelay(true);
-    s.on('data', d => this.onData(d));
+    // a computer that is off gives no answer at all; don't wait minutes for it with a keyed radio
+    const slow = this.mustUnkey ? setTimeout(() => s.destroy(), 5000) : null;
+    s.on('data', d => { if (this.sock === s) this.onData(d); });
     s.on('connect', () => {
-      this.hello().then(() => {
+      if (slow) clearTimeout(slow);
+      this.hello().then(async () => {
+        // before anything else: a radio that was keyed when the last connection was lost
+        if (this.mustUnkey) await this.unkey();
+        if (this.sock !== s) return; // stopped meanwhile
         this.up = true;
         this.warned = false;
         bus.info('ptt', `${this.who}: ${this.role} through ${this.detail()}`);
         bus.emit('ports:changed');
-      }).catch(e => { bus.warn('ptt', `${this.who}: ${this.kind}: ${(e as Error).message}`); s.destroy(); });
+      }).catch(e => {
+        if (!this.told) bus.warn('ptt', `${this.who}: ${this.kind}: ${(e as Error).message}`); // told: tried every second
+        s.destroy();
+      });
     });
     s.on('error', e => {
       if (!this.warned) bus.warn('ptt', `${this.who}: cannot reach ${this.kind === 'hrd' ? 'HRD' : 'rigctld'} at ${this.host}:${this.port} (${(e as NodeJS.ErrnoException).code ?? e.message}); ${this.role === 'keying' ? "the radio can't be keyed" : 'the radio is not tuned'} until it answers`);
       this.warned = true;
     });
     s.on('close', () => {
+      if (slow) clearTimeout(slow);
       if (this.sock !== s) return;
       this.sock = null;
       if (this.up) bus.warn('ptt', `${this.who}: lost ${this.detail()}`);
       this.up = false;
+      this.waiting?.fail(new Error('connection lost'));
+      if (this.mustUnkey) this.tell(`${this.kind === 'hrd' ? 'HRD' : 'rigctld'} was lost with the radio keyed`);
       bus.emit('ports:changed');
-      if (!this.stopped) this.retry = setTimeout(() => this.open(), 15_000);
+      if (!this.stopped) this.retry = setTimeout(() => this.open(), this.mustUnkey ? RETRY_KEYED_MS : RETRY_MS);
     });
   }
 
   /**
-   * Key or unkey. When it is not connected nothing can be sent, in either direction. A PTT OFF that fails drops the
-   * connection.
+   * Key or unkey. PTT ON is lost when there is no connection. PTT OFF is never lost: when it cannot be sent, is refused
+   * or gets no answer, it is the first thing on the next connection.
    */
   async set(on: boolean) {
-    if (!this.up) { if (on) bus.warn('ptt', `${this.who}: PTT ON but ${this.detail()}: the radio is not keyed`); return; }
-    try { await this.key(on); }
-    catch (e) { bus.error('ptt', `${this.who}: PTT ${on ? 'ON' : 'OFF'} failed: ${(e as Error).message}`); if (!on) this.sock?.destroy(); }
+    if (on) {
+      if (!this.up || this.letGo) { bus.warn('ptt', `${this.who}: PTT ON but ${this.detail()}: the radio is not keyed`); return; }
+      this.mustUnkey = true;
+      this.keyings++;
+    } else if (!this.up) return; // open() does it
+    try { await (on ? this.key(true) : this.unkey()); }
+    catch (e) {
+      if (this.stopped) return; // hung up on purpose, after the radio was unkeyed
+      bus.error('ptt', `${this.who}: PTT ${on ? 'ON' : 'OFF'} failed: ${(e as Error).message}`);
+      if (!on) { this.up = false; this.sock?.destroy(); }
+    }
   }
 }
 
@@ -199,7 +301,6 @@ export function hrdUnframe(buf: Buffer): { text: string; rest: Buffer } | null {
 export class HrdPtt extends TcpPtt {
   readonly kind = 'hrd' as const;
   private rx: Buffer = Buffer.alloc(0);
-  private waiting: ((t: string) => void) | null = null;
   private ctx = '';
   private txButton = 'TX';
   radio = '';
@@ -213,21 +314,13 @@ export class HrdPtt extends TcpPtt {
     try {
       for (let m = hrdUnframe(this.rx); m; m = hrdUnframe(this.rx)) {
         this.rx = m.rest;
-        const w = this.waiting; this.waiting = null;
-        w?.(m.text);
+        this.replied(m.text);
       }
     } catch { this.rx = Buffer.alloc(0); this.sock?.destroy(); }
   }
 
-  /** One command and its reply, at most 3 s. */
-  private cmd(text: string, withContext = true): Promise<string> {
-    return this.q.run(() => new Promise<string>((resolve, reject) => {
-      if (!this.sock) { reject(new Error('HRD not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new NoAnswer(`HRD did not answer "${text}"`)); }, 3000);
-      this.waiting = r => { clearTimeout(t); resolve(r); };
-      this.sock.write(hrdFrame(withContext ? this.ctx + text : text));
-    }));
-  }
+  /** One command and its reply. */
+  private cmd(text: string, withContext = true): Promise<string> { return this.ask(hrdFrame(withContext ? this.ctx + text : text), text); }
 
   /** Find the radio and its TX button. Radios with separate data transmit have "TX (Alt)" or "TX (Data)" instead of "TX". */
   protected async hello() {
@@ -263,7 +356,6 @@ export class HrdPtt extends TcpPtt {
 export class RigctldPtt extends TcpPtt {
   readonly kind = 'rigctld' as const;
   private buf = '';
-  private waiting: ((line: string) => void) | null = null;
 
   /** Each whole line goes to whoever is waiting. */
   protected onData(d: Buffer) {
@@ -272,20 +364,12 @@ export class RigctldPtt extends TcpPtt {
     while ((i = this.buf.indexOf('\n')) >= 0) {
       const line = this.buf.slice(0, i).trim();
       this.buf = this.buf.slice(i + 1);
-      const w = this.waiting; this.waiting = null;
-      w?.(line);
+      this.replied(line);
     }
   }
 
-  /** One command and the first line of its reply, at most 3 s. */
-  private cmd(text: string): Promise<string> {
-    return this.q.run(() => new Promise<string>((resolve, reject) => {
-      if (!this.sock) { reject(new Error('rigctld not connected')); return; }
-      const t = setTimeout(() => { this.waiting = null; reject(new NoAnswer(`rigctld did not answer "${text}"`)); }, 3000);
-      this.waiting = r => { clearTimeout(t); resolve(r); };
-      this.sock.write(text + '\n');
-    }));
-  }
+  /** One command and the first line of its reply. */
+  private cmd(text: string): Promise<string> { return this.ask(text + '\n', text); }
 
   /** Ask for the PTT state: it proves that rigctld reaches the radio. */
   protected async hello() { this.buf = ''; await this.cmd('t'); }

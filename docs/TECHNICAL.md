@@ -199,7 +199,8 @@ Data folders: `/var/lib/<app>` on Linux, `C:\ProgramData\PacketSuite\<app>` on W
 
 These keep a transmitter from staying on, a stranger out, or mail from getting lost. Do not weaken them.
 
-1. **Unkey first, then close.** `Ptt.stop()` does not unkey: call `set(false)` before it, as `vara.ts` does.
+1. **A keyed radio is always unkeyed.** `ptt.ts` remembers a "PTT on" (`mustUnkey`) until a "PTT off" is confirmed. After a lost
+   connection that is the first command sent. `main.ts` waits for `radiosReleased()` before the node ends.
 2. **A cut-off unkeys the radio** when "PTT off" does not come: 60 seconds unless set otherwise (`pttMaxSec` in `vara.ts`).
 3. **Two ports never use one radio at the same time.** Every new kind of port must obey `hold()` and `release()`.
 4. **The radio does not change frequency under a session** or while a station is calling (`radio.ts`).
@@ -230,7 +231,7 @@ The names in the last column are test files; run the whole `npm test` before a p
 | Any `config.ts` | Old settings files; the Settings screen; setup | the app's tests, setup `setup` |
 | Node: `ax25/*` | Every radio link, NET/ROM, APRS, ROSE | `ax25`, `network`, `aprs`, `rose`, `sixpack`; a real LinBPQ |
 | Node: `netrom/netrom.ts` | Mail and users through other nodes | `network`, `inp3`, `routesave`; a real LinBPQ |
-| Node: `ptt.ts`, `radio.ts`, `hold.ts` | Keying the transmitter | `ptt`, `radio`, `vara`, `ardop` |
+| Node: `ptt.ts`, `radio.ts`, `hold.ts` | Keying the transmitter | `ptt`, `pttlost`, `radio`, `vara`, `ardop` |
 | Node: `vara.ts` | VARA, Mercury and FreeDATA | `vara`, `freedata`, `ptt` |
 | Node: `shell/gateway.ts` | The way to the BBS, cluster and chat, for files too | `rawbridge`, `network`, FBB-NG `rc` |
 | Node: `winlink/*` | Winlink mail over radio | `winlink` |
@@ -328,10 +329,10 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/bus.ts](../apps/uronode-ng/src/bus.ts) | Base | The app's events and its log. | `aprs`, `stack`, `channel`, `main`, `netrom`, `node`, `radio`, `rose`, `commands`, `gateway`, `session`, `stats`, `ardop`, `axudp`, `kiss`, `pk232`, `ptt`, `sixpack`, `telnet`, `vara`, `server` | `network` |
 | [src/channel.ts](../apps/uronode-ng/src/channel.ts) | Links | One connected station, whatever link it came in on. | `channels`, `node`, `commands`, `gateway`, `session`, `ardop`, `pk232`, `telnet`, `vara`, `server`, `cms` | `inp3`, `linelimit`, `network`, `rawbridge`, `rose`, `winlink` |
 | [src/channels.ts](../apps/uronode-ng/src/channels.ts) | Links | Radio links, NET/ROM circuits and ROSE calls as channels for the sessions. | `node`, `gateway` | `network`, `sixpack`, `winlink` |
-| [src/config.ts](../apps/uronode-ng/src/config.ts) | Settings | The node's settings: what there is, the defaults, and the file. | `aprs`, `main`, `netrom`, `node`, `radio`, `rose`, `commands`, `session`, `axudp`, `kiss`, `port`, `sixpack`, `vara`, `server`, `gateway` | `aprs`, `ardop`, `ax25`, `badheaders`, `freedata`, `inp3`, `network`, `pk232`, `ptt`, `radio`, `rose`, `routesave`, `sixpack`, `stats`, `telnet`, `vara`, `winlink` |
+| [src/config.ts](../apps/uronode-ng/src/config.ts) | Settings | The node's settings: what there is, the defaults, and the file. | `aprs`, `main`, `netrom`, `node`, `radio`, `rose`, `commands`, `session`, `axudp`, `kiss`, `port`, `sixpack`, `vara`, `server`, `gateway` | `aprs`, `ardop`, `ax25`, `badheaders`, `freedata`, `inp3`, `network`, `pk232`, `ptt`, `pttlost`, `radio`, `rose`, `routesave`, `sixpack`, `stats`, `telnet`, `vara`, `winlink` |
 | [src/desktop/main.ts](../apps/uronode-ng/src/desktop/main.ts) | Desktop program | Starts this app as a desktop program: its name, settings file, ports and boot function. | – | – |
 | [src/desktop/shell.ts](../apps/uronode-ng/src/desktop/shell.ts) | Desktop program | The Electron window around the web page; the code is in packages/common/src/shell.ts. | `main` | – |
-| [src/main.ts](../apps/uronode-ng/src/main.ts) | Start-up | Starts the node, or sets a password from the command line. | `main` | `ardop`, `badheaders`, `freedata`, `inp3`, `network`, `pk232`, `rose`, `sixpack`, `stats`, `telnet`, `vara`, `winlink` |
+| [src/main.ts](../apps/uronode-ng/src/main.ts) | Start-up | Starts the node, or sets a password from the command line. | `main` | `ardop`, `badheaders`, `freedata`, `inp3`, `network`, `pk232`, `pttlost`, `rose`, `sixpack`, `stats`, `telnet`, `vara`, `winlink` |
 | [src/netrom/netrom.ts](../apps/uronode-ng/src/netrom/netrom.ts) | NET/ROM | Routing between nodes: NODES and INP3, packets passed on, and circuits. | `channels`, `node`, `stats` | `inp3`, `linklog`, `network`, `routesave` |
 | [src/node.ts](../apps/uronode-ng/src/node.ts) | Node | The node itself: starts everything and decides what a new connection is for. | `main`, `commands`, `gateway`, `session`, `stats`, `server` | – |
 | [src/radio.ts](../apps/uronode-ng/src/radio.ts) | Radio sharing | Lets several ports take turns on one radio, and tunes it on a schedule. | `node` | `radio` |
@@ -355,6 +356,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/network.test.ts](../apps/uronode-ng/src/test/network.test.ts) | Tests | Two whole nodes linked by AXUDP: NODES, users, NET/ROM, applications. | – | – |
 | [src/test/pk232.test.ts](../apps/uronode-ng/src/test/pk232.test.ts) | Tests | The Pactor port against a stand-in PK-232. | – | – |
 | [src/test/ptt.test.ts](../apps/uronode-ng/src/test/ptt.test.ts) | Tests | Keying the radio through HRD and rigctld, with the safety cut-off. | – | – |
+| [src/test/pttlost.test.ts](../apps/uronode-ng/src/test/pttlost.test.ts) | Tests | The radio goes back to receive when HRD or rigctld is lost while it transmits. | – | – |
 | [src/test/radio.test.ts](../apps/uronode-ng/src/test/radio.test.ts) | Tests | Sharing one HF radio, its schedule and its tuning. | – | – |
 | [src/test/rawbridge.test.ts](../apps/uronode-ng/src/test/rawbridge.test.ts) | Tests | The bridge for programs passes every byte unchanged. | – | – |
 | [src/test/rose.test.ts](../apps/uronode-ng/src/test/rose.test.ts) | Tests | ROSE packets, and calls between two nodes. | – | – |
@@ -370,7 +372,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/transports/kiss.ts](../apps/uronode-ng/src/transports/kiss.ts) | Ports | A port on a KISS modem or TNC over TCP. | `node` | `ax25` |
 | [src/transports/pk232.ts](../apps/uronode-ng/src/transports/pk232.ts) | Ports | A PK-232 as a Pactor port. | `node` | `pk232` |
 | [src/transports/port.ts](../apps/uronode-ng/src/transports/port.ts) | Ports | What every radio and network port has in common. | `aprs`, `link`, `stack`, `netrom`, `node`, `axudp`, `kiss`, `sixpack`, `vara` | `aprs`, `ax25`, `radio` |
-| [src/transports/ptt.ts](../apps/uronode-ng/src/transports/ptt.ts) | Rig control | Keys and tunes a radio through HRD Rig Control or Hamlib rigctld. | `radio`, `vara` | `ptt` |
+| [src/transports/ptt.ts](../apps/uronode-ng/src/transports/ptt.ts) | Rig control | Keys and tunes a radio through HRD Rig Control or Hamlib rigctld. | `main`, `radio`, `vara` | `ptt`, `pttlost` |
 | [src/transports/sixpack.ts](../apps/uronode-ng/src/transports/sixpack.ts) | Ports | A 6PACK TNC as an AX.25 port. | `node` | `sixpack` |
 | [src/transports/telnet.ts](../apps/uronode-ng/src/transports/telnet.ts) | Links | Telnet in (users, other systems) and out (partners). | `main`, `gateway` | `linelimit` |
 | [src/transports/vara.ts](../apps/uronode-ng/src/transports/vara.ts) | Ports | VARA, Mercury, Data2G and FreeDATA as a node port; the base of the ARDOP and Pactor ports. | `node`, `ardop`, `pk232` | `ptt` |

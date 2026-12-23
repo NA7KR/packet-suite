@@ -139,9 +139,9 @@ export class VaraPort extends EventEmitter {
     this.fail('port stopped');
     this.cmd?.destroy();
     this.data?.destroy();
-    // unkey before letting go of the radio
-    const p = this.ptt;
-    if (p) void this.key(false).finally(() => p.stop());
+    // unkey before letting go of the radio; stop() waits for it, also when the connection is down
+    void this.key(false);
+    this.ptt?.stop();
   }
 
   /** VARA's PTT ON / OFF to the radio, with a cut-off so a lost PTT OFF can't leave it transmitting. */

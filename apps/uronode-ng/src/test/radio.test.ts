@@ -157,6 +157,7 @@ async function fakeRigctld() {
   const got: string[] = [];
   const rig = { delayMs: 0, refuse: false, khz: 0 };
   const srv = net.createServer(s => {
+    s.on('error', () => undefined); // the node hangs up on a late answer
     let buf = '';
     s.on('data', d => {
       buf += d.toString();
