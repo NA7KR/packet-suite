@@ -231,6 +231,7 @@ are screens in `src/renderer`.
 | [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test`, `tunecarrier.test` |
 | [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test`, `tunecarrier.test` |
 | [main/settings-load.ts](../src/main/settings-load.ts) | Parses settings.json over the defaults and says whether it was damaged. | `settings` | `settings-load.test` |
+| [main/safefile.ts](../src/main/safefile.ts) | Saves a file in one step, also when a virus scanner holds it. | `maillist`, `nativecluster`, `remoteauth`, `settings` | `safefile.test` |
 | [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
 | [main/update.ts](../src/main/update.ts) | Looks whether a newer version is out, and only says so. | `core`, `main`, `web` | – |
 | [main/links.ts](../src/main/links.ts) | Opens web links, also on a computer with no browser. | `clusterwin`, `main` | – |

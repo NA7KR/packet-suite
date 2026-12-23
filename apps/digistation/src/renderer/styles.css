@@ -668,6 +668,11 @@ button.armed { background: var(--err); border-color: var(--err); color: #fff; fo
   .wf { height: 120px; }
 }
 
+/* a low window (a small laptop): a lower waterfall, so that the decode list keeps its lines */
+@media (max-height: 640px) {
+  .ft8-view:not(.rtty-view) .wf { height: 120px; }
+}
+
 /* A phone held sideways: the toolbar and waterfall would take it all. The screen scrolls, a QSO to log comes first. */
 @media (max-height: 480px) {
   .ft8-view:not(.rtty-view) { overflow-y: auto; }

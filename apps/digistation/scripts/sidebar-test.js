@@ -61,6 +61,7 @@ app.whenReady().then(async () => {
     w.setContentSize(1280, height);
     await sleep(600);
     const r = await js(`(() => {
+      const bar = document.querySelector('#sidebar'); bar.scrollTop = bar.scrollHeight;   // on a low window the sidebar scrolls as one: its end
       const box = s => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; };
       const side = box('#sidebar'), note = box('#update-note'), foot = box('.side-foot');
       const parts = { '7PLUS heading': box('#auto7-badge'), 'Open files': box('#decode-files'), 'Encode file': box('#encode-files') };
