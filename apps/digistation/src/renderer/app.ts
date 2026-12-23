@@ -1041,6 +1041,10 @@ async function editSettings() {
     if (rigIn.pttDevice) rs.pttDevice = v('pttDevice') || undefined;
     if (rigIn.rigctldPath) rs.rigctldPath = v('rigctldPath') || undefined;
     if (rigIn.qsy) rs.qsy = (rigIn.qsy as HTMLInputElement).checked;
+    if (rigIn.mode) rs.mode = (rigIn.mode as HTMLSelectElement).value as 'USB' | 'DATA';
+    if (rigIn.split) rs.split = (rigIn.split as HTMLSelectElement).value as 'none' | 'fake' | 'rig';
+    if (rigIn.hrdBridge) rs.hrdBridge = (rigIn.hrdBridge as HTMLInputElement).checked;
+    if (rigIn.hrdBridgePort) rs.hrdBridgePort = Number(v('hrdBridgePort')) || undefined;
   };
   let models: { id: number; name: string }[] = [];
   const serialPorts = api.listSerialPorts();
@@ -1082,8 +1086,19 @@ async function editSettings() {
         kids.push(field('rigctld host', rigInput('host', { placeholder: '127.0.0.1' }, rs.host)),
           field('Port', rigInput('port', { type: 'number', placeholder: '4532' }, rs.port)));
       }
+      const bridge = h('input', { type: 'checkbox', checked: !!rs.hrdBridge }) as HTMLInputElement;
+      rigIn.hrdBridge = bridge;
+      bridge.onchange = () => { readRig(); rs.hrdBridge = bridge.checked; drawRig(); };
+      kids.push(h('label', { class: 'check full' }, bridge, 'Serve HRD (and other Yaesu-CAT programs) on a TCP port, through rigctld'));
+      if (rs.hrdBridge) kids.push(field('HRD port', rigInput('hrdBridgePort', { type: 'number', placeholder: '2001' }, rs.hrdBridgePort), '', 'Point HRD at this TCP port on this PC (Yaesu CAT over TCP). Works while a Hamlib radio is connected.'));
     }
     if (rs.kind !== 'vox') {
+      const mode = h('select', {}, ...(['DATA', 'USB'] as const).map(m => h('option', { value: m, selected: (rs.mode ?? 'DATA') === m }, m === 'DATA' ? 'Data (DATA-U)' : 'USB'))) as HTMLSelectElement;
+      rigIn.mode = mode;
+      kids.push(field('Transmit mode', mode, '', 'The radio is put in this mode for FT8 / FT4; most data uses DATA-U'));
+      const split = h('select', {}, ...([['none', 'None'], ['fake', 'Fake It'], ['rig', 'Rig']] as const).map(([v, l]) => h('option', { value: v, selected: (rs.split ?? 'none') === v }, l))) as HTMLSelectElement;
+      rigIn.split = split;
+      kids.push(field('Split', split, '', 'Keeps the transmit tone in the flat part of the passband (like WSJT-X). Fake It shifts the VFO on transmit, then puts it back; Rig uses the radio\'s own VFO-B split (Hamlib).'));
       const qsy = h('input', { type: 'checkbox', checked: rs.qsy !== false }) as HTMLInputElement;
       rigIn.qsy = qsy;
       kids.push(h('label', { class: 'check full' }, qsy, 'Change the radio\'s frequency when I pick a band'));
@@ -1175,6 +1190,7 @@ async function editSettings() {
   const csBaud = h('input', { type: 'number', placeholder: '38400', value: cs.baud ?? '' }) as HTMLInputElement;
   const csPort = h('input', { type: 'number', min: 1, max: 65535, placeholder: '2001', value: cs.port ?? '' }) as HTMLInputElement;
   const csLan = h('input', { type: 'checkbox', checked: !!cs.lan }) as HTMLInputElement;
+  const csNoHrd = h('input', { type: 'checkbox', checked: !!cs.hrdOptional }) as HTMLInputElement;
   const csList = h('datalist', { id: 'share-ports' });
   serialPorts.then(ports => csList.replaceChildren(...ports.map(p => h('option', { value: p.path }, p.friendlyName || p.manufacturer || ''))));
   const csState = h('div', { class: 'full note' });
@@ -1184,8 +1200,9 @@ async function editSettings() {
   }).catch(() => undefined);
   const csBox = h('div', { class: 'full rig-box' },
     field('CAT port', csDevice, '', 'The Enhanced port; the Standard one is refused, RTS there can key the radio'), field('Baud', csBaud, '', 'As the radio\'s CAT RATE'),
-    field('Port for HRD', csPort, '', 'In HRD: connect to tcp://127.0.0.1:2001 instead of the COM port'),
-    h('label', { class: 'check' }, csLan, 'Let other computers connect (no password: whoever connects can key the radio)'), csList, csState);
+    field('Port for HRD', csPort, '', 'In HRD: connect to tcp://127.0.0.1:2001 instead of the COM port. Leave blank for 2001.'),
+    h('label', { class: 'check' }, csLan, 'Let other computers connect (no password: whoever connects can key the radio)'),
+    h('label', { class: 'check' }, csNoHrd, 'I don\'t always run HRD — don\'t warn on the transmit screen when it isn\'t connected'), csList, csState);
   const drawShare = () => { csBox.hidden = !csOn.checked; csBox.style.display = csOn.checked ? '' : 'none'; };
   csOn.onchange = () => { if (csOn.checked && swrSet.source === 'off') { swrSet.source = 'share'; drawSwr(); } drawShare(); };
   drawShare();
@@ -1571,7 +1588,7 @@ async function editSettings() {
     if (alSound.checked || alLight.checked || s.swrAlarm) s.swrAlarm = readAlarm();
     if (csOn.checked || s.catShare) {
       s.catShare = { enabled: csOn.checked, device: csDevice.value.trim() || undefined, baud: Number(csBaud.value) || undefined,
-        port: Number(csPort.value) || undefined, lan: csLan.checked };
+        port: Number(csPort.value) || undefined, lan: csLan.checked, hrdOptional: csNoHrd.checked };
     }
     if (csOn.checked) {
       const taken = rs.kind === 'hamlib' && rs.hamlibStart && rs.device?.toUpperCase() === csDevice.value.trim().toUpperCase();

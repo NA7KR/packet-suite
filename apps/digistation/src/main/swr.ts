@@ -44,6 +44,15 @@ export function parseSwr(line: string): number | null {
   return n >= 1 && n < 1000 ? n : null;
 }
 
+/** rigctld `l ALC`, as a percent 0–100. Backends give a fraction (0–1) or already a percent; take either. RPRT (no ALC) → null. */
+export function parseAlc(line: string): number | null {
+  const t = line.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null; // RPRT -11 and the like: this radio gives no ALC
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(Math.min(100, n <= 1 ? n * 100 : n));
+}
+
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 /** One question at a time to a rigctld, on a connection kept between transmissions. */
@@ -164,7 +173,9 @@ export class SwrMeter extends EventEmitter {
         if (this.n !== n) return;
         if (/^RPRT -(4|11)$/.test(line.trim())) { this.say('SWR: this radio gives no SWR through Hamlib.'); return; }
         this.said = '';
-        this.show(true, parseSwr(line));
+        let alc: number | null = null;
+        try { alc = parseAlc(await a.ask('l ALC')); if (this.n !== n) return; } catch { alc = null; }
+        this.show(true, parseSwr(line), alc);
         await wait(ms?.every ?? 300);
       } catch (e) {
         if (this.n !== n) return;
@@ -183,7 +194,7 @@ export class SwrMeter extends EventEmitter {
     this.emit('notice', text, 'error');
   }
 
-  private show(tx: boolean, swr: number | null) {
+  private show(tx: boolean, swr: number | null, alc: number | null = null) {
     const was = this.state;
     if (!tx || !was.tx) this.warned = this.stopped = false;
     // over the stop limit for a second: stop transmitting (once a transmission)
@@ -203,6 +214,7 @@ export class SwrMeter extends EventEmitter {
     const over = tx && swr !== null && limit > 0 && swr > limit;
     if (!over && this.overTimer) { clearTimeout(this.overTimer); this.overTimer = null; }
     const next: SwrState = { tx, swr, high: over && was.high };
+    if (tx && alc !== null) next.alc = alc; // only when the radio actually gives ALC (Hamlib/net), so sharing/idle keep the old shape
     // the first moment of a transmission can read high: warn when it stays there
     if (over && !was.high && !this.overTimer) {
       this.overTimer = setTimeout(() => {
@@ -213,7 +225,7 @@ export class SwrMeter extends EventEmitter {
         this.warned = true;
       }, this.d.ms?.over ?? 700);
     }
-    if (next.tx === was.tx && next.swr === was.swr && next.high === was.high) return;
+    if (next.tx === was.tx && next.swr === was.swr && next.high === was.high && next.alc === was.alc) return;
     this.state = next;
     this.emit('swr', next);
   }

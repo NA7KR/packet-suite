@@ -278,6 +278,8 @@ export interface TxDeps {
   myGrid(): string | undefined;
   ft8code(): string | null;
   rig(): Rig | null;
+  /** split operation for the transmit frequency: 'none' (default), 'fake' or 'rig' */
+  split?(): 'none' | 'fake' | 'rig';
   rigLabel(): string;
   /** play at wall time startMs; resolves when done (or stopped) */
   play(samples: Float32Array, rate: number, startMs: number): Promise<void>;
@@ -313,6 +315,8 @@ export interface TxDeps {
 }
 
 const RATE_OUT = 48000;
+/** Split keeps the transmitted audio tone here (Hz), in the flat middle of the SSB passband. */
+const SPLIT_HZ = 1500;
 /** between the messages of one Fox transmission */
 const FOX_JOIN = ' | ';
 /** a caller not heard for this many periods is gone */
@@ -370,7 +374,31 @@ export class Ft8Tx extends EventEmitter {
       if (last && last.to === undefined) return;
       this.onAirTimes.push({ from: this.now() });
       if (this.onAirTimes.length > 20) this.onAirTimes.shift();
-    } else if (last && last.to === undefined) last.to = this.now();
+    } else {
+      if (last && last.to === undefined) last.to = this.now();
+      if (this.splitRestore) { const r = this.splitRestore; this.splitRestore = null; void r(); } // put the dial / split back on unkey
+    }
+  }
+
+  /**
+   * Split: keep the transmitted audio tone near SPLIT_HZ (the flat part of the passband) while the real RF stays at
+   * dial + txFreq. Returns the audio offset to actually send and the apply/restore around keying. 'none', Fox, WSPR,
+   * no rig, or a tone already near SPLIT_HZ → the user's txFreq, no move.
+   */
+  private splitPlan(): { playHz: number; apply: () => Promise<void> } {
+    const want = this.st.txFreq;
+    const none = { playHz: want, apply: async () => {} };
+    const mode = this.d.split?.() ?? 'none';
+    if (mode === 'none' || this.st.role === 'fox' || this.isWspr()) return none;
+    const rig = this.d.rig();
+    const dial = this.d.dialHz();
+    if (!rig || !dial || Math.abs(want - SPLIT_HZ) < 1) return none;
+    const txHz = dial + want - SPLIT_HZ;           // real RF stays dial + want, audio moves to SPLIT_HZ
+    if (mode === 'rig' && rig.setSplit) {
+      return { playHz: SPLIT_HZ, apply: async () => { this.splitRestore = () => rig.setSplit!(null).catch(() => undefined); await rig.setSplit!(txHz); } };
+    }
+    // fake it (and 'rig' on a radio without its own split): move the single VFO for the transmission, then put it back
+    return { playHz: SPLIT_HZ, apply: async () => { this.splitRestore = () => rig.setFreq(dial).catch(() => undefined); await rig.setFreq(txHz); } };
   }
 
   /** Were we on the air for more than a second between these times? What is heard then is our own signal. */
@@ -381,6 +409,8 @@ export class Ft8Tx extends EventEmitter {
   private callingSince = 0;
   private qso: { rstSent?: string; rstRcvd?: string; timeOn?: number; logged?: boolean } = {};
   private stopTune: (() => void) | null = null;
+  /** Split: undo the transmit-time VFO shift / rig split; run on every off-air transition (also on halt) */
+  private splitRestore: (() => Promise<void>) | null = null;
   private readonly now: () => number;
 
   constructor(private d: TxDeps) {
@@ -564,9 +594,11 @@ export class Ft8Tx extends EventEmitter {
     let stopped = false;
     this.stopTune = () => { stopped = true; };
     try {
+      const sp = this.splitPlan();
+      await sp.apply().catch(e => this.emit('error', `Split: ${(e as Error).message}`));
       await this.d.rig()?.ptt(true);
       if (stopped) return; // halted while the radio was being keyed
-      await this.d.play(toneWave(this.st.txFreq, 30, RATE_OUT, this.d.level()), RATE_OUT, this.now() + 150);
+      await this.d.play(toneWave(sp.playHz, 30, RATE_OUT, this.d.level()), RATE_OUT, this.now() + 150);
     } catch (e) {
       this.emit('error', `Tune: ${(e as Error).message}`);
     } finally {
@@ -986,8 +1018,9 @@ export class Ft8Tx extends EventEmitter {
     const halts = this.halts;
     const msg = fox ? fox.messages.join(FOX_JOIN) : this.nextMsg();
     const sentIdx = fox || this.st.freeText || this.isWspr() ? -1 : this.st.next;
+    const sp = this.splitPlan();
     const p = this.prepared;
-    const audio = p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, this.st.txFreq);
+    const audio = sp.playHz === this.st.txFreq && p && p.slot === slot && p.key === this.audioKey(msg) ? p.audio : await this.makeAudio(msg, sp.playHz);
     this.prepared = null;
     if (halts !== this.halts) return; // halted while the message was being made
     if (audio.decoded.replace(/\s+/g, ' ') !== msg.replace(/\s+/g, ' ')) this.emit('error', `Sent as "${audio.decoded}" (${audio.kind})`);
@@ -997,6 +1030,7 @@ export class Ft8Tx extends EventEmitter {
     if (sentIdx === 1 || sentIdx === 2) this.qso.rstSent = fmtReport(this.st.report);
     this.changed();
     const rig = this.d.rig();
+    await sp.apply().catch(e => this.emit('error', `Split: ${(e as Error).message}`));
     await rig?.ptt(true);
     if (halts !== this.halts) { await rig?.ptt(false); return; } // halted while the radio was being keyed
     // each mode's signal starts a set time into the period (FT8 0.5 s, FT4 0.3 s, most others 1 s)

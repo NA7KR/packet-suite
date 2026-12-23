@@ -20,7 +20,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { SwrMeter, parseSwr, rigctldOf } from '../main/swr';
+import { SwrMeter, parseSwr, parseAlc, rigctldOf } from '../main/swr';
 import type { SwrSettings, SwrState } from '../shared/types';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -55,6 +55,15 @@ test('answers to "l SWR"', () => {
   for (const x of ['RPRT -9', 'RPRT 0', '', '0', '-1', 'nan', '14074000']) assert.equal(parseSwr(x), null, x);
 });
 
+test('parses ALC as a percent 0-100', () => {
+  assert.equal(parseAlc('0'), 0);
+  assert.equal(parseAlc('0.25'), 25);        // a 0-1 fraction
+  assert.equal(parseAlc('1'), 100);
+  assert.equal(parseAlc('40'), 40);          // already a percent
+  assert.equal(parseAlc('250'), 100);        // clamped
+  for (const x of ['RPRT -11', 'RPRT 0', '', 'nan', '-1']) assert.equal(parseAlc(x), null, x);
+});
+
 test('polls only while transmitting and clears the reading in receive', async t => {
   const srv = await rigctld(t, () => '1.35');
   const { m } = meter(t, { source: 'net', port: srv.port });
@@ -69,7 +78,7 @@ test('polls only while transmitting and clears the reading in receive', async t 
   await sleep(100);
   assert.equal(srv.asked.length, n);
   assert.equal(m.state.swr, null, 'a late answer does not bring it back');
-  assert.ok(srv.asked.every(q => q === 'l SWR'));
+  assert.ok(srv.asked.every(q => q === 'l SWR' || q === 'l ALC'));
   m.keyed(true);
   await until('the next transmission', () => m.state.swr === 1.35);
 });

@@ -45,6 +45,8 @@ export interface Rig extends EventEmitter {
   /** best match the radio offers; a radio without the mode is left as it is */
   setMode(m: RadioMode): Promise<void>;
   ptt(on: boolean): Promise<void>;
+  /** optional: the radio's own split — put the TX VFO on this frequency, or null to turn split off. Rigs without it fall back to a VFO shift. */
+  setSplit?(txHz: number | null): Promise<void>;
 }
 
 /**
@@ -76,7 +78,7 @@ const HRD_MODES: Record<RadioMode, RegExp[]> = {
   AM: [/^(AM|AM-N|AM\(N\))$/i, /^AM/i],
 };
 /** Hamlib mode names for each mode, best first. */
-const HAMLIB_MODES: Record<RadioMode, string[]> = {
+export const HAMLIB_MODES: Record<RadioMode, string[]> = {
   DATA: ['PKTUSB', 'USB'], USB: ['USB'], LSB: ['LSB'], CW: ['CW'], RTTY: ['RTTY', 'PKTUSB'], FM: ['FM'], AM: ['AM'],
 };
 
@@ -90,7 +92,7 @@ class Queue {
   }
 }
 
-function connect(host: string, port: number, timeoutMs = 4000): Promise<net.Socket> {
+export function connect(host: string, port: number, timeoutMs = 4000): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
     const t = setTimeout(() => { s.destroy(); reject(new Error(`No answer from ${host}:${port}`)); }, timeoutMs);
@@ -300,6 +302,12 @@ export class HamlibRig extends EventEmitter implements Rig {
 
   ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
 
+  async setSplit(txHz: number | null) {
+    if (txHz === null) { await this.simple('S 0 VFOA').catch(() => undefined); return; }
+    await this.simple('S 1 VFOB');           // split on, transmit on VFO B
+    await this.simple(`I ${Math.round(txHz)}`); // VFO B frequency
+  }
+
   close() {
     this.sock?.end(); this.sock = null;
     if (this.daemon) { const d = this.daemon; this.daemon = null; d.kill(); }
@@ -341,7 +349,7 @@ export function hamlibModels(rigctld: string): Promise<{ id: number; name: strin
 export interface CatCommander { command(cmd: string, answer: boolean): Promise<string> }
 
 /** Yaesu (FTDX10, FT-991A, FT-710 …): MD0 main-band modes */
-const YAESU_MODES: Record<RadioMode, string> = { LSB: '1', USB: '2', CW: '3', FM: '4', AM: '5', RTTY: '6', DATA: 'C' };
+export const YAESU_MODES: Record<RadioMode, string> = { LSB: '1', USB: '2', CW: '3', FM: '4', AM: '5', RTTY: '6', DATA: 'C' };
 
 /**
  * DigiStation controls the radio on the CAT port radio sharing holds, so it needs no other program running; HRD

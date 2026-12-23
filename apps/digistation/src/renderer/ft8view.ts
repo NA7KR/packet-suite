@@ -184,7 +184,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const hrdLine = h('div', { class: 'tx-hrd note', hidden: true });
   // what the note says depends on who works the radio: through HRD nothing reaches it until HRD connects
   const hrdText = (kind?: string) => {
-    const self = kind === 'share';
+    const self = kind !== 'hrd'; // only Ham Radio Deluxe control depends on HRD; share/hamlib/vox work the radio themselves
     hrdLine.classList.toggle('down', !self);
     hrdLine.textContent = self
       ? '⚠ HRD is not connected to radio sharing (port 2001). DigiStation still works the radio; HRD follows once it connects.'
@@ -192,20 +192,61 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   hrdText();
   void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
-  // the radio's ALC while transmitting (with radio sharing); the transmit level is set in the Tune window
-  const alcLine = h('div', { class: 'tx-alc', hidden: true });
+  // transmit level, live; the slider is logarithmic (1%–100%) so the low drive end — where data modes run — gets a wide, fine sweep
+  const txLevel = h('input', { type: 'range', min: 0, max: 100, step: 0.1, title: 'Transmit audio level — set it so the ALC bar barely lifts' }) as HTMLInputElement;
+  const txLevelNum = h('span', { class: 'tx-level-num' });                            // read-only % of the current level
   let alcHigh = 0;
-  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { hrdLine.hidden = !st?.on || !!st.hrd; };
+  const MIN_GAIN = 0.001;                                                             // slider bottom = 0.1%, so a hot setup can still reach near-zero ALC
+  const DECADES = -Math.log10(MIN_GAIN);                                              // decades of range (3)
+  const posToGain = (p: number) => Math.pow(10, (Math.max(0, Math.min(100, p)) / 100 - 1) * DECADES);   // 0→0.1%, 100→100%
+  const gainToPos = (g: number) => Math.max(0, Math.min(100, Math.round((Math.log10(Math.max(MIN_GAIN, Math.min(1, g))) / DECADES + 1) * 1000) / 10));
+  const pctOf = (g: number) => Math.round(g * 1000) / 10;                             // gain -> % with one decimal
+  let txGain = 0.3;
+  const showPct = (g: number) => { txLevelNum.textContent = pctOf(g) + '%'; };
+  const sendGain = (g: number) => void api.ft8Tx({ a: 'level', level: g });          // heard at once, also during Tune
+  const saveGain = async (g: number) => {
+    const cur = await api.getSettings();
+    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: g };
+    await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
+  };
+  void api.getSettings().then(s => { txGain = s.ft8?.txLevel ?? 0.3; txLevel.value = String(gainToPos(txGain)); showPct(txGain); });
+  txLevel.addEventListener('input', () => { txGain = posToGain(Number(txLevel.value)); showPct(txGain); sendGain(txGain); });
+  txLevel.addEventListener('change', () => void saveGain(txGain));
+  // SWR and ALC meters — always on, in a fixed spot, so the panel never jumps (set the TX level so the ALC bar barely lifts)
+  const swrFill = h('div', { class: 'meter-fill' });
+  const alcFill = h('div', { class: 'meter-fill' });
+  const swrVal = h('span', { class: 'meter-val' }, '—');
+  const alcVal = h('span', { class: 'meter-val' }, '—');
+  const meters = h('div', { class: 'tx-meters' },
+    h('div', { class: 'meter' }, h('span', { class: 'meter-label' }, 'SWR'), h('div', { class: 'meter-track' }, swrFill), swrVal),
+    h('div', { class: 'meter', title: 'Drive: set the TX level so this barely lifts' }, h('span', { class: 'meter-label' }, 'ALC'), h('div', { class: 'meter-track' }, alcFill), alcVal));
+  const showSwr = (st?: { tx?: boolean; swr?: number | null; high?: boolean } | null) => {
+    const v = st?.swr ?? null;
+    if (v === null) { swrFill.style.width = '0%'; swrFill.className = 'meter-fill'; swrVal.textContent = st?.tx ? '…' : '—'; return; }
+    swrFill.style.width = Math.max(0, Math.min(100, (v - 1) / 2 * 100)) + '%';        // 1.0 → empty, 3.0 → full
+    swrFill.className = 'meter-fill' + (st?.high || v > 2 ? ' high' : v > 1.5 ? ' warn' : '');
+    swrVal.textContent = v.toFixed(1);
+  };
+  const showAlc = (tx: boolean, alc: number | null) => {
+    if (!tx || alc === null) { alcFill.style.width = '0%'; alcFill.className = 'meter-fill'; alcVal.textContent = tx ? '…' : '—'; alcHigh = 0; return; }
+    alcHigh = alc > ALC_HIGH ? alcHigh + 1 : 0;
+    const high = alcHigh >= 3;                                                        // a moment of ALC at the start is normal
+    alcFill.style.width = Math.max(0, Math.min(100, alc)) + '%';
+    alcFill.className = 'meter-fill' + (high ? ' high' : alc > ALC_HIGH ? ' warn' : '');
+    alcVal.textContent = alc + '%';
+  };
+  let hrdOptional = false;
+  let lastShare: { on?: boolean; hrd?: boolean } | undefined;
+  const applyShare = () => { hrdLine.hidden = hrdOptional || !lastShare?.on || !!lastShare.hrd; };
+  const shareState = (st?: { on?: boolean; hrd?: boolean }) => { lastShare = st; applyShare(); };
+  // "I don't always run HRD" in Settings → Radio sharing silences the HRD note entirely; re-read it on each share change so it never goes stale
+  const loadHrdOpt = () => void api.getSettings().then(s => { hrdOptional = !!s.catShare?.hrdOptional; applyShare(); }).catch(() => undefined);
+  loadHrdOpt();
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
-    if (e.type === 'share') shareState(e.status);
-    if (e.type !== 'alc') return;
-    alcLine.hidden = !e.tx || e.alc === null;
-    if (alcLine.hidden) { alcHigh = 0; return; }
-    alcHigh = e.alc! > ALC_HIGH ? alcHigh + 1 : 0;
-    const high = alcHigh >= 3; // a moment of ALC at the start is normal
-    alcLine.textContent = high ? `ALC ${e.alc}% — too high: lower the TX level` : `ALC ${e.alc}%`;
-    alcLine.classList.toggle('high', high);
+    if (e.type === 'share') { shareState(e.status); loadHrdOpt(); }
+    else if (e.type === 'swr') showSwr(e.swr);
+    else if (e.type === 'alc') showAlc(e.tx, e.alc);
   });
   const txBanner = h('div', { class: 'tx-banner' });
   const dxCall = h('input', { placeholder: 'DX call', style: 'text-transform:uppercase' }) as HTMLInputElement;
@@ -360,8 +401,9 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     hrdLine,
     txBanner,
-    // the radio's ALC while on the air; set the transmit level with the Tune button
-    alcLine,
+    // what is needed while on the air comes first, in sight without scrolling
+    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
+    meters,
     h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
     h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
     roleRow,
@@ -428,6 +470,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     rigLine.textContent = t.rigError ? `⚠ ${t.rigError}` : `${t.rig}${t.dialFromRig ? ' · ' + fmtMHz(t.dialFromRig) + ' MHz' : ''}`;
     rigLine.classList.toggle('err-note', !!t.rigError);
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
+    hrdText(t.rigKind); // keep the sharing note in step with the radio-control mode, so it never goes stale
     txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
     const q = t.pendingLog;
     const shown = q ? JSON.stringify(q) : '';
