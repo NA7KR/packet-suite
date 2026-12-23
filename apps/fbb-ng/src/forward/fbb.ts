@@ -117,7 +117,7 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
       if (t) return t;
     }
   };
-  /** The other side went on, so it has what we sent last: mark it as sent. */
+  /** The other side went on with FF, FQ or proposals, so it has what we sent last: mark it as sent. */
   const commit = () => {
     for (const m of awaitingAck) {
       bbs.store.setFwd(m.num, pc, 'sent');
@@ -179,8 +179,9 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
       } else {
         const cmd = await readCmd();
         if (cmd === null) throw new ProtocolError('link lost');
-        commit();
         const up = cmd.toUpperCase();
+        // only these mean that it took our last block; after an error ("*** ...") or noise that mail stays in the queue
+        if (up === 'FF' || up === 'FQ' || /^F[AB]\s/.test(up)) commit();
         if (up === 'FF') { theyHadNone = true; myTurn = true; continue; }
         if (up === 'FQ') break;
         if (up.startsWith('***')) throw new ProtocolError(`remote: ${cmd}`);
@@ -234,10 +235,9 @@ export async function fbbExchange(bbs: Bbs, ch: Channel, partner: Partner, mode:
         bus.warn('forward', `${pc}: ignoring "${cmd.slice(0, 80)}"`);
       }
     }
-    commit();
   } catch (e) {
     stats.error = (e as Error).message;
-    bus.warn('forward', `${pc}: ${stats.error}`);
+    bus.warn('forward', `${pc}: ${stats.error}${awaitingAck.length ? `; not confirmed, so kept in the queue: ${awaitingAck.map(m => `#${m.num}`).join(' ')}` : ''}`);
   } finally {
     if (!ch.closed) ch.disconnect();
   }

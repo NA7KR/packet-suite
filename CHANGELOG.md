@@ -2,9 +2,12 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.33 — pre-release beta — 2026-12-23
 
 ### Fixed
+- **FBB-NG: mail is no longer lost when a partner refuses it after it was sent.** After an error such as `*** Erreur checksum`,
+  or a line that made no sense, the mail was marked as sent and never offered again. It now stays in the queue until the
+  partner has really gone on, and is offered again at the next connection. The log names the messages.
 - **URONode-NG: the radio no longer stays on transmit when HRD or rigctld is lost.** If the connection broke while the
   node was keying the radio for VARA, ARDOP, Mercury or FreeDATA, or "PTT off" was not answered, nothing unkeyed the
   radio afterwards. The node now connects again every second and sends "PTT off" before anything else. Until that has
@@ -13,6 +16,7 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - **URONode-NG: a late answer from HRD or rigctld to "PTT on" is no longer taken for the answer to the next command.**
 
 ### Known issues
+- FBB-NG: a message that a partner refuses every time also holds up the later mail for that partner. The log shows which one.
 - When HRD, rigctld or their computer stays away, the node cannot reach the radio at all. Set the time-out timer (TOT) in
   the radio too, a little longer than your longest transmission.
 - On Windows, stopping or updating the suite while it transmits ends the node at once, without "PTT off". The time-out timer
