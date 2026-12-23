@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.1.44 — 2026-12-23
+
+### Added
+- **A proper FT8/FT4 transmit panel.** The Transmit panel now carries a fine transmit-level control — a logarithmic slider from 0.1% to 100%, so the low-drive end where the data modes live gets a wide, precise sweep — with the exact percentage shown beside it and **SWR and ALC bar meters** in a fixed spot so the panel never jumps. Set the level so the ALC bar barely lifts. A **Transmit mode** setting (USB or Data) and a **Split** option (None / Fake It / Rig, the way WSJT-X does it) come with it.
+- **Serve HRD — and other Yaesu-CAT programs — over TCP while in Hamlib mode.** When DigiStation drives the radio through Hamlib (rigctld), it can now also serve Ham Radio Deluxe, or any program that speaks Yaesu CAT over TCP, on a TCP port (2001 by default), reaching the radio through rigctld. Turn it on in Settings → Radio. HRD reads frequency, mode and status, and can set frequency and mode, while DigiStation keeps the serial CAT port. It runs while DigiStation has the radio open.
+
+### Changed
+- **The mode screens match each other.** Every digital-mode screen now has the same type-in frequency box and tuning knob; choosing a frequency tunes the radio on every screen; there is one Tune window shared across the modes, with SWR-aware tuning; and FT8 shows QSO progress.
+
+### Fixed
+- **No false "Radio not working" warning when sharing the radio.** The sharing warning no longer fires when the radio is actually reachable, and an "I don't always run HRD" option silences the HRD note for operators who don't keep HRD running.
+
 ## 0.1.43 — 2026-12-22
 
 ### Fixed
