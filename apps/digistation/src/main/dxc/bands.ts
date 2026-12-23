@@ -24,6 +24,7 @@
  * (kHz ranges, in pairs), plus regions. Used by "on 20m/cw" in filters and
  * SH/DX, and to label spots.
  */
+/** Frequency ranges in kHz, in pairs: from, to, from, to … */
 type Ranges = number[];
 /** A band's whole range under `band`, and its mode sub-bands by name. */
 interface Band { band: Ranges; [mode: string]: Ranges }
