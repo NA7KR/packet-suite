@@ -363,11 +363,11 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         h('div', { class: 'full section-title' }, 'Giving up'),
         lab('Give up on a station after (tries)', maxCalls),
         lab('Forget auto-ignored after (min, 0 = never)', ignReset),
-        box(autoIgn, 'Auto ignore: when the watchdog stops us calling a station, don\'t call it again', 'check full'),
+        box(autoIgn, 'Auto ignore: when a limit stops us calling a station, don\'t call it again', 'check full'),
         h('div', { class: 'full section-title' }, 'Both'),
         box(always, 'Always answer stations calling me, even when TX is off', 'check full'),
         lab('Several stations calling me', callOrder, 'full', 'Auto works them all, one after the other, then goes back to CQ. After RR73 it listens for one period: if they repeat their report they get RR73 again'),
-        h('div', { class: 'full note' }, 'The TX watchdog (Settings) still stops calling after its time without progress, and switches the automation off.')),
+        h('div', { class: 'full note' }, 'Auto also switches itself off after a time without an answer: 60 minutes, unless you change it in Settings → Digital modes.')),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
         h('button', { type: 'submit', class: 'primary' }, 'Save')));

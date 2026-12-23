@@ -199,7 +199,8 @@ export class Core extends EventEmitter {
       play: (s, r, at) => this.audio ? this.audio.play(s, r, at, f().outputLabel, f().txLevel ?? 0.3) : Promise.reject(new Error('Audio is not available')),
       stopPlay: () => this.audio?.stopPlay(),
       level: () => 1, // the audio window sets the level, so that it can be moved on the air
-      watchdogMin: () => f().watchdogMin ?? 6,
+      stopCalls: () => f().stopCalls ?? 10,
+      autoStopMin: () => f().autoStopMin ?? 60,
       autoLog: () => !!f().autoLog,
       clearAfterLog: () => !!getSettings().logging?.clearAfterLog,
       dialHz: () => this.ft8.dialHz,
