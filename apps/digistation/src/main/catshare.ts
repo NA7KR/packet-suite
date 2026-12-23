@@ -374,7 +374,10 @@ export class CatShare extends EventEmitter {
       if (this.txState === '0') this.swrRaw = this.alcRaw = -1;
       this.checkReceive(now);
     } else if (/^RM6\d{3}/.test(m) && this.transmitting) { this.swrRaw = Number(m.slice(3, 6)); this.swrSeen = now; }
-    else if (/^RM4\d{3}/.test(m) && this.transmitting) { this.alcRaw = Number(m.slice(3, 6)); this.alcSeen = now; }
+    else if (/^RM4\d{3}/.test(m) && this.transmitting) {
+      this.alcRaw = Number(m.slice(3, 6)); this.alcSeen = now;
+      this.emit('alc', Math.round(this.alcRaw / 2.55)); // every reading, for Auto ALC; 'meter' only tells what changed
+    }
 
     const q = this.whose(m, now);
     if (q?.by === 'own') {

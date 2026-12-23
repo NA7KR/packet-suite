@@ -89,6 +89,18 @@ slot's decodes fill the **decode list**:
   where the data modes live gets a wide, fine sweep. Set it so the **ALC** bar barely lifts. **SWR** and **ALC** bar
   meters sit beside it in a fixed spot so the panel never jumps. (The same level is also on the Tune window; both set the
   one transmit level, from 1 % there.)
+- **Auto ALC** (off at first; also on the Tune window) sets the TX level for you while DigiStation transmits, so that the
+  ALC barely lifts (1 to 15 %):
+  - Too much ALC: the level goes down within a second or two. No ALC at all: it goes up slowly, half a dB at a time.
+  - It needs the radio's ALC reading, from the source of the *SWR meter* (Hamlib or radio sharing). Without a reading the
+    level is left alone, and DigiStation tells you.
+  - A meter that always shows 0 proves nothing, so the level goes up 3 dB at most from where you left it, and back again
+    if no ALC was seen. If the power is still too low, raise the slider by hand until the ALC lifts; Auto keeps it there. It
+    never goes over 80 % by itself, and not up while the SWR is over 2.
+  - Move the slider and you take over at once; Auto goes on from your level with the next transmission.
+  - It works in every mode that has a TX level except packet, whose bursts are too short to measure. There is one level for
+    all bands: after a change of band Auto finds it again.
+  - It never keys the radio. To set it quickly, open **Tune**, switch it on and start the carrier.
 - **Enable TX** starts and stops transmitting, **Halt TX** stops at once, **Call CQ** calls CQ, and **Tune** opens the
   Tune window (a steady carrier to set drive or an ATU, with live SWR — see below).
 - **Operating as**: Normal, or **Hound**/**Fox** for FT8 DXpedition mode (the Fox is the DXpedition, the Hounds call it).
@@ -113,7 +125,7 @@ QSOs go to the ADIF log and, when set, to HRD Logbook, World Radio League, PSK R
 
 The **Tune** button on the FT8, keyboard and voice screens opens one shared **Tune** window. It needs radio control
 (Settings → Radio) and a screen that has been started, so that the radio is open. **Start tune** keys a **steady carrier** to set drive or tune
-an ATU, shows **SWR** and **ALC** live, carries the **TX level** slider, and **stops on its own after 30 seconds**. **Stop
+an ATU, shows **SWR** and **ALC** live, carries the **TX level** slider and the **Auto ALC** switch, and **stops on its own after 30 seconds**. **Stop
 tune** or closing the window ends it sooner.
 
 **While tuning, DigiStation's own high-SWR stop is off**, so that you can adjust an ATU: a high SWR only gives a warning.

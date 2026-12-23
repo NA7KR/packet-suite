@@ -113,7 +113,9 @@ knows nothing of radio or screen. While sending, the engine makes only about 0.8
 ### The radio
 
 `rig.ts` gives every kind of radio control the same interface (`Rig`). `core.openRig()` opens the one that is set and wraps
-its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes. A radio lost while
+its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes.
+`swr.ts` and `catshare.ts` also give every ALC reading ('alc'), from which `autoalc.ts` sets the transmit level. The level is in
+the audio window's gain for sound that is played whole (FT8, Tune), and in the samples for the keyboard modes and voice. A radio lost while
 keyed sets `unkeyDue`: `reopenLater()` opens it again until it takes the unkeying. Without a keying it does so only for the
 HRD bridge, while a mode is running.
 
@@ -180,10 +182,12 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
    through with a warning (`setTuning`); it must always be switched back when Tune ends.
 6. **FT8's two limits** (`limitReached()` in `ft8tx.ts`) end calling: by hand after a number of calls without an answer (10 by
    default), Auto and the WSPR beacon after a time (60 minutes). Only an answer starts Auto's time again, never another station to call.
-7. **What a phone may do is a list of what is allowed**, never of what is forbidden.
-8. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
-9. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.
-10. **Passwords and keys** do not go into logs, events or a window.
+7. **Auto ALC** (`autoalc.ts`) only sets the level. It never keys the radio, acts only while DigiStation itself transmits, does
+   nothing without a fresh reading, and without having seen the ALC lift goes up by 3 dB at most.
+8. **What a phone may do is a list of what is allowed**, never of what is forbidden.
+9. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
+10. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.
+11. **Passwords and keys** do not go into logs, events or a window.
 
 ## If you change this, check that
 
@@ -193,7 +197,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
 | `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge` |
 | `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js`, `scripts/tune-lost-test.js` |
-| `swr.ts` | The high-SWR stop and the alarm | `swr`, `alarm`, `scripts/swr-alarm-test.js` |
+| `swr.ts` | The high-SWR stop, the alarm and Auto ALC's readings | `swr`, `alarm`, `scripts/swr-alarm-test.js`, `scripts/auto-alc-test.js` |
+| `autoalc.ts`, or how `core.ts` plays, streams or sets the level | The transmit level in every mode: it must be applied live, and once | `autoalc`, `scripts/auto-alc-test.js` |
 | `rttyengine.ts` | All keyboard modes, pictures, RSID | every modem's test, `scripts/rtty-test.js` and one more mode |
 | `mfskcore.ts` | THOR, MFSK and PSK | `thor`, `mfsk`, `psk` |
 | `rsid.ts` | Finding the mode; SSTV and the scanner use it too | `rsid`, `sstv`, `scanner` |
@@ -361,6 +366,7 @@ are screens in `src/renderer`.
 | [main/catshare.ts](../src/main/catshare.ts) | Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port. | `core` | `catshare.test` |
 | [main/hamlibbridge.ts](../src/main/hamlibbridge.ts) | Lets Ham Radio Deluxe reach a radio that Hamlib controls. | `core` | `hamlibbridge.test` |
 | [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test`, `tunecarrier.test` |
+| [main/autoalc.ts](../src/main/autoalc.ts) | Auto ALC: sets the transmit level so that the radio's ALC barely lifts. | `core` | `autoalc.test` |
 | [main/alarm.ts](../src/main/alarm.ts) | The SWR alarm: sound and light. | `core` | `alarm.test` |
 
 ### Main process – Web and remote access
@@ -391,7 +397,7 @@ are screens in `src/renderer`.
 | [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
 | [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals and dialogs. | – | – |
 | [renderer/settingsview.ts](../src/renderer/settingsview.ts) | The Settings window. | `app` | – |
-| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `tunepopup` | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `tunepopup`, `autoalcbox` | – |
 | [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
 | [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
 
@@ -403,6 +409,7 @@ are screens in `src/renderer`.
 | [renderer/rttyview.ts](../src/renderer/rttyview.ts) | The keyboard screen, for all keyboard modes. | `app` | – |
 | [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
 | [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
+| [renderer/autoalcbox.ts](../src/renderer/autoalcbox.ts) | The Auto ALC switch beside the TX level. | `ft8view`, `tunepopup` | – |
 | [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
 
 ### User interface – Mail
@@ -501,6 +508,7 @@ are screens in `src/renderer`.
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
 | [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune window, and the radio or HRD lost while the radio is keyed. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
+| [scripts/auto-alc-test.js](../scripts/auto-alc-test.js) | Auto ALC, with a pretend radio whose ALC follows the sound that is really sent. |
 | [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |
 | [scripts/remote-screens-test.js](../scripts/remote-screens-test.js) | Remote access from end to end. |
 | [scripts/remote-server-test.js](../scripts/remote-server-test.js) | The introduction server. |

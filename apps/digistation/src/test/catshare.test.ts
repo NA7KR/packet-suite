@@ -454,10 +454,13 @@ test('radio control through sharing with sharing off says so', async () => {
 
 test('ALC from the RM4 meter while transmitting, as a share of the meter; unkey puts the radio back', async t => {
   const { radio, share, hrd, meter } = await setup(t);
+  let readings = 0;
+  share.on('alc', (x: number) => { if (x === 60) readings++; });
   radio.rm4 = 153; // 60 %
   hrd.send('TX1;');
   await until('ALC read', () => meter.some(m => m.tx && m.alc === 60));
   assert.ok(meter.some(m => m.tx && m.swr !== null), 'SWR still read too');
+  await until('every reading is told, also an unchanged one', () => readings >= 3);
   share.unkey();
   await until('back to receive', () => meter.at(-1)?.tx === false);
 });

@@ -431,6 +431,7 @@ export class RttyEngine extends EventEmitter {
     this.hellMod?.set({ centerHz: s.hellHz ?? 1000, level: this.d.txLevel() });
     this.mfsk.set({ speed: s.mfskSpeed ?? MFSK_DEFAULT, centerHz: s.mfskHz ?? 1500, squelch: s.squelch });
     this.mfskMod?.set({ centerHz: s.mfskHz ?? 1500, level: this.d.txLevel() });
+    this.sstvTx?.sender.setLevel(this.d.txLevel());
     this.changed();
   }
 

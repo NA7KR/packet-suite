@@ -846,6 +846,8 @@ export class SstvSender {
     this.samples = Math.ceil((tones.reduce((s, t) => s + t[0], 0) * rate) / 1000);
     this.end = tones[0][0];
   }
+  /** a new level, for what is made from now on */
+  setLevel(amp: number) { this.amp = amp; }
   /** how much has been made, 0 … 1 */
   get done() { return this.samples ? this.i / this.samples : 1; }
   /** the next `ms` (the rest if less), or null when all is sent */

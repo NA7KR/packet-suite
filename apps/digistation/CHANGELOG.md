@@ -2,6 +2,14 @@
 
 ## Not released yet
 
+### Added
+- **Auto ALC**, a switch beside the TX level on the FT8 screen and in the Tune window, off at first. While DigiStation
+  transmits it sets the TX level by itself, so that the radio's ALC barely lifts: down quickly when there is too much, up
+  slowly when there is none. It needs an ALC reading, through Hamlib or radio sharing; without one it leaves the level
+  alone and says so. Move the slider and you take over until the transmission ends. It never keys the radio, and the SWR
+  stop and Tune's 30 seconds work as before. Tested with a simulated radio, not yet on a real one.
+- The TX level now also counts at once during an SSTV picture and digital voice, not only from the next transmission.
+
 ### Changed
 - **The Settings window is easier to find your way in.** Nothing you set is lost, and every option is still there.
   - The pages are in groups on the left (a list at the top on a phone), instead of eleven tabs in two to four rows.

@@ -736,6 +736,8 @@ export interface Ft8Settings {
   outputLabel?: string;
   /** transmit audio level 0–1 */
   txLevel?: number;
+  /** Auto ALC: set txLevel from the radio's ALC while transmitting (default off) */
+  autoAlc?: boolean;
   /** transmit audio offset, Hz */
   txFreq?: number;
   /** by hand: stop after this many calls without an answer (10); 0 = no limit */
@@ -911,6 +913,8 @@ export type RadioEvent =
   | { type: 'share'; status: CatShareStatus }
   /** the radio's ALC while transmitting, 0-100 % of its meter (radio sharing only); null when not known */
   | { type: 'alc'; tx: boolean; alc: number | null }
+  /** Auto ALC: switched on or not, the transmit level (0 to 1) it is at, and what it is doing */
+  | { type: 'autoalc'; on: boolean; level: number; state: string; text: string }
   /** a deliberate carrier Tune started or stopped */
   | { type: 'tune'; on: boolean }
   | { type: 'notice'; text: string; level: 'info' | 'error' };

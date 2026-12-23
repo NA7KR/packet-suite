@@ -1070,6 +1070,8 @@ async function boot() {
   watchRemote(api);
   api.onRadio(e => {
     if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
+    // the level and the switch are set outside Settings: its next save must not undo them
+    if (e.type === 'autoalc' && settings.ft8) { settings.ft8.txLevel = e.level; settings.ft8.autoAlc = e.on; }
     if (e.type !== 'swr') return;
     const el = $('#swr'), { tx, swr, high, alarm } = e.swr;
     el.hidden = !tx;
