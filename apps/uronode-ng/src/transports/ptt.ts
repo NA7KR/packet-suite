@@ -30,6 +30,7 @@
  *
  * One connection is kept open (keying has to be quick) and reopened when it drops.
  */
+import fs from 'node:fs';
 import net from 'node:net';
 import { bus } from '../bus';
 
@@ -76,13 +77,59 @@ const leaving = new Set<Promise<void>>();
 /** Resolves when every stopped rig control has unkeyed its radio, or has given up after 10 s. Wait for it before the program ends. */
 export async function radiosReleased(): Promise<void> { while (leaving.size) await Promise.all(leaving); }
 
+/** A radio that may be transmitting: where its rig control is, and which connection sees to it (none after a restart). */
+interface Keyed { kind: PttKind; host: string; port: number; owner: object | null }
+/** Every radio that was keyed and has not been unkeyed for certain. The same list is in `keyedFile`, for after a crash. */
+const keyed = new Map<string, Keyed>();
+let keyedFile = '', fileFailed = false;
+
+/** Write the list. Not being able to must never keep the radio from being keyed or unkeyed. */
+function saveKeyed() {
+  if (!keyedFile) return;
+  try {
+    if (!keyed.size) { fs.rmSync(keyedFile, { force: true }); return; }
+    // written next to it and then renamed: a crash halfway must not leave half a list
+    fs.writeFileSync(keyedFile + '.tmp', JSON.stringify([...keyed.values()].map(({ kind, host, port }) => ({ kind, host, port }))));
+    fs.renameSync(keyedFile + '.tmp', keyedFile);
+  } catch (e) {
+    if (!fileFailed) bus.warn('ptt', `cannot write ${keyedFile} (${(e as Error).message}): after a crash the node will not know that the radio was keyed`);
+    fileFailed = true;
+  }
+}
+
+/**
+ * Keep the list of keyed radios in this file, and read what the last run left there. Call it before the ports start:
+ * a port with the same rig control then sends PTT OFF before anything else.
+ */
+export function rememberKeyed(file: string) {
+  keyedFile = file;
+  fileFailed = false;
+  try {
+    for (const k of JSON.parse(fs.readFileSync(file, 'utf8')) as Keyed[]) {
+      if ((k.kind !== 'hrd' && k.kind !== 'rigctld') || typeof k.host !== 'string' || !Number.isInteger(k.port)) continue;
+      const id = `${k.kind} ${k.host}:${k.port}`;
+      if (!keyed.has(id)) keyed.set(id, { kind: k.kind, host: k.host, port: k.port, owner: null });
+    }
+  } catch { /* no file: nothing was keyed */ }
+}
+
+/** Unkey the radios on the list that no port sees to, because the port was changed or switched off. Tries for 10 s. */
+export function unkeyLeftRadios() {
+  for (const k of [...keyed.values()]) {
+    if (k.owner) continue;
+    const p = makePtt('left keyed', k.kind, k.host, k.port);
+    p?.start();
+    p?.stop();
+  }
+}
+
 /**
  * What HRD and rigctld have in common: one connection kept open, tried again every 15 s, one question at a time. `up`
  * only after hello() has worked.
  *
  * Safety: once PTT ON was sent, the radio counts as transmitting until the program has confirmed a PTT OFF
- * (`mustUnkey`). If the connection is lost in between, the next one begins with PTT OFF. Do not weaken this: nothing
- * else takes the radio off the air then.
+ * (`mustUnkey`). If the connection is lost in between, the next one begins with PTT OFF. The same goes for the next run of
+ * the node: `keyed` is also on disk. Do not weaken this: nothing else takes the radio off the air then.
  */
 abstract class TcpPtt implements Ptt {
   abstract readonly kind: PttKind;
@@ -108,8 +155,20 @@ abstract class TcpPtt implements Ptt {
   /** Which program, where, and whether it answers. */
   detail() { return `${this.kind === 'hrd' ? 'HRD' : 'rigctld'} ${this.host}:${this.port}${this.up ? '' : this.mustUnkey ? ' (not connected: the radio may still be transmitting)' : ' (not connected)'}`; }
 
-  /** Connect, and keep connecting. */
-  start() { this.stopped = false; this.open(); }
+  /** Connect, and keep connecting. A radio that was left keyed is unkeyed first, unless another connection sees to it. */
+  start() {
+    this.stopped = false;
+    const left = keyed.get(this.id());
+    if (left && !left.owner) {
+      left.owner = this;
+      this.mustUnkey = true;
+      this.tell('the radio was keyed when the node ended or gave up');
+    }
+    this.open();
+  }
+
+  /** This rig control in the list of keyed radios. */
+  private id() { return `${this.kind} ${this.host}:${this.port}`; }
 
   /**
    * Let go of the radio. When it may still be transmitting, that is put right first, for at most 10 s; the caller does
@@ -142,6 +201,9 @@ abstract class TcpPtt implements Ptt {
     this.sock?.destroy();
     this.sock = null;
     this.up = false;
+    // gave up: the next connection to this radio has to do it
+    const left = keyed.get(this.id());
+    if (left?.owner === this) left.owner = null;
     this.waiting?.fail(new Error('stopped'));
   }
 
@@ -201,6 +263,7 @@ abstract class TcpPtt implements Ptt {
     await this.key(false);
     if (n !== this.keyings) return;
     this.mustUnkey = false;
+    if (keyed.delete(this.id())) saveKeyed();
     if (this.told) bus.info('ptt', `${this.who}: the radio is back to receive`);
     this.told = false;
     this.letGo?.();
@@ -263,6 +326,10 @@ abstract class TcpPtt implements Ptt {
       if (!this.up || this.letGo) { bus.warn('ptt', `${this.who}: PTT ON but ${this.detail()}: the radio is not keyed`); return; }
       this.mustUnkey = true;
       this.keyings++;
+      // on disk before the radio is on the air
+      const known = keyed.has(this.id());
+      keyed.set(this.id(), { kind: this.kind, host: this.host, port: this.port, owner: this });
+      if (!known) saveKeyed();
     } else if (!this.up) return; // open() does it
     try { await (on ? this.key(true) : this.unkey()); }
     catch (e) {

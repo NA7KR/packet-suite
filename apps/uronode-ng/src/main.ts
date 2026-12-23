@@ -35,10 +35,11 @@ import { SharedAccounts } from './accounts';
 import { Node, SOFTWARE, VERSION } from './node';
 import { bus } from './bus';
 import { startTelnetServer } from './transports/telnet';
-import { radiosReleased } from './transports/ptt';
+import { radiosReleased, rememberKeyed, unkeyLeftRadios } from './transports/ptt';
 import { runSession } from './shell/session';
 import { WebConsole } from './web/server';
 import { NodeStats } from './stats';
+import { onStopRequest } from '@na7kr/packet-common/dist/stopfile';
 
 /** The word after an option on the command line. */
 function arg(name: string): string | undefined {
@@ -72,7 +73,10 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
 
   node.stats = new NodeStats(node, dataDir);
   node.stats.start();
+  // a radio that was keyed when the node last ended without a proper stop: its port unkeys it, or else unkeyLeftRadios()
+  rememberKeyed(path.join(dataDir, 'radio-keyed.json'));
   node.start();
+  unkeyLeftRadios();
   const closers: (() => void)[] = [];
 
   if (conf.cfg.telnet.enabled) {
@@ -123,6 +127,7 @@ if (require.main === module) {
   const { shutdown } = boot(dataDir);
   process.on('SIGINT', () => shutdown());
   process.on('SIGTERM', () => shutdown());
+  onStopRequest(() => shutdown());
   process.on('uncaughtException', e => bus.error('main', `uncaught: ${e.stack || e}`));
   process.on('unhandledRejection', e => bus.error('main', `unhandled: ${(e as Error)?.stack || e}`));
 }

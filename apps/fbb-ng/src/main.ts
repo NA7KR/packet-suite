@@ -43,6 +43,7 @@ import { SevenPlus } from './sevenplus/service';
 import { Satellites } from './satellites';
 import { EmailGateway } from './email/gateway';
 import { BbsStats } from './stats';
+import { onStopRequest } from '@na7kr/packet-common/dist/stopfile';
 
 // node:sqlite still prints an ExperimentalWarning on some Node versions
 const emitWarning = process.emitWarning;
@@ -193,9 +194,11 @@ if (require.main === module) {
     process.exit(0);
   }
 
-  const { shutdown } = boot(dataDir);
+  const { shutdown, stop } = boot(dataDir);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  // on Windows there are only 15 s, too short to wait until the users have signed off
+  onStopRequest(() => void stop().then(() => process.exit(0)));
   process.on('uncaughtException', e => bus.error('main', `uncaught: ${e.stack || e}`));
   process.on('unhandledRejection', e => bus.error('main', `unhandled: ${(e as Error)?.stack || e}`));
 }
