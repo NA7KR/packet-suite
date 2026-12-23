@@ -58,6 +58,7 @@ async function fakeVara() {
 async function fakeHrd() {
   const h = { cmds: [] as string[], tx: false };
   const srv = net.createServer(s => {
+    s.on('error', () => undefined);
     let buf: Buffer = Buffer.alloc(0);
     s.on('data', d => {
       buf = Buffer.concat([buf, d]);
@@ -110,7 +111,7 @@ test('HRD: VARA PTT ON / OFF key and unkey the radio; a missing PTT OFF is cut o
 test('rigctld: T 1 / T 0', async () => {
   const V = await fakeVara();
   const got: string[] = [];
-  const srv = net.createServer(s => s.on('data', d => { for (const l of d.toString().split('\n')) if (l) { got.push(l); s.write(l === 't' ? '0\n' : 'RPRT 0\n'); } }));
+  const srv = net.createServer(s => s.on('error', () => undefined).on('data', d => { for (const l of d.toString().split('\n')) if (l) { got.push(l); s.write(l === 't' ? '0\n' : 'RPRT 0\n'); } }));
   const port = await listen(srv);
   const p = new VaraPort(cfg({ tcpPort: V.port, pttKind: 'rigctld', pttHost: '127.0.0.1', pttPort: port }));
   p.start();

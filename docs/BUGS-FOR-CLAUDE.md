@@ -10,44 +10,33 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 
 | # | App | Fault | Weight |
 |---|---|---|---|
-| 1 | URONode-NG | The radio can stay on transmit when the connection to HRD or `rigctld` is lost | **High: transmitter stays on** |
-| 2 | FBB-NG | Mail can be marked "sent" when the partner refused it | **High: mail is lost** |
-| 3 | Chat-NG | A dead link stays "up" | Medium |
-| 4 | Chat-NG | A partner that calls again is refused | Medium |
-| 5 | DXCluster-NG | The hop limit does not stop anything | Medium |
-| 6 | FBB-NG | Two partners with the same call share one status | Medium |
-| 7 | FBB-NG, DXCluster-NG | After a disconnect that is not confirmed, the station cannot connect again | Medium |
-| 8 | URONode-NG | AXUDP does not come back when its UDP port was in use | Medium |
-| 9 | URONode-NG | A late answer can be taken for the next command | Low to medium |
-| 10 | URONode-NG | A NET/ROM circuit can hang after "choke" | Low to medium |
-| 11 | URONode-NG | `C <call>` can go through digipeaters that are not needed | Low to medium |
-| 12 | FBB-NG | With MBL forwarding every "NO" counts as delivered | Low to medium |
-| 13 | FBB-NG | The rest of a message that is too long is read as commands | Low to medium |
-| 14 | FBB-NG, DXCluster-NG | A disconnect can be sent twice | Low |
-| 15 | URONode-NG | A reset link may not ask again for a lost frame | Low |
-| 16 | URONode-NG | A filter that does nothing | Low |
-| 17 | URONode-NG | Timers pile up when APRS-IS reconnects | Low |
-| 18 | URONode-NG | 6PACK ports are missing on the APRS page | Low |
-| 19 | URONode-NG, DXCluster-NG, Chat-NG | A damaged address gives error 500 instead of 404 | Low |
-| 20 | FBB-NG | After a failed download the next try waits hours | Low |
-| 21 | FBB-NG | YAPP does not check the size | Low |
-| 22 | FBB-NG | A message can get a status that does not exist | Low |
-| 23 | DXCluster-NG | "input" filters do nothing | Low |
-| 24 | DXCluster-NG | Two links with the same node can run at once | Low |
-| 25 | DXCluster-NG | Skimmer spots around midnight get the wrong day, and a dead connection is not noticed | Low |
-| 26 | DXCluster-NG | A repeated announcement disappears without a word | Low |
+| 1 | FBB-NG | Mail can be marked "sent" when the partner refused it | **High: mail is lost** |
+| 2 | Chat-NG | A dead link stays "up" | Medium |
+| 3 | Chat-NG | A partner that calls again is refused | Medium |
+| 4 | DXCluster-NG | The hop limit does not stop anything | Medium |
+| 5 | FBB-NG | Two partners with the same call share one status | Medium |
+| 6 | FBB-NG, DXCluster-NG | After a disconnect that is not confirmed, the station cannot connect again | Medium |
+| 7 | URONode-NG | AXUDP does not come back when its UDP port was in use | Medium |
+| 8 | URONode-NG | A NET/ROM circuit can hang after "choke" | Low to medium |
+| 9 | URONode-NG | `C <call>` can go through digipeaters that are not needed | Low to medium |
+| 10 | FBB-NG | With MBL forwarding every "NO" counts as delivered | Low to medium |
+| 11 | FBB-NG | The rest of a message that is too long is read as commands | Low to medium |
+| 12 | FBB-NG, DXCluster-NG | A disconnect can be sent twice | Low |
+| 13 | URONode-NG | A reset link may not ask again for a lost frame | Low |
+| 14 | URONode-NG | A filter that does nothing | Low |
+| 15 | URONode-NG | Timers pile up when APRS-IS reconnects | Low |
+| 16 | URONode-NG | 6PACK ports are missing on the APRS page | Low |
+| 17 | URONode-NG, DXCluster-NG, Chat-NG | A damaged address gives error 500 instead of 404 | Low |
+| 18 | FBB-NG | After a failed download the next try waits hours | Low |
+| 19 | FBB-NG | YAPP does not check the size | Low |
+| 20 | FBB-NG | A message can get a status that does not exist | Low |
+| 21 | DXCluster-NG | "input" filters do nothing | Low |
+| 22 | DXCluster-NG | Two links with the same node can run at once | Low |
+| 23 | DXCluster-NG | Skimmer spots around midnight get the wrong day, and a dead connection is not noticed | Low |
+| 24 | DXCluster-NG | A repeated announcement disappears without a word | Low |
+| 25 | Installer (Windows), URONode-NG | Stopping the suite on Windows can leave the radio on transmit | Medium |
 
-## 1. The radio can stay on transmit when the connection to HRD or `rigctld` is lost
-
-- **Where:** URONode-NG, `src/transports/ptt.ts:167` `set()`, `src/transports/vara.ts:149` `key()`
-- **What happens:** While the radio is keyed, the connection to HRD or `rigctld` drops, or "PTT off" fails. `set(false)`
-  then returns without doing anything, because it is not connected. `key()` has already noted `keyed = false`, so the 60 s
-  cut-off does not try again, and nothing sends "PTT off" after the connection is back.
-- **Fix:** Remember in `ptt.ts` that the radio should be off but was not told. Send it as the first thing after connecting
-  again, and log it as an error until it is done.
-- **Test:** `ptt.test.ts`: key, drop the connection, send PTT off, let it connect again; expect the off command.
-
-## 2. Mail can be marked "sent" when the partner refused it
+## 1. Mail can be marked "sent" when the partner refused it
 
 - **Where:** FBB-NG, `src/forward/fbb.ts:182` `commit()`
 - **What happens:** After a block of messages, the next line of the partner runs `commit()`, which marks them all as sent.
@@ -57,7 +46,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Test:** `forward.test.ts`: a pretend partner that answers `*** Erreur CRC` after the data; expect the message still in
   the queue.
 
-## 3. A dead link stays "up"
+## 2. A dead link stays "up"
 
 - **Where:** Chat-NG, `src/chat.ts:616` `tick()`
 - **What happens:** When a link is quiet for a minute, a poll goes out every 10 s, and each one sets `pollSent` to now. So
@@ -67,7 +56,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Test:** `chat.test.ts`: a partner that stops answering; expect the link closed after about 90 s (with a pretend
   clock).
 
-## 4. A partner that calls again is refused
+## 3. A partner that calls again is refused
 
 - **Where:** Chat-NG, `src/link.ts:169` `acceptLink()`, `src/chat.ts:387` `linkUp()`
 - **What happens:** If a link broke at the other side, the partner calls again while we still list the old link.
@@ -77,7 +66,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
   is known through another partner.
 - **Test:** `chat.test.ts`: link up, connect again from the same partner; expect the new link up.
 
-## 5. The hop limit does not stop anything
+## 4. The hop limit does not stop anything
 
 - **Where:** DXCluster-NG, `src/links.ts:237` `relayed()`, `src/node.ts:289`
 - **What happens:** When no hop is left, `relayed()` gives undefined. `sendSpot()` and the others then take it for a line
@@ -87,7 +76,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
   line is changed to the other kind.
 - **Test:** `network.test.ts`: send PC11 with H1; expect that the other link gets nothing.
 
-## 6. Two partners with the same call share one status
+## 5. Two partners with the same call share one status
 
 - **Where:** FBB-NG, `src/forward/forwarder.ts:61` `st()`
 - **What happens:** The status is kept by the call without SSID. For partners W1AW and W1AW-6 the running mark, the time
@@ -95,7 +84,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Use the same key as the queue (`partnerKey`).
 - **Test:** `forward.test.ts` with two such partners.
 
-## 7. After a disconnect that is not confirmed, the station cannot connect again
+## 6. After a disconnect that is not confirmed, the station cannot connect again
 
 - **Where:** FBB-NG, DXCluster-NG, `src/transports/agw.ts:125` `disconnect()`
 - **What happens:** When the engine does not confirm a disconnect within 60 s, the channel is closed but stays in `chans`.
@@ -103,7 +92,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Take the channel out of `chans` when it closes, whatever the reason.
 - **Test:** A pretend AGW engine that never confirms the disconnect.
 
-## 8. AXUDP does not come back when its UDP port was in use
+## 7. AXUDP does not come back when its UDP port was in use
 
 - **Where:** URONode-NG, `src/transports/axudp.ts:63`
 - **What happens:** An error at `bind` is logged and the port is marked down. It is not tried again until the node
@@ -111,16 +100,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Try again after a pause, as the TCP ports do.
 - **Test:** Hold the UDP port, start, let go; expect the port up.
 
-## 9. A late answer can be taken for the next command
-
-- **Where:** URONode-NG, `src/transports/ptt.ts:167` `set(true)`
-- **What happens:** When "PTT on" gets no answer in time, the connection is kept. The answer that comes late is then taken
-  as the answer to the next command. For "PTT off" the connection is dropped, which is right.
-- **Fix:** Drop the connection after any command without an answer, as is already done for the frequency. Fix the first
-  fault in this list before this one.
-- **Test:** `ptt.test.ts`: an answer after 4 s.
-
-## 10. A NET/ROM circuit can hang after "choke"
+## 8. A NET/ROM circuit can hang after "choke"
 
 - **Where:** URONode-NG, `src/netrom/netrom.ts` `NrCircuit`
 - **What happens:** The far node says "choke" while we have nothing on its way. If its "go on" gets lost, no timer runs
@@ -128,7 +108,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Ask again after a while when choked, as the NET/ROM description says.
 - **Test:** `network.test.ts`: drop the frame that ends the choke.
 
-## 11. `C <call>` can go through digipeaters that are not needed
+## 9. `C <call>` can go through digipeaters that are not needed
 
 - **Where:** URONode-NG, `src/shell/commands.ts:187`, `src/ax25/stack.ts:154`
 - **What happens:** The heard list stores the path a station asked for, also when we heard it directly. `C <call>` then
@@ -136,7 +116,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Store only the digipeaters that repeated the frame.
 - **Test:** `ax25.test.ts`: a frame with a path that was not used yet.
 
-## 12. With MBL forwarding every "NO" counts as delivered
+## 10. With MBL forwarding every "NO" counts as delivered
 
 - **Where:** FBB-NG, `src/forward/fbb.ts:410`
 - **What happens:** "NO" means that the partner has the message already, but some answer "NO - bad address" too. Both are
@@ -144,7 +124,7 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Read the reason; keep the message, or hold it, when it is not a duplicate.
 - **Test:** `forward.test.ts` with such an answer.
 
-## 13. The rest of a message that is too long is read as commands
+## 11. The rest of a message that is too long is read as commands
 
 - **Where:** FBB-NG, `src/bbs/session.ts:1005`
 - **What happens:** When a message is over the limit, the prompt comes back at once while the sender is still sending.
@@ -152,39 +132,39 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Read on to the end mark (`/EX` or Ctrl-Z) before the prompt.
 - **Test:** A message over the limit with a line that is a command.
 
-## 14. A disconnect can be sent twice
+## 12. A disconnect can be sent twice
 
 - **Where:** FBB-NG, DXCluster-NG, `src/transports/agw.ts:119` `disconnect()`
 - **What happens:** The timer and the wait for the queue can both run `go()`.
 - **Fix:** Remember that it has run.
 
-## 15. A reset link may not ask again for a lost frame
+## 13. A reset link may not ask again for a lost frame
 
 - **Where:** URONode-NG, `src/ax25/link.ts:61` `rejSent`
 - **What happens:** When a station connects again on a link that is up, `rejSent` keeps its old value, so the first lost
   frame gets no REJ and waits for a timer.
 - **Fix:** Clear it with the other values.
 
-## 16. A filter that does nothing
+## 14. A filter that does nothing
 
 - **Where:** URONode-NG, `src/netrom/netrom.ts:584`
 - **What happens:** `entries.filter((_, i) => i >= 0)` keeps everything. Either it was meant to leave out routes that were
   learned on the same port, or it can go.
 - **Fix:** Decide which, and do that.
 
-## 17. Timers pile up when APRS-IS reconnects
+## 15. Timers pile up when APRS-IS reconnects
 
 - **Where:** URONode-NG, `src/aprs/aprs.ts:309`
 - **What happens:** Each new connection adds two timers to `timers`; they are only cleared when APRS stops.
 - **Fix:** Clear the old ones when the connection closes.
 
-## 18. 6PACK ports are missing on the APRS page
+## 16. 6PACK ports are missing on the APRS page
 
 - **Where:** URONode-NG, `web/app.js:479`
 - **What happens:** `radioPorts` only has AXUDP and KISS ports.
 - **Fix:** Add `sixpack`.
 
-## 19. A damaged address gives error 500 instead of 404
+## 17. A damaged address gives error 500 instead of 404
 
 - **Where:** URONode-NG, DXCluster-NG, Chat-NG, `src/web/server.ts` `decodeURIComponent`
 - **What happens:** `decodeURIComponent` fails on a loose `%`. In URONode-NG and Chat-NG this happens for any page, in
@@ -192,13 +172,13 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Catch it and answer 404 or 400.
 - **Test:** `badheaders.test.ts`: ask for `/%`.
 
-## 20. After a failed download the next try waits hours
+## 18. After a failed download the next try waits hours
 
 - **Where:** FBB-NG, `src/satellites.ts:242`
 - **What happens:** `lastFetch` is set before the download.
 - **Fix:** Set it after a good download, and wait half an hour after a bad one.
 
-## 21. YAPP does not check the size
+## 19. YAPP does not check the size
 
 - **Where:** FBB-NG, `src/bbs/yapp.ts:102`, `:62`
 - **What happens:** A received file that is shorter than its header says is accepted. A sent header of more than 255 bytes
@@ -206,36 +186,46 @@ DigiStation has [its own list](../apps/digistation/docs/BUGS-FOR-CLAUDE.md).
 - **Fix:** Compare the sizes; shorten the name.
 - **Test:** `yapp.test.ts`.
 
-## 22. A message can get a status that does not exist
+## 20. A message can get a status that does not exist
 
 - **Where:** FBB-NG, `src/web/server.ts:515`
 - **What happens:** `PATCH /api/messages/<number>` stores `status` and `type` without checking them.
 - **Fix:** Accept only the known letters.
 - **Test:** `web.test.ts`.
 
-## 23. "input" filters do nothing
+## 21. "input" filters do nothing
 
 - **Where:** DXCluster-NG, `src/user/commands.ts:725`
 - **What happens:** `accept/spots input …` is stored and listed, but never used.
 - **Fix:** Use them in `node.ts`, or tell the user that they are not supported.
 - **Test:** `units.test.ts`.
 
-## 24. Two links with the same node can run at once
+## 22. Two links with the same node can run at once
 
 - **Where:** DXCluster-NG, `src/node.ts:157` `linkUp()`
 - **What happens:** A second link replaces the first in the list, but the first is not closed and keeps running.
 - **Fix:** Close the old one.
 - **Test:** `network.test.ts`.
 
-## 25. Skimmer spots around midnight get the wrong day, and a dead connection is not noticed
+## 23. Skimmer spots around midnight get the wrong day, and a dead connection is not noticed
 
 - **Where:** DXCluster-NG, `src/rbn.ts:92`
 - **What happens:** A spot of 2359Z that is handled after 0000Z gets the new date, almost a day in the future. The
   connection has no time limit without data.
 - **Fix:** Take a day off when the time is more than an hour ahead. Connect again after some minutes without a line.
 
-## 26. A repeated announcement disappears without a word
+## 24. A repeated announcement disappears without a word
 
 - **Where:** DXCluster-NG, `src/node.ts:343` `announce()`
 - **What happens:** The same text from the same user within 3 hours is dropped, and the user is not told.
 - **Fix:** Tell the user.
+
+## 25. Stopping the suite on Windows can leave the radio on transmit
+
+- **Where:** `installer/windows/services.ps1:50` `Stop-App`, and the actions `stop`, `restart` and `uninstall`
+- **What happens:** The node is ended with `Stop-Process -Force`. It gets no chance to unkey the radio or to say goodbye to
+  the users. If it was transmitting for VARA, ARDOP or FreeDATA through HRD or `rigctld`, the radio stays keyed. A crash of
+  the node does the same. Linux is not affected by a normal stop: systemd asks first and waits.
+- **Fix:** Ask the node to stop, wait about 15 s, and only then use force. For a crash: write down that the radio is keyed,
+  and send "PTT off" first at the next start.
+- **Test:** Start the node with a pretend `rigctld`, key it, run the stop action; expect `T 0`.

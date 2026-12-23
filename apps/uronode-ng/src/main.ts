@@ -35,6 +35,7 @@ import { SharedAccounts } from './accounts';
 import { Node, SOFTWARE, VERSION } from './node';
 import { bus } from './bus';
 import { startTelnetServer } from './transports/telnet';
+import { radiosReleased } from './transports/ptt';
 import { runSession } from './shell/session';
 import { WebConsole } from './web/server';
 import { NodeStats } from './stats';
@@ -92,7 +93,8 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     bus.info('main', 'shutting down');
     node.stop();
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
-    setTimeout(() => { node.stats?.stop(); store.close(); resolve(); }, 1500);
+    // the ports stop after 1 s; a radio that is still keyed gets up to 10 s more
+    setTimeout(() => { void radiosReleased().then(() => { node.stats?.stop(); store.close(); resolve(); }); }, 1500);
   });
   /** Stop, then leave. Exit code 75 asks the service or the desktop app to start us again. */
   const shutdown = (restart: unknown = false) => {

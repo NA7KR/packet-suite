@@ -2,6 +2,22 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **URONode-NG: the radio no longer stays on transmit when HRD or rigctld is lost.** If the connection broke while the
+  node was keying the radio for VARA, ARDOP, Mercury or FreeDATA, or "PTT off" was not answered, nothing unkeyed the
+  radio afterwards. The node now connects again every second and sends "PTT off" before anything else. Until that has
+  worked, the log and the Ports page say that the radio may still be transmitting. Stopping the port or the node waits up
+  to 10 seconds for it.
+- **URONode-NG: a late answer from HRD or rigctld to "PTT on" is no longer taken for the answer to the next command.**
+
+### Known issues
+- When HRD, rigctld or their computer stays away, the node cannot reach the radio at all. Set the time-out timer (TOT) in
+  the radio too, a little longer than your longest transmission.
+- On Windows, stopping or updating the suite while it transmits ends the node at once, without "PTT off". The time-out timer
+  helps here too.
+
 ## 0.1.32 — pre-release beta — 2026-12-22
 
 ### Fixed
