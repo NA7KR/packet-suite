@@ -782,6 +782,15 @@ export interface RigSettings {
   pttDevice?: string;
   /** change the radio's frequency when the band is changed here */
   qsy?: boolean;
+  /** radio mode set for FT8/FT4 on transmit: 'USB' (phone passband) or 'DATA' (data-U); default DATA */
+  mode?: 'USB' | 'DATA';
+  /** split for FT8/FT4, like WSJT-X, to keep the audio tone in the flat part of the passband: 'none' (default),
+   *  'fake' (shift the one VFO on transmit, then put it back), or 'rig' (the radio's own VFO-B split; Hamlib, else fake) */
+  split?: 'none' | 'fake' | 'rig';
+  /** Hamlib: also serve HRD (and other Yaesu-CAT programs) on a TCP port, bridged to the radio through rigctld */
+  hrdBridge?: boolean;
+  /** the HRD-facing port for the bridge (default 2001) */
+  hrdBridgePort?: number;
 }
 
 export interface SwrSettings {
@@ -853,7 +862,7 @@ export interface CatShareStatus {
 
 /** swr null: transmitting, but no reading (yet) */
 /** alarm: the SWR alarm is sounding */
-export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean }
+export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean; alc?: number | null }
 
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }

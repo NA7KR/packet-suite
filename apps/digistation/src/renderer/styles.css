@@ -877,10 +877,16 @@ body.login-page, body.files-page { overflow: auto; }
 .ft8-tx .tx-hrd { color: var(--warn, #f59e0b); }
 .ft8-tx .tx-hrd.down { color: #ef4444; font-weight: 600; }
 .ft8-tx .tx-level { display: grid; grid-template-columns: auto 1fr 3.5em; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.ft8-tx .tx-level input { width: 100%; }
+.ft8-tx .tx-level input[type=range] { width: 100%; }
 .ft8-tx .tx-level-num { text-align: right; font-family: var(--mono); color: var(--text); }
-.ft8-tx .tx-alc { font: 12px var(--mono); color: #4ade80; }
-.ft8-tx .tx-alc.high { color: #fff; background: var(--err); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+.ft8-tx .tx-meters { display: grid; gap: 6px; margin-top: 6px; }
+.ft8-tx .meter { display: grid; grid-template-columns: 2.4em 1fr 2.8em; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ft8-tx .meter-label { font-weight: 600; }
+.ft8-tx .meter-track { height: 10px; background: var(--panel, #1a1a1a); border: 1px solid var(--border, #333); border-radius: 5px; overflow: hidden; }
+.ft8-tx .meter-fill { height: 100%; width: 0; background: #4ade80; transition: width .12s linear; }
+.ft8-tx .meter-fill.warn { background: #f59e0b; }
+.ft8-tx .meter-fill.high { background: var(--err, #ef4444); }
+.ft8-tx .meter-val { text-align: right; font-family: var(--mono); color: var(--text); }
 
 /* Settings → Remote access */
 .remote-state { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; }
