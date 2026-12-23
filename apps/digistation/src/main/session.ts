@@ -22,6 +22,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { Profile, SessionEvent, Settings } from '../shared/types';
 import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
@@ -121,10 +122,19 @@ export class Session {
     } catch { /* logging is best effort */ }
   }
 
-  /** Bytes to text for the terminal, without colour codes and control characters. */
+  /** keeps the first bytes of a UTF-8 letter until the rest comes */
+  private utf8 = new StringDecoder('utf8');
+  /** the start of a colour code whose end has not come yet */
+  private escape = '';
+
+  /**
+   * Bytes to text for the terminal, without colour codes and control characters. A letter or colour code cut in two
+   * between packets waits for its other half.
+   */
   private decodeText(latin1: string) {
-    let t = latin1;
-    if (this.profile.charset === 'utf8') t = Buffer.from(t, 'latin1').toString('utf8');
+    let t = this.escape + (this.profile.charset === 'utf8' ? this.utf8.write(Buffer.from(latin1, 'latin1')) : latin1);
+    this.escape = /\x1b(\[[0-9;?]{0,30})?$/.exec(t)?.[0] ?? '';
+    if (this.escape) t = t.slice(0, -this.escape.length);
     return t
       .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
       .replace(/[\x00-\x06\x08\x0b-\x1f\x7f]/g, '');
@@ -197,6 +207,8 @@ export class Session {
     }
     this.login = { user: false, pass: false };
     this.greeting = '';
+    this.utf8 = new StringDecoder('utf8');
+    this.escape = '';
     this.tap = null;
     this.stream.enabled = s.auto7plus;
     let t: Transport;

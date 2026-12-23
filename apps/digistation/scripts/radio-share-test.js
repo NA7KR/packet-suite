@@ -143,7 +143,8 @@ async function run() {
     await openSettings();
     await js(`${label('Share the radio')}.checked || ${label('Share the radio')}.click()`);
     await js(`${label('CAT port')}.value = '${port}'; ${label('Port for HRD')}.value = '${hrdPort}'`);
-    await js("[...document.querySelectorAll('#settings-dialog .kinds button')].find(b => b.textContent === 'Radio sharing').click()");
+    // the SWR meter's choice: Radio control has a button of the same name above it
+    await js("[...document.querySelectorAll('#settings-dialog .kinds button')].filter(b => b.textContent === 'Radio sharing').at(-1).click()");
     await js("document.querySelector('#settings-dialog button[type=submit]').click()");
     await waitFor(() => js("!document.querySelector('#settings-dialog').open"));
   };

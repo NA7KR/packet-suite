@@ -512,6 +512,32 @@ export class Core extends EventEmitter {
   private rigPoll: NodeJS.Timeout | null = null;
   private rigOpening: Promise<void> | null = null;
 
+  /** the radio was lost or let go while keyed: it is put back to receive as soon as it is connected again */
+  private unkeyDue = false;
+  private reopenTimer: NodeJS.Timeout | null = null;
+  /** the pause before a lost radio is tried again */
+  private reopenMs = 3000;
+  /** DigiStation is closing: nothing opens the radio again */
+  private ending = false;
+
+  /** A lost radio is needed again without anyone asking: it was keyed, or HRD uses it through the bridge. */
+  private reopenWanted() {
+    if (this.ending) return false;
+    const rs = getSettings().rig;
+    return this.unkeyDue || (rs?.kind === 'hamlib' && !!rs.hrdBridge && (this.ft8.running || this.rtty.running || this.freedv.isRunning || !!this.packet));
+  }
+
+  /** Opens a lost radio again, as often as it takes. That also unkeys it. Safety: do not weaken. */
+  private reopenLater() {
+    if (this.reopenTimer || !this.reopenWanted()) return;
+    this.reopenTimer = setTimeout(() => {
+      this.reopenTimer = null;
+      // opened meanwhile by something else, or no longer needed
+      if ((this.rig && !this.unkeyDue) || !this.reopenWanted()) return;
+      void this.openRig(this.ft8.running).catch(() => undefined).then(() => { if (!this.rig) this.reopenLater(); });
+    }, this.reopenMs);
+  }
+
   private hrdRelink: NodeJS.Timeout | null = null;
   /**
    * HRD has just connected to radio sharing: whichever of the two started first, HRD's radio is new now,
@@ -524,7 +550,7 @@ export class Core extends EventEmitter {
     this.hrdRelink = setTimeout(() => {
       this.hrdRelink = null;
       if (!this.rig && !this.rigError) return; // never linked: the first use links it
-      if (this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking) { this.hrdReconnected(); return; }
+      if (this.tx.state().transmitting || this.tx.state().tuning || this.tuning || this.rtty.transmitting || this.freedv.status().talking) { this.hrdReconnected(); return; }
       void this.openRig(this.ft8.running);
     }, 4000);
   }
@@ -550,11 +576,13 @@ export class Core extends EventEmitter {
     const rig = rs.kind === 'share' ? new ShareRig(() => this.share) : makeRig(rs);
     // the SWR meter follows every keying, whichever screen does it; keying doesn't wait for it
     const key = rig.ptt.bind(rig);
-    let keying = 0;
+    let keying = 0, keyed = false;
     rig.ptt = async on => {
       const n = ++keying;
       if (!on) this.swr.keyed(false);
+      if (on) keyed = true; // from here, not from the answer: that may be lost
       await key(on);
+      if (!on && n === keying) keyed = false;
       if (on && n === keying && this.rig === rig) this.swr.keyed(true);
     };
     try {
@@ -566,8 +594,20 @@ export class Core extends EventEmitter {
         this.rig = null;
         this.swr.keyed(false);
         this.rigError = `Radio connection lost${why ? ': ' + why : ''}`;
+        this.stopTuneFn?.();
         this.tx.halt();
+        if (this.rigPoll) clearInterval(this.rigPoll);
+        this.rigPoll = null;
+        rig.close(); // a rigctld of ours must not keep the port from the next one
+        if (keyed) this.unkeyDue = true;
+        if (keyed) this.emit('radio', { type: 'notice', text: 'The radio connection was lost while transmitting. The radio is put back to receive as soon as it is connected again: check it now.', level: 'error' } satisfies RadioEvent);
+        this.reopenLater();
       });
+      if (this.unkeyDue) {
+        await rig.ptt(false);
+        this.unkeyDue = false;
+        if (rs.kind !== 'vox') this.emit('radio', { type: 'notice', text: 'The radio is connected again and back to receive.', level: 'info' } satisfies RadioEvent);
+      }
       if (rs.kind === 'hamlib' && rs.hrdBridge) this.startHamlibBridge(rs);
       if (rs.kind !== 'vox') {
         if (dataMode) await modeKeepDial(rig, rs.mode ?? 'DATA').catch(() => undefined);
@@ -602,14 +642,18 @@ export class Core extends EventEmitter {
         this.rigPoll = setInterval(poll, 3000);
       }
     } catch (e) {
+      if (this.rig === rig) this.rig = null; // it did not go back to receive
       rig.close();
       this.rigError = `${rigLabel(rs)}: ${(e as Error).message}`;
+      if (this.unkeyDue) this.reopenLater();
     }
     this.tx.emit('state', this.tx.state());
   }
 
   /** Lets the radio go. PTT is switched off first, always: closing must never leave a carrier on. */
   private closeRig() {
+    this.stopTuneFn?.(); // the tone too: a radio on VOX would go on transmitting
+    if (this.hamlibBridge?.transmitting) this.unkeyDue = true; // the bridge unkeys it, and the next opening makes sure
     this.hamlibBridge?.stop();
     this.hamlibBridge = null;
     if (this.rigPoll) clearInterval(this.rigPoll);
@@ -664,21 +708,24 @@ export class Core extends EventEmitter {
     if (this.tuning) return;
     if (!this.rig) { this.emit('radio', { type: 'notice', text: 'Tune needs radio control (Settings → Radio).', level: 'error' } satisfies RadioEvent); return; }
     if (!this.audio) { this.emit('radio', { type: 'notice', text: 'Tune needs a transmit audio device (Settings → Digital modes).', level: 'error' } satisfies RadioEvent); return; }
-    if (this.tx.state().transmitting || this.tx.state().tuning) { this.emit('radio', { type: 'notice', text: 'Already transmitting — wait until it ends.', level: 'error' } satisfies RadioEvent); return; }
+    if (this.tx.state().transmitting || this.tx.state().tuning || this.rtty.transmitting || this.freedv.status().talking) { this.emit('radio', { type: 'notice', text: 'Already transmitting — wait until it ends.', level: 'error' } satisfies RadioEvent); return; }
     const fs8 = getSettings().ft8;
+    const rig = this.rig; // the one that is keyed is the one to unkey: this.rig is null once it is lost
     const freq = 1500; // a mid-passband audio tone; the RF carrier sits this far from the dial
     this.tuning = true;
     this.swr.setTuning(true);
     this.emit('radio', { type: 'tune', on: true } satisfies RadioEvent);
     let stopped = false;
-    this.stopTuneFn = () => { stopped = true; this.audio?.stopPlay(); };
+    // a stop unkeys at once: it never waits for the sound card, which may not answer
+    const stop = new Promise<void>(done => { this.stopTuneFn = () => { stopped = true; this.audio?.stopPlay(); done(); }; });
     try {
-      await this.rig.ptt(true);
-      if (!stopped) await this.audio?.play(toneWave(freq, 30, 48000, 1), 48000, Date.now() + 150, fs8?.outputLabel, fs8?.txLevel ?? 0.3);
+      await rig.ptt(true);
+      if (!stopped) await Promise.race([stop, this.audio?.play(toneWave(freq, 30, 48000, 1), 48000, Date.now() + 150, fs8?.outputLabel, fs8?.txLevel ?? 0.3)]);
     } catch (e) {
       this.emit('radio', { type: 'notice', text: `Tune: ${(e as Error).message}`, level: 'error' } satisfies RadioEvent);
     } finally {
-      await this.rig.ptt(false).catch(() => undefined);
+      // fails when the radio is lost: then reopenLater() does it. What follows must never be skipped
+      await rig.ptt(false).catch(() => undefined);
       this.stopTuneFn = null;
       this.tuning = false;
       this.swr.setTuning(false);
@@ -1577,6 +1624,9 @@ export class Core extends EventEmitter {
 
   /** DigiStation is closing: every connection and engine stops, and the radio is let go. */
   disposeAll() {
+    this.ending = true;
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
+    this.reopenTimer = null;
     for (const e of this.entries.values()) e.session.dispose();
     this.entries.clear();
     if (this.rtty.running) this.rttyStop();
