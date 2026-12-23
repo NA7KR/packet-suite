@@ -165,7 +165,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 2. **Closing DigiStation must unkey.** `main.ts` waits up to 3 s for radio sharing to unkey, and ends the app after 8 s at most.
 3. **HRD lost while it transmits** through radio sharing: `catshare.ts` puts the radio back to receive.
 4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
-5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`).
+5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only the Tune window's carrier is let
+   through with a warning (`setTuning`); it must always be switched back when Tune ends.
 6. **FT8's watchdog** ends calling, and the automation with it, after the minutes set (6 by default).
 7. **What a phone may do is a list of what is allowed**, never of what is forbidden.
 8. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
