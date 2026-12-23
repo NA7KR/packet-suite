@@ -43,6 +43,10 @@ data. On one computer they reach each other over 127.0.0.1.
 
 - On Linux each app is a systemd service with its own user; all are in the group `packet`. On Windows each is a scheduled
   task that runs as SYSTEM (`installer/windows/services.ps1`).
+- **Stopping.** On Linux systemd sends SIGTERM and waits. Windows has nothing like it, so `services.ps1` first puts a file
+  with the app's process number in the folder `stop` of the installation. The app was started with `--stop-dir`, sees the
+  file (`packages/common/src/stopfile.ts`) and stops by itself. Force is used only when it still runs after 15 s. Shutting
+  Windows down does not go through this.
 - **Exit code 75 means "start me again".** The Restart button uses it. The service or the desktop program must do it.
 
 ## Source folders and the build
@@ -205,7 +209,8 @@ Data folders: `/var/lib/<app>` on Linux, `C:\ProgramData\PacketSuite\<app>` on W
 These keep a transmitter from staying on, a stranger out, or mail from getting lost. Do not weaken them.
 
 1. **A keyed radio is always unkeyed.** `ptt.ts` remembers a "PTT on" (`mustUnkey`) until a "PTT off" is confirmed. After a lost
-   connection that is the first command sent. `main.ts` waits for `radiosReleased()` before the node ends.
+   connection that is the first command sent. `main.ts` waits for `radiosReleased()` before the node ends. The keyed radios are
+   also in `radio-keyed.json` in the data folder, so after a crash the next start sends "PTT off" first.
 2. **A cut-off unkeys the radio** when "PTT off" does not come: 60 seconds unless set otherwise (`pttMaxSec` in `vara.ts`).
 3. **Two ports never use one radio at the same time.** Every new kind of port must obey `hold()` and `release()`.
 4. **The radio does not change frequency under a session** or while a station is calling (`radio.ts`).
@@ -218,6 +223,8 @@ These keep a transmitter from staying on, a stranger out, or mail from getting l
 11. **Passwords and keys** do not go into the log or into statistics.
 12. **Whoever you link with must not suffer.** Mail, spots and chat go out to other people's systems at once. Try a change
     in forwarding or links between two of our own test stations first.
+13. **Force comes last.** Whatever stops an app must ask it first and give it 15 s, or the radio may stay keyed. The folder
+    `stop` must be one that only an administrator can write to: never in `C:\ProgramData`, and never an open port instead.
 
 ## If you change this, check that
 
@@ -237,7 +244,7 @@ The names in the last column are test files; run the whole `npm test` before a p
 | Any `config.ts` | Old settings files; the Settings screen; setup | the app's tests, setup `setup` |
 | Node: `ax25/*` | Every radio link, NET/ROM, APRS, ROSE | `ax25`, `network`, `aprs`, `rose`, `sixpack`; a real LinBPQ |
 | Node: `netrom/netrom.ts` | Mail and users through other nodes | `network`, `inp3`, `routesave`; a real LinBPQ |
-| Node: `ptt.ts`, `radio.ts`, `hold.ts` | Keying the transmitter | `ptt`, `pttlost`, `radio`, `vara`, `ardop` |
+| Node: `ptt.ts`, `radio.ts`, `hold.ts` | Keying the transmitter | `ptt`, `pttlost`, `keyedstop`, `radio`, `vara`, `ardop` |
 | Node: `vara.ts` | VARA, Mercury and FreeDATA | `vara`, `freedata`, `ptt` |
 | Node: `shell/gateway.ts` | The way to the BBS, cluster and chat, for files too | `rawbridge`, `network`, FBB-NG `rc` |
 | Node: `winlink/*` | Winlink mail over radio | `winlink` |
@@ -248,6 +255,7 @@ The names in the last column are test files; run the whole `npm test` before a p
 | Cluster: `user/session.ts` prompt, `filter.ts`, the form of a spot | Logging programs read these lines by position | `units`, `network`, and a logging program |
 | Cluster: spots on the web page | DigiStation shows this page and tunes from it | open it in DigiStation |
 | Chat: `chat.ts`, `link.ts` | BPQ chat servers | `chat`; a real LinBPQ chat |
+| `packages/common/src/stopfile.ts`, `installer/windows/services.ps1` | A radio left on transmit when the suite is stopped or updated | URONode-NG `keyedstop`, **on Windows** (most of it is skipped on Linux) |
 | `installer/*` | Every new station and every update | a fresh install **and** an update, on Windows and Linux |
 
 ## Tests
@@ -361,6 +369,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/faults.test.ts](../apps/uronode-ng/src/test/faults.test.ts) | Tests | Faults that were found by reading the code: each has a test here that failed before. | – | – |
 | [src/test/freedata.test.ts](../apps/uronode-ng/src/test/freedata.test.ts) | Tests | The FreeDATA port against a stand-in modem. | – | – |
 | [src/test/inp3.test.ts](../apps/uronode-ng/src/test/inp3.test.ts) | Tests | INP3: link times and routes by time. | – | – |
+| [src/test/keyedstop.test.ts](../apps/uronode-ng/src/test/keyedstop.test.ts) | Tests | The radio goes back to receive when the node is stopped on Windows, and at the next start after a crash. | – | – |
 | [src/test/linelimit.test.ts](../apps/uronode-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
 | [src/test/linklog.test.ts](../apps/uronode-ng/src/test/linklog.test.ts) | Tests | Which link closes are worth a line in the log. | – | – |
 | [src/test/network.test.ts](../apps/uronode-ng/src/test/network.test.ts) | Tests | Two whole nodes linked by AXUDP: NODES, users, NET/ROM, applications. | – | – |
@@ -369,6 +378,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/pttlost.test.ts](../apps/uronode-ng/src/test/pttlost.test.ts) | Tests | The radio goes back to receive when HRD or rigctld is lost while it transmits. | – | – |
 | [src/test/radio.test.ts](../apps/uronode-ng/src/test/radio.test.ts) | Tests | Sharing one HF radio, its schedule and its tuning. | – | – |
 | [src/test/rawbridge.test.ts](../apps/uronode-ng/src/test/rawbridge.test.ts) | Tests | The bridge for programs passes every byte unchanged. | – | – |
+| [src/test/rigs.ts](../apps/uronode-ng/src/test/rigs.ts) | Tests | Stand-ins for a rig control program and for VARA, and the settings of a node that uses them. | – | `keyedstop`, `pttlost` |
 | [src/test/rose.test.ts](../apps/uronode-ng/src/test/rose.test.ts) | Tests | ROSE packets, and calls between two nodes. | – | – |
 | [src/test/routesave.test.ts](../apps/uronode-ng/src/test/routesave.test.ts) | Tests | The NET/ROM table survives a restart. | – | – |
 | [src/test/sixpack.test.ts](../apps/uronode-ng/src/test/sixpack.test.ts) | Tests | 6PACK packing, and two nodes over a stand-in radio. | – | – |
@@ -487,6 +497,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/sevenplus.ts](../packages/common/src/sevenplus.ts) | Shared code | 7PLUS files. FBB-NG and DigiStation both use this copy. | `fbb-ng codec` | – |
 | [src/shell.ts](../packages/common/src/shell.ts) | Shared code | The desktop app: window, tray icon, and running as a service. | `chat-ng shell`, `dxcluster-ng shell`, `fbb-ng shell`, `uronode-ng shell` | – |
 | [src/stats.ts](../packages/common/src/stats.ts) | Shared code | Notes what happens, copies it to MySQL, and counts it for the Stats pages. | `chat-ng config`, `chat-ng stats`, `fbb-ng config`, `fbb-ng stats`, `uronode-ng config`, `uronode-ng stats` | `uronode-ng stats` |
+| [src/stopfile.ts](../packages/common/src/stopfile.ts) | Shared code | Asks an app on Windows to stop by itself, before force is used. | `shell`, `chat-ng main`, `dxcluster-ng main`, `fbb-ng main`, `uronode-ng main` | `uronode-ng keyedstop` |
 | [src/suite.ts](../packages/common/src/suite.ts) | Shared code | What the apps of a station have in common, and how it gets into each app's settings file. | `accounts`, `suitehub`, `setup apply`, `setup configs` | – |
 | [src/suitehub.ts](../packages/common/src/suitehub.ts) | Shared code | The server side of the Settings screen, and how the apps on one computer reach each other. | `chat-ng server`, `dxcluster-ng server`, `fbb-ng server`, `uronode-ng server` | – |
 | [web/accounts.js](../packages/common/web/accounts.js) | Shared web pages | The shared accounts card, and the menu to the other apps. | – | – |

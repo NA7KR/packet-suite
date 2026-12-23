@@ -26,6 +26,10 @@
 #   services.ps1 uninstall   stop and remove the tasks and rules (data stays in C:\ProgramData\PacketSuite)
 #   services.ps1 sync -Restart a,b   Settings' apply step: start the apps switched on, stop and remove the ones
 #                            switched off, restart the named ones; the others keep running
+#
+# Stopping an app: first it is asked, with a file in the folder "stop" next to this script, and gets 15 s to unkey the
+# radio and close its files. Only then force is used. Safety: that folder must stay one that only an administrator can
+# write to, like the programs themselves. How the app sees it: packages/common/src/stopfile.ts.
 param([Parameter(Mandatory = $true)][ValidateSet('install', 'restart', 'stop', 'uninstall', 'sync')][string]$Action,
   [string]$Restart = '')
 $ErrorActionPreference = 'Stop'
@@ -33,6 +37,8 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $node = Join-Path $here 'node\node.exe'
 $data = Join-Path $env:ProgramData 'PacketSuite'
 $folder = '\PacketSuite\'
+$stopDir = Join-Path $here 'stop'
+$stopWait = 15
 $fwGroup = 'Packet Suite'
 
 $apps = @(
@@ -46,12 +52,39 @@ function Get-Tasks { Get-ScheduledTask -TaskPath $folder -ErrorAction SilentlyCo
 # the apps and the landing page (not the on-demand apply task)
 function Get-AppTasks { Get-Tasks | Where-Object { $_.TaskName -ne 'packet-suite-apply' } }
 
-# one app's node.exe (a task's node.exe can outlive Stop-ScheduledTask)
-function Stop-App([string]$name) {
-  Stop-ScheduledTask -TaskPath $folder -TaskName $name -ErrorAction SilentlyContinue
-  $main = Join-Path $here ('app\apps\' + $name + '\dist\main.js')
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -eq $node -and $_.CommandLine -like "*$main*" } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# our running node.exe's: all, or those of one app
+function Get-OurNodes([string]$main = '') {
+  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -eq $node -and (-not $main -or $_.CommandLine -like "*$main*") }
+}
+
+# Ask the programs to stop and wait until they have, all together at most 15 s. The landing page and the apps of an
+# older suite do not listen: they are not on a command line with --stop-dir. Whatever goes wrong here, force comes next.
+function Request-Stop($programs) {
+  $ids = @($programs | Where-Object { $_.CommandLine -like '*--stop-dir*' } | ForEach-Object { $_.ProcessId })
+  if (-not $ids.Count) { return }
+  try {
+    New-Item -ItemType Directory -Force $stopDir | Out-Null
+    foreach ($id in $ids) { Set-Content -Path (Join-Path $stopDir $id) -Value 'stop' }
+    $end = (Get-Date).AddSeconds($stopWait)
+    while ((Get-Date) -lt $end -and (Get-Process -Id $ids -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
+  } catch { Write-Host "Could not ask the apps to stop: $_" }
+  Remove-Item -Recurse -Force $stopDir -ErrorAction SilentlyContinue
+}
+
+# Stop these tasks and their programs. Stop-ScheduledTask ends a program at once, so asking comes first; a task's
+# node.exe can outlive Stop-ScheduledTask, so what is left is ended by its path.
+function Stop-Programs([string[]]$tasks, [string]$main = '') {
+  Request-Stop (Get-OurNodes $main)
+  foreach ($t in $tasks) { Stop-ScheduledTask -TaskPath $folder -TaskName $t -ErrorAction SilentlyContinue }
+  Get-OurNodes $main | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
+# one app
+function Stop-App([string]$name) { Stop-Programs @($name) (Join-Path $here ('app\apps\' + $name + '\dist\main.js')) }
+
+# what the task of an app runs
+function Get-AppArguments($app) {
+  '"' + (Join-Path $here ('app\' + $app.main)) + '" --data "' + (Join-Path $data $app.name) + '" --stop-dir "' + $stopDir + '"'
 }
 
 # Settings → Save on Station: the consoles run this task (SYSTEM, its own job, so stopping an app doesn't stop it)
@@ -64,12 +97,9 @@ function Add-ApplyTask {
 }
 
 function Remove-All {
-  foreach ($t in Get-Tasks) {
-    Stop-ScheduledTask -TaskPath $folder -TaskName $t.TaskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskPath $folder -TaskName $t.TaskName -Confirm:$false
-  }
-  # a task's node.exe can outlive Stop-ScheduledTask; end ours by path
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -eq $node } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  $names = @(Get-Tasks | ForEach-Object { $_.TaskName })
+  Stop-Programs $names
+  foreach ($t in $names) { Unregister-ScheduledTask -TaskPath $folder -TaskName $t -Confirm:$false }
   Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 }
 
@@ -89,16 +119,11 @@ function Open-Port([string]$what, [int]$port, [string]$proto = 'TCP') {
 }
 
 switch ($Action) {
-  'stop' {
-    foreach ($t in Get-AppTasks) { Stop-ScheduledTask -TaskPath $folder -TaskName $t.TaskName -ErrorAction SilentlyContinue }
-    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -eq $node } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    break
-  }
+  'stop' { Stop-Programs @(Get-AppTasks | ForEach-Object { $_.TaskName }); break }
   'uninstall' { Remove-All; Write-Host 'Packet suite tasks and firewall rules removed. Your data is still in' $data; break }
   'restart' {
-    foreach ($t in Get-AppTasks) { Stop-ScheduledTask -TaskPath $folder -TaskName $t.TaskName -ErrorAction SilentlyContinue }
+    Stop-Programs @(Get-AppTasks | ForEach-Object { $_.TaskName })
     Start-Sleep -Seconds 2
-    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -eq $node } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     foreach ($t in Get-AppTasks) { Start-ScheduledTask -TaskPath $folder -TaskName $t.TaskName }
     Write-Host 'Packet suite apps restarted.'
     break
@@ -110,7 +135,7 @@ switch ($Action) {
     Remove-All
     foreach ($app in $apps) {
       if ($a.apps -notcontains $app.key) { continue }
-      Add-Task $app.name ('"' + (Join-Path $here ('app\' + $app.main)) + '" --data "' + (Join-Path $data $app.name) + '"')
+      Add-Task $app.name (Get-AppArguments $app)
       Open-Port "$($app.name) telnet" $a.ports.($app.telnet)
       if ($a.webOnLan) { Open-Port "$($app.name) web" $a.ports.($app.web) }
     }
@@ -132,7 +157,7 @@ switch ($Action) {
       $want = $a.apps -contains $app.key
       Get-NetFirewallRule -Group $fwGroup -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "Packet suite $($app.name) *" } | Remove-NetFirewallRule
       if ($want) {
-        if ($names -notcontains $app.name) { Add-Task $app.name ('"' + (Join-Path $here ('app\' + $app.main)) + '" --data "' + (Join-Path $data $app.name) + '"') }
+        if ($names -notcontains $app.name) { Add-Task $app.name (Get-AppArguments $app) }
         elseif ($again -contains $app.name) { Stop-App $app.name; Start-Sleep -Seconds 1; Start-ScheduledTask -TaskPath $folder -TaskName $app.name }
         Open-Port "$($app.name) telnet" $a.ports.($app.telnet)
         if ($a.webOnLan) { Open-Port "$($app.name) web" $a.ports.($app.web) }

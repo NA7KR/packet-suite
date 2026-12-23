@@ -38,6 +38,7 @@ import { app, ipcMain, Notification } from 'electron';
 import type { Profile } from '../shared/types';
 import { getSettings, profileSecret, dirs } from './settings';
 import { clusterOrigin, clusterSignIn } from './clusterwin';
+import { saveFile } from './safefile';
 import { parseSpotLine, enrich, countries, spotCountries, cleanWatch, Spot, Watch } from './dxc/spots';
 
 const MAX_SPOTS = 1000;
@@ -62,9 +63,7 @@ export class WatchStore {
   }
   /** Writes the file in one step (written beside it, then renamed). */
   save() {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data, null, 1));
-    fs.renameSync(this.file + '.tmp', this.file);
+    saveFile(this.file, JSON.stringify(this.data, null, 1));
   }
   /** The entries. */
   get list() { return this.data.watches; }

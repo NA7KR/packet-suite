@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.45 — 2026-12-23
 
 ### Added
 - **Personal mail you delete offline is deleted on the BBS too.** Read a downloaded personal message, press Delete, and
@@ -22,6 +22,9 @@
   gets an answer meant for another question or another program, and the bridge no longer keeps its port when it is
   stopped while starting.
 - **Accented letters and colour codes in the terminal** are no longer broken when they arrive in two pieces.
+- **Settings and the mail list are saved also while a virus scanner holds the file.** On Windows that could make saving fail
+  with "operation not permitted".
+- **The FT8 decode list on a small screen** (600 lines high) has room for more decodes again: the waterfall is lower there.
 
 ## 0.1.44 — 2026-12-23
 
