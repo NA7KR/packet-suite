@@ -1,5 +1,16 @@
 # Release notes
 
+## Not released yet
+
+### Changed
+- **FT8 and the other weak-signal modes have two limits on calling, instead of the 6-minute watchdog.** Both are in
+  Settings → Digital modes, and 0 means no limit.
+  - **When you call CQ or a station yourself**, calling stops after 10 calls without an answer.
+  - **Auto CQ and Auto Call** switch themselves off after 60 minutes without an answer. Only an answer starts the time
+    again; before, every new station that Auto Call tried did too, so it could go on without end.
+- **The WSPR beacon** runs for the Auto time, 60 minutes at first, instead of stopping after 6 minutes.
+- A watchdog time you set before is not taken over: look at the two new boxes once.
+
 ## 0.1.45 — 2026-12-23
 
 ### Added

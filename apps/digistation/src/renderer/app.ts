@@ -986,7 +986,10 @@ async function editSettings() {
       ...labels.map(l => h('option', { value: l, selected: l === cur }, l)),
       ...(cur && !labels.includes(cur) ? [h('option', { value: cur, selected: true }, `${cur} (not connected)`)] : []));
   });
-  const watchdog = h('input', { type: 'number', min: 0, max: 60, value: f8.watchdogMin ?? 6 }) as HTMLInputElement;
+  const stopCalls = h('input', { type: 'number', min: 0, max: 200, value: f8.stopCalls ?? 10 }) as HTMLInputElement;
+  const autoStop = h('input', { type: 'number', min: 0, max: 720, value: f8.autoStopMin ?? 60 }) as HTMLInputElement;
+  /** a limit from its box; left empty it is the usual one, not "no limit" */
+  const limit = (box: HTMLInputElement, usual: number, max: number) => box.value.trim() === '' ? usual : Math.min(max, Math.max(0, Math.round(Number(box.value)) || 0));
   const autoLog = h('input', { type: 'checkbox', checked: !!f8.autoLog }) as HTMLInputElement;
   const wsprDbm = h('select', {}, ...[0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 33, 37, 40, 43, 47, 50, 53, 57, 60].map(d =>
     h('option', { value: d, selected: (f8.wsprDbm ?? 37) === d }, `${d} dBm (${(10 ** (d / 10) / 1000).toFixed(d < 30 ? 3 : 0)} W)`))) as HTMLSelectElement;
@@ -1038,7 +1041,8 @@ async function editSettings() {
     field('Radio audio input', audioIn, '', 'The radio\'s USB codec or your audio interface'),
     field('Radio audio output', audioOut, '', 'Transmit audio goes here'),
     h('label', { class: 'check full' }, distKm, 'Show distances in km (off: miles). The decode list shows the distance when a message gives the station\'s grid.'),
-    field('Watchdog (minutes)', watchdog, '', 'Stop calling after this long without progress; 0 = off'),
+    field('Stop after calls without an answer', stopCalls, '', 'When you call CQ or a station yourself; 0 = no limit'),
+    field('Auto: stop after minutes without an answer', autoStop, '', 'Auto CQ, Auto Call and the WSPR beacon; 0 = no limit'),
     field('WSJT-X decoder (jt9)', jt9Path, 'full', 'Path to jt9 from a WSJT-X install; leave empty to find it (ft8code must be beside it)'),
     field('WSPR power', wsprDbm, '', 'Reported in your WSPR beacon'),
     field('WSPR transmit %', wsprPct, '', 'Share of 2-minute periods to beacon in (20 is usual)'),
@@ -1620,7 +1624,7 @@ async function editSettings() {
     s.ft8 = {
       ...f8, inputLabel: audioIn.value || undefined, jt9Path: jt9Path.value.trim() || undefined, depth: Number(depth.value), saveWav: saveWav.checked,
       myGrid: myGrid.value.trim().toUpperCase() || undefined, distKm: distKm.checked, outputLabel: audioOut.value || undefined,
-      watchdogMin: Number(watchdog.value) || 0, autoLog: autoLog.checked,
+      stopCalls: limit(stopCalls, 10, 200), autoStopMin: limit(autoStop, 60, 720), autoLog: autoLog.checked,
       wsprDbm: Number(wsprDbm.value), wsprPct: Math.max(0, Math.min(100, Number(wsprPct.value) || 0)),
       b4Color: b4Color.value, lotw: lotwOn.checked, wantDxcc: wantDxcc.checked, wantState: wantState.checked, wantCounty: wantCounty.checked, wantPfx: wantPfx.checked,
       lotwDays: Math.max(1, Math.min(3650, Number(lotwDays.value) || 365)), dataAuto: dataAuto.checked,

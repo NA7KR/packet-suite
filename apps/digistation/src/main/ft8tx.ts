@@ -300,7 +300,10 @@ export interface TxDeps {
   play(samples: Float32Array, rate: number, startMs: number): Promise<void>;
   stopPlay(): void;
   level(): number;
-  watchdogMin(): number;
+  /** by hand: stop after this many calls without an answer; 0 = no limit */
+  stopCalls(): number;
+  /** Auto CQ, Auto Call and the WSPR beacon: stop after this many minutes without an answer; 0 = no limit */
+  autoStopMin(): number;
   autoLog(): boolean;
   /** clear the DX call and grid after logging (Settings → Logging) */
   clearAfterLog?(): boolean;
@@ -424,6 +427,16 @@ export class Ft8Tx extends EventEmitter {
     return this.onAirTimes.some(t => Math.min(to, t.to ?? now) - Math.max(from, t.from) > 1000);
   }
   private callingSince = 0;
+  /** transmissions since the last progress, for the limit on calling by hand */
+  private callsSent = 0;
+  /** when Auto was switched on, or last had an answer: another station to call is no answer */
+  private autoSince = 0;
+
+  /** A new start of calling. */
+  private restart() { this.callingSince = this.now(); this.callsSent = 0; }
+
+  /** Somebody answers us: all limits start again. */
+  private progress() { this.restart(); this.autoSince = this.now(); }
   private qso: { rstSent?: string; rstRcvd?: string; timeOn?: number; logged?: boolean } = {};
   private stopTune: (() => void) | null = null;
   /** Split: undo the transmit-time VFO shift / rig split; run on every off-air transition (also on halt) */
@@ -481,8 +494,9 @@ export class Ft8Tx extends EventEmitter {
     if (p.call !== undefined) { this.st.autoCall = p.call; if (p.call) { this.calls.clear(); this.gaveUp.clear(); } }
     const isOn = this.st.autoCq || this.st.autoCall;
     // "stop after N QSOs" counts from when the automation is switched on
-    if (isOn && !wasOn) this.st.autoLeft = this.auto().stopAfter || undefined;
+    if (isOn && !wasOn) { this.st.autoLeft = this.auto().stopAfter || undefined; this.autoSince = this.now(); }
     if (!isOn) this.st.autoLeft = undefined;
+    if (wasOn && !isOn) this.restart(); // a QSO that goes on by hand gets its full number of calls
     if (p.cq && !this.st.enabled && !this.st.transmitting) {
       this.callCq();
       const c = this.callers()[0];
@@ -506,7 +520,7 @@ export class Ft8Tx extends EventEmitter {
 
   /** Changes from the transmit panel. A new DX call starts a new QSO. */
   set(p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>>) {
-    if (p.dxCall !== undefined && p.dxCall.toUpperCase() !== this.st.dxCall) { this.qso = {}; this.callingSince = this.now(); }
+    if (p.dxCall !== undefined && p.dxCall.toUpperCase() !== this.st.dxCall) { this.qso = {}; this.restart(); }
     Object.assign(this.st, p);
     this.st.dxCall = this.st.dxCall.toUpperCase();
     this.st.dxGrid = this.st.dxGrid.toUpperCase();
@@ -528,7 +542,7 @@ export class Ft8Tx extends EventEmitter {
       const err = this.cannotTransmit();
       if (err) { this.emit('error', err); return; }
       this.held = false;
-      this.callingSince = this.now();
+      this.restart();
       if (this.st.role === 'hound' && this.st.next === 0) this.houndMove();
     }
     this.st.enabled = on;
@@ -661,7 +675,7 @@ export class Ft8Tx extends EventEmitter {
     this.st.next = c.next;
     this.st.freeText = '';
     this.st.parity = ((slotIdx + 1) % 2) as 0 | 1; // transmit in the other slot
-    this.callingSince = this.now();
+    this.restart();
     this.remake();
     this.enable(true);
   }
@@ -745,7 +759,7 @@ export class Ft8Tx extends EventEmitter {
       }
       if (a.kind === 'done' || a.next !== sent) this.tries = 0; // asking for the same again is no progress
       this.queue.delete(dx);
-      this.callingSince = this.now();
+      this.progress();
       this.st.freeText = '';
       this.listen = null;
       this.remake();
@@ -798,7 +812,7 @@ export class Ft8Tx extends EventEmitter {
     this.st.freeText = '';
     this.st.parity = this.other(c.slot);
     this.st.enabled = true;
-    this.callingSince = this.now();
+    this.progress();
     this.tries = 0;
     this.listen = null;
     this.remake();
@@ -820,7 +834,7 @@ export class Ft8Tx extends EventEmitter {
 
   /** Decodes for the Fox: new callers, and answers in its QSOs. */
   private foxHears(me: string, decodes: Ft8Decode[]) {
-    if (this.fox.hear(me, decodes, this.now(), this.foxKm, call => !!this.d.worked?.(call, false))) this.callingSince = this.now();
+    if (this.fox.hear(me, decodes, this.now(), this.foxKm, call => !!this.d.worked?.(call, false))) this.progress();
     this.changed();
   }
 
@@ -870,7 +884,7 @@ export class Ft8Tx extends EventEmitter {
         this.st.txFreq = Math.max(200, dec.freq);
         this.houndFox = dec.freq;
         this.st.enabled = true;
-        this.callingSince = this.now();
+        this.progress();
       } else if (/^(RR73|RRR)$/.test(m.extra) && this.qso.rstRcvd) {
         // done: a Hound sends no 73
         this.st.enabled = this.houndOn = false;
@@ -1020,12 +1034,41 @@ export class Ft8Tx extends EventEmitter {
   }
   private wsprDrawn = new Map<number, boolean>();
 
+  /** Why calling must stop now, in words for the user, or null. These limits are a safety stop. */
+  private limitReached(): string | null {
+    const now = this.now();
+    const autoMin = this.d.autoStopMin(), calls = this.d.stopCalls();
+    const over = (since: number, min: number) => min > 0 && now - since > min * 60_000;
+    if (this.isWspr()) return over(this.callingSince, autoMin) ? `WSPR beacon stopped after ${autoMin} minutes` : null;
+    if (this.autoOn()) return over(this.autoSince, autoMin) ? `Auto CQ / Auto Call turned off: no answer in ${autoMin} minutes` : null;
+    if (this.st.role === 'hound' && over(this.callingSince, HOUND_MIN_CALLING)) return `Stopped calling: no answer in ${HOUND_MIN_CALLING} minutes`;
+    return calls > 0 && this.callsSent >= calls ? `Stopped calling: no answer to ${calls} call${calls === 1 ? '' : 's'}` : null;
+  }
+
+  /** Ends calling at a limit, and the automation with it. */
+  private stopAtLimit(why: string) {
+    // WSJT-Z "Auto ignore": don't call this station again for a while
+    if (this.st.enabled && this.st.role !== 'hound' && this.auto().autoIgnore && this.st.dxCall && this.st.next !== 5) this.ignored.set(this.st.dxCall, this.now());
+    this.st.enabled = false;
+    this.st.autoCq = false;
+    this.st.autoCall = false;
+    this.st.autoLeft = undefined;
+    this.listen = null;
+    this.emit('error', why);
+    this.changed();
+  }
+
   /**
    * Every 0.1 s: lets Auto pick the next station, prepares the audio, and starts a transmission when its period
    * begins.
    */
   private tick() {
     if (this.listen && this.now() > this.listen.until) this.listen = null;
+    // Auto stops on time, also while it only listens for a station to call
+    if (this.autoOn() && !this.st.transmitting && !this.st.tuning) {
+      const why = this.limitReached();
+      if (why) { this.stopAtLimit(why); return; }
+    }
     // Auto, and free (a QSO done and heard out, or a station given up): the next caller, and CQ when nobody waits
     if (!this.st.enabled && this.autoOn() && !this.listen && !this.st.transmitting && !this.st.tuning && this.d.me() && !this.isWspr()) {
       const c = this.callers()[0];
@@ -1040,21 +1083,11 @@ export class Ft8Tx extends EventEmitter {
     if (upcoming - now < 1500 && ours(upcoming)) this.prepare(upcoming).catch(() => undefined);
     if (!ours(slot) || slot === this.lastTxSlot) return;
     if (now - slot > (P >= 15000 ? 2500 : 1000)) return; // too late to start in this slot
-    const hound = this.st.role === 'hound';
-    const wd = hound ? Math.min(this.d.watchdogMin() || HOUND_MIN_CALLING, HOUND_MIN_CALLING) : this.d.watchdogMin();
-    if (wd > 0 && now - this.callingSince > wd * 60_000) {
-      this.st.enabled = false;
-      // WSJT-Z "Auto ignore": don't call this station again for a while
-      if (!hound && this.auto().autoIgnore && this.st.dxCall && this.st.next !== 5) this.ignored.set(this.st.dxCall, now);
-      // the watchdog is a safety stop: it ends the automation too
-      const wasAuto = this.st.autoCq || this.st.autoCall;
-      this.st.autoCq = false;
-      this.st.autoCall = false;
-      this.emit('error', `Stopped calling: no progress in ${wd} minutes (watchdog)${wasAuto ? '; Auto CQ / Auto Call turned off' : ''}`);
-      this.changed();
-      return;
-    }
+    // checked when a call is due, so the answer to the last one has been heard
+    const why = this.limitReached();
+    if (why) { this.stopAtLimit(why); return; }
     this.lastTxSlot = slot;
+    this.callsSent++;
     this.transmit(slot).catch(e => {
       this.emit('error', `Transmit: ${(e as Error).message}`);
       this.d.rig()?.ptt(false).catch(() => undefined);
@@ -1138,7 +1171,7 @@ export class Ft8Tx extends EventEmitter {
   private foxSent(plan: FoxPlan) {
     const now = this.now();
     for (const q of this.fox.sent(plan, now)) {
-      this.callingSince = now;
+      this.progress();
       this.logQso({
         call: q.call, grid: q.grid || undefined, rstSent: q.sent, rstRcvd: q.rcvd, freqHz: this.d.dialHz() + this.st.txFreq,
         mode: 'FT8', timeOn: q.start, timeOff: now, myCall: this.d.me(), myGrid: this.d.myGrid(),
