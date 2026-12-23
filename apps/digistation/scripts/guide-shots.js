@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Demos and stand-ins
+ * Purpose : Takes pictures for the user guide.
+ *
  * Screenshots for the user guide that the smoke test doesn't take: the sidebar with a 7PLUS file
  * waiting for a part and the new-version notice, the mail list downloaded on connect, the Mail
  * window opened offline, the reader, and About. A throwaway profile, a local FBB-NG with sample mail
@@ -83,6 +86,7 @@ P('B', 'W1AW', 'ALL', 'WW', 'ARRL bulletin 47', 'Propagation forecast.');
 P('B', 'PA0ABC', 'WW', 'WW', 'Dutch packet news', 'PI1ZTM is linked to the USA.');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 30000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { if (await fn()) return true; } catch { /* not yet */ } await sleep(300); }
@@ -96,6 +100,7 @@ server.on('listening', () => {
   app.whenReady().then(run).catch(e => { console.error(e); app.exit(1); });
 });
 
+/** Opens each screen and saves its picture. */
 async function run() {
   await waitFor(() => BrowserWindow.getAllWindows().length > 0);
   const win = BrowserWindow.getAllWindows()[0];

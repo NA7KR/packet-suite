@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* A QR code (ISO 18004) for a short text: bytes, error correction M, versions 1 to 6 (up to 106 characters). */
+/*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : Makes a QR code.
+ *
+ * A QR code (ISO 18004) for a short text: bytes, error correction M, versions 1 to 6 (up to 106 characters).
+ */
 
 // per version: data bytes in all, error correction bytes a block, blocks, where the alignment pattern is
 const V = [[16, 10, 1, 0], [28, 16, 1, 18], [44, 26, 1, 22], [64, 18, 2, 26], [86, 24, 2, 30], [108, 16, 4, 34]];
@@ -25,6 +30,7 @@ const EXP: number[] = [], LOG: number[] = [];
 for (let i = 0, x = 1; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; }
 const mul = (a: number, b: number) => (a && b ? EXP[(LOG[a] + LOG[b]) % 255] : 0);
 
+/** The Reed-Solomon check bytes. */
 function ecc(data: number[], n: number): number[] {
   let g = [1];
   for (let i = 0; i < n; i++) { const t = [...g, 0]; g.forEach((c, k) => { t[k + 1] ^= mul(c, EXP[i]); }); g = t; }
@@ -61,6 +67,7 @@ export function qr(text: string, mask?: number): boolean[][] {
 
   // the fixed patterns
   const m: (boolean | null)[][] = Array.from({ length: size }, () => Array<boolean | null>(size).fill(null));
+  /** Draws one of the three corner squares. */
   const finder = (r0: number, c0: number) => {
     for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
       if (m[r0 + r]?.[c0 + c] === undefined) continue;
@@ -72,6 +79,7 @@ export function qr(text: string, mask?: number): boolean[][] {
   if (align) for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) m[align + r][align + c] = Math.max(Math.abs(r), Math.abs(c)) !== 1;
   for (let i = 8; i < size - 8; i++) m[6][i] = m[i][6] = i % 2 === 0;
   m[size - 8][8] = true;
+  /** Writes the format bits, twice. */
   const format = (bitsOf: number) => {
     for (let i = 0; i < 15; i++) {
       const b = ((bitsOf >> i) & 1) === 1;
@@ -90,6 +98,7 @@ export function qr(text: string, mask?: number): boolean[][] {
   }
   const plain = m.map(r => r.map(x => x === true));
 
+  /** The code with this mask. */
   const made = (k: number) => {
     let f = k << 10;                                  // error correction M is 00
     for (let i = 4; i >= 0; i--) if (f & (1 << (i + 10))) f ^= 0x537 << i;
@@ -102,6 +111,7 @@ export function qr(text: string, mask?: number): boolean[][] {
   return MASKS.map((_f, k) => made(k)).map(g => ({ g, p: penalty(g) })).sort((a, b) => a.p - b.p)[0].g;
 }
 
+/** How hard this mask is to read; the lowest wins. */
 function penalty(g: boolean[][]): number {
   const n = g.length, t = g.map((_r, c) => g.map(r => r[c]));
   let p = 0;

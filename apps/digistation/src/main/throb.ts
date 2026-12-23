@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : Throb and ThrobX modem.
+ *
  * Throb and ThrobX, written out from fldigi's src/throb/throb.cxx (GPL; Dave Freese W1HKJ, ThrobX by Joe Veldhuis
  * KD8ATU, from gmfsk by Tomi Manninen OH2BNS) so they work with fldigi:
  *
@@ -36,6 +39,7 @@
  */
 
 export const THROB_SPEEDS = ['THROB1', 'THROB2', 'THROB4', 'THROBX1', 'THROBX2', 'THROBX4'] as const;
+/** The Throb modes. */
 export type ThrobSpeed = typeof THROB_SPEEDS[number];
 export const THROB_DEFAULT: ThrobSpeed = 'THROB2';
 export function isThrobSpeed(s: unknown): s is ThrobSpeed { return THROB_SPEEDS.includes(s as ThrobSpeed); }
@@ -49,8 +53,10 @@ const WID = [-64, -48, -32, -16, 0, 16, 32, 48, 64];
 const XNAR = [-39.0625, -31.25, -23.4375, -15.625, -7.8125, 0, 7.8125, 15.625, 23.4375, 31.25, 39.0625];
 const XWID = [-78.125, -62.5, -46.875, -31.25, -15.625, 0, 15.625, 31.25, 46.875, 62.5, 78.125];
 
+/** A mode's symbol length, tones and bandwidth; `x` is ThrobX, `full` a plain raised-cosine pulse, else one with a flat top. */
 export interface ThrobShape { symlen: number; tones: readonly number[]; x: boolean; full: boolean; baud: number; spacing: number; bw: number }
 
+/** The numbers for a mode; the default for one it does not know. */
 export function throbShape(speed: string): ThrobShape {
   const s = isThrobSpeed(speed) ? speed : THROB_DEFAULT;
   const x = s.startsWith('THROBX');
@@ -86,8 +92,10 @@ function pulse(full: boolean, x: number) {
   return 1;
 }
 
+/** Mode and centre frequency. */
 export interface ThrobParams { speed: string; centerHz: number }
 
+/** Text to audio. */
 export class ThrobModulator {
   private shape: ThrobShape;
   private center: number;
@@ -95,6 +103,7 @@ export class ThrobModulator {
   private spaceSym: number;
   private pulseTab: Float64Array;
   private out: Float32Array[] = [];
+  /** Works out the pulse for this sample rate. */
   constructor(p: ThrobParams, readonly rate: number, private level = 0.5) {
     this.shape = throbShape(p.speed);
     this.center = p.centerHz;
@@ -112,11 +121,14 @@ export class ThrobModulator {
       else this.pulseTab[i] = 0.5 * (1 + Math.cos((Math.PI * (j - b)) / (L / 5)));
     }
   }
+  /** Symbols a second. */
   get baud() { return this.shape.baud; }
+  /** Changes frequency or level, from the next symbol on. */
   set(p: Partial<ThrobParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
+  /** Gives the audio made so far. */
   private take(): Float32Array {
     const n = this.out.reduce((a, b) => a + b.length, 0), w = new Float32Array(n);
     let k = 0; for (const a of this.out) { w.set(a, k); k += a.length; }
@@ -126,6 +138,7 @@ export class ThrobModulator {
   /** ThrobX: idle and space swap after either is sent (fldigi's flip_syms) */
   private flip() { if (this.shape.x) [this.idleSym, this.spaceSym] = [this.spaceSym, this.idleSym]; }
 
+  /** Adds one symbol: a pulse of two tones. */
   private send(sym: number) {
     const pair = (this.shape.x ? XPAIRS : PAIRS)[sym];
     if (!pair) return;
@@ -135,6 +148,7 @@ export class ThrobModulator {
     for (let i = 0; i < n; i++) a[i] = (this.level * this.pulseTab[i] * (Math.sin(w1 * i) + Math.sin(w2 * i))) / 2;
     this.out.push(a);
   }
+  /** Adds one idle symbol. */
   private idleOne() { this.send(this.idleSym); this.flip(); }
 
   /** the start of a transmission: 4 idles (fldigi's preamble) */
@@ -166,6 +180,7 @@ export class ThrobModulator {
   postamble(): Float32Array { this.send(this.idleSym); this.send(this.idleSym); return this.take(); }
 }
 
+/** Receiver settings. */
 export interface ThrobDemodOptions extends ThrobParams { squelch?: number }
 
 const RATE_IN = 12000;
@@ -176,6 +191,7 @@ const GATE_DB = 4.5;
 const D1 = 8, D2 = 4;            // 12000 → 1500 → 375 samples a second
 const FS = RATE_IN / D1 / D2;
 
+/** A low-pass filter of `n` taps (Blackman window); `cutoff` as a share of the sample rate. */
 function lowpass(n: number, cutoff: number): Float64Array {
   const h = new Float64Array(n), m = (n - 1) / 2;
   let sum = 0;
@@ -231,8 +247,10 @@ export class ThrobDemodulator {
 
   constructor(o: ThrobDemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
 
+  /** How far the AFC has moved from the set frequency. */
   get offsetHz() { return this.afc; }
 
+  /** Changes settings; a new mode or frequency starts the receiver over. */
   set(o: Partial<ThrobDemodOptions>) {
     if (o.squelch !== undefined) this.squelch = o.squelch;
     const speed = o.speed ?? this.speedName, center = o.centerHz ?? this.center;
@@ -245,6 +263,7 @@ export class ThrobDemodulator {
   /** start afresh (after we have sent) */
   reset() { this.init(); }
 
+  /** Sets up the reference tones and buffers for the mode. */
   private init() {
     const s = this.shape = throbShape(this.speedName);
     const L = this.L = Math.round((s.symlen * FS) / RATE);
@@ -276,6 +295,7 @@ export class ThrobDemodulator {
     this.heard = false;
   }
 
+  /** Takes audio, mixed down to 0 Hz and thinned. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let si = 0; si < samples.length; si++) {
@@ -325,6 +345,7 @@ export class ThrobDemodulator {
     this.n = (this.n + 1) % L;
   }
 
+  /** One symbol: AFC, then the character for the two strongest tones. */
   private decide(mags: Float64Array, zs: [number, number][], max1: number, max2: number) {
     const L = this.L, T = this.shape.tones.length, x = this.shape.x;
     // the AFC, as fldigi: how fast the strongest tone's correlation turns from one sample to the next. It runs on
@@ -444,6 +465,7 @@ export class ThrobDemodulator {
     this.lastChar = XCHARS[i];
   }
 
+  /** Passes a character on when the signal is good enough. */
   private show(c: string) {
     if (!this.clear || this.quality < Math.max(FLOOR, this.squelch)) return;
     this.heard = true;

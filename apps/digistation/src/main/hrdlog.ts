@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Reads HRD Logbook's database (read only).
+ *
  * HRD Logbook's database (its SQLite file, the default now, or MySQL / MariaDB), read directly so a QSO made a minute ago in HRD already colours the
  * decode list. Read only: DigiStation never writes to it. HRD keeps each QSO as a row of ADIF fields named COL_<field>
  * (COL_CALL, COL_BAND, COL_MODE, COL_LOTW_QSL_RCVD …) in TABLE_HRD_CONTACTS_V01 or a table like it.
@@ -27,6 +30,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise';
 import { logQso, type LogQso } from './lotwlog';
 
+/** Where the logbook is. */
 export interface HrdLogConfig {
   kind: 'sqlite' | 'mysql';
   /** sqlite: the logbook file */
@@ -69,6 +73,7 @@ export function readHrdSqlite(file: string, table?: string): { qsos: LogQso[]; t
 /** HRD logbook files on this computer (%APPDATA%\\HRDLLC …), newest first */
 export function findHrdSqlite(appData = process.env.APPDATA ?? ''): string[] {
   const found: { f: string; t: number }[] = [];
+  /** Looks for logbook files, a few folders deep. */
   const walk = (dir: string, depth: number) => {
     let names: fs.Dirent[] = [];
     try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -91,6 +96,7 @@ const SLICE = 4000;
 /** with changes, read the whole log again at most this often (edits, confirmations); new QSOs come at once */
 const FULL_MS = 10 * 60_000;
 
+/** What a poll read: everything (`full`) or only the new QSOs. */
 export interface HrdPoll { full: boolean; qsos: LogQso[]; table: string }
 
 /**
@@ -106,6 +112,7 @@ function changeCounter(file: string): number {
   } catch { return 0; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
+/** Reads the logbook again and again, cheaply. Never writes. */
 export class HrdLog {
   private pool: Pool | null = null;
   private key = '';
@@ -123,6 +130,7 @@ export class HrdLog {
     return c.kind === 'sqlite' ? this.pollSqlite(c) : this.pollMysql(c);
   }
 
+  /** Reads the file if it or its write-ahead log changed. */
   private async pollSqlite(c: HrdLogConfig): Promise<HrdPoll | null> {
     const file = c.file ?? '';
     const st = (p: string) => { try { const x = fs.statSync(p); return `${x.mtimeMs}:${x.size}`; } catch { return ''; } };
@@ -154,6 +162,7 @@ export class HrdLog {
     } finally { db.close(); }
   }
 
+  /** Reads from MySQL or MariaDB. */
   private async pollMysql(c: HrdLogConfig): Promise<HrdPoll | null> {
     if (!c.host || !c.database || !c.user) throw new Error('put the MySQL server, database and user in Settings → Logging');
     const pool = this.open({ ...c, host: c.host, database: c.database, user: c.user });
@@ -181,6 +190,7 @@ export class HrdLog {
     return { full: !onlyAdded, qsos, table };
   }
 
+  /** The contacts table: the one set, or the likeliest one. */
   private async findTable(pool: Pool, c: HrdLogConfig): Promise<string> {
     let table = c.table?.trim() || this.table;
     if (!table) {
@@ -192,6 +202,7 @@ export class HrdLog {
     return table;
   }
 
+  /** One small connection pool, made again when the login changed. */
   private open(c: HrdLogConfig & { host: string; database: string; user: string }): Pool {
     const key = JSON.stringify([c.host, c.port, c.database, c.user, c.password]);
     if (this.pool && key === this.key) return this.pool;
@@ -205,5 +216,6 @@ export class HrdLog {
     return this.pool;
   }
 
+  /** Closes the connections. */
   close() { void this.pool?.end().catch(() => undefined); this.pool = null; this.key = ''; }
 }

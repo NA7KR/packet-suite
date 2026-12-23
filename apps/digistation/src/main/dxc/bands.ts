@@ -1,6 +1,6 @@
 /**
  * File Name bands.ts
- * DigiStation (copied from the NA7KR Packet Suite, DXCluster-NG: keep the two in step)
+ * DigiStation
  * Copyright (c) 2026 NA7KR
  *
  * This program is free software: you can redistribute it and/or modify
@@ -15,14 +15,18 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : The bands and their mode segments, to label spots.
+ *
  * Band plan, as in DXSpider's data/bands.pl: bands and their mode sub-bands
  * (kHz ranges, in pairs), plus regions. Used by "on 20m/cw" in filters and
  * SH/DX, and to label spots.
  */
+/** Frequency ranges in kHz, in pairs: from, to, from, to … */
 type Ranges = number[];
+/** A band's whole range under `band`, and its mode sub-bands by name. */
 interface Band { band: Ranges; [mode: string]: Ranges }
 
 export const BANDS: Record<string, Band> = {
@@ -75,6 +79,7 @@ export const REGIONS: Record<string, string[]> = {
   all: Object.keys(BANDS).filter(b => !['hf', 'vhf', 'uhf', 'shf'].includes(b)),
 };
 
+/** Whether f is in one of the pairs [from, to, from, to, …]; the ends count. */
 function inRanges(f: number, r: Ranges) {
   for (let i = 0; i + 1 < r.length; i += 2) if (f >= r[i] && f <= r[i + 1]) return true;
   return false;
@@ -89,6 +94,7 @@ export function bandOf(freq: number): string | null {
   return null;
 }
 
+/** Whether "20m", "20m/cw", an alias or a region is known. */
 export function isBandName(s: string) {
   const k = s.toLowerCase().split('/')[0];
   return k in BANDS || k in ALIASES || k in REGIONS;

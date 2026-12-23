@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Packet and terminal
+ * Purpose : ARDOP and VARA connections.
+ *
  * HF (and VARA FM) connected links through an outside modem's host interface, as Pat and Winlink Express use them:
  *
  *  - ARDOP (ardopcf): commands on a TCP port (8515), CR-ended lines; data on the next port, each block a 2-byte
@@ -30,8 +33,10 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import type { Transport } from './transports';
 
+/** Which host interface the modem speaks; both VARAs are 'vara'. */
 export type HfModem = 'ardop' | 'vara';
 
+/** One HF connection. */
 export interface HfLinkOptions {
   modem: HfModem;
   host: string;
@@ -60,6 +65,7 @@ export function callCommands(o: HfLinkOptions): string[] {
 /** ARDOP's data port: blocks out of a byte stream */
 export class ArdopBlocks {
   private buf = Buffer.alloc(0);
+  /** Adds bytes and gives the complete blocks; the rest is kept. */
   push(d: Buffer): { type: string; data: Buffer }[] {
     this.buf = Buffer.concat([this.buf, d]);
     const out: { type: string; data: Buffer }[] = [];
@@ -73,6 +79,7 @@ export class ArdopBlocks {
     return out;
   }
 }
+/** Data for ARDOP with its length in front. */
 export function ardopBlock(data: Buffer): Buffer {
   const h = Buffer.alloc(2);
   h.writeUInt16BE(data.length);
@@ -94,6 +101,7 @@ export class HfLinkTransport extends EventEmitter implements Transport {
   private timer?: NodeJS.Timeout;
   constructor(private o: HfLinkOptions) { super(); }
 
+  /** Connects both ports, sets the modem up and calls the station. */
   open() {
     const o = this.o, name = NAME[o.modem];
     if (!o.target) { this.emit('system', 'Set the station to call (Edit).'); this.finish(); return; }
@@ -132,8 +140,10 @@ export class HfLinkTransport extends EventEmitter implements Transport {
     c.on('close', () => this.finish());
   }
 
+  /** A command line for the modem. */
   private send(line: string) { this.cmd?.write(line + '\r'); }
 
+  /** Data from the other station; ARDOP's blocks are unpacked first. */
   private fromModem(b: Buffer) {
     if (this.o.modem === 'vara') { this.emit('data', b); return; }
     for (const blk of this.blocks.push(b)) {
@@ -142,6 +152,7 @@ export class HfLinkTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** A status line from the modem: connected, disconnected, buffer, PTT and errors. */
   private onLine(line: string) {
     const [word, ...rest] = line.split(/\s+/), up = word.toUpperCase();
     if (up === 'CONNECTED') {
@@ -166,14 +177,17 @@ export class HfLinkTransport extends EventEmitter implements Transport {
     }
   }
 
+  /** Data for the other station; ARDOP gets it in blocks of up to 1000 bytes. */
   write(buf: Buffer) {
     if (!this.connected || !this.data) return;
     if (this.o.modem === 'vara') { this.data.write(buf); return; }
     for (let i = 0; i < buf.length; i += 1000) this.data.write(ardopBlock(buf.subarray(i, i + 1000)));
   }
 
+  /** Bytes the modem says it still has to send. */
   queued() { return this.buffered; }
 
+  /** Disconnects politely, and breaks off after 20 s. While still calling it breaks off at once. */
   close() {
     if (this.done) return;
     if (!this.connected) { this.send('ABORT'); this.finish(); return; }
@@ -182,6 +196,7 @@ export class HfLinkTransport extends EventEmitter implements Transport {
     setTimeout(() => { if (!this.done) { this.send('ABORT'); this.finish(); } }, 20_000).unref();
   }
 
+  /** Closes both ports and tells the session, once. */
   private finish() {
     if (this.done) return;
     this.done = true;

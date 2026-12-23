@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the Olivia and Contestia modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -27,6 +31,7 @@ import {
 
 const TEXT = 'CQ CQ de NA7KR NA7KR pse k\nUR RST 599 - Name Kevin, QTH Salem OR (CN84) 73! [test] ~ok? 100% @14.070\n';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
@@ -57,6 +62,7 @@ function signal(text: string, o: { preset?: string; snrDb?: number; centerHz?: n
   return out;
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(audio: Float32Array, o: { preset?: string; centerHz?: number; squelch?: number; contestia?: boolean } = {}) {
   let text = '';
   const d = new OliviaDemodulator({ preset: o.preset ?? '16/500', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0, contestia: o.contestia }, ch => { text += ch; });

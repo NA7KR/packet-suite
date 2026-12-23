@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Talks with other programs over WSJT-X's UDP protocol.
+ *
  * The WSJT-X UDP protocol (WSJT-X's Settings → Reporting → UDP Server), written from its published message
  * list (NetworkMessage.hpp). Programs that work with WSJT-X this way (JTAlert, GridTracker, HRD Logbook,
  * N1MM Logger+, Log4OM …) see DigiStation as one more WSJT-X: heartbeat, status, decodes, logged QSOs.
@@ -45,14 +48,22 @@ export const UDP_DEFAULTS: Required<Pick<ReportSettings, 'udpHost' | 'udpPort' |
 
 // ------------------------------------------------------------------ encoding
 
+/** Builds a message in Qt's format: big-endian numbers, text with its length in front. */
 export class Writer {
   private parts: Buffer[] = [];
+  /** Adds a byte. */
   u8(v: number) { const b = Buffer.alloc(1); b.writeUInt8(v & 0xff); this.parts.push(b); return this; }
+  /** Adds yes or no, as a byte. */
   bool(v: boolean) { return this.u8(v ? 1 : 0); }
+  /** Adds an unsigned 32-bit number. */
   u32(v: number) { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0); this.parts.push(b); return this; }
+  /** Adds a signed 32-bit number. */
   i32(v: number) { const b = Buffer.alloc(4); b.writeInt32BE(v | 0); this.parts.push(b); return this; }
+  /** Adds an unsigned 64-bit number. */
   u64(v: number) { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(Math.max(0, Math.round(v)))); this.parts.push(b); return this; }
+  /** Adds a signed 64-bit number. */
   i64(v: number) { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(Math.round(v))); this.parts.push(b); return this; }
+  /** Adds a floating-point number. */
   f64(v: number) { const b = Buffer.alloc(8); b.writeDoubleBE(v); this.parts.push(b); return this; }
   /** nothing to say is sent as null, as WSJT-X does: HRD Alert loses a status with an empty string in it, band and all */
   utf8(s: string | null | undefined) {
@@ -64,28 +75,41 @@ export class Writer {
   time(ms: number) { return this.u32(((ms % 86_400_000) + 86_400_000) % 86_400_000); }
   /** QDateTime in UTC */
   dateTime(ms: number) { return this.i64(Math.floor(ms / 86_400_000) + 2_440_588).time(ms).u8(1); }
+  /** The message. */
   buf() { return Buffer.concat(this.parts); }
 }
 
 export function header(type: number, id: string) { return new Writer().u32(MAGIC).u32(SCHEMA).u32(type).utf8(id); }
 
+/** Reads a message in the same format; throws at its end. */
 export class Reader {
   private o = 0;
   constructor(private b: Buffer) {}
+  /** Reads a byte. */
   u8() { const v = this.b.readUInt8(this.o); this.o += 1; return v; }
+  /** Reads yes or no. */
   bool() { return this.u8() !== 0; }
+  /** Reads an unsigned 32-bit number. */
   u32() { const v = this.b.readUInt32BE(this.o); this.o += 4; return v; }
+  /** Reads a signed 32-bit number. */
   i32() { const v = this.b.readInt32BE(this.o); this.o += 4; return v; }
+  /** Reads an unsigned 64-bit number. */
   u64() { const v = Number(this.b.readBigUInt64BE(this.o)); this.o += 8; return v; }
+  /** Reads a signed 64-bit number. */
   i64() { const v = Number(this.b.readBigInt64BE(this.o)); this.o += 8; return v; }
+  /** Reads a floating-point number. */
   f64() { const v = this.b.readDoubleBE(this.o); this.o += 8; return v; }
+  /** Reads text; null when there is none. */
   utf8(): string | null {
     const n = this.u32();
     if (n === 0xffffffff) return null;
     const s = this.b.subarray(this.o, this.o + n).toString('utf8'); this.o += n; return s;
   }
+  /** Reads a time, in ms since midnight. */
   time() { return this.u32(); }
+  /** Reads Qt's date and time (Julian day), as ms since 1970. */
   dateTime() { const jd = this.i64(); const ms = this.time(); const spec = this.u8(); if (spec === 2) this.i32(); return (jd - 2_440_588) * 86_400_000 + ms; }
+  /** Whether anything is left: older programs send fewer fields. */
   get more() { return this.o < this.b.length; }
 }
 
@@ -102,6 +126,7 @@ export function readHeader(b: Buffer): { type: number; id: string; r: Reader } |
 
 // ------------------------------------------------------------------ what DigiStation tells the clients
 
+/** The state that goes out in a status message. */
 export interface UdpStatus {
   dialHz: number; mode: string; dxCall: string; report: string; txMode: string;
   txEnabled: boolean; transmitting: boolean; decoding: boolean; rxDf: number; txDf: number;
@@ -126,6 +151,10 @@ export function slotFromTime(ms: number, now = Date.now()) {
   return t > now + 60_000 ? t - 86_400_000 : t;
 }
 
+/**
+ * Speaks WSJT-X's UDP protocol with other programs (loggers, JTAlert, GridTracker). What they ask for comes out as
+ * 'request' events.
+ */
 export class WsjtxUdp extends EventEmitter {
   private socks: dgram.Socket[] = [];
   private beat: NodeJS.Timeout | null = null;
@@ -178,8 +207,10 @@ export class WsjtxUdp extends EventEmitter {
   private host = UDP_DEFAULTS.udpHost;
   private port = UDP_DEFAULTS.udpPort;
 
+  /** Whether it is on. */
   get running() { return this.socks.length > 0; }
 
+  /** Says goodbye and closes the sockets. */
   stop() {
     if (this.beat) clearInterval(this.beat);
     this.beat = null;
@@ -193,6 +224,7 @@ export class WsjtxUdp extends EventEmitter {
     this.cfgKey = '';
   }
 
+  /** Sends a message on every socket. */
   private send(b: Buffer) {
     for (const s of this.socks) { try { s.send(b, this.port, this.host); } catch { /* not bound yet */ } }
   }
@@ -203,6 +235,7 @@ export class WsjtxUdp extends EventEmitter {
     if (this.lastStatusMsg) this.send(this.lastStatusMsg);
   }
 
+  /** Sends the state, when it changed or `force` is set. */
   status(st: UdpStatus, force = false) {
     if (!this.running) return;
     const b = header(T.Status, this.id).u64(st.dialHz).utf8(st.mode).utf8(st.dxCall).utf8(st.report).utf8(st.txMode)
@@ -216,6 +249,7 @@ export class WsjtxUdp extends EventEmitter {
     this.send(b);
   }
 
+  /** Sends decodes; `isNew` is false when they are sent again on request. */
   decodes(list: Ft8Decode[], isNew = true) {
     if (!this.running) return;
     for (const d of list) {
@@ -232,6 +266,7 @@ export class WsjtxUdp extends EventEmitter {
     }
   }
 
+  /** Sends a logged contact, in both forms WSJT-X has. */
   logged(q: Ft8Qso) {
     if (!this.running) return;
     this.send(header(T.QSOLogged, this.id).dateTime(q.timeOff).utf8(q.call).utf8(q.grid ?? '').u64(q.freqHz)
@@ -240,6 +275,7 @@ export class WsjtxUdp extends EventEmitter {
     this.send(header(T.LoggedADIF, this.id).utf8(adifDatagram(q).toString('utf8')).buf());
   }
 
+  /** A message from another program. One that is cut short is ignored. */
   private onMessage(m: Buffer, from: string) {
     const h = readHeader(m);
     if (!h) return;

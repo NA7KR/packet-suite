@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mail
+ * Purpose : Keeps the message list, the rules for downloading, and the messages.
+ *
  * The mini BBS's message list: parsing BBS "L" listings (FBB, FBB-NG, BPQ and similar),
  * the user's rules (TO and subject words), picks, and what was downloaded.
  * One JSON file per connection in <data>/Mail, message texts beside it.
@@ -61,6 +64,7 @@ export function parseListLine(line: string): MailRow | null {
   return { num, ts: ts.toUpperCase(), size, to: to.toUpperCase(), at: at.toUpperCase(), from: from.toUpperCase(), date, subject, seen: Date.now() };
 }
 
+/** Every message line in a BBS's listing. */
 export function parseListing(text: string): MailRow[] {
   const out: MailRow[] = [];
   for (const line of text.split(/\r\n|\r|\n/)) { const r = parseListLine(line); if (r) out.push(r); }
@@ -94,13 +98,17 @@ export function wantReason(st: MailState, r: MailRow, mycall: string): 'mine' | 
   return '';
 }
 
+/** The lists of all BBSs, on disk and in memory. */
 export class MailStore {
   private cache = new Map<string, MailState>();
   constructor(private dir: () => string) {}
 
+  /** The list's file. The id is cleaned, so it cannot point elsewhere. */
   private file(profileId: string) { return path.join(this.dir(), `${profileId.replace(/[^\w-]/g, '_')}.json`); }
+  /** The folder of the message texts. */
   textDir(profileId: string) { return path.join(this.dir(), profileId.replace(/[^\w-]/g, '_')); }
 
+  /** One BBS's list; an empty one when it is new. What is returned is the live object: call save after changing it. */
   get(profileId: string, title = ''): MailState {
     let s = this.cache.get(profileId);
     if (!s) {
@@ -115,6 +123,7 @@ export class MailStore {
     return s;
   }
 
+  /** Writes the list in one step (written beside it, then renamed). */
   save(s: MailState) {
     fs.mkdirSync(this.dir(), { recursive: true });
     const f = this.file(s.profileId);
@@ -136,6 +145,7 @@ export class MailStore {
     return added;
   }
 
+  /** Cleans and saves the rules, at most 100 of each. */
   setRules(profileId: string, rules: MailRules) {
     const s = this.get(profileId);
     const clean = (a: string[]) => [...new Set(a.map(x => String(x).trim()).filter(Boolean))].slice(0, 100);
@@ -144,6 +154,7 @@ export class MailStore {
     return s;
   }
 
+  /** Ticks or unticks messages; ones downloaded or not in the list are left out. */
   setPicks(profileId: string, nums: number[], on: boolean) {
     const s = this.get(profileId);
     const set = new Set(s.picks);
@@ -153,6 +164,7 @@ export class MailStore {
     return s;
   }
 
+  /** Keeps a downloaded message. The caller saves the list. */
   saveText(s: MailState, num: number, text: string, compressed: boolean) {
     const d = this.textDir(s.profileId);
     fs.mkdirSync(d, { recursive: true });
@@ -162,6 +174,7 @@ export class MailStore {
     s.picks = s.picks.filter(n => n !== num);
   }
 
+  /** A message's text, now marked as read; null when it is not here. */
   readText(profileId: string, num: number): string | null {
     const s = this.get(profileId);
     const g = s.got[num];

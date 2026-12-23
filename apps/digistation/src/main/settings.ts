@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Main process – Start and settings
+ * Purpose : Reads, checks and writes settings.json, with the defaults and the encrypted secrets.
+ */
 import { app, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,11 +28,17 @@ import type { AiSettings, LogSettings, Profile, RemoteSettings, Settings, WebSet
 import { makePassword, type StoredPassword } from './remoteauth';
 import { parseSettings } from './settings-load';
 
+/** A connection as stored: the password encrypted, or plain where the system offers no encryption. */
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
+/** The web interface's settings as stored: only a hash of the password. */
 type StoredWeb = WebSettings & { passwordHash?: string; passwordSalt?: string };
+/** Logging settings as stored, with their secrets encrypted. */
 type StoredLog = LogSettings & { wrlKeyEnc?: string; wrlKeyPlain?: string; lotwPassEnc?: string; lotwPassPlain?: string; hrdLogPassEnc?: string; hrdLogPassPlain?: string };
+/** AI settings as stored, with the key encrypted. */
 type StoredAi = AiSettings & { keyEnc?: string; keyPlain?: string };
+/** Remote access settings as stored. */
 type StoredRemote = RemoteSettings & { password?: StoredPassword; keyEnc?: string; keyPlain?: string };
+/** settings.json. Secrets stay in this file: getSettings leaves them out. */
 type StoredSettings = Omit<Settings, 'profiles' | 'web' | 'logging'> & { profiles: StoredProfile[]; web: StoredWeb; logging?: StoredLog };
 
 const defaultWeb = (): StoredWeb => ({ enabled: false, port: 8073, bindAll: false, username: '' });
@@ -49,6 +59,7 @@ export function webConfig(): StoredWeb {
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
 
+/** The settings of a fresh install. A new setting needs its default here, or must be optional. */
 export function defaults(): StoredSettings {
   return {
     mycall: '',
@@ -83,6 +94,7 @@ export function takeSettingsWarning(): string | null {
   return w;
 }
 
+/** Reads settings.json once. One that cannot be read is kept beside it as a copy, not overwritten. */
 function load(): StoredSettings {
   if (cache) return cache;
   let raw = '';
@@ -103,6 +115,7 @@ function load(): StoredSettings {
   return cache!;
 }
 
+/** Writes settings.json in one step. */
 function persist(s: StoredSettings) {
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   const tmp = file() + '.tmp';
@@ -167,6 +180,7 @@ export function hrdLogSecret(): string | undefined {
   return l?.hrdLogPassPlain;
 }
 
+/** Saves settings from the user interface. Secrets come in only when changed; an absent one keeps the stored one. */
 export function saveSettings(next: Settings): Settings {
   const old = load();
   const profiles: StoredProfile[] = next.profiles.map(p => {
@@ -258,6 +272,7 @@ export function setWindowBounds(key: string, b: WindowBounds | undefined) {
   persist({ ...s, windowBounds: all });
 }
 
+/** A connection's password. For the main process only: never send it to a window. */
 export function profileSecret(id: string): string | undefined {
   const p = load().profiles.find(x => x.id === id);
   if (!p) return undefined;

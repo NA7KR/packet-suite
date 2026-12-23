@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – DX cluster
+ * Purpose : The telnet link, spots and watch list behind DigiStation's own cluster window.
+ *
  * DigiStation's own DX cluster window, for any cluster with a telnet port (DXSpider, AR-Cluster,
  * CC Cluster, DXCluster-NG). The main process keeps the telnet link, the spots and the watch list;
  * the window (renderer/cluster.ts) shows them.
@@ -43,24 +46,30 @@ export const WATCH_FORMAT = 'dxcluster-ng-watch-list';
 
 // ---------------------------------------------------------------- watch list on disk
 
+/** How the last watch list sync went. */
 interface SyncState { at: number; ok: boolean; error?: string; server?: string; changes?: string }
 
+/** The watch list's file. `synced` is what both sides had after the last sync. */
 interface WatchFile { watches: Watch[]; synced: string[]; lastSync?: SyncState }
 
 const keyOf = (w: { kind: string; value: string }) => `${w.kind}:${w.value.toUpperCase()}`;
 
+/** The watch list of one cluster connection, on disk. */
 export class WatchStore {
   data: WatchFile = { watches: [], synced: [] };
   constructor(private file: string) {
     try { this.data = { watches: [], synced: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* new */ }
   }
+  /** Writes the file in one step (written beside it, then renamed). */
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.data, null, 1));
     fs.renameSync(this.file + '.tmp', this.file);
   }
+  /** The entries. */
   get list() { return this.data.watches; }
 
+  /** Adds an entry, or changes the one for the same country or call. Throws on a bad one, and at 100. */
   add(b: Record<string, unknown>): Watch {
     const c = cleanWatch(b);
     if ('error' in c) throw new Error(c.error);
@@ -72,6 +81,7 @@ export class WatchStore {
     this.save();
     return w;
   }
+  /** Changes an entry. */
   update(id: string, f: Partial<Pick<Watch, 'bands' | 'modes' | 'email' | 'push' | 'active'>>) {
     const w = this.list.find(x => x.id === id);
     if (!w) throw new Error('No such watch.');
@@ -80,6 +90,7 @@ export class WatchStore {
     Object.assign(w, c, { changed: Date.now() });
     this.save();
   }
+  /** Deletes an entry; the next sync deletes it on the cluster too. */
   remove(id: string) {
     this.data.watches = this.list.filter(w => w.id !== id);
     this.save();
@@ -111,12 +122,15 @@ export class WatchStore {
 
 // ---------------------------------------------------------------- sync with a DXCluster-NG
 
+/** An entry as DXCluster-NG's web API sends it. */
 interface ServerWatch { id: number; kind: 'country' | 'call'; value: string; bands: string; modes: string; email: number; push: number; active: number }
 
+/** The web API of one DXCluster-NG. */
 export class WatchSync {
   private cookie = '';
   constructor(private origin: URL, private call: string, private password: string) {}
 
+  /** One request, signed in when needed; signs in again once when the session has ended. */
   private async api<T>(method: string, p: string, body?: unknown, again = true): Promise<T> {
     if (!this.cookie) this.cookie = await clusterSignIn(this.origin, this.call, this.password);
     const r = await fetch(new URL(p, this.origin), {
@@ -181,7 +195,9 @@ export class WatchSync {
 
 // ---------------------------------------------------------------- the telnet link
 
+/** The telnet link's state. */
 export type LinkState = 'connecting' | 'connected' | 'closed';
+/** What the window is told. */
 export type NativeEvent =
   | { type: 'state'; state: LinkState; detail?: string }
   | { type: 'spot'; spot: Spot; live: boolean }
@@ -189,6 +205,7 @@ export type NativeEvent =
   | { type: 'watch'; watches: Watch[]; sync?: SyncState }
   | { type: 'respot' };
 
+/** One cluster: its link, its spots and its watch list. It runs while the window is open. */
 export class NativeCluster extends EventEmitter {
   spots: Spot[] = [];
   text = '';
@@ -207,15 +224,20 @@ export class NativeCluster extends EventEmitter {
   private syncing = false;
   private seen = new Set<string>();
 
+  /** Connects only at start. */
   constructor(private p: Profile) {
     super();
     this.store = new WatchStore(path.join(dirs.data(), 'Cluster', `${p.id.replace(/[^\w-]/g, '_')}-watch.json`));
   }
 
+  /** The call to log in with: the connection's, or the user's own. */
   private get call() { return (this.p.loginUser || getSettings().mycall || '').trim().toUpperCase(); }
+  /** Tells the window. */
   private ev(e: NativeEvent) { this.emit('event', e); }
+  /** Notes the link's state and tells the window. */
   private setState(state: LinkState, detail = '') { this.state = state; this.detail = detail; this.ev({ type: 'state', state, detail }); }
 
+  /** Connects, and with a web address syncs the watch list now and every minute. */
   start() {
     this.stopped = false;
     this.connect();
@@ -225,6 +247,7 @@ export class NativeCluster extends EventEmitter {
     }
   }
 
+  /** Connects by telnet; when the link ends it tries again. */
   private connect() {
     if (this.stopped) return;
     if (!this.call) { this.setState('closed', 'Set your callsign in Settings (or on the connection).'); return; }
@@ -246,19 +269,23 @@ export class NativeCluster extends EventEmitter {
     });
   }
 
+  /** Sends a line. Line ends inside it become spaces, so one line can never be two commands. */
   private write(line: string) { this.sock?.write(line.replace(/[\r\n]+/g, ' ') + '\r\n', 'latin1'); }
 
+  /** A line the user typed. */
   send(line: string) {
     if (!this.sock) throw new Error('Not connected to the cluster');
     this.addText(line + '\n');
     this.write(line);
   }
 
+  /** Adds to the console text, of which only the last part is kept. */
   private addText(t: string) {
     this.text = (this.text + t).slice(-MAX_TEXT);
     this.ev({ type: 'text', text: t });
   }
 
+  /** Text from the cluster: shown, cut into lines, and prompts answered (call, password). */
   private onData(chunk: string) {
     const clean = chunk.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
     this.addText(clean);
@@ -280,12 +307,14 @@ export class NativeCluster extends EventEmitter {
     }
   }
 
+  /** Asks once for the last spots, so the window is not empty. */
   private askHistory() {
     if (this.askedHistory) return;
     this.askedHistory = true;
     setTimeout(() => this.sock && this.write('sh/dx 50'), 300);
   }
 
+  /** A line: if it is a spot not seen yet, it goes into the list and against the watch list. */
   private onLine(l: string) {
     if (!this.loggedIn && /^\s*(login|call)/i.test(l)) return;
     if (this.loggedIn && !this.askedHistory && /^DX de /i.test(l)) this.askHistory();
@@ -314,6 +343,7 @@ export class NativeCluster extends EventEmitter {
     if (sync && clusterOrigin(this.p.webUrl)) void this.sync();
   }
 
+  /** Makes the two watch lists the same; see the top of this file for how. */
   async sync(): Promise<void> {
     const origin = clusterOrigin(this.p.webUrl);
     if (!origin || this.syncing) return;
@@ -337,6 +367,7 @@ export class NativeCluster extends EventEmitter {
     }
   }
 
+  /** Connects afresh at once. */
   reconnect() {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     const s = this.sock; this.sock = null; s?.destroy();
@@ -344,6 +375,7 @@ export class NativeCluster extends EventEmitter {
     this.connect();
   }
 
+  /** Says goodbye and closes; nothing starts again by itself. */
   stop() {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -355,13 +387,16 @@ export class NativeCluster extends EventEmitter {
 
 // ---------------------------------------------------------------- the window's side (IPC)
 
+/** What this needs from the cluster windows (clusterwin.ts). */
 export interface NativeWindows {
   profileOf(sender: Electron.WebContents): string | null;
   send(profileId: string, channel: string, data: unknown): void;
 }
 
+/** Answers the windows' requests. Each window reaches only its own connection. */
 export function setupNativeClusters(wins: NativeWindows, tune: (req: { freqKHz: number; mode?: string; call?: string }) => Promise<unknown>) {
   const links = new Map<string, NativeCluster>();
+  /** The cluster of the window that asks, connected when it is the first time. */
   const linkFor = (e: Electron.IpcMainInvokeEvent): NativeCluster => {
     const id = wins.profileOf(e.sender);
     if (!id) throw new Error('not a DX cluster window');

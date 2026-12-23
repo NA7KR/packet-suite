@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests FX.25 and IL2P.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ReedSolomon, fx25Bits, Fx25Receiver, il2pBytes, Il2pReceiver, il2pScramble, il2pDescramble } from '../main/fec';

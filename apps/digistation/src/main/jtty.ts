@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : JTTY modem.
+ *
  * JTTY (WSJT-X 3.3), ported to TypeScript from the WSJT-X v3.3.0-beta11 source (GPL-3.0):
  * lib/jtty/jtty_source_codec.f90, jtty_mod.f90, genjtty.f90, tbcc.f90, jtty_tbcc_code_profile.f90,
  * jtty_fec_mod.f90 and the standard-call parts of lib/77bit/packjt77.f90 and lib/chkcall.f90.
@@ -61,6 +64,7 @@ export const enum PairKind { ZoneLoc3 = 0, ClassSection = 1 }
 export const ROLE_FIELD = 0;
 export const ROLE_FULL = 1;
 
+/** The contest whose exchange a number or word is read as. */
 export type ExchangeProfile = 'unknown' | 'field-day' | 'rtty-roundup';
 
 export const CONTROL_TEXT = ['AGN?', 'CALL?', 'AGN CALL', 'NR?', 'AGN NR', 'EXCH?', 'STATE?', 'SECTION?',
@@ -78,6 +82,7 @@ export const ARRL_SECTIONS = [
   'UT', 'VA', 'VI', 'VT', 'WCF', 'WI', 'WMA', 'WNY', 'WPA', 'WTX',
   'WV', 'WWA', 'WY', 'DX', 'PE', 'NB'];
 
+/** One thing a frame carries: a call action, an exchange or five characters. */
 export interface Atom {
   kind: AtomKind;
   subtype: number;
@@ -116,6 +121,7 @@ function toBits(v: number, width: number): number[] {
   for (let i = width - 1; i >= 0; i--) { out[i] = v % 2; v = Math.floor(v / 2); }
   return out;
 }
+/** `len` bits as a number, highest first. */
 function fromBits(bits: ArrayLike<number>, start: number, len: number): number {
   let v = 0;
   for (let i = 0; i < len; i++) v = v * 2 + (bits[start + i] ? 1 : 0);
@@ -223,6 +229,7 @@ export function standardCall(c: string): boolean {
 // ------------------------------------------------------------------ atoms <-> 34 bits
 
 const validRole = (r: number) => r === ROLE_FIELD || r === ROLE_FULL;
+/** Whether a number fits its kind; JTTY has 17 bits for it. */
 function validNumber(kind: number, v: number): boolean {
   if (!(kind >= 0 && kind <= 7 && v >= 0 && v <= 131071 && Number.isInteger(v))) return false;
   if (kind === NumKind.CqZone) return v >= 1 && v <= 40;
@@ -230,6 +237,7 @@ function validNumber(kind: number, v: number): boolean {
   if (kind === NumKind.LicenseYear) return v <= 9999;
   return true;
 }
+/** Two or three characters 0-9, A-Z as a number, or -1. */
 function packBase36(t: string): number {
   if (t.length !== 2 && t.length !== 3) return -1;
   let v = 0;
@@ -237,17 +245,20 @@ function packBase36(t: string): number {
   if (t.length === 3 && v < 36 * 36) return -1;
   return v;
 }
+/** The reverse of packBase36. */
 function unpackBase36(v: number, n: number): string {
   let s = '';
   for (let i = 0; i < n; i++) { s = B36[v % 36] + s; v = Math.floor(v / 36); }
   return s;
 }
+/** A four-character grid square as a number, or -1. */
 function grid4Index(g: string): number {
   if (g.length !== 4) return -1;
   const a = g.charCodeAt(0) - 65, b = g.charCodeAt(1) - 65, c = g.charCodeAt(2) - 48, d = g.charCodeAt(3) - 48;
   if (!(a >= 0 && a < 18 && b >= 0 && b < 18 && c >= 0 && c < 10 && d >= 0 && d < 10)) return -1;
   return ((a * 18 + b) * 10 + c) * 10 + d;
 }
+/** The reverse of grid4Index. */
 function indexGrid4(i: number): string {
   const d = i % 10; i = Math.floor(i / 10);
   const c = i % 10; i = Math.floor(i / 10);
@@ -393,6 +404,7 @@ export function unpackAtom(bits: ArrayLike<number>): { atom: Atom; eom: boolean 
 }
 
 const pad = (v: number, w: number) => String(v).padStart(w, '0');
+/** A number as it is printed: serials with 3 digits, zones and checks with 2, years with 4. */
 function renderNumber(kind: number, v: number): string {
   if (kind === NumKind.Serial) return v < 1000 ? pad(v, 3) : String(v);
   if (kind === NumKind.CqZone || kind === NumKind.ItuZone || kind === NumKind.Check) return v < 100 ? pad(v, 2) : String(v);
@@ -456,12 +468,14 @@ export function normalizeJtty(raw: string): string {
   return out.trimEnd();
 }
 
+/** A number of up to 6 digits that fits in 17 bits, or -1. */
 function decimalValue(t: string): number {
   if (t.length < 1 || t.length > 6 || !/^[0-9]+$/.test(t)) return -1;
   const v = Number(t);
   return v <= 131071 ? v : -1;
 }
 
+/** An ARRL section's number from 1, or -1. Only three characters are compared, as WSJT-X does. */
 function sectionIndex(word: string): number {
   if (word.length < 3) {
     // Fortran compares the first three characters of a blank-padded word
@@ -486,6 +500,7 @@ function normalizeSerials(msg: string): string | null {
   return s.length > JTTY_MAX_TEXT ? null : s;
 }
 
+/** A text packed into frames. */
 export interface Packed {
   /** the text the frames carry (normalised) */
   text: string;
@@ -515,6 +530,7 @@ export function packText(message: string, profile: ExchangeProfile = 'unknown', 
   const slice = (a: number, b: number) => msg.slice(a - 1, b);   // inclusive 1-based
 
   let ipos = 0;
+  /** Keeps this atom for position `ipos` if it needs fewer frames, or as many with a better rank (WSJT-X's order). */
   const consider = (a: Atom, next: number) => {
     const cost = 1 + dp[next];
     if (cost > JTTY_MAX_FRAMES || cost > dp[ipos]) return;
@@ -534,6 +550,7 @@ export function packText(message: string, profile: ExchangeProfile = 'unknown', 
     successor[ipos] = next;
     choice[ipos] = a;
   };
+  /** Tries an atom: packed, unpacked and printed it must give exactly the text at this position. */
   const offer = (a: Atom) => {
     const bits = packAtom(a, false);
     if (!bits) return;
@@ -552,6 +569,7 @@ export function packText(message: string, profile: ExchangeProfile = 'unknown', 
     }
     consider(a, next);
   };
+  /** Tries the exchanges of up to three words that fit one frame. */
   const tryCompact = () => {
     const words: string[] = [];
     let first = ipos;
@@ -785,6 +803,7 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
+/** Receiver settings. */
 export interface JttyDemodOptions {
   /** the middle of the signal (Hz): where the operator clicked */
   centerHz: number;
@@ -800,6 +819,7 @@ export interface JttyDemodOptions {
   metric?: 'amp' | 'pow' | 'log';
 }
 
+/** One decoded frame. */
 export interface JttyFrameInfo {
   text: string;
   eom: boolean;
@@ -853,6 +873,7 @@ export class JttyDemodulator {
   lastSnr = -99;
   lastHz = 0;
 
+  /** `onFrame` gets every decoded frame. */
   constructor(o: JttyDemodOptions, private onFrame: (f: JttyFrameInfo) => void, private rate = 12000) {
     this.o = { tolHz: 60, minSnr: -3, minSync: 7, maxHardErrors: 26, metric: 'amp', ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as Required<JttyDemodOptions>;
     const len = 4 * NFRAME;
@@ -883,24 +904,30 @@ export class JttyDemodulator {
     this.setMixer();
   }
 
+  /** The settings in use (a copy). */
   get params(): Required<JttyDemodOptions> { return { ...this.o }; }
 
+  /** Changes settings; a new frequency forgets what was heard. */
   set(o: Partial<JttyDemodOptions>) {
     const before = this.o.centerHz;
     this.o = { ...this.o, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) };
     if (this.o.centerHz !== before) { this.setMixer(); this.reset(); }
   }
 
+  /** Starts looking afresh from here. */
   reset() { this.hist = []; this.next = this.n; this.eomPending = false; this.quality = 0; }
 
+  /** A tone's power as the soft decision uses it. */
   private metric(v: number): number {
     if (this.o.metric === 'pow') return v;
     if (this.o.metric === 'log') return Math.log(1 + v);
     return Math.sqrt(v);
   }
 
+  /** The mixing step for the centre frequency. */
   private setMixer() { this.dph = (-2 * Math.PI * this.o.centerHz) / this.rate; }
 
+  /** Takes audio at 12 kHz, brings it to 1 kHz around the centre and looks for frames. */
   push(samples: ArrayLike<number>, scale = 1 / 32768) {
     for (let i = 0; i < samples.length; i++) {
       this.inRing[this.inPos] = samples[i] * scale;
@@ -924,6 +951,7 @@ export class JttyDemodulator {
     }
   }
 
+  /** A sample number's place in the ring. */
   private at(i: number) { const len = this.bre.length; return (i % len + len) % len; }
 
   /** Coherent sync at offset t over the frequency window: best smoothed power, its offset in Hz */
@@ -977,6 +1005,7 @@ export class JttyDemodulator {
     return out;
   }
 
+  /** Tests one start time for the sync tones; a peak among its neighbours is tried as a frame. */
   private search() {
     const t = this.next;
     this.next += STEP;
@@ -991,6 +1020,7 @@ export class JttyDemodulator {
     this.tryFrame(mid.t, mid.f);
   }
 
+  /** Decodes a frame that starts at t0 on frequency f, also a little earlier and later. The CRC decides. */
   private tryFrame(t0: number, f: number) {
     const tries = [0, -2, 2, -1, 1];
     for (const dt of tries) {

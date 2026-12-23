@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Main process – Packet and terminal
+ * Purpose : One terminal tab: connection, login, text, 7PLUS, YAPP and log file.
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Profile, SessionEvent, Settings } from '../shared/types';
@@ -31,6 +35,7 @@ import { dirs } from './settings';
 const EOL = { CR: '\r', CRLF: '\r\n', LF: '\n' } as const;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** One terminal tab: a transport (whatever the kind of connection), 7PLUS and YAPP on its data, login and log file. */
 export class Session {
   private transport: Transport | null = null;
   private stream = new SevenPlusStream();
@@ -53,6 +58,7 @@ export class Session {
   /** the last chunk ended in ENQ: a YAPP send-init may be split across two chunks */
   private enqPending = false;
 
+  /** `secret` gives the password when it is needed, so it is not kept here. */
   constructor(
     readonly id: string,
     readonly profile: Profile,
@@ -91,13 +97,16 @@ export class Session {
     });
   }
 
+  /** A line for the user in the terminal. */
   notice(text: string, level: 'info' | 'warn' | 'error' = 'info') { this.sys(text, level); }
 
+  /** Shows a system line and logs it. */
   private sys(text: string, level: 'info' | 'warn' | 'error' = 'info') {
     this.emit({ id: this.id, type: 'system', text, level });
     this.writeLog(`*** ${text}\n`);
   }
 
+  /** Adds to the session's log file, if that is on. A disk error must not break the connection. */
   private writeLog(text: string) {
     if (!this.settings().logSessions) return;
     try {
@@ -112,6 +121,7 @@ export class Session {
     } catch { /* logging is best effort */ }
   }
 
+  /** Bytes to text for the terminal, without colour codes and control characters. */
   private decodeText(latin1: string) {
     let t = latin1;
     if (this.profile.charset === 'utf8') t = Buffer.from(t, 'latin1').toString('utf8');
@@ -120,6 +130,7 @@ export class Session {
       .replace(/[\x00-\x06\x08\x0b-\x1f\x7f]/g, '');
   }
 
+  /** Text that is not 7PLUS: shown, logged, and looked through for login prompts. */
   private onText(latin1: string) {
     const text = this.decodeText(latin1);
     if (!text) return;
@@ -130,7 +141,9 @@ export class Session {
     this.autoLogin(text);
   }
 
+  /** The first text of the connection; a BBS says there what it is. */
   greetingText() { return this.greeting; }
+  /** The last 200 characters, to look for a prompt. */
   tailText() { return this.recent; }
 
   /** A command from the mini BBS: sent without echo; the screen shows a short note instead. */
@@ -142,10 +155,12 @@ export class Session {
   /** Last bit of what the remote sent; used to spot a password prompt. */
   private recent = '';
 
+  /** Whether the other side is asking for a password: then what is typed is not shown or logged. */
   private atPasswordPrompt() {
     return /pass(word|wd)?\s*[:>?]\s*$/i.test(this.recent);
   }
 
+  /** Answers a telnet login: call or user name, then the password, each once. */
   private autoLogin(text: string) {
     const p = this.profile;
     if (p.kind !== 'telnet' || !p.loginUser) return;
@@ -166,6 +181,10 @@ export class Session {
     }
   }
 
+  /**
+   * Connects: makes the transport for this kind of connection and ties its events to the terminal. Also used to
+   * reconnect.
+   */
   start() {
     const p = this.profile;
     const s = this.settings();
@@ -280,6 +299,7 @@ export class Session {
     t.open();
   }
 
+  /** The KISS connection for a link, a monitor or APRS. */
   private kissTransport(monitor: boolean, aprs = false): Transport {
     const p = this.profile;
     return new KissTransport({
@@ -295,11 +315,13 @@ export class Session {
     });
   }
 
+  /** Sends text in the connection's character set. */
   private writeRaw(text: string) {
     const enc = this.profile.charset === 'utf8' ? 'utf8' : 'latin1';
     this.transport?.write(Buffer.from(text, enc));
   }
 
+  /** Sends what the user typed, line by line. Refused while the mini BBS uses the connection. */
   send(text: string) {
     if (!this.transport) { this.sys('Not connected — press Reconnect.', 'warn'); return; }
     if (this.tap) { this.sys('The mail list is working on this connection — wait a moment, or press Stop in Mail.', 'warn'); return; }
@@ -335,6 +357,7 @@ export class Session {
     }
   }
 
+  /** Cancels a file transfer in either direction. */
   stopSending() {
     this.cancelSend = true;
     this.yappRx?.cancel();
@@ -343,14 +366,17 @@ export class Session {
 
   // ------------------------------------------------------------ YAPP
 
+  /** Whether a YAPP start in the data may begin a transfer. */
   private yappAllowed() {
     return !['monitor', 'aprs', 'js8'].includes(this.profile.kind) && this.settings().yappAuto !== false && !this.yappRx && !this.yappTx;
   }
 
+  /** Tells the terminal how far a transfer is. */
   private yappEvent(dir: 'rx' | 'tx', p: YappProgress, state: 'active' | 'done' | 'error') {
     this.emit({ id: this.id, type: 'yapp', dir, name: p.name, done: p.done, total: p.total, state });
   }
 
+  /** The other side starts a YAPP transfer: from here on the data goes to the receiver, not to the terminal. */
   private startYappReceive(rest: Buffer) {
     this.stream.flush();
     if (this.idle) clearTimeout(this.idle);
@@ -405,6 +431,7 @@ export class Session {
     }
   }
 
+  /** Encodes a file and sends its parts, with a head and foot line around each if wanted. */
   async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number } = {}) {
     const s = this.settings();
     const data = fs.readFileSync(filePath);
@@ -442,12 +469,14 @@ export class Session {
     if (!this.cancelSend && this.transport) this.sys(`✔ ${name} sent.`);
   }
 
+  /** Closes the connection; the tab stays. */
   close() {
     this.cancelSend = true;
     if (this.transport) this.transport.close();
     else this.emit({ id: this.id, type: 'state', state: 'closed' });
   }
 
+  /** Closes the connection and the log file, for good. */
   dispose() {
     this.close();
     this.log?.end();

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : IFKP modem.
+ *
  * IFKP (Incremental Frequency Keyed Push-to-talk), as fldigi sends and receives it: written out from fldigi's
  * src/ifkp/ifkp.cxx and ifkp_varicode.cxx (GPL).
  *
@@ -38,6 +41,7 @@
  */
 
 export const IFKP_SPEEDS = ['IFKP-0.5', 'IFKP-1.0', 'IFKP-2.0'] as const;
+/** A speed by name. */
 export type IfkpSpeed = typeof IFKP_SPEEDS[number];
 export const IFKP_DEFAULT: IfkpSpeed = 'IFKP-1.0';
 export function isIfkpSpeed(s: unknown): s is IfkpSpeed { return IFKP_SPEEDS.includes(s as IfkpSpeed); }
@@ -116,23 +120,29 @@ function baseBin(centerHz: number) { return Math.ceil(((centerHz - IFKP_BW / 2) 
 
 // ---------------------------------------------------------------- transmit
 
+/** Speed and centre frequency. */
 export interface IfkpParams { speed: string; centerHz: number }
 
+/** Text to audio. */
 export class IfkpModulator {
   private speed: string;
   private center: number;
   private prevtone = 0;
   private phase = 0;
   private out: number[] = [];
+  /** `rate` is the output sample rate; an unknown speed gives the default. */
   constructor(p: IfkpParams, readonly rate: number, private level = 0.5) {
     this.speed = isIfkpSpeed(p.speed) ? p.speed : IFKP_DEFAULT;
     this.center = p.centerHz;
   }
+  /** Symbols a second. */
   get baud() { return ifkpBaud(this.speed); }
+  /** Changes frequency or level; a new speed needs a new modulator. */
   set(p: Partial<IfkpParams> & { level?: number }) {
     if (p.centerHz !== undefined) this.center = p.centerHz;
     if (p.level !== undefined) this.level = p.level;
   }
+  /** Hands over the audio made so far. */
   private take(): Float32Array { const w = Float32Array.from(this.out); this.out = []; return w; }
   /** fldigi's send_tone: cos(phase), the phase going down */
   private tone(tone: number) {
@@ -206,11 +216,13 @@ function fft(re: Float64Array, im: Float64Array) {
 class MovAvg {
   private buf: Float64Array; private i = 0;
   constructor(n: number) { this.buf = new Float64Array(n); }
+  /** Adds a value and gives the average of the last ones. */
   run(v: number) {
     this.buf[this.i] = v; this.i = (this.i + 1) % this.buf.length;
     let sum = 0; for (const x of this.buf) sum += x;
     return sum / this.buf.length;
   }
+  /** Starts over at zero. */
   reset() { this.buf.fill(0); this.i = 0; }
 }
 
@@ -240,8 +252,10 @@ const ALLOWED = ' 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
  *  step from nothing */
 const gapOf = (speed: string) => Math.ceil((2.5 * ifkpSymlen(speed)) / 256);
 
+/** Receiver settings. */
 export interface IfkpDemodOptions { speed: string; centerHz: number; squelch?: number }
 
+/** Audio at 12 kHz to text; see "The receiver" at the top of this file. */
 export class IfkpDemodulator {
   private center = 1500;
   private squelch = 0;
@@ -265,6 +279,7 @@ export class IfkpDemodulator {
   /** the last station heard after "de " */
   heard = '';
   constructor(o: IfkpDemodOptions, private onChar: (ch: string, quality: number) => void) { this.set(o); }
+  /** Changes settings; a new speed changes the averaging and starts over. */
   set(o: Partial<IfkpDemodOptions>) {
     if (o.centerHz !== undefined) this.center = o.centerHz;
     if (o.squelch !== undefined) this.squelch = o.squelch;
@@ -275,6 +290,7 @@ export class IfkpDemodulator {
       this.binfilt = Array.from({ length: NUMBINS }, () => new MovAvg(this.speed === 'IFKP-2.0' ? 3 : 4));
     }
   }
+  /** Forgets the signal heard so far. */
   reset() {
     this.stream.fill(0); this.bkptr = 0;
     for (const b of this.binfilt) b.reset();
@@ -285,6 +301,7 @@ export class IfkpDemodulator {
     this.test = '';
   }
 
+  /** Takes audio; every SHIFT samples the spectrum is made again. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let k = 0; k < samples.length; k++) {
@@ -318,6 +335,7 @@ export class IfkpDemodulator {
   }
 
   private power = new Float64Array(NUMBINS);
+  /** Finds the strongest tone, and takes it as a symbol once it has stayed long enough. */
   private processTones() {
     const firstbin = Math.trunc((this.center * SYMLEN) / SR - Math.trunc(NUMBINS / 2));
     this.spectrum(firstbin, this.power);
@@ -351,6 +369,7 @@ export class IfkpDemodulator {
     this.prevPeak = this.peak;
   }
 
+  /** A tone change gives a nibble; one or two of them give a character. */
   private symbol(sym: number) {
     // the first tone after a while: nothing to step from
     if (this.since > this.gap) { this.since = 0; this.prevSymbol = sym; this.prevNibble = 0; return; }

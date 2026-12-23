@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : What to do with a signal the scanner names.
+ *
  * What the mode scanner does with each kind of signal it names: decode it
  * (go to it when the receiver is free), show it (the default) or ignore it.
  * A kind is a sidebar mode family ('psk', 'olivia', …) or one of the kinds
@@ -25,7 +28,9 @@
  */
 import { MODE_FAMILIES, modeFamily, modeHzKey, type Detection, type KeyboardMode, type RttySettings } from './types.js';
 
+/** What to do with a kind of signal the scanner finds. */
 export type ScanAction = 'decode' | 'show' | 'ignore';
+/** A kind of signal. */
 export interface ScanKind { id: string; name: string; /** the keyboard screen can decode it */ decode: boolean }
 
 /** every kind, as the scan settings list them: the mode families A to Z, then the others */
@@ -61,6 +66,7 @@ export const scanAction = (actions: Record<string, ScanAction> | undefined, d: P
 
 /** what the receiver is on now: its mode and (where the mode has one) its audio frequency */
 export interface Tuned { mode: KeyboardMode; hz?: number }
+/** The mode and frequency the keyboard screen is on. */
 export const tunedOf = (s: RttySettings): Tuned => {
   const mode = s.mode ?? 'RTTY', key = modeHzKey(mode);
   const hz = key ? Number(s[key]) : NaN;

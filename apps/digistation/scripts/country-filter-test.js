@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : The cluster window's country filters.
+ *
  * The DX cluster window's spotter / DX country filters, in the real app against a small fake telnet
  * cluster (no DXCluster-NG needed): spots from several countries, then the two dropdowns are used as
  * a person would (click, type, Enter), the rows checked, the choice checked to be kept after the window
@@ -36,6 +39,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }
@@ -78,11 +82,13 @@ srv.listen(0, '127.0.0.1', () => {
   app.whenReady().then(run).catch(e => fail(e.stack || String(e)));
 });
 
+/** The test itself. */
 async function run() {
   const main = await waitFor(() => BrowserWindow.getAllWindows().find(w => w.isVisible()));
   const mjs = code => main.webContents.executeJavaScript(code);
   await waitFor(() => mjs(`document.querySelectorAll('.profile').length >= 1`));
   const others = () => BrowserWindow.getAllWindows().filter(w => w !== main && w.isVisible());
+  /** Opens the cluster window from the sidebar. */
   const open = async () => {
     await mjs(`[...document.querySelectorAll('.profile')].find(p => p.textContent.includes('(telnet)')).click()`);
     const w = await waitFor(() => others()[0]);
@@ -103,6 +109,7 @@ async function run() {
     await sleep(150);
   };
   const close = () => js(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  /** Checks which spots the table shows. */
   const expect = async (want, what) => {
     const got = await rows();
     if (got !== [...want].sort().join(' | ')) throw new Error(`${what}: got\n  ${got}\nwanted\n  ${[...want].sort().join(' | ')}`);
@@ -149,6 +156,7 @@ async function run() {
   app.exit(0);
 }
 
+/** Saves a picture of the window, if asked for. */
 async function shot(w, name) {
   if (!shots) return;
   await sleep(500);

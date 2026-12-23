@@ -16,7 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
+/*
+ * Part of : Main process – Web and remote access
+ * Purpose : Reads a cookie.
+ */
 /**
  * Read one cookie value from a Cookie header. A malformed percent-escape
  * (e.g. a bare "%") must not throw: decodeURIComponent would, so a bad value

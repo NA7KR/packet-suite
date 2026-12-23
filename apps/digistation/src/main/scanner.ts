@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mode scanner
+ * Purpose : Names signals by their shape.
+ *
  * The mode scanner ("what is that signal?"): listens to the whole passband and says what each signal is and
  * where, from the signal's shape alone (no RSID or VIS code needed; those are the other detectors).
  *
@@ -95,11 +98,14 @@ export interface Found {
   /** a tone grid's fit (0 … 1), for the scanner itself */
   fit?: number;
 }
+/** A mode it may be, with the settings that go to it. */
 export interface Guess { label: string; mode?: KeyboardMode; settings?: Partial<RttySettings> }
 
 // ------------------------------------------------------------------ the modes' numbers
 
+/** What an MFSK-like mode looks like: tones, spacing and speed. */
 interface Tones { label: string; mode?: KeyboardMode; settings?: Partial<RttySettings>; tones: number; spacing: number; baud: number; ifk: boolean; family: string; /** two tones at once (Throb) */ pair?: boolean }
+/** What a PSK mode looks like: speed, phases and carriers. */
 interface Carrier { label: string; mode: PskMode; baud: number; order: 2 | 4 | 8; carriers: number; sep: number }
 
 const tonesList: Tones[] = (() => {
@@ -157,6 +163,7 @@ const FSK2: { label: string; shift: number; baud: number; mode?: KeyboardMode; s
 
 // ------------------------------------------------------------------ small tools
 
+/** An FFT in place; the length must be a power of two. */
 function fft(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
@@ -179,6 +186,7 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 const pow2 = (n: number) => { let m = 1; while (m < n) m <<= 1; return m; };
+/** The value below which the share p (0 to 1) of the values lies. */
 function percentile(a: ArrayLike<number>, p: number) {
   const s = Array.from(a).sort((x, y) => x - y);
   return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.floor(p * (s.length - 1))))] : 0;
@@ -203,6 +211,7 @@ export function spectrum(x: ArrayLike<number>): Float64Array {
 
 /** A signal mixed down to 0 Hz around `hz`, filtered to ±half Hz and decimated. */
 interface Base { re: Float64Array; im: Float64Array; fs: number; hz: number }
+/** Mixes the signal at `hz` down to 0 and filters it to ± `half` Hz, at a rate to match. */
 export function baseband(x: ArrayLike<number>, hz: number, half: number): Base {
   const d = Math.max(1, Math.floor(RATE / (5 * half)));
   const fs = RATE / d;
@@ -239,8 +248,10 @@ export function baseband(x: ArrayLike<number>, hz: number, half: number): Base {
 
 // ------------------------------------------------------------------ 1. where the signals are
 
+/** A stretch of the spectrum that stands out of the noise. */
 interface Seg { lo: number; hi: number; hz: number; width: number; peakDb: number; snrDb: number }
 
+/** Finds the stretches above the noise floor. */
 export function findSignals(psd: Float64Array): { segs: Seg[]; floorDb: number; sm: Float64Array } {
   const lo = Math.ceil(LO_HZ / BIN), hi = Math.floor(HI_HZ / BIN);
   const sm = new Float64Array(psd.length);
@@ -276,6 +287,7 @@ export function findSignals(psd: Float64Array): { segs: Seg[]; floorDb: number; 
 
 // ------------------------------------------------------------------ 2. what each one is
 
+/** Frequency and level in short blocks of time. */
 interface Blocks { f: number[]; e: number[]; active: boolean[] }
 /** the frequency (Hz, from 0 = the mixing frequency) and energy of short blocks */
 export function blocksOf(b: Base, len: number): Blocks {
@@ -332,6 +344,7 @@ function line(v: ArrayLike<number>, fs: number, baud: number) {
 
 const SPEED_OF = (b: number) => (b >= 100 ? b.toFixed(0) : b.toFixed(b < 10 ? 2 : 1));
 
+/** Puts a finding together: one guess is named, several are listed. */
 function result(seg: { hz: number; width: number; snrDb: number }, guesses: Guess[], measured: string, sure: boolean, why?: string): Found {
   let label: string;
   if (!guesses.length) label = `Unknown, ${Math.round(seg.width)} Hz wide`;
@@ -707,6 +720,7 @@ const MULTI = carrierList.filter(c => c.carriers > 1);
  * (fldigi's carriers are 1.4 baud apart, OFDM's 2): one signal, if the middle carrier has that mode's symbol clock.
  */
 type Part = { hz: number; width: number; peakDb: number; lo?: number; hi?: number };
+/** Looks for PSK signals of several carriers: equal spacing and one symbol clock. */
 export function multiCarrier(x: ArrayLike<number>, parts: Part[], snrDb: number, clocks = new Map<string, number>()): { found: Found; used: Set<number>; clock: number } | null {
   const order = parts.map((p, k) => ({ ...p, k })).sort((a, b) => a.hz - b.hz);
   let best: { found: Found; used: Set<number>; n: number; clock: number } | null = null;
@@ -914,6 +928,7 @@ export function picture(x: ArrayLike<number>): Found | null {
   const hz = 1900, width = 800, snrDb = 0;
   // APT: the strongest second of a ±1 square wave (white or black) at each rate
   const sq = Float32Array.from(f, v => (v > 1900 ? 1 : -1)), sec = Math.round(fs);
+  /** How strong the black and white alternation is at this rate (WEFAX's start and stop signals). */
   const apt = (rate: number) => {
     let best = 0;
     for (let a = 0; a + sec <= n; a += Math.round(sec / 2)) {
@@ -989,6 +1004,7 @@ export function onSlots(x: ArrayLike<number>, f: Found, endMs: number): Found | 
   return notes.length ? { ...f, sure: true, measured: `${f.measured}; ${notes.join(', ')}` } : f;
 }
 
+/** Every signal in the passband, by shape. */
 function scanShapes(x: ArrayLike<number>): Found[] {
   const psd = spectrum(x);
   const { segs, floorDb } = findSignals(psd);
@@ -1081,6 +1097,7 @@ export class ScanRunner {
   /** the FT8 and FT4 signals heard by their sync, for a slot after: not every 6 s show a whole sync */
   private ft: { at: number; f: Found }[] = [];
   constructor(private run: () => (x: Float32Array, endMs: number) => Promise<Found[]>, private out: (found: Detection[]) => void, private now = () => Date.now()) {}
+  /** Takes audio; every EVERY_S seconds a scan starts in the other process, unless one is still running. */
   push(samples: Int16Array | Float32Array) {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i] * scale;
@@ -1104,6 +1121,7 @@ export class ScanRunner {
     this.ft.push(...now.map(f => ({ at, f })));
     return out.sort((p, q) => p.hz - q.hz);
   }
+  /** Forgets the audio so far. */
   reset() { this.ring.fill(0); this.total = 0; this.since = 0; this.ft = []; }
   /** the last 6 s, oldest first (null until there are 6 s) */
   latest(): Float32Array | null {
@@ -1114,11 +1132,13 @@ export class ScanRunner {
   }
 }
 
+/** The scanner in this process, for tests; the app uses ScanRunner, which does not hold it up. */
 export class ModeScanner implements Detector {
   private ring: Float32Array;
   private total = 0;
   private since = 0;
   constructor(private rate = RATE) { this.ring = new Float32Array(WINDOW_S * RATE); }
+  /** Takes audio; gives what was found. */
   push(samples: Int16Array | Float32Array): Detection[] {
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
     for (let i = 0; i < samples.length; i++) this.ring[(this.total + i) % this.ring.length] = samples[i] * scale;
@@ -1131,5 +1151,6 @@ export class ModeScanner implements Detector {
     const at = Date.now();
     return scanAudio(x).map(f => toDetection(f, at));
   }
+  /** Forgets the audio so far. */
   reset() { this.ring.fill(0); this.total = 0; this.since = 0; }
 }

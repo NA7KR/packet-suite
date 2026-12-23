@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Start and settings
+ * Purpose : Checks the computer's clock over NTP and sets up the system's time service.
+ *
  * Settings → Clock. FT8 needs the computer's clock within about a second. DigiStation asks an NTP
  * server how far off the clock is (SNTP, no admin rights needed) on a schedule, and can set up the
  * system's own time service to keep the clock in step with that server at that interval — Windows
@@ -46,6 +49,7 @@ function ntpMs(b: Buffer, off: number) {
   return (b.readUInt32BE(off) - NTP_EPOCH) * 1000 + (b.readUInt32BE(off + 4) / 2 ** 32) * 1000;
 }
 
+/** One NTP answer: how far this clock is off, the round trip, and the server's stratum. */
 export interface SntpResult { offsetMs: number; delayMs: number; stratum: number }
 
 /** Ask an NTP server once: how far our clock is from it (positive = we are behind). */
@@ -110,6 +114,7 @@ export function systemScript(platform: NodeJS.Platform, server: string, everyMin
   ].join('\n');
 }
 
+/** Runs a program and never throws: code is its exit code, or -1 when it could not run or timed out. */
 function run(cmd: string, args: string[], timeout = 30_000): Promise<{ code: number; out: string }> {
   return new Promise(resolve => {
     execFile(cmd, args, { timeout, windowsHide: true }, (err, stdout, stderr) => {
@@ -122,6 +127,7 @@ function run(cmd: string, args: string[], timeout = 30_000): Promise<{ code: num
 const has = (p: string) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } };
 const which = (name: string) => ['/usr/bin/', '/bin/', '/usr/sbin/', '/sbin/'].map(d => d + name).find(has);
 
+/** The clock check on a schedule, and setting up the system's time service. */
 export class Clock {
   private last: { offsetMs?: number; delayMs?: number; server?: string; checked?: number; error?: string } = {};
   private timer: NodeJS.Timeout | null = null;
@@ -129,9 +135,12 @@ export class Clock {
 
   constructor(private cfg: () => ClockSettings, private onOffset: (ms: number) => void = () => {}) {}
 
+  /** The user's settings over the defaults. */
   private get c() { return { ...CLOCK_DEFAULTS, ...this.cfg() }; }
 
+  /** Checks on the schedule, and first 10 s after start-up so it does not slow that down. */
   start() { this.schedule(); setTimeout(() => { void this.check(); }, 10_000); }
+  /** Stops the scheduled checks. */
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   /** after a settings change: new interval */
@@ -141,6 +150,7 @@ export class Clock {
     this.timer = setInterval(() => { void this.check(); }, Math.max(1, this.c.everyMin) * 60_000);
   }
 
+  /** Asks the server once. A failure is kept in the status, not thrown. */
   async check(server = this.c.server): Promise<ClockStatus> {
     try {
       if (!validServer(server)) throw new Error(`"${server}" is not a server name`);
@@ -164,6 +174,7 @@ export class Clock {
     return 'none';
   }
 
+  /** The last check, and what the system's own time service is doing. */
   async status(): Promise<ClockStatus> {
     const service = this.service();
     let system = '';

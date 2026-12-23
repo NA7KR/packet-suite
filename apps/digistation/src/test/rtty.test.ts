@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the RTTY modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeBaudot, encodeRtty, framing, rttyIdle, rttyParity, BaudotDecoder, RttyModulator, RttyDemodulator, RttyParams, RTTY_PARITIES, RTTY_STOPS, type RttyParity } from '../main/rtty';
@@ -49,6 +53,7 @@ function signal(text: string, p: RttyParams, o: { snrDb?: number; offsetHz?: num
   return out;
 }
 
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(audio: Float32Array, p: RttyParams, squelch = 0) {
   let text = '';
   const d = new RttyDemodulator({ ...p, squelch }, ch => { text += ch; });
@@ -185,6 +190,7 @@ test('decodes RTTY made by minimodem 0.24 (an independent implementation)', asyn
 // ---------------- fldigi's speeds and shifts, a custom shift, and fldigi's transmitter
 
 const SHORT = 'CQ DE K1ABC 599 73? $100\n';
+/** The share of characters that are wrong (edit distance). */
 const errRate = (got: string, want: string) => {
   const d = Array.from({ length: want.length + 1 }, (_, i) => [i]);
   for (let j = 1; j <= got.length; j++) d[0][j] = j;
@@ -244,6 +250,7 @@ function fldigiParity(c: number, nbits: number, parity: RttyParity) {
   const rparity = p & 1;
   return parity === 'odd' ? rparity : parity === 'even' ? (rparity ? 0 : 1) : parity === 'one' ? 1 : 0;
 }
+/** fldigi's RTTY transmitter, written again from its source to check ours against. */
 function fldigiRtty(codes: number[], txfreq: number, shift: number, baud: number, nbits = 5, parity: RttyParity = 'none', stl = 1.5) {
   const samplerate = 8000, symbollen = Math.trunc(samplerate / baud + 0.5), stoplen = Math.trunc((stl * samplerate) / baud + 0.5);
   const TWOPI = 2 * Math.PI;

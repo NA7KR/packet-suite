@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mode scanner
+ * Purpose : Sends that question to Claude.
+ *
  * Asking Claude (Anthropic's API, through Anthropic's own SDK) what a scan clip's
  * signal is: the picture and the question in one message, the answer as text.
  * The current models get the server-side fallback, so a request one model turns

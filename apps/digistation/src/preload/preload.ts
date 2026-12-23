@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Preload – Bridge between windows and main process
+ * Purpose : Gives the main window its API (window.packet).
+ */
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Ft8Event, MailEvent, PacketApi, SessionEvent, SessionsEvent, TransferStatus } from '../shared/types';
 

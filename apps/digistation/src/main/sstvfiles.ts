@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : The saved SSTV pictures: names and list.
+ *
  * The SSTV pictures saved in the data folder's SSTV folder: their file names (time, mode and, when DigiStation
  * knows it from the radio, the dial frequency) and the list the picture gallery shows.
  */

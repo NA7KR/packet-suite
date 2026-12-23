@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Logging and reporting
+ * Purpose : Logs contacts to World Radio League.
+ *
  * World Radio League (worldradioleague.com) logging through its Developer API
  * (https://api.worldradioleague.com/v1, key from WRL → Integrations → Developer API).
  * One contact per request, ADIF field names in camelCase; a QSO already there comes back as
@@ -28,8 +31,10 @@ import { bandOf } from './adif';
 export const WRL_API = process.env.DIGISTATION_WRL_API || 'https://api.worldradioleague.com';
 const PROGRAM = 'DigiStation';
 
+/** An answer of World Radio League's server. */
 interface WrlReply { data?: any; error?: { code?: string; message?: string; existingContactId?: string } | null; meta?: { warnings?: string[] } }
 
+/** One request; told to slow down (429), it waits and tries once more. */
 async function call(key: string, method: string, path: string, body?: unknown, retry = true): Promise<{ status: number; j: WrlReply }> {
   const r = await fetch(WRL_API + path, {
     method,

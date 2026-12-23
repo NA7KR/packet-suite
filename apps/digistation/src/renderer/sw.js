@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Main window
+ * Purpose : Service worker for the web interface as a phone app.
+ *
  * Service worker for the web interface installed as a phone app (PWA). It caches nothing the
  * station sends: every page and file comes from DigiStation as before. When DigiStation can't be
  * reached (computer off, phone away from home without the VPN) the app shows a short page saying

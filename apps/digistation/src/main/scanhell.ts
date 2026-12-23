@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Mode scanner
+ * Purpose : Tells the Hell modes apart by their letters.
+ *
  * Hell, told apart by its letters: fldigi's Hell font draws every row twice, so the pixels come in pairs down each
  * column. Read with our own receiver at the right mode and speed, nearly every lit pixel at an even row has its
  * partner lit (and at odd rows far fewer: the parity tells where a column starts); read at the wrong speed, or on
@@ -26,6 +29,7 @@
  */
 import { HellDemodulator, hellName, type HellMode } from './hell';
 
+/** A Hell signal found, and what told so. */
 export interface HellHeard {
   mode: HellMode;
   label: string;

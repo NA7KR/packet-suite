@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Digital voice
+ * Purpose : FreeDV, RADE and M17 through outside programs.
+ *
  * FreeDV digital voice through the codec2 and RADE command-line tools, which the user builds or
  * installs (codec2: freedv_rx, freedv_tx; rade_c: rade_rx_iq, rade_tx_iq, lpcnet_demo). DigiStation
  * runs them as pipes and does the audio around them:
@@ -47,11 +50,13 @@ export const modemRate = (m: FreeDvMode) => (isM17(m) ? 48000 : 8000);
 export interface VoiceOpts { mycall?: string; m17Can?: number; m17Invert?: boolean }
 const RADE_SCALE = 16384;
 
+/** The outside programs, by file name without .exe. */
 export type FreeDvTool = 'freedv_rx' | 'freedv_tx' | 'rade_rx_iq' | 'rade_tx_iq' | 'lpcnet_demo' | 'm17-mod' | 'm17-demod';
 const CODEC2_TOOLS: FreeDvTool[] = ['freedv_rx', 'freedv_tx'];
 const RADE_TOOLS: FreeDvTool[] = ['rade_rx_iq', 'rade_tx_iq', 'lpcnet_demo'];
 const M17_TOOLS: FreeDvTool[] = ['m17-mod', 'm17-demod'];
 export const toolsFor = (m: FreeDvMode): FreeDvTool[] => (isRade(m) ? RADE_TOOLS : isM17(m) ? M17_TOOLS : CODEC2_TOOLS);
+/** The programs found, with their full paths. */
 export type FreeDvTools = Partial<Record<FreeDvTool, string>>;
 
 /** the tools that come with DigiStation (the Windows installer): folders codec2, rade and m17 in here */
@@ -62,6 +67,7 @@ export const toolsIncluded = () => { const t = findTools({}); return [...CODEC2_
 /** the tools in a folder, its build folder (build/src, build/apps) or src, apps or bin; `.exe` on Windows. The folders set come first, then the included ones. */
 export function findTools(s: Pick<FreeDvSettings, 'codec2Dir' | 'radeDir' | 'm17Dir'>, exists = (p: string) => fs.existsSync(p), win = process.platform === 'win32', included = INCLUDED): FreeDvTools {
   const out: FreeDvTools = {};
+  /** Looks for programs in the folder and the usual build subfolders. The first one found is kept. */
   const look = (dir: string | undefined, tools: FreeDvTool[]) => {
     if (!dir) return;
     for (const t of tools) for (const sub of ['', 'build/src', 'build/apps', 'src', 'apps', 'bin', 'build/bin', 'build']) {
@@ -91,6 +97,7 @@ export class Resampler {
   private readonly table: Float32Array;
   private static readonly RES = 256;
 
+  /** A windowed-sinc filter in a table; when going down in rate it also cuts what would alias. */
   constructor(readonly from: number, readonly to: number, taps = 16) {
     this.step = from / to;
     const down = Math.min(1, to / from);
@@ -108,12 +115,14 @@ export class Resampler {
     this.t = this.half;
   }
 
+  /** The filter's value at distance d, interpolated from the table. */
   private k(d: number): number {
     const x = Math.abs(d) * Resampler.RES, i = Math.floor(x);
     if (i >= this.table.length - 1) return 0;
     return this.table[i] + (this.table[i + 1] - this.table[i]) * (x - i);
   }
 
+  /** Resamples a piece; what is needed for the next one is kept, so pieces join without a gap. */
   push(x: ArrayLike<number>, scale = 1): Float32Array {
     if (this.from === this.to) { const o = new Float32Array(x.length); for (let i = 0; i < x.length; i++) o[i] = x[i] * scale; return o; }
     const b = new Float32Array(this.buf.length + x.length);
@@ -134,6 +143,7 @@ export class Resampler {
   }
 }
 
+/** Rounds and clips to 16 bits. */
 const toInt16 = (x: Float32Array) => {
   const o = new Int16Array(x.length);
   for (let i = 0; i < x.length; i++) o[i] = Math.max(-32768, Math.min(32767, Math.round(x[i])));
@@ -142,6 +152,7 @@ const toInt16 = (x: Float32Array) => {
 
 // ---------------------------------------------------------------- the tools, as a pipe
 
+/** Starts a program; tests pass their own. */
 export type Spawn = (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
 /** programs piped one into the next; 'data' from the last one's stdout, 'line' from any stderr, 'error' */
@@ -150,6 +161,7 @@ class Chain extends EventEmitter {
   private stopping = false;
   readonly done: Promise<void>;
 
+  /** Starts the programs, each one's output piped into the next. */
   constructor(steps: [string, string[]][], spawnFn: Spawn = spawn) {
     super();
     let resolve!: () => void;
@@ -178,6 +190,7 @@ class Chain extends EventEmitter {
     this.procs[this.procs.length - 1].stdout?.on('data', (d: Buffer) => this.emit('data', d));
   }
 
+  /** Feeds the first program, unless it has ended. */
   write(b: Buffer) { const s = this.procs[0]?.stdin; if (s && !s.destroyed && !s.writableEnded) s.write(b); }
 
   /** no more input: resolves when the last program has written everything and closed (or after `ms`) */
@@ -186,6 +199,7 @@ class Chain extends EventEmitter {
     return Promise.race([this.done, new Promise<void>(r => setTimeout(r, ms).unref?.())]).then(() => this.kill());
   }
 
+  /** Stops all the programs at once. */
   kill() {
     this.stopping = true;
     for (const p of this.procs) if (p.exitCode === null && !p.killed) p.kill();
@@ -195,6 +209,7 @@ class Chain extends EventEmitter {
 /** bytes → int16 samples (little-endian), keeping an odd byte for the next chunk */
 class Int16Reader {
   private carry: Buffer | null = null;
+  /** Bytes to samples. An odd byte at the end is kept: pipes cut anywhere. */
   read(d: Buffer): Int16Array {
     const b = this.carry ? Buffer.concat([this.carry, d]) : d;
     const n = b.length >> 1;
@@ -218,6 +233,7 @@ export class FreeDvRx extends EventEmitter {
   private last = { sync: false, snr: NaN, at: 0 };
   private lockAt = 0;
 
+  /** Starts the receiving programs for a mode; throws when one is missing. */
   constructor(readonly mode: FreeDvMode, tools: FreeDvTools, spawnFn?: Spawn, private now = () => Date.now(), opts: VoiceOpts = {}) {
     super();
     const miss = missingTools(mode, tools);
@@ -272,6 +288,7 @@ export class FreeDvRx extends EventEmitter {
     }
   }
 
+  /** Stops receiving. */
   close() { this.chain.kill(); }
 }
 
@@ -287,6 +304,7 @@ export class FreeDvTx extends EventEmitter {
   private reader = new Int16Reader();
   private iqCarry = Buffer.alloc(0);
 
+  /** Starts the transmitting programs for a mode; throws when one is missing. */
   constructor(readonly mode: FreeDvMode, tools: FreeDvTools, private level: number, spawnFn?: Spawn, opts: VoiceOpts = {}) {
     super();
     const miss = missingTools(mode, tools);
@@ -325,12 +343,15 @@ export class FreeDvTx extends EventEmitter {
     if (x.length) this.chain.write(Buffer.from(toInt16(x).buffer));
   }
 
+  /** No more speech: resolves when the programs have put out everything. */
   end(): Promise<void> { return this.chain.end(); }
+  /** Stops at once. */
   close() { this.chain.kill(); }
 }
 
 // ---------------------------------------------------------------- the station: receive, talk, the radio
 
+/** What the station needs from core.ts (sound, radio, settings); tests pass stand-ins. */
 export interface FreeDvDeps {
   settings(): FreeDvSettings;
   /** transmit level, 0–1 (the digital modes' one) */
@@ -380,28 +401,37 @@ export class FreeDvStation extends EventEmitter {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
+  /** Clock and sleep can be replaced by tests. */
   constructor(private d: FreeDvDeps) {
     super();
     this.now = d.now ?? (() => Date.now());
     this.sleep = d.sleep ?? (ms => new Promise(r => setTimeout(r, ms)));
   }
 
+  /** The mode as set. */
   get mode(): FreeDvMode { return this.d.settings().mode ?? 'RADE'; }
+  /** Whether digital voice is on (receiving or talking). */
   get isRunning() { return this.running; }
+  /** Looks the programs up afresh: the user may have just installed them. */
   private tools() { return findTools(this.d.settings()); }
+  /** M17's settings. */
   private opts(): VoiceOpts { const s = this.d.settings(); return { mycall: this.d.mycall?.(), m17Can: s.m17Can, m17Invert: s.m17Invert }; }
   /** the radio input's rate: a 48 kHz baseband for M17, else the usual 12 kHz */
   private inRate(m = this.mode) { return isM17(m) ? 48000 : 12000; }
 
+  /** The screen's state, with the programs that are missing. */
   status(): FreeDvStatus {
     const miss = missingTools(this.mode, this.tools());
     return { running: this.running, talking: this.talking, mode: this.mode, sync: this.sync, snr: this.snr, caller: this.caller, error: this.error, missing: miss.length ? miss : undefined, included: toolsIncluded() || undefined };
   }
+  /** Tells the screen. */
   private changed() { this.emit('status', this.status()); }
   /** a problem outside the tools (the microphone) */
   problem(text: string) { this.fail(text); }
+  /** Shows an error on the screen. */
   private fail(e: Error | string) { this.error = typeof e === 'string' ? e : e.message; this.changed(); }
 
+  /** Starts the receiving programs, in place of any that run. */
   private openRx() {
     this.rx?.close();
     this.rx = null;
@@ -437,6 +467,7 @@ export class FreeDvStation extends EventEmitter {
     return this.status();
   }
 
+  /** Stops talking first, so the radio is unkeyed, then receiving. */
   async stop(): Promise<FreeDvStatus> {
     if (this.talking) await this.talk(false);
     this.rx?.close();
@@ -462,6 +493,7 @@ export class FreeDvStation extends EventEmitter {
   /** microphone audio */
   micAudio(s: Int16Array, rate: number) { if (this.talking) { this.micN += s.length; this.tx?.push(s, rate); } }
 
+  /** Audio for the radio. TX_LEAD_S seconds are collected before the radio is keyed, so the sound never runs dry. */
   private sendModem(m: Float32Array) {
     if (!this.keyed) {
       this.held.push(m);

@@ -16,10 +16,17 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Types shared by the main process, preload and renderer.
+/*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : The types of settings, events and the API.
+ *
+ * Types shared by the main process, preload and renderer.
+ */
 
+/** The kinds of connection. A new one is also needed in session.ts and in app.ts's dialog. */
 export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8' | 'ardop' | 'vara';
 
+/** A connection in the sidebar. */
 export interface Profile {
   id: string;
   name: string;
@@ -79,9 +86,13 @@ export interface Profile {
 
 // ------------------------------------------------------------------ mini BBS (mail list)
 
+/** A line of the BBS's message list. */
 export interface MailRow { num: number; ts: string; size: number; to: string; at: string; from: string; date: string; subject: string; seen: number }
+/** What is downloaded by itself. */
 export interface MailRules { to: string[]; subjects: string[] }
+/** A message that is on this computer. */
 export interface MailGot { file: string; ts: number; read: boolean; compressed: boolean }
+/** What is kept of a connection's mail. */
 export interface MailState {
   profileId: string;
   title: string;
@@ -100,8 +111,10 @@ export interface MailState {
 }
 /** what the window gets: the state plus why each row is wanted */
 export interface MailView extends MailState { want: Record<number, 'mine' | 'to' | 'subject' | 'pick'>; busy: boolean }
+/** How a mail download is doing. */
 export interface MailEvent { profileId: string; status: string; busy: boolean }
 
+/** DigiStation's settings, as the screens see them: secrets are left out. Defaults are in main/settings.ts. */
 export interface Settings {
   mycall: string;
   dataDir: string;
@@ -150,8 +163,10 @@ export interface Settings {
   windowBounds?: Record<string, WindowBounds>;
 }
 
+/** Where a window was. */
 export interface WindowBounds { x: number; y: number; width: number; height: number; maximized?: boolean; fullScreen?: boolean }
 
+/** This version and the newest one. */
 export interface UpdateInfo {
   current: string;
   /** newest version on the download page, once it has been read */
@@ -188,6 +203,7 @@ export interface SstvPic {
   dialHz?: number;
 }
 
+/** A recording of a signal the scanner found. */
 export interface ScanClip {
   /** the file name without .wav / .png / .json */
   id: string;
@@ -207,6 +223,7 @@ export interface ScanClip {
   answer?: { by: string; at: number; text: string };
 }
 
+/** Where logged contacts go. */
 export interface LogSettings {
   /** send each logged QSO to HRD Logbook's QSO Forwarding (UDP Receive) */
   hrd: boolean;
@@ -278,10 +295,12 @@ export interface ReportSettings {
   highlightStyle?: HighlightStyle;
 }
 
+/** How a decode is marked. */
 export type HighlightStyle = 'color' | 'background' | 'underline' | 'bold';
 
 // ------------------------------------------------------------------ RTTY
 
+/** A macro button. */
 export interface RttyMacro { label: string; text: string }
 
 /** the keyboard screen's modes: one screen, the modem changes */
@@ -384,6 +403,7 @@ export const MFSK_KEYBOARD_SPEEDS = ['MFSK4', 'MFSK8', 'MFSK11', 'MFSK16', 'MFSK
 /** the tones, half a tone outside the lowest and the highest */
 export const MFSK_BW_HZ: Record<string, number> = { MFSK4: 125, MFSK8: 250, MFSK11: 172.265625, MFSK16: 250, MFSK22: 344.53125, MFSK31: 250, MFSK32: 500, MFSK64: 1000, MFSK128: 2000, MFSK64L: 1000, MFSK128L: 2000 };
 
+/** The keyboard screen's settings. Defaults are in RTTY_DEFAULTS. */
 export interface RttySettings {
   /** which keyboard mode the screen runs (default RTTY) */
   mode?: KeyboardMode;
@@ -489,6 +509,7 @@ export interface RttySettings {
   exch?: string;
 }
 
+/** The keyboard screen's state. */
 export interface RttyStatus {
   /** where the signal is in the audio, as set now: its middle and width, Hz */
   signal?: { mid: number; width: number };
@@ -564,6 +585,7 @@ export const FREEDV_MODES: readonly { id: FreeDvMode; label: string; note: strin
   { id: '800XA', label: '800XA', note: 'codec2 800XA: VHF/UHF' },
   { id: 'M17', label: 'M17', note: 'M17: digital voice on VHF/UHF FM. Needs the radio\'s 9600 Bd data port (flat audio, no pre-emphasis), as 9600 Bd packet does' },
 ];
+/** Digital voice settings. */
 export interface FreeDvSettings {
   mode?: FreeDvMode;
   /** folder with codec2's freedv_rx and freedv_tx (its build folder will do) */
@@ -583,6 +605,7 @@ export interface FreeDvSettings {
 }
 /** where to put the radio: its dial, and its mode (none: left as it is) */
 export interface RigTune { dialHz: number; mode?: 'USB' | 'LSB' | 'DATA' | 'FM' }
+/** Digital voice state. */
 export interface FreeDvStatus {
   running: boolean;
   talking: boolean;
@@ -600,8 +623,10 @@ export interface FreeDvStatus {
   /** the radio's dial, Hz (when it is connected) */
   dialHz?: number;
 }
+/** What the digital voice screen is told. */
 export type FreeDvEvent = { type: 'status'; status: FreeDvStatus };
 
+/** What the keyboard screen is told. */
 export type RttyEvent =
   | { type: 'status'; status: RttyStatus }
   | { type: 'rx'; text: string }
@@ -649,6 +674,7 @@ export interface Detection {
   snrDb?: number;
 }
 
+/** A contact to log from the keyboard screen. */
 export interface RttyQso {
   call: string;
   rstSent?: string;
@@ -661,10 +687,13 @@ export interface RttyQso {
   timeOn: number;
 }
 
+/** The WSJT-X modes; each has its ModeDef in modes.ts. */
 export type DigiMode = 'FT8' | 'FT4' | 'JT65' | 'JT9' | 'JT4' | 'Q65' | 'FST4' | 'FST4W' | 'MSK144' | 'WSPR';
 
+/** A frequency of my own. */
 export interface MyFreq { hz: number; name?: string }
 
+/** The FT8 screen's settings. */
 export interface Ft8Settings {
   /** audio input, remembered by its label (e.g. "USB Audio CODEC") */
   inputLabel?: string;
@@ -767,6 +796,7 @@ export type CallerOrder = 'distance' | 'snr' | 'first';
 
 /** FT8 Fox: how many Hounds at once (1-5), whose turn it is, and a CQ now and then while there are callers */
 export interface FoxSettings { slots: number; order: CallerOrder; moreCq: boolean }
+/** Radio control. */
 export interface RigSettings {
   /** share: DigiStation talks to the radio itself through radio sharing's CAT port (Yaesu), and HRD connects to DigiStation */
   kind: 'vox' | 'hrd' | 'hamlib' | 'share';
@@ -793,6 +823,7 @@ export interface RigSettings {
   hrdBridgePort?: number;
 }
 
+/** Where the SWR is read, and the limits. */
 export interface SwrSettings {
   /**
    * off; rig: the Hamlib rigctld of the radio control above; net: a rigctld-style program of its own, so it works with
@@ -808,7 +839,9 @@ export interface SwrSettings {
   stopAbove?: number;
 }
 
+/** The alarm's sounds. */
 export type AlarmTone = 'beep' | 'siren' | 'warble';
+/** How fast the alarm light flashes. */
 export type LightFlash = 'steady' | 'slow' | 'medium' | 'fast';
 
 /** what happens while the SWR is over the warning limit (from the warning until the SWR drops, receive, or Silence) */
@@ -838,6 +871,7 @@ export interface AlarmCmd { on: boolean; sound: boolean; device: string; tone: A
 /** what the alarm found: the light's name, or why not */
 export interface AlarmResult { sound?: string; light?: string; error?: string }
 
+/** Radio sharing. */
 export interface CatShareSettings {
   enabled: boolean;
   /** the radio's Enhanced CAT port */
@@ -852,6 +886,7 @@ export interface CatShareSettings {
   hrdOptional?: boolean;
 }
 
+/** Radio sharing's state. */
 export interface CatShareStatus {
   on: boolean;
   /** the radio's port is open */
@@ -866,6 +901,7 @@ export interface CatShareStatus {
 /** alarm: the SWR alarm is sounding */
 export interface SwrState { tx: boolean; swr: number | null; high: boolean; alarm?: boolean; alc?: number | null }
 
+/** News about the radio, for every screen. */
 export type RadioEvent =
   | { type: 'swr'; swr: SwrState }
   | { type: 'share'; status: CatShareStatus }
@@ -875,6 +911,7 @@ export type RadioEvent =
   | { type: 'tune'; on: boolean }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
 
+/** A contact, as it is logged, whatever the mode. */
 export interface Ft8Qso {
   call: string;
   grid?: string;
@@ -939,8 +976,10 @@ export interface Ft8TxState {
   working?: { call: string; sent: string; rcvd?: string; done: boolean; tries: number }[];
 }
 
+/** Normal, or either side of a DXpedition. */
 export type Ft8Role = 'normal' | 'fox' | 'hound';
 
+/** A decoded message, and what is known about its sender. */
 export interface Ft8Decode {
   /** slot start, ms since epoch (UTC) */
   slot: number;
@@ -974,15 +1013,19 @@ export interface Ft8Decode {
   county?: string;
 }
 
+/** The logbook to try from Settings. */
 export interface HrdLogTest { kind?: 'sqlite' | 'mysql'; file?: string; host?: string; port?: number; database?: string; user?: string; password?: string; table?: string }
 
+/** The state of the LoTW log. */
 export interface LotwLogStatus { qsos: number; confirmed: number; downloaded?: number; result?: string; busy?: boolean }
 
+/** Whether a country or the like is wanted, new or done. */
 export type DxStatus = 'wanted' | 'new' | 'done';
 
 /** B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
 export interface Ft8B4 { b: 0 | 1 | 2; s?: 0 | 1 | 2; c?: 0 | 1 | 2; cty?: 0 | 1 | 2; p?: 0 | 1 | 2; pfx?: string }
 
+/** The files that are updated over the internet. */
 export type DataFileKind = 'cty' | 'lotw' | 'county';
 
 /** Settings → Clock */
@@ -995,6 +1038,7 @@ export interface ClockSettings {
   everyMin?: number;
 }
 
+/** How right the computer's clock is. */
 export interface ClockStatus {
   /** how far this computer's clock is from the server, ms (positive: the clock is behind) */
   offsetMs?: number;
@@ -1021,6 +1065,7 @@ export interface DataFilesStatus {
   county: { calls: number; date?: string; downloaded?: number; result: string; busy: boolean; pct: number };
 }
 
+/** The FT8 screen's state. */
 export interface Ft8Status {
   running: boolean;
   mode: DigiMode;
@@ -1034,6 +1079,7 @@ export interface Ft8Status {
   recent?: Ft8Decode[];
 }
 
+/** What the FT8 screen is told. */
 export type Ft8Event =
   | { type: 'decodes'; decodes: Ft8Decode[] }
   | { type: 'spectrum'; row: string }
@@ -1043,6 +1089,7 @@ export type Ft8Event =
   | { type: 'logged'; qso: Ft8Qso; where: string }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
 
+/** What the FT8 screen can ask of the transmitter (main/ft8tx.ts). */
 export type Ft8TxCommand =
   | { a: 'enable'; on: boolean }
   | { a: 'halt' }
@@ -1061,8 +1108,10 @@ export type Ft8TxCommand =
   /** a waiting caller: work it next, or drop it */
   | { a: 'caller'; call: string; drop?: boolean };
 
+/** The sound devices. */
 export interface AudioDevices { inputs: { id: string; label: string }[]; outputs: { id: string; label: string }[] }
 
+/** The web interface's settings. */
 export interface WebSettings {
   enabled: boolean;
   port: number;
@@ -1077,14 +1126,17 @@ export interface WebSettings {
   keyPath?: string;
 }
 
+/** A session with its text so far, for a window that opens later. */
 export interface SessionSnapshot {
   info: SessionInfo;
   state: 'connecting' | 'connected' | 'closed';
   history: SessionEvent[];
 }
 
+/** A session was opened or closed. */
 export type SessionsEvent = { type: 'opened'; info: SessionInfo } | { type: 'closed'; id: string };
 
+/** Where a file goes on the BBS. */
 export interface SendDestination {
   /** SB = bulletin, SP = personal, custom = the Settings template */
   type: 'SB' | 'SP' | 'custom';
@@ -1094,10 +1146,13 @@ export interface SendDestination {
   linesPerPart: number;
 }
 
+/** A file that was chosen. */
 export interface PickedFile { path: string; name: string; size: number }
 
+/** A file to send, with the lines around each part. */
 export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number; raw?: boolean }
 
+/** A session. */
 export interface SessionInfo {
   id: string;
   profileId: string;
@@ -1105,6 +1160,7 @@ export interface SessionInfo {
   kind: ConnKind;
 }
 
+/** What a terminal tab is told. */
 export type SessionEvent =
   | { id: string; type: 'data'; text: string }
   | { id: string; type: 'echo'; text: string }
@@ -1114,6 +1170,7 @@ export type SessionEvent =
   | { id: string; type: 'sending'; done: number; total: number; label: string }
   | { id: string; type: 'yapp'; dir: 'rx' | 'tx'; name: string; done: number; total: number; state: 'active' | 'done' | 'error' };
 
+/** A 7PLUS file, and which parts are here. */
 export interface TransferStatus {
   key: string;
   name: string;
@@ -1146,6 +1203,7 @@ export interface RemoteSettings {
 }
 /** a phone or computer that was let in */
 export interface RemoteDevice { id: string; name: string; added: number; last: number; online?: boolean; control?: boolean }
+/** What Settings shows about remote access. */
 export interface RemoteStatus {
   /** off · connecting · waiting (for the server's owner to approve this station) · online · taken (the name is another station's) · error */
   state: 'off' | 'connecting' | 'waiting' | 'online' | 'taken' | 'error';
@@ -1162,6 +1220,7 @@ export interface RemoteStatus {
   asks: { id: number; name: string }[];
   backupLeft: number;
 }
+/** The buttons for remote access. */
 export type RemoteCommand =
   | { a: 'status' }
   /** show a code for a new device, or stop showing it */
@@ -1171,6 +1230,7 @@ export type RemoteCommand =
   | { a: 'backup' }
   | { a: 'answer'; id: number; ok: 'no' | 'once' | 'always' };
 
+/** Version and folders. */
 export interface AppInfo {
   version: string;
   platform: string;
@@ -1184,8 +1244,13 @@ export interface AppInfo {
   arch?: string;
 }
 
+/** A serial port. */
 export interface SerialPortInfo { path: string; manufacturer?: string; friendlyName?: string }
 
+/**
+ * Everything a screen can ask of the main process. A new method is needed in core.ts, main.ts, preload.ts and
+ * web-api.ts, and in web.ts's and remote.ts's lists of what may be called.
+ */
 export interface PacketApi {
   getSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<Settings>;

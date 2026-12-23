@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the THOR modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { THOR_K15, THOR_K15_POLY1, THOR_K15_POLY2, THOR_SPEEDS, ThorDemodulator, ThorModulator, thorShape } from '../main/thor';
@@ -35,11 +39,13 @@ function rng(seed: number) {
   };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
   return out;
 }
+/** Adds noise for this signal-to-noise ratio. */
 function addNoise(x: Float32Array, snrDb: number, seed = 1) {
   // SNR in 3 kHz: signal power 0.125, noise spread over 6 kHz
   const r = rng(seed), sigma = Math.sqrt((0.125 / 10 ** (snrDb / 10)) * 2);
@@ -52,6 +58,7 @@ function signal(text: string, o: { speed?: string; centerHz?: number; lead?: num
   const x = join([new Float32Array(o.lead ?? 2000), m.preamble(), m.text(text), m.postamble(), new Float32Array(9000)]);
   return o.snrDb === undefined ? x : addNoise(x, o.snrDb, o.seed);
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(x: Float32Array, o: { speed?: string; centerHz?: number; squelch?: number } = {}) {
   let text = '';
   const d = new ThorDemodulator({ speed: o.speed ?? 'THOR16', centerHz: o.centerHz ?? 1500, squelch: o.squelch ?? 0 }, ch => { text += ch; });

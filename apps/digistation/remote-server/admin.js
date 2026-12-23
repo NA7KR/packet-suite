@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-/* The list of stations: node admin.js list | waiting | approve CALL | remove CALL. The server sees a change within 3 seconds. */
+/*
+ * Part of : Introduction server – Remote access
+ * Purpose : Shows and changes that list.
+ *
+ * The list of stations: node admin.js list | waiting | approve CALL | remove CALL. The server sees a change within 3 seconds.
+ */
 const path = require('path');
 const { Stations } = require('./stations.js');
 

@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Introduction server – Remote access
+ * Purpose : Brings phones and stations together.
+ *
  * DigiStation remote: the introduction server. It serves the phone page and the empty frame for the station's screens, passes the
  * introductions between a phone and a station, and tells each of them which internet address it is seen from (STUN). What the two
  * say to each other afterwards goes directly between them, never through here.
@@ -77,6 +80,10 @@ addEventListener('fetch', e => {
   })());
 });
 `;
+/**
+ * Answers plain web requests: the phone page, the screen's frame, its service worker and the picture. Anything else
+ * is 404.
+ */
 function web(q, r) {
   if (q.method !== 'GET' && q.method !== 'HEAD') { r.writeHead(405, HEAD); r.end(); return; }
   if (q.url === '/screen') { r.writeHead(200, { ...FRAME, 'Content-Type': 'text/html; charset=utf-8' }); r.end(q.method === 'HEAD' ? undefined : screen); return; }
@@ -120,6 +127,7 @@ server.on('upgrade', (q, sock, head) => {
   });
 });
 
+/** A new connection: its first message must say, in time, whether it is a station or a phone. */
 function first(ws, ip, browser) {
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
@@ -160,6 +168,10 @@ setInterval(() => {
   for (const [call, ws] of [...online]) if (list.check(call, ws.key) !== 'ok') ws.close();
 }, LOCAL ? 200 : 3000).unref();
 
+/**
+ * A signed-in DigiStation. A new connection replaces an old one with the same call. Its messages go only to its own
+ * phones.
+ */
 function asStation(ws, call) {
   online.get(call)?.close();
   online.set(call, ws);
@@ -178,6 +190,7 @@ function asStation(ws, call) {
   ws.on('close', () => { for (const p of [...phones.values()]) if (p.station === ws && !p.ok) p.ws.close(); if (online.get(call) === ws) { online.delete(call); log(`${call} gone`); } });
 }
 
+/** A phone that wants a station: introduces the two and passes their messages on until the direct connection is up. */
 function asPhone(ws, call, m, back) {
   const station = online.get(call);
   if (!station) { send(ws, { no: 'station' }); ws.close(); return; }

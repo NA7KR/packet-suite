@@ -16,7 +16,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-// Settings → Modes: the sidebar and the keyboard screen's mode list, A to Z, with modes kept at the top first.
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the order of the mode lists.
+ *
+ * Settings → Modes: the sidebar and the keyboard screen's mode list, A to Z, with modes kept at the top first.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MODE_FAMILIES, orderedModes, modeFamily, PSK_KEYBOARD_MODES } from '../shared/types';

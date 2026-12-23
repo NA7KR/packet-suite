@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : SSTV modem.
+ *
  * SSTV (slow-scan television), receive: the picture modes most used on the air, started by their VIS code or by
  * hand. Timings are the published ones (the same as MMSSTV and QSSTV's table); the receiver is written here.
  *
@@ -55,8 +58,11 @@ import type { Detection } from '../shared/types';
 import type { Detector } from './rsid';
 
 export const SSTV_RATE = 12000;
+/** What a stretch of the line carries: a colour, brightness (of the first or second line) or colour difference. */
 type Ch = 'R' | 'G' | 'B' | 'Y0' | 'Y1' | 'U' | 'V';
+/** A piece of the line in time: a fixed tone, or a channel's pixels. */
 interface Seg { ms: number; hz?: number; ch?: Ch; sync?: boolean }
+/** One SSTV mode's timing. */
 export interface SstvMode {
   id: string; name: string; vis: number; width: number; height: number;
   /** picture lines in one unit (the part that repeats: one line, or two for Robot 36 and PD) */
@@ -177,6 +183,7 @@ class Discriminator {
   private k = 0;
   private oc = 1; private os = 0; private dc: number; private ds: number; private nrm = 0;
   private lr = 0; private li = 0;
+  /** Makes the low-pass filter. */
   constructor(private rate: number) {
     const N = Discriminator.N, fc = 1000 / rate;
     this.taps = new Float32Array(N);
@@ -190,6 +197,7 @@ class Discriminator {
     for (let i = 0; i < N; i++) this.taps[i] /= sum;
     this.dc = Math.cos((2 * Math.PI * 1700) / rate); this.ds = Math.sin((2 * Math.PI * 1700) / rate);
   }
+  /** One sample in, its frequency in Hz out. */
   run(x: number): number {
     const N = Discriminator.N;
     const c = this.oc * this.dc - this.os * this.ds, sn = this.os * this.dc + this.oc * this.ds;
@@ -211,8 +219,10 @@ class Discriminator {
 
 // ------------------------------------------------------------------ a picture being received
 
+/** A received picture. `why` says how it ended, `offsetHz` how far off tune it was. */
 export interface SstvPicture { mode: SstvMode; rows: Uint8Array[]; why: string; vis: boolean; offsetHz: number }
 
+/** A picture being received: its audio (as frequencies), its timing and the lines drawn so far. */
 class Picture {
   readonly T0: number;
   T: number;
@@ -242,6 +252,7 @@ class Picture {
     this.s0 += by; this.fitFrom = u;
   }
   readonly units: number;
+  /** Makes room for the whole picture; `start` is its first sample. */
   constructor(readonly mode: SstvMode, readonly start: number, readonly offsetHz: number, readonly rate: number, readonly vis: boolean) {
     this.T0 = this.T = (mode.unitMs * rate) / 1000;
     this.s0 = (mode.lead * rate) / 1000;
@@ -255,6 +266,7 @@ class Picture {
   }
   private gMid: number; private gScale: number;
   private avtTried = 0;      // AVT: samples there were when the header was last looked for
+  /** All its audio is in. */
   get full() { return this.filled >= this.buf.length; }
   /** samples from the start of a unit to a time in it */
   at(u: number, ms: number) { return this.s0 + u * this.T + ((ms * this.rate) / 1000) * (this.T / this.T0); }
@@ -460,6 +472,7 @@ class Picture {
 
 // ------------------------------------------------------------------ the receiver
 
+/** What the receiver tells. */
 export interface SstvEvents {
   /** picture lines, the first being line `first` */
   rows?(first: number, rows: Uint8Array[], mode: SstvMode): void;
@@ -488,10 +501,14 @@ export class SstvReceiver implements Detector {
   private keepUntil = 0;
   constructor(private rate = SSTV_RATE, private ev: SstvEvents = {}) { this.disc = new Discriminator(rate); }
 
+  /** A picture is coming in. */
   get receiving() { return !!this.pic; }
+  /** Lines drawn so far. */
   get lines() { return this.pic ? this.pic.rows.length : 0; }
+  /** The mode of the picture coming in. */
   get modeName() { return this.pic?.mode.name; }
 
+  /** Forgets the picture and what was heard. */
   reset() { this.pic = null; this.cand = null; this.ms = []; }
 
   /** start a picture now in this mode (no VIS heard) */
@@ -520,6 +537,7 @@ export class SstvReceiver implements Detector {
     return out;
   }
 
+  /** Takes audio; gives the VIS codes heard. */
   push(samples: Int16Array | Float32Array): Detection[] {
     const found: Detection[] = [];
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -545,6 +563,7 @@ export class SstvReceiver implements Detector {
     return found;
   }
 
+  /** Draws the lines whose audio is in, following the sync pulses. */
   private draw(p: Picture) {
     if (!p.phased && !p.phase()) { if (p.full) this.pic = null; return; }
     if (!p.checked && p.ready(0)) { p.checked = true; p.halfCheck(); }
@@ -721,6 +740,7 @@ export class SstvReceiver implements Detector {
     this.ev.begin?.(m, vis);
   }
 
+  /** Finds the exact sample of a step in frequency near `e` (`up`: a step upwards). */
   private edge(e: number, up = false): number {
     const H = this.hist.length, L = Math.round(0.005 * this.rate), W = Math.round(0.015 * this.rate);
     const a = Math.max(this.n - H + L + 1, e - W), b = Math.min(this.n - L - 1, e + W);
@@ -738,6 +758,7 @@ export class SstvReceiver implements Detector {
     return at;
   }
 
+  /** A VIS code was heard: starts the picture if DigiStation has the mode. */
   private found(code: number, off: number, t: number, bits: number): Detection {
     const m = sstvByVis(code);
     if (m && bits === 24) {
@@ -820,6 +841,7 @@ export function sstvTones(m: SstvMode, rgb: Uint8Array, vis = true): [number, nu
 export class SstvSender {
   readonly samples: number;
   private i = 0; private k = 0; private end: number; private ph = 0;
+  /** `tones` is a list of milliseconds and Hz (sstvTones). */
   constructor(private tones: [number, number][], private rate: number, private amp = 0.3) {
     this.samples = Math.ceil((tones.reduce((s, t) => s + t[0], 0) * rate) / 1000);
     this.end = tones[0][0];
@@ -852,6 +874,7 @@ export function sstvWave(m: SstvMode, rgb: Uint8Array, rate: number, amp = 0.3, 
 export function sstvPng(rows: Uint8Array[], width: number, deflate: (b: Uint8Array) => Uint8Array): Uint8Array {
   const raw = new Uint8Array(rows.length * (3 * width + 1));
   rows.forEach((r, i) => { raw[i * (3 * width + 1)] = 0; raw.set(r.subarray(0, 3 * width), i * (3 * width + 1) + 1); });
+  /** One PNG chunk with its length and check sum. */
   const chunk = (type: string, data: Uint8Array) => {
     const b = new Uint8Array(12 + data.length), dv = new DataView(b.buffer);
     dv.setUint32(0, data.length);

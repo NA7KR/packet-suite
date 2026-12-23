@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Demos and stand-ins
+ * Purpose : Shows the Mail window with sample mail.
+ *
  * Mini BBS demo: a local FBB-NG (apps/fbb-ng in this repo, built) with sample mail, and the app in a
  * throwaway profile with the web interface on, so the Mail window can be looked at.
  *

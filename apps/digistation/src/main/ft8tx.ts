@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – FT8 and WSJT-X modes
+ * Purpose : Transmits them: messages, QSO sequence, timing and keying.
+ *
  * FT8 transmit: messages, the standard QSO sequence, tone generation and the
  * slot-timed transmit controller.
  *
@@ -36,6 +39,7 @@ import type { Rig } from './rig';
 
 // ---------------------------------------------------------------- messages
 
+/** A signal report as FT8 sends it: sign and two digits, limited to -30 … +49. */
 export const fmtReport = (snr: number) => {
   const n = Math.max(-30, Math.min(49, Math.round(snr)));
   return `${n < 0 ? '-' : '+'}${String(Math.abs(n)).padStart(2, '0')}`;
@@ -64,6 +68,7 @@ const words = (s?: string) => (s ?? '').toUpperCase().split(/[\s,;]+/).filter(Bo
 /** A station available to call: calling CQ, or (if wanted) just finishing with 73 / RR73. */
 export interface Candidate { dec: Ft8Decode; call: string; grid: string; target: string; cq: boolean }
 
+/** Stations in these decodes that could be called: those calling CQ and, if wanted, those just ending a QSO with 73. */
 export function candidates(me: string, decodes: Ft8Decode[], treat73AsCq: boolean): Candidate[] {
   const out: Candidate[] = [];
   for (const d of decodes) {
@@ -110,6 +115,7 @@ export function pickStation(me: string, decodes: Ft8Decode[], o: AutoSettings, s
   return ok[best].dec;
 }
 
+/** A message taken apart. */
 export interface Parsed {
   to: string;
   from: string;
@@ -121,6 +127,7 @@ export interface Parsed {
 const isGrid = (w: string) => /^[A-R]{2}\d{2}$/i.test(w) && w.toUpperCase() !== 'RR73';
 const isCall = (w: string) => /\d/.test(w) && /[A-Z]/i.test(w) && w.length >= 3;
 
+/** Takes a standard message apart; null when it has no two calls. */
 export function parseMsg(msg: string): Parsed | null {
   const w = msg.trim().toUpperCase().split(/\s+/);
   if (w[0] === 'CQ') {
@@ -132,6 +139,7 @@ export function parseMsg(msg: string): Parsed | null {
   return { to: w[0].replace(/[<>]/g, ''), from: w[1].replace(/[<>]/g, ''), extra: w.slice(2).join(' '), cq: false };
 }
 
+/** What the sequence says to do after a message to us: nothing, send message number `next`, or the QSO is done. */
 export type SeqAction =
   | { kind: 'none' }
   | { kind: 'send'; next: number; dx?: string; grid?: string; report?: number; rstRcvd?: string }
@@ -186,6 +194,7 @@ export function findFt8code(jt9: string | null): string | null {
   return cands.find(p => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? null;
 }
 
+/** What the encoder answered: the tones, and the message as the other side will read it. */
 export interface Encoded { tones: number[]; decoded: string; kind: string }
 
 const toneCache = new Map<string, Encoded>();
@@ -213,6 +222,7 @@ export function encodeFt8(ft8code: string, msg: string): Promise<Encoded> {
   });
 }
 
+/** The error function, for the Gaussian shaping of the tones. */
 function erf(x: number): number {
   // Abramowitz & Stegun 7.1.26
   const s = Math.sign(x); x = Math.abs(x);
@@ -264,6 +274,7 @@ export function gfskWave(tones: number[], f0: number, nsps: number, rate = 48000
   return out;
 }
 
+/** A plain sine, for tuning. */
 export function toneWave(f: number, seconds: number, rate = 48000, amplitude = 0.5): Float32Array {
   const n = Math.round(seconds * rate);
   const out = new Float32Array(n);
@@ -273,6 +284,10 @@ export function toneWave(f: number, seconds: number, rate = 48000, amplitude = 0
 
 // ---------------------------------------------------------------- controller
 
+/**
+ * What the transmitter needs from core.ts (settings, radio, sound, log). Functions, so the values are always the
+ * current ones; tests pass stand-ins.
+ */
 export interface TxDeps {
   me(): string;
   myGrid(): string | undefined;
@@ -336,6 +351,7 @@ export function mixWaves(waves: Float32Array[], amplitude: number): Float32Array
   return out;
 }
 
+/** A transmission ready to be played, and where in the period it starts. */
 interface Audio { wave: Float32Array; rate: number; startMs: number; decoded: string; kind: string }
 
 /** JT65, JT9 and JT4 end with RRR (their 72-bit messages have no RR73). */
@@ -368,6 +384,7 @@ export class Ft8Tx extends EventEmitter {
   /** when we were on the air (sending or tuning), newest last; `to` is unset while still on */
   private onAirTimes: { from: number; to?: number }[] = [];
 
+  /** Notes when we go on and off the air (sentDuring asks), and undoes the split after each transmission. */
   private onAir(on: boolean) {
     const last = this.onAirTimes[this.onAirTimes.length - 1];
     if (on) {
@@ -413,12 +430,14 @@ export class Ft8Tx extends EventEmitter {
   private splitRestore: (() => Promise<void>) | null = null;
   private readonly now: () => number;
 
+  /** Nothing is keyed and no timer runs until start. */
   constructor(private d: TxDeps) {
     super();
     this.now = d.now ?? Date.now;
     this.remake();
   }
 
+  /** The transmit panel's state. A copy: changing it changes nothing here. */
   state(): Ft8TxState {
     return { ...this.st, rig: this.d.rigLabel(), msgs: [...this.st.msgs], autoIgnored: [...this.ignored.keys()],
       callers: (this.st.role === 'fox' ? this.fox.callers(this.foxSet().order) : this.callers()).map(c => ({ call: c.call, grid: c.grid, snr: c.snr, km: c.km })),
@@ -430,13 +449,21 @@ export class Ft8Tx extends EventEmitter {
     if (call) this.ignored.delete(call.toUpperCase()); else this.ignored.clear();
     this.changed();
   }
+  /** Tells the screens. */
   private changed() { this.emit('state', this.state()); }
 
+  /** The Fox settings over the defaults. */
   private foxSet(): FoxSettings { return { ...DEFAULT_FOX, ...this.d.fox?.() }; }
+  /** Whether Auto CQ or Auto Call is on. */
   private autoOn() { return this.st.autoCq || this.st.autoCall; }
 
+  /** The Auto… settings over the defaults. */
   private auto(): AutoSettings { return { ...DEFAULT_AUTO, ...this.d.auto?.() }; }
 
+  /**
+   * Makes the standard messages again after a change of call, report or CQ word. JT modes end with RRR instead of
+   * RR73.
+   */
   private remake() {
     this.st.msgs = standardMessages(this.d.me() || 'MYCALL', this.d.myGrid(), this.st.dxCall, this.st.report, this.auto().cqWord);
     if (JT_STYLE.has(this.mode())) this.st.msgs[3] = this.st.msgs[3].replace(/RR73$/, 'RRR');
@@ -465,16 +492,19 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** Starts the 0.1 s timer that watches the periods. Nothing is sent before Enable TX. */
   start() {
     if (!this.timer) this.timer = setInterval(() => this.tick(), 100);
   }
 
+  /** Halts, and stops the timer. */
   stop() {
     this.halt();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
+  /** Changes from the transmit panel. A new DX call starts a new QSO. */
   set(p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>>) {
     if (p.dxCall !== undefined && p.dxCall.toUpperCase() !== this.st.dxCall) { this.qso = {}; this.callingSince = this.now(); }
     Object.assign(this.st, p);
@@ -492,6 +522,7 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** Enable TX on or off; switched on only when nothing prevents transmitting. */
   enable(on: boolean) {
     if (on) {
       const err = this.cannotTransmit();
@@ -508,6 +539,7 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** Why transmitting is not possible, in words for the user, or null. */
   private cannotTransmit(): string | null {
     if (!this.d.me()) return 'Set your callsign in Settings before transmitting';
     const mode = this.mode();
@@ -518,6 +550,7 @@ export class Ft8Tx extends EventEmitter {
     return null;
   }
 
+  /** The Fox's extra rule: not on the usual FT8 frequencies. */
   private foxCannot(): string | null {
     const hz = this.d.dialHz();
     return foxTooClose(hz) ? `A Fox must stay off the usual FT8 frequencies: move the dial at least 3 kHz away from ${(hz / 1e6).toFixed(3)} MHz` : null;
@@ -633,6 +666,7 @@ export class Ft8Tx extends EventEmitter {
     this.enable(true);
   }
 
+  /** Calls CQ, dropping the DX station. */
   callCq() {
     if (this.st.role === 'hound') { this.emit('error', 'A Hound does not call CQ: double-click the Fox to call it'); return; }
     if (this.st.role === 'fox') { this.enable(true); return; } // the Fox calls CQ by itself when nobody waits
@@ -749,6 +783,7 @@ export class Ft8Tx extends EventEmitter {
     for (const [call, f] of this.finished) if (now - f.at > 600_000) this.finished.delete(call);
   }
 
+  /** The parity to answer in: the opposite of the period a message was heard in. */
   private other(slot: number) { return ((Math.floor(slot / this.periodMs()) + 1) % 2) as 0 | 1; }
 
   /** Answer a caller: its turn now. */
@@ -783,6 +818,7 @@ export class Ft8Tx extends EventEmitter {
     return (g && my ? gridKm(my, g) : null) ?? -1;
   };
 
+  /** Decodes for the Fox: new callers, and answers in its QSOs. */
   private foxHears(me: string, decodes: Ft8Decode[]) {
     if (this.fox.hear(me, decodes, this.now(), this.foxKm, call => !!this.d.worked?.(call, false))) this.callingSince = this.now();
     this.changed();
@@ -799,6 +835,7 @@ export class Ft8Tx extends EventEmitter {
 
   // ---------------- a Hound
 
+  /** A Hound double-clicked a decode: calls the Fox named in it. */
   private houndCall(dec: Ft8Decode) {
     if (this.other(dec.slot) !== 1) { this.emit('error', 'That is another Hound: the Fox sends in the even periods (:00 and :30)'); return; }
     const f = foxMessage(dec.msg), p = parseMsg(dec.msg);
@@ -817,6 +854,7 @@ export class Ft8Tx extends EventEmitter {
     this.houndHears(this.d.me(), [dec]);
   }
 
+  /** Decodes for a Hound: the Fox's report moves it to the Fox's frequency, RR73 ends the QSO. */
   private houndHears(me: string, decodes: Ft8Decode[]) {
     const fox = baseCall(this.st.dxCall);
     if (!fox) return;
@@ -860,6 +898,7 @@ export class Ft8Tx extends EventEmitter {
     return true;
   }
 
+  /** Whether Auto passes this station by: given up, ignored, or worked before as the settings say. */
   private skip(call: string, grid: string, o: AutoSettings): boolean {
     if (this.gaveUp.has(call) || this.isIgnored(call, o)) return true;
     if (o.skipWorked && this.d.worked?.(call, false)) return true;
@@ -869,6 +908,7 @@ export class Ft8Tx extends EventEmitter {
     return false;
   }
 
+  /** The QSO is done: logs it, or asks to, and counts it for Auto's limit. Runs once per QSO. */
   private complete() {
     if (!this.st.dxCall || this.qso.logged) return;
     this.qso.logged = true;
@@ -896,6 +936,7 @@ export class Ft8Tx extends EventEmitter {
     else { this.st.pendingLog = q; this.changed(); }
   }
 
+  /** Logs a finished QSO (the pending one unless given) and tells where it went. */
   async logQso(q = this.st.pendingLog) {
     if (!q) return;
     const where = await this.d.log(q);
@@ -906,17 +947,23 @@ export class Ft8Tx extends EventEmitter {
     this.changed();
   }
 
+  /** The user does not want this QSO logged. */
   dismissLog() { this.st.pendingLog = undefined; this.changed(); }
 
   /** audio made ahead of our next slot, so keying isn't delayed by encoding */
   private prepared: { slot: number; key: string; audio: Audio } | null = null;
 
+  /** The mode of the FT8 screen. */
   private mode(): DigiMode { return this.d.mode?.() ?? 'FT8'; }
+  /** The T/R period in ms. */
   private periodMs() { return Math.round((this.d.period?.() ?? 15) * 1000); }
+  /** WSPR is a beacon: no QSOs, and only some periods are used. */
   private isWspr() { return this.mode() === 'WSPR'; }
 
+  /** The Fox's messages for the next transmission. */
   private foxPlan(): FoxPlan { return this.fox.plan(this.d.me(), this.st.msgs[5].toUpperCase(), this.foxSet()); }
 
+  /** The text that goes out next: Fox, WSPR, free text or the chosen standard message. */
   private nextMsg() {
     if (this.st.role === 'fox') return this.foxPlan().messages.join(FOX_JOIN);
     if (this.isWspr()) {
@@ -949,8 +996,10 @@ export class Ft8Tx extends EventEmitter {
     return { wave: a.samples, rate: a.rate, startMs: a.startMs, decoded: a.decoded, kind: a.kind };
   }
 
+  /** Everything the audio depends on; prepared audio is only used while this is unchanged. */
   private audioKey(msg: string) { return `${this.mode()}|${this.d.period?.()}|${this.d.submode?.()}|${this.st.txFreq}|${msg}`; }
 
+  /** Makes the audio before its period starts: the encoder is an outside program and takes a moment. */
   private async prepare(slot: number) {
     const msg = this.nextMsg();
     const key = this.audioKey(msg);
@@ -971,6 +1020,10 @@ export class Ft8Tx extends EventEmitter {
   }
   private wsprDrawn = new Map<number, boolean>();
 
+  /**
+   * Every 0.1 s: lets Auto pick the next station, prepares the audio, and starts a transmission when its period
+   * begins.
+   */
   private tick() {
     if (this.listen && this.now() > this.listen.until) this.listen = null;
     // Auto, and free (a QSO done and heard out, or a station given up): the next caller, and CQ when nobody waits
@@ -1011,6 +1064,10 @@ export class Ft8Tx extends EventEmitter {
     });
   }
 
+  /**
+   * One transmission: keys the radio, plays the audio, unkeys. `halts` is compared after every wait, so Halt TX in
+   * between stops it.
+   */
   private async transmit(slot: number) {
     const fox = this.st.role === 'fox' ? this.foxPlan() : null;
     const no = fox && this.foxCannot();

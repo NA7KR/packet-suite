@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : MT63 on the keyboard screen.
+ *
  * End-to-end test of MT63 on the keyboard screen in the real app: an MT63-1000 short recording of K1ABC
  * calling CQ at 1000 Hz (fldigi's place: the lowest carrier at 500 Hz), through Chromium's fake microphone,
  * a fake rigctld for PTT and mode, a fake HRD Logbook (UDP) and a fake World Radio League API. Clicks near the
@@ -37,6 +40,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

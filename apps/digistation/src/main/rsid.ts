@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Keyboard modes
+ * Purpose : RSID: names the mode at the start of a transmission.
+ *
  * RSID, fldigi's mode ID (Reed-Solomon ID): 15 tones, 10.8 Hz apart and 93 ms each, sent at the start of a
  * transmission on the signal's own frequency, that name the mode. A receiver that hears one knows the mode
  * and the frequency, so it can switch to it. Written out from fldigi's src/rsid/rsid.cxx and rsid_defs.cxx:
@@ -203,6 +206,7 @@ export function rsidWave(entry: RsidEntry, centerHz: number, rate: number, level
   const symlen = Math.floor(SYMLEN_S * rate);
   const parts: number[][] = [];
   const quiet = (n: number) => parts.push(new Array(n * symlen).fill(0));
+  /** One code as audio. */
   const tones = (code: number) => {
     const t = rsidEncode(code), out: number[] = [];
     const f0 = centerHz - TONE_HZ * 7;
@@ -245,7 +249,9 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
+/** The codes with their tones, the right way round and inverted (a station on the other sideband). */
 interface CodeSet { entries: RsidEntry[]; tones: Uint8Array[]; rev: Uint8Array[] }
+/** Works the tones out once for every code. */
 const codeSet = (entries: RsidEntry[]): CodeSet => {
   const tones = entries.map(e => Uint8Array.from(rsidEncode(e.code)));
   return { entries, tones, rev: tones.map(t => t.map(k => 15 - k)) };
@@ -275,6 +281,7 @@ export class RsidDetector implements Detector {
   reverse = false;
   private hops = 0;
 
+  /** Searches between these two bins. */
   constructor(private inRate = 12000, private binLow = 3, private binHigh = FFT_SIZE - 32) {
     // low-pass at 90 % of the lower Nyquist, so no image of a tone lands where we search
     this.fc = (0.9 * Math.min(inRate, RSID_RATE)) / inRate;
@@ -282,11 +289,13 @@ export class RsidDetector implements Detector {
     for (let i = 0; i < ARRAY_SIZE; i++) this.window[i] = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / ARRAY_SIZE);
   }
 
+  /** Forgets the audio so far. */
   reset() {
     this.buf.fill(0); this.inptr = FFT_SIZE; this.ext = 0;
     for (const b of this.buckets) b.fill(0);
   }
 
+  /** Takes audio; gives what was found in it. */
   push(samples: Int16Array | Float32Array): Detection[] {
     const out: Detection[] = [];
     const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
@@ -322,6 +331,7 @@ export class RsidDetector implements Detector {
     return out;
   }
 
+  /** One step of half a symbol: a new spectrum, matched with every code at every frequency. */
   private search(): Detection | null {
     this.hops++;
     const { re, im, amp } = this;
@@ -372,6 +382,7 @@ export class RsidDetector implements Detector {
     return best;
   }
 
+  /** A match as a detection, with the mode's settings if DigiStation has the mode. */
   private found(entry: RsidEntry, bin: number, reverse: boolean): Detection {
     // fldigi's frequency of the signal: (bin + 15 - 0.5) × 11025 / 2048
     const hz = Math.round(((bin + NSYMBOLS - 0.5) * RSID_RATE) / 2048 * 10) / 10;

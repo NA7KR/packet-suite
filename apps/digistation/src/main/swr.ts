@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Main process – Radio
+ * Purpose : Reads the SWR and stops transmitting when it is too high.
+ *
  * The SWR meter: SWR while transmitting, from a rigctld ("l SWR" answers a ratio such as 1.35, "RPRT n" when there is no
  * reading) or from DigiStation's own radio sharing.
  *
@@ -28,6 +31,7 @@ import type { RigSettings, SwrSettings, SwrState } from '../shared/types';
 
 export const SWR_LIMIT = 2.5;
 
+/** Where a rigctld answers. */
 export interface SwrEndpoint { host: string; port: number }
 
 /** The rigctld the radio control uses, when it is Hamlib. */
@@ -64,12 +68,14 @@ class RigctldAsk {
 
   constructor(readonly at: SwrEndpoint, private timeoutMs: number) {}
 
+  /** Asks one question at a time. */
   ask(q: string): Promise<string> {
     const p = this.busy.then(() => this.one(q));
     this.busy = p.catch(() => undefined);
     return p;
   }
 
+  /** One question and its answer; no answer in time closes the connection and is an error. */
   private one(q: string): Promise<string> {
     return new Promise((resolve, reject) => {
       const where = `${this.at.host}:${this.at.port}`;
@@ -81,6 +87,7 @@ class RigctldAsk {
     });
   }
 
+  /** Opens the connection. */
   private connect() {
     const s = net.connect({ host: this.at.host, port: this.at.port });
     this.sock = s;
@@ -100,6 +107,7 @@ class RigctldAsk {
     return s;
   }
 
+  /** Closes it; a question still open fails. */
   close() {
     const s = this.sock;
     this.sock = null;
@@ -126,6 +134,7 @@ export class SwrMeter extends EventEmitter {
   /** While a deliberate Tune is running, warn on high SWR but do not cut transmit, so an ATU can be adjusted. */
   setTuning(on: boolean) { this.tuning = on; if (!on) this.stopped = false; }
 
+  /** What it needs from core.ts. */
   constructor(private d: {
     settings(): SwrSettings;
     rig(): RigSettings | undefined;
@@ -157,6 +166,7 @@ export class SwrMeter extends EventEmitter {
     this.show(false, null);
   }
 
+  /** Asks for the readings while we transmit; `n` tells an old round that a new one has begun. */
   private async poll(n: number, src: 'rig' | 'net') {
     const s = this.d.settings(), ms = this.d.ms;
     const at = src === 'rig' ? rigctldOf(this.d.rig()) : { host: s.host || '127.0.0.1', port: s.port || 4533 };
@@ -188,12 +198,14 @@ export class SwrMeter extends EventEmitter {
     }
   }
 
+  /** Says a problem once, not at every reading. */
   private say(text: string) {
     if (this.said === text) return;
     this.said = text;
     this.emit('notice', text, 'error');
   }
 
+  /** Passes a reading on, and warns or stops transmitting when the SWR is too high. */
   private show(tx: boolean, swr: number | null, alc: number | null = null) {
     const was = this.state;
     if (!tx || !was.tx) this.warned = this.stopped = false;

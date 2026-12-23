@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests what a phone may ask for.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,6 +30,7 @@ import { answer, CONTROL, LOOK_ONLY, LOOKING_ONLY, NOT_YET, ON_AIR, Pulse, TAKE_
 const renderer = path.join(__dirname, '..', 'web', 'renderer');
 const LOOKING: Standing = { allowed: false, mine: false, onAir: () => false };
 const IN_CONTROL: Standing = { allowed: true, mine: true, onAir: () => false };
+/** A request from a phone: the answer, and what was called. */
 const ask = async (m: string, a: unknown[] = [], s = LOOKING) => {
   const called: string[] = [];
   const r = JSON.parse((await answer(JSON.stringify({ id: 1, m, a }), async n => { called.push(n); return 'R'; }, renderer, s))!);

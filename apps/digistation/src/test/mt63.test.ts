@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Tests – npm test
+ * Purpose : Tests the MT63 modem.
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MT63_FFT, MT63_SHAPE, MT63_SPEEDS, Mt63Decoder, Mt63Demodulator, Mt63Encoder, Mt63Modulator, Mt63Tx, mt63DefaultHz, mt63Layout, mt63Random, mt63Shape } from '../main/mt63';
@@ -24,11 +28,13 @@ import { MT63_KEYBOARD_SPEEDS } from '../shared/types';
 const TEXT = 'CQ CQ de K1ABC K1ABC pse k\nUR RST 599 - Name Kevin, QTH Salem OR 73! [test] 100%\n';
 const SHORT = 'CQ DE K1ABC 73\n';
 
+/** Random numbers that are the same at every run. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 function gauss(r: () => number) { return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()); }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
   let k = 0; for (const p of parts) { out.set(p, k); k += p.length; }
@@ -49,6 +55,7 @@ function signal(text: string, o: { speed?: string; centerHz?: number; lead?: num
   const x = join([new Float32Array(o.lead ?? 3000), m.preamble(), m.text(text), m.postamble()]);
   return o.snrDb === undefined ? x : addNoise(x, o.snrDb, o.seed);
 }
+/** Runs audio through the receiver in pieces, as the sound card gives it. */
 function decode(x: Float32Array, o: { speed?: string; centerHz?: number; squelch?: number } = {}) {
   let text = '', maxQ = 0;
   const speed = o.speed ?? 'MT63-1KS';

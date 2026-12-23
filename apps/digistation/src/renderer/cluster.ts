@@ -17,19 +17,27 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – DX cluster
+ * Purpose : The cluster window: spots, watch list and terminal.
+ *
  * DigiStation's own DX cluster window (any cluster, over telnet). It looks like DXCluster-NG's web
  * console on purpose (same stylesheet, same pages): Spots, Watch list, Terminal. A spot's frequency
  * tunes the radio. The data comes from the main process (nativecluster.ts) through window.dxc.
  */
 import { countryFilterOk, cleanCountryList, countryFilterLabel, searchCountries } from '../shared/countryfilter.js';
 
+/** A spot, as main/dxc/index.ts sends it. */
 interface Spot {
   time: number; freq: number; call: string; comment: string; spotter: string;
   band: string; mode: string; country: string; cont: string; flag: string; spotterCountry: string; spotterFlag: string; hits: string[];
 }
+/** An entry of the watch list. No bands or modes means all. */
 interface Watch { id: string; kind: 'country' | 'call'; value: string; bands: string[]; modes: string[]; email: boolean; push: boolean; active: boolean }
+/** How the last sync with the web server's watch list went. */
 interface SyncState { at: number; ok: boolean; error?: string; server?: string; changes?: string }
+/** A country of the country file. */
 interface Country { prefix: string; name: string; cont: string }
+/** What the main process tells this window. */
 type Ev =
   | { type: 'state'; state: 'connecting' | 'connected' | 'closed'; detail?: string }
   | { type: 'spot'; spot: Spot; live: boolean }
@@ -37,6 +45,7 @@ type Ev =
   | { type: 'watch'; watches: Watch[]; sync?: SyncState }
   | { type: 'respot' };
 
+/** What preload/cluster-preload.ts offers. Keep the two alike. */
 interface DxcApi {
   hello(): Promise<{ name: string; host: string; webUrl: string; state: string; detail: string; spots: Spot[]; text: string; watches: Watch[]; sync?: SyncState; countries: Country[]; spotCountries?: Country[] }>;
   send(line: string): Promise<void>;
@@ -54,7 +63,9 @@ const dxc = (window as unknown as { dxc: DxcApi }).dxc;
 
 // ---------------------------------------------------------------- helpers (as in the console)
 
+/** What can go into an element. */
 type Kid = Node | string | number | null | undefined | false | Kid[];
+/** Makes an element. Text goes in as text, never as HTML: spots come from strangers. */
 function h(tag: string, attrs: Record<string, unknown> = {}, ...kids: Kid[]): HTMLElement {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -66,6 +77,7 @@ function h(tag: string, attrs: Record<string, unknown> = {}, ...kids: Kid[]): HT
     else if (k === 'checked') (el as HTMLInputElement).checked = !!v;
     else el.setAttribute(k, v === true ? '' : String(v));
   }
+  /** Puts in a child, or a list of them. */
   const add = (k: Kid) => {
     if (k === null || k === undefined || k === false) return;
     if (Array.isArray(k)) k.forEach(add);
@@ -75,6 +87,7 @@ function h(tag: string, attrs: Record<string, unknown> = {}, ...kids: Kid[]): HT
   return el;
 }
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
+/** A short message at the edge of the window. */
 function toast(text: string, err = false) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, text);
   $('#toasts').append(t);
@@ -94,9 +107,11 @@ const flagImg = (code: string, title: string) => code && /^[a-z]{2}(-[a-z]{2,3})
 const ALL_BANDS = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '4m', '2m', '70cm'];
 const ALL_MODES = ['CW', 'SSB', 'FT8', 'FT4', 'RTTY', 'DIGI', 'FM', 'AM'];
 
+/** A row of buttons to choose several of; none chosen means all. */
 function chips(options: string[], selected: string[], onChange: (v: string[]) => void, allLabel = 'All') {
   const sel = new Set(selected);
   const bar = h('div', { class: 'filters' });
+  /** Draws the buttons. */
   const draw = () => bar.replaceChildren(
     h('button', { class: 'btn small' + (sel.size ? '' : ' sel'), type: 'button', onclick: () => { sel.clear(); draw(); onChange([...sel]); } }, allLabel),
     ...options.map(o => h('button', { class: 'btn small' + (sel.has(o) ? ' sel' : ''), type: 'button', onclick: () => {
@@ -121,11 +136,13 @@ function countryPicker(title: string, what: string, chosen: string[], count: (na
   const pop = h('div', { class: 'cpick-pop', hidden: true }, h('div', { class: 'cpick-top' }, search, clear), list);
   const wrap = h('div', { class: 'cpick' }, h('span', { class: 'cpick-title' }, title), btn, pop);
   const changed = () => { drawBtn(); onChange([...sel]); };
+  /** Shows on the button what is chosen. */
   const drawBtn = () => {
     btn.textContent = countryFilterLabel([...sel]) + ' ▾';
     btn.classList.toggle('sel', sel.size > 0);
     btn.title = sel.size ? `Only spots ${what}: ${[...sel].join(', ')}` : `Spots ${what} every country`;
   };
+  /** Draws the countries that fit the search. */
   const drawList = () => {
     // a chosen name the country file no longer has (renamed in an update) still shows, so it can be unticked
     const known = new Set(S.spotCountries.map(c => c.name));
@@ -145,6 +162,7 @@ function countryPicker(title: string, what: string, chosen: string[], count: (na
     }));
     if (!rows.length) list.append(h('div', { class: 'muted cpick-none' }, 'No country matches.'));
   };
+  /** Opens or closes the list. */
   const open = (yes: boolean) => {
     pop.hidden = !yes; btn.setAttribute('aria-expanded', String(yes));
     if (yes) { search.value = ''; drawList(); search.focus(); }
@@ -169,6 +187,7 @@ const S = {
   view: 'spots',
   live: {} as { spot?: (s: Spot) => void; text?: (t: string) => void; redraw?: () => void },
 };
+/** Reads or keeps a setting of this window, for each connection apart. */
 const store = (k: string, v?: unknown) => {
   const key = `dxn-${new URLSearchParams(location.search).get('id')}-${k}`;
   if (v === undefined) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
@@ -178,6 +197,7 @@ const store = (k: string, v?: unknown) => {
 
 // ---------------------------------------------------------------- tuning
 
+/** Tunes the radio to a spot. */
 async function tune(s: Spot) {
   const r = await dxc.tune({ freqKHz: s.freq, mode: s.mode, call: s.call });
   if (r.ok) toast(`Tuned: ${r.note ?? s.freq.toFixed(1) + ' kHz'}`);
@@ -188,6 +208,7 @@ async function tune(s: Spot) {
 
 const watchName = (w: Watch) => w.kind === 'country' ? (S.countries.find(c => c.prefix === w.value)?.name ?? w.value) : w.value;
 
+/** A row of the spot table. */
 function spotRow(s: Spot, isNew = false) {
   const hit = s.hits.length > 0;
   const tip = hit ? 'On your watch list: ' + s.hits.map(id => S.watches.find(w => w.id === id)).filter(Boolean).map(w => watchName(w!)).join(', ') : '';
@@ -202,6 +223,7 @@ function spotRow(s: Spot, isNew = false) {
     h('td', { class: 'mono' }, flagImg(s.spotterFlag, s.spotterCountry), s.spotter));
 }
 
+/** The Spots page. */
 function viewSpots(view: HTMLElement) {
   const st = { bands: (store('bands') as string[]) ?? [], modes: (store('modes') as string[]) ?? [], call: '', q: '', hitsOnly: !!store('hits'),
     spotter: cleanCountryList(store('spotter-countries')), dx: cleanCountryList(store('dx-countries')) };
@@ -213,6 +235,7 @@ function viewSpots(view: HTMLElement) {
   const table = h('div', { class: 'table-wrap' }, h('table', { class: 'spots' },
     h('thead', {}, h('tr', {}, COLS.map(c => h('th', { class: c === 'kHz' ? 'num' : '' }, c)))), tbody));
   const empty = h('div', { class: 'empty' });
+  /** Draws the table again with the filters. */
   const draw = () => {
     const rows = S.spots.filter(ok).slice(0, 300);
     tbody.replaceChildren(...rows.map(s => spotRow(s)));
@@ -267,10 +290,12 @@ function viewSpots(view: HTMLElement) {
 
 const CSV_HEAD = ['kind', 'value', 'bands', 'modes', 'email', 'push', 'active'];
 const csvCell = (v: string) => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+/** The watch list as a CSV file. */
 function watchCsv(ws: Watch[]) {
   return [CSV_HEAD.join(','), ...ws.map(w => [w.kind, w.value, w.bands.join(' '), w.modes.join(' '), w.email ? 'yes' : 'no', w.push ? 'yes' : 'no', w.active ? 'yes' : 'no']
     .map(x => csvCell(String(x))).join(','))].join('\r\n') + '\r\n';
 }
+/** Reads CSV: quotes and line ends inside a cell are allowed. */
 function csvRows(text: string) {
   const rows: string[][] = []; let row: string[] = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -284,6 +309,7 @@ function csvRows(text: string) {
   row.push(cell); if (row.some(x => x.trim())) rows.push(row);
   return rows;
 }
+/** Reads a watch list from CSV or JSON. */
 function parseWatchFile(text: string): unknown[] {
   const t = text.replace(/^﻿/, '').trim();
   if (t.startsWith('{') || t.startsWith('[')) {
@@ -298,11 +324,13 @@ function parseWatchFile(text: string): unknown[] {
   return rows.map(r => ({ kind: cell(r, 'kind').trim().toLowerCase(), value: cell(r, 'value').trim(), bands: cell(r, 'bands'), modes: cell(r, 'modes'),
     email: cell(r, 'email'), push: cell(r, 'push'), active: cell(r, 'active') }));
 }
+/** Saves text as a file. */
 const download = (name: string, type: string, text: string) => {
   const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }) as HTMLAnchorElement;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
 
+/** How the shared watch list is doing, in words. */
 function syncLine(): Kid {
   if (!S.webUrl) return h('span', { class: 'muted' }, 'Kept on this computer. Add a DXCluster-NG web address to the connection to share it with your list there.');
   const s = S.sync;
@@ -311,10 +339,12 @@ function syncLine(): Kid {
   return h('span', { class: 'muted' }, `Shared with ${s.server} both ways · last sync ${ago(s.at)}${s.changes ? ' (' + s.changes + ')' : ''}`);
 }
 
+/** The Watch list page. */
 function viewWatch(view: HTMLElement) {
   const synced = !!S.webUrl;
   const nw = { kind: 'country' as 'country' | 'call', value: '', bands: [] as string[], modes: [] as string[], email: true, push: true };
   const valueBox = h('div');
+  /** The box for a country or a call. */
   const drawValue = () => valueBox.replaceChildren(nw.kind === 'country'
     ? h('label', {}, 'Country', h('input', { list: 'country-list', placeholder: 'Type a country or prefix, e.g. Bouvet or 3Y/B',
       oninput: (e: Event) => { const v = (e.target as HTMLInputElement).value; const c = S.countries.find(x => `${x.name} (${x.prefix})` === v || x.prefix.toUpperCase() === v.toUpperCase()); nw.value = c ? c.prefix : ''; } }),
@@ -357,6 +387,7 @@ function viewWatch(view: HTMLElement) {
     fileIn);
 
   const ws = S.watches;
+  /** A row of the watch list. */
   const watchRow = (w: Watch) => {
     const buttons = h('div', { class: 'actions' },
       h('button', { class: 'btn small', onclick: guard(() => dxc.watchUpdate(w.id, { active: !w.active })) }, w.active ? 'Pause' : 'Resume'),
@@ -382,6 +413,7 @@ function viewWatch(view: HTMLElement) {
 
 // ---------------------------------------------------------------- terminal
 
+/** The Terminal page: the cluster's own text, and a line for commands. */
 function viewTerminal(view: HTMLElement) {
   const term = h('pre', { class: 'term', style: { minHeight: '50vh', maxHeight: '68vh', overflow: 'auto', margin: '0', whiteSpace: 'pre-wrap' } }, S.text);
   const input = h('input', { placeholder: 'Cluster command, e.g. sh/dx 20, sh/wwv, set/name …', autocomplete: 'off', spellcheck: false }) as HTMLInputElement;
@@ -404,6 +436,7 @@ function viewTerminal(view: HTMLElement) {
 const VIEWS: Record<string, [string, (v: HTMLElement) => void]> = {
   spots: ['Spots', viewSpots], watch: ['Watch list', viewWatch], terminal: ['Terminal', viewTerminal],
 };
+/** Shows a page. */
 function go(view: string) {
   S.view = VIEWS[view] ? view : 'spots';
   location.hash = S.view;
@@ -414,6 +447,7 @@ function go(view: string) {
 }
 function render() { go(S.view); }
 
+/** Shows the state of the connection and the sync. */
 function drawConn() {
   const c = $('#conn-state');
   c.className = 'conn' + (S.state === 'connected' ? ' up' : '');
@@ -424,11 +458,13 @@ function drawConn() {
   $('#nav-watch').textContent = String(S.watches.length);
 }
 
+/** Dark or light. */
 function applyTheme(t: string) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('dxc-theme', t); } catch { /* */ }
 }
 
+/** Starts the window. */
 async function boot() {
   try { applyTheme(localStorage.getItem('dxc-theme') || 'dark'); } catch { applyTheme('dark'); }
   $('#theme-btn').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));

@@ -16,6 +16,10 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+/*
+ * Part of : Shared – Used by main process and user interface
+ * Purpose : Light and dark theme.
+ */
 /** the stylesheet with its light-theme and dark-theme rules on for that theme and off for the other, or left to the browser (system) */
 export function themedCss(css: string, theme: 'dark' | 'light' | 'system' | undefined): string {
   if (theme === 'system') return css;

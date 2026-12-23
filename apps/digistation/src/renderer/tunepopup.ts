@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : User interface – Mode screens
+ * Purpose : The Tune window.
+ *
  * One Tune window for every digital mode: it keys a steady carrier (to set drive or an ATU), shows the SWR and ALC
  * live, and stops on its own after 30 s. High SWR is warned but still transmits, so an ATU can be adjusted; the radio's
  * own high-SWR stop still unkeys normal transmit. One shared instance, so there is one radio listener.
@@ -31,6 +34,7 @@ export function tunePopup(api: PacketApi): { open(): void } {
   return shared ??= build(api);
 }
 
+/** Makes the Tune window. */
 function build(api: PacketApi): { open(): void } {
   let dlg: HTMLDialogElement | null = null;
   let tuning = false, swr: number | null = null, high = false, alc: number | null = null;
@@ -51,6 +55,7 @@ function build(api: PacketApi): { open(): void } {
     } catch { /* the live level still applies even if saving fails */ }
   });
 
+  /** Draws the state. */
   const paint = () => {
     goBtn.textContent = tuning ? 'Stop tune' : 'Start tune';
     goBtn.classList.toggle('danger', tuning);
@@ -73,6 +78,7 @@ function build(api: PacketApi): { open(): void } {
 
   goBtn.onclick = () => { void api.tune(!tuning); };
 
+  /** Opens it. */
   const open = () => {
     if (!dlg) {
       dlg = document.body.appendChild(h('dialog', { class: 'modal tune-modal' }) as HTMLDialogElement);

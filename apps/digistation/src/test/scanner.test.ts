@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Tests – npm test
+ * Purpose : Tests the mode scanner.
+ *
  * The mode scanner against our own transmitters: 6 s from the middle of a transmission, with noise, must be
  * named (and found at the right frequency); noise alone names nothing.
  */
@@ -62,6 +65,7 @@ function cut(x: Float32Array, snrDb = 10, seed = 7) {
   for (let i = 0; i < out.length; i++) out[i] += sigma * gauss(r);
   return out;
 }
+/** Pieces of audio as one. */
 function join(parts: Float32Array[]) {
   const out = new Float32Array(parts.reduce((n, a) => n + a.length, 0));
   let k = 0;
@@ -74,18 +78,21 @@ function enough(make: (t: string) => Float32Array) {
   while (x.length < 9 * SEC) { t += TEXT; x = make(t); }
   return x;
 }
+/** The one signal found near a frequency. */
 function one(found: Found[], hz: number, tol = 40) {
   const near = found.filter(f => Math.abs(f.hz - hz) < tol);
   assert.equal(near.length, 1, `one signal near ${hz} Hz: ${JSON.stringify(found.map(f => [Math.round(f.hz), f.label, f.measured]))}`);
   return near[0];
 }
 
+/** An RTTY signal. */
 const rtty = (baud: number, shift: number, hz: number) => {
   const m = new RttyModulator({ centerHz: hz, shift, baud }, 12000, 0.5);
   const st = { figs: false };
   return m.wave([rttyIdle(5), rttyIdle(5), ...encodeRtty(LONG, st, { bits: 5 })]);
 };
 const psk = (mode: PskMode, hz: number) => enough(t => { const m = new PskModulator({ mode, centerHz: hz }, 12000, 0.5); return join([m.idle(32), m.text(t), m.idle(8)]); });
+/** An Olivia or Contestia signal. */
 const olivia = (preset: string, hz: number, contestia = false) => enough(t => {
   const m = new OliviaModulator({ preset, centerHz: hz, contestia }, 48000, 0.5);
   const chars = oliviaChars(t, contestia), parts: Float32Array[] = [];

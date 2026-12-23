@@ -17,6 +17,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 /*
+ * Part of : Scripts – Tests in the real app
+ * Purpose : SSTV on the keyboard screen.
+ *
  * End-to-end test of SSTV receive in the real app: a Robot 36 picture (colour bars and ramps) with its VIS code,
  * through Chromium's fake microphone. The keyboard screen is on PSK31 with RxID + switch: on the VIS code it has
  * to switch to SSTV, draw the picture from its start, save it as a PNG in the data folder's SSTV folder (checked
@@ -38,6 +41,7 @@ const userData = path.join(tmp, 'userData');
 fs.mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Asks again and again until `fn` gives something, or gives up. */
 async function waitFor(fn, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { try { const v = await fn(); if (v) return v; } catch { /* not yet */ } await sleep(250); }

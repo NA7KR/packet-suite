@@ -1,0 +1,537 @@
+# DigiStation technical guide
+
+What each part of the code does, where it is, and what else a change can break. Written for whoever changes the code
+(a person or Claude). How to *use* DigiStation is in the [README](../README.md); known faults that wait for a fix are in
+[BUGS-FOR-CLAUDE.md](BUGS-FOR-CLAUDE.md).
+
+**Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
+[If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
+
+Written for version 0.1.44. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
+
+## Contents
+
+1. [The processes](#the-processes)
+2. [Source folders and the build](#source-folders-and-the-build)
+3. [How the screens talk to the main process](#how-the-screens-talk-to-the-main-process)
+4. [How the main jobs work](#how-the-main-jobs-work)
+5. [Settings and files on disk](#settings-and-files-on-disk)
+6. [Safety rules](#safety-rules)
+7. [If you change this, check that](#if-you-change-this-check-that)
+8. [Tests](#tests)
+9. [Every file](#every-file)
+10. [Comments and banners](#comments-and-banners)
+
+## The processes
+
+DigiStation is an Electron app. All state is in the main process; the windows only show it and send commands.
+
+| Process | Code | Job |
+|---|---|---|
+| Main | `src/main/main.ts`, `core.ts` and what they use | Sessions, modems, radio, logging, settings, web server |
+| Main window | `src/renderer/app.ts` | All screens |
+| Hidden audio window | `src/renderer/audio.ts` | All sound in and out, and the USB alarm light: the main process has no audio API |
+| DX cluster windows | `src/renderer/cluster.ts`, or a DXCluster-NG's own web page | One window for each cluster connection |
+| Hidden phone window | `src/renderer/remotelink.ts` | WebRTC connections to phones |
+| Mode scanner | `src/main/scanworker.ts` | A process of its own, so a scan does not hold up audio |
+| County list | `src/main/countyworker.ts` | A thread that reads the FCC's list |
+| Outside programs | `jt9` and WSJT-X's encoders, `rigctld`, the FreeDV, RADE and M17 tools | Started when needed |
+| Introduction server | `remote-server/` | Runs on the internet, not in the app: brings a phone and a station together |
+
+## Source folders and the build
+
+| Folder | Compiled to | Module kind |
+|---|---|---|
+| `src/main`, `src/preload`, `src/test` | `dist/` | CommonJS (`tsconfig.main.json`) |
+| `src/renderer` | `dist/web/renderer/` | ES modules (`tsconfig.renderer.json`) |
+| `src/shared` | both of the above | Both, so it must not use Node or browser APIs |
+| `src/renderer/app.ts` and `web-api.ts` | `dist/web/remote/app.js`, one file | AMD (`tsconfig.remote.json`), sent to phones |
+
+- `npm run build` empties `dist`, runs `scripts/copy-common.js`, the three compilers, then `scripts/copy-static.js`.
+- `src/main/common/` is a **copy** of `packages/common/src/sevenplus.ts` and `lzhuf.ts`, made at each build and not in git.
+  Change them in `packages/common`; FBB-NG uses them too.
+- DigiStation is not an npm workspace of the suite: it has its own `package-lock.json`.
+- The installers hold `dist` without `dist/test`, plus `package.json`, `LICENSE` and `CREDITS.md`.
+
+## How the screens talk to the main process
+
+`PacketApi` in `src/shared/types.ts` lists everything a screen can ask. The same screens run in three places:
+
+```
+desktop window ── preload.ts ── IPC ── main.ts ───────────────┐
+browser ───────── web-api.ts ── WebSocket ── web.ts ──────────┼── core.ts ── engines
+phone ─────────── web-api.ts ── WebRTC ── remotelink.ts ── remote.ts (checks) ── web.ts's calls
+```
+
+**A new API method** goes in, in this order:
+
+1. `PacketApi` in `shared/types.ts`
+2. a method of `Core` in `core.ts`
+3. `ipcMain.handle` in `main.ts` and the call in `preload/preload.ts`
+4. `renderer/web-api.ts` and the `switch` in `web.ts` (check each argument there: it comes from the network)
+5. `remote.ts`, only if phones may use it. What is on none of its lists is refused.
+
+**Events** go the other way. `core.ts` sends these eight to every screen: `session`, `sessions`, `transfer`, `mail`, `ft8`,
+`rtty`, `freedv`, `radio`. A new event must be passed on in `main.ts`, in `web.ts` (the list in its constructor) and, for
+phones, in `remote.ts`. `settings`, `restore-window`, `ft8-by-hand` and `speech` stay inside the main process.
+
+## How the main jobs work
+
+### A packet session
+
+1. The user opens a connection; `core.ts` makes a `Session` (`session.ts`).
+2. The session makes the transport for its kind: telnet, AGW or serial (`transports.ts`), KISS (`kiss.ts` with `ax25.ts`,
+   on a TNC or our own modem in `soundmodem.ts`), ARDOP or VARA (`hflinks.ts`), JS8Call (`js8api.ts`), APRS (`aprs.ts`).
+3. Data goes through YAPP (`yapp.ts`) if a transfer runs, else through `collector.ts`, which takes 7PLUS parts out.
+4. What is left is shown, logged and looked through for a login prompt.
+5. The mini BBS (`minibbs.ts`) can borrow the session to list and download mail; typing is refused meanwhile.
+
+Every transport has the same few methods and events, so the rest does not know which one it has.
+
+### Receiving sound
+
+`audio.ts` captures the input → IPC → `core.audioIn()` → FT8 (`ft8.ts`), the keyboard modes (`rttyengine.ts`), digital
+voice (`freedv.ts`) and, at its own rate, the packet modem. The modems get 12 kHz. FT8, the keyboard modes and digital
+voice stop each other, because they share one sound card and radio.
+
+### FT8 and the other WSJT-X modes
+
+`ft8.ts` cuts the audio into UTC periods, writes a WAV and runs WSJT-X's `jt9` on it (WSPR has its own decoder program).
+`core.ts` adds country, state, county and worked-before to each decode. `ft8tx.ts` runs the QSO: it picks the next
+message, has `txmodes.ts` make the audio, keys the radio and plays it at the right moment. `foxhound.ts` holds the
+DXpedition rules. What modes exist, their periods and frequencies is one table in `shared/modes.ts`.
+
+### Keyboard modes
+
+`rttyengine.ts` runs all of them. Each modem file has a modulator (text to audio) and a demodulator (audio to text), and
+knows nothing of radio or screen. While sending, the engine makes only about 0.8 s of audio ahead, so Stop acts soon.
+**A new mode** needs its modem file, its place in `rttyengine.ts`, its limits in `core.rttySet`, its settings in
+`shared/types.ts` (with its place in `MODE_FAMILIES`), its width in `signal.ts`, its row in `rttyview.ts`, its entry in
+`shared/bandplan.ts`, and `KEYBOARD_KEYS` in `remote.ts` if a phone may set it.
+
+### The radio
+
+`rig.ts` gives every kind of radio control the same interface (`Rig`). `core.openRig()` opens the one that is set and wraps
+its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes.
+
+- **Radio sharing** (`catshare.ts`): DigiStation owns the CAT port and lets Ham Radio Deluxe in over TCP.
+- **HRD bridge** (`hamlibbridge.ts`): the same idea when Hamlib's `rigctld` owns the port.
+
+### Mail, spots and logging
+
+- **Mail**: `minibbs.ts` talks to the BBS, `maillist.ts` decides what is wanted and stores it. FBB-NG sends compressed (`lzhuf.ts`).
+- **DX cluster**: `clusterwin.ts` opens the window; `nativecluster.ts` holds the link and watch list; `dxc/` reads spots
+  and looks up countries. A click on a spot goes through `tune.ts` to the radio.
+- **Logging**: `core.ts` writes the ADIF log, then sends the contact on: HRD Logbook over UDP (`adif.ts`), World Radio League
+  (`wrl.ts`), other programs (`wsjtxudp.ts`). `b4index.ts` keeps worked-before from this log, LoTW and HRD.
+
+### Remote access
+
+A phone and the station both connect to the introduction server, which passes on their connection details. After that they
+talk directly. `remoteauth.ts` checks password, device pass or code at the station. `remote.ts` checks **every** request:
+
+| List in `remote.ts` | Who may |
+|---|---|
+| `LOOK_ONLY` | Every phone that is let in |
+| `CONTROL` | The one phone in control, while the station is not transmitting |
+| `STOP` | The phone in control, always |
+| Transmitting | The phone in control, if Settings allows it |
+
+## Settings and files on disk
+
+`settings.json` is in Electron's user-data folder. `settings.ts` is the only file that reads or writes it. A new setting
+needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). Secrets are stored encrypted where the
+system offers it, and are never sent to a window. `web-settings-guard.ts` keeps the web interface from changing paths and
+certificates.
+
+The data folder (Documents/DigiStation unless changed; `dirs` in `settings.ts`):
+
+| Folder | Holds | Written by |
+|---|---|---|
+| `Logs` | Session logs, `digistation.adi`, `remote.log` | `session.ts`, `core.ts`, `remote.ts` |
+| `Mail` | One JSON file for each connection, and the messages | `maillist.ts` |
+| `7plus/incoming`, `7plus/outgoing` | 7PLUS parts and reports | `collector.ts`, `core.ts` |
+| `Downloads` | Finished files | `collector.ts`, `yapp.ts` |
+| `FT8` | Saved recordings | `ft8.ts` |
+| `SSTV`, `WEFAX`, `Scan clips` | Pictures and recordings | `core.ts`, `scanclip.ts` |
+| `Data` | Country file, LoTW users, county list | `datafiles.ts` |
+
+## Safety rules
+
+These keep a transmitter from staying on, or a stranger from using it. Do not weaken them.
+
+1. **Unkey first, then close.** `closeRig()` and `ft8Stop()` rely on that order.
+2. **Closing DigiStation must unkey.** `main.ts` waits up to 3 s for radio sharing to unkey, and ends the app after 8 s at most.
+3. **HRD lost while it transmits** through radio sharing: `catshare.ts` puts the radio back to receive.
+4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
+5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`).
+6. **FT8's watchdog** ends calling, and the automation with it, after the minutes set (6 by default).
+7. **What a phone may do is a list of what is allowed**, never of what is forbidden.
+8. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
+9. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.
+10. **Passwords and keys** do not go into logs, events or a window.
+
+## If you change this, check that
+
+| You change | It can break | Run at least |
+|---|---|---|
+| `shared/types.ts` | Everything; a changed setting also needs old `settings.json` files to load | the whole `npm test` |
+| `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
+| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `catshare`, `swr`, `hamlibbridge` |
+| `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js` |
+| `swr.ts` | The high-SWR stop and the alarm | `swr`, `alarm`, `scripts/swr-alarm-test.js` |
+| `rttyengine.ts` | All keyboard modes, pictures, RSID | every modem's test, `scripts/rtty-test.js` and one more mode |
+| `mfskcore.ts` | THOR, MFSK and PSK | `thor`, `mfsk`, `psk` |
+| `rsid.ts` | Finding the mode; SSTV and the scanner use it too | `rsid`, `sstv`, `scanner` |
+| Any modem | The scanner reads several modems' tables | the modem's test and `scanner` |
+| `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, and the frequency lists | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan` |
+| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `foxhound`, `remotetx` |
+| `transports.ts` | Every kind of connection; radio sharing loads the serial port from it | `hflinks`, `js8api`, `catshare`, `scripts/smoke.js` |
+| `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
+| `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
+| `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
+| `session.ts` | Terminal, login, YAPP and the mini BBS | `mail`, `yapp`, `scripts/smoke.js` |
+| `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
+| `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
+| `web.ts` | The browser **and** phones, which use its calls | `remote`, `webfixes`, `scripts/web-layout-test.js` |
+| `remote.ts`, `remoteauth.ts`, `remotelink.ts` | Who may do what from away. `remote-server/phone.html` speaks the same messages, and phones may still have the old page | `remote`, `remoteauth`, `remotetx`, `scripts/remote-*-test.js` |
+| `remote-server/` | Stations of every version that are connected to it | `scripts/remote-server-test.js` and the other `remote-*` ones |
+| A preload file | Its window: `audio.ts` and `cluster.ts` each keep their own copy of the types | start that window |
+| `styles.css` | Light and dark theme are switched by replacing its `@media (prefers-color-scheme: …)` text | `webfixes`, `scripts/web-layout-test.js` |
+| `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js` |
+
+## Tests
+
+- `npm test` builds, then runs `src/test/*.test.ts` with Node's own test runner. No radio or sound card is needed. Some
+  tests are left out when WSJT-X, the voice programs or a built FBB-NG are not there.
+- One test file: `npm run build`, then `node --test dist/test/psk.test.js`.
+- `scripts/*-test.js` start the real app with made-up sound, radio and servers. Run them with
+  `npx electron scripts/<name>.js`, or `node` where the file's banner says so. They are not part of `npm test`.
+
+## Every file
+
+*Used by* names files in `src/main` unless it says otherwise; names ending in `view`, `app`, `freqbar`, `tunepopup` and `ui`
+are screens in `src/renderer`.
+
+### Main process – Start and settings
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/main.ts](../src/main/main.ts) | Starts the Electron app: windows, menus, IPC handlers and the hidden audio window. | – | – |
+| [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test` |
+| [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test` |
+| [main/settings-load.ts](../src/main/settings-load.ts) | Parses settings.json over the defaults and says whether it was damaged. | `settings` | `settings-load.test` |
+| [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
+| [main/update.ts](../src/main/update.ts) | Looks whether a newer version is out, and only says so. | `core`, `main`, `web` | – |
+| [main/links.ts](../src/main/links.ts) | Opens web links, also on a computer with no browser. | `clusterwin`, `main` | – |
+| [main/clock.ts](../src/main/clock.ts) | Checks the computer's clock over NTP and sets up the system's time service. | `core` | `clock.test` |
+| [main/datafiles.ts](../src/main/datafiles.ts) | Downloads and checks the country file, the LoTW user list and the county list. | `core` | `datafiles.test` |
+
+### Main process – Packet and terminal
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test` |
+| [main/transports.ts](../src/main/transports.ts) | The connections themselves: telnet, AGW and serial TNC. | `catshare`, `core`, `hflinks`, `js8api`, `kiss`, `session` | – |
+| [main/kiss.ts](../src/main/kiss.ts) | KISS connections, with one port shared by the sessions that use it. | `core`, `session` | `aprs.test`, `soundmodem.test` |
+| [main/ax25.ts](../src/main/ax25.ts) | AX.25 frames, the connected-mode link and KISS framing. | `aprs`, `kiss`, `scandetect` | `aprs.test`, `ax25-retries.test`, `ax25.test`, `fec.test`, `scanner.test`, `soundmodem.test` |
+| [main/soundmodem.ts](../src/main/soundmodem.ts) | A packet modem on the sound card: 1200, 300 and 9600 baud. | `core`, `kiss` | `aprs.test`, `fec.test`, `soundmodem.test` |
+| [main/fec.ts](../src/main/fec.ts) | Error correction for packet frames: FX.25 and IL2P. | `soundmodem` | `fec.test` |
+| [main/hflinks.ts](../src/main/hflinks.ts) | ARDOP and VARA connections. | `session` | `hflinks.test` |
+| [main/js8api.ts](../src/main/js8api.ts) | JS8 messages through JS8Call. | `session` | `js8api.test` |
+| [main/aprs.ts](../src/main/aprs.ts) | APRS: decodes packets, and sends messages and beacons. | `kiss` | `aprs.test` |
+| [main/yapp.ts](../src/main/yapp.ts) | YAPP file transfer, both ways. | `session` | `yapp-repeat.test`, `yapp-size.test`, `yapp.test` |
+| [main/collector.ts](../src/main/collector.ts) | Picks 7PLUS parts out of a connection's text. | `core`, `minibbs`, `session` | `mail.test`, `sevenplus.test` |
+| [main/sevenplus.ts](../src/main/sevenplus.ts) | 7PLUS files: joining parts, error reports and corrections. | `collector`, `core`, `session` | `mail.test`, `sevenplus.test` |
+| [main/codec7plus.ts](../src/main/codec7plus.ts) | Hands on the shared 7PLUS codec (packages/common). | `sevenplus` | – |
+| [main/lzhuf.ts](../src/main/lzhuf.ts) | Hands on the shared LZHUF compression (packages/common). | `minibbs` | `mail.test` |
+
+### Main process – Mail
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/minibbs.ts](../src/main/minibbs.ts) | Lists and downloads mail on a connected BBS. | `core` | `mail.test` |
+| [main/maillist.ts](../src/main/maillist.ts) | Keeps the message list, the rules for downloading, and the messages. | `core`, `minibbs` | `mail.test` |
+
+### Main process – DX cluster
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/clusterwin.ts](../src/main/clusterwin.ts) | The DX cluster windows. | `main`, `nativecluster` | – |
+| [main/nativecluster.ts](../src/main/nativecluster.ts) | The telnet link, spots and watch list behind DigiStation's own cluster window. | `main` | – |
+| [main/tune.ts](../src/main/tune.ts) | Works out the dial and mode for a spot. | `core` | `tune.test` |
+| [main/country.ts](../src/main/country.ts) | Finds the country and flag of a call. | `b4index`, `core` | `country.test`, `county.test`, `datafiles.test`, `hrdlog.test` |
+| [main/dxc/bands.ts](../src/main/dxc/bands.ts) | The bands and their mode segments, to label spots. | `dxc/mode`, `dxc/spots` | – |
+| [main/dxc/flags.ts](../src/main/dxc/flags.ts) | Which flag belongs to which country. | `country`, `dxc/spots` | – |
+| [main/dxc/mode.ts](../src/main/dxc/mode.ts) | The mode of a spot. | `dxc/spots` | – |
+| [main/dxc/prefix.ts](../src/main/dxc/prefix.ts) | Looks up a call in cty.dat. | `country`, `datafiles`, `dxc/spots` | – |
+| [main/dxc/spots.ts](../src/main/dxc/spots.ts) | Reads spots out of a cluster's text and matches the watch list. | `country`, `datafiles`, `nativecluster` | `countryfilter.test`, `dxc.test` |
+
+### Main process – FT8 and WSJT-X modes
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `core`, `rttyengine`, `scanclip` | `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
+| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test` |
+| [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `ft8tx` | `scanner.test`, `txmodes.test` |
+| [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `foxhound.test` |
+| [main/wspr.ts](../src/main/wspr.ts) | Encodes WSPR. | `txmodes` | `modes.test` |
+| [main/ldpc174.ts](../src/main/ldpc174.ts) | The LDPC table FT8 and FT4 need. | `txmodes` | – |
+
+### Main process – Logging and reporting
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/adif.ts](../src/main/adif.ts) | Writes contacts as ADIF and sends them to a logbook. | `core`, `lotwlog`, `pskreporter`, `wrl`, `wsjtxudp` | `adif.test`, `reporting.test` |
+| [main/wrl.ts](../src/main/wrl.ts) | Logs contacts to World Radio League. | `core` | `wrl.test` |
+| [main/hrdlog.ts](../src/main/hrdlog.ts) | Reads HRD Logbook's database (read only). | `core` | `hrdlog.test` |
+| [main/lotwlog.ts](../src/main/lotwlog.ts) | Downloads the user's own LoTW log. | `b4index`, `core`, `hrdlog` | `county.test`, `lotwlog.test` |
+| [main/b4index.ts](../src/main/b4index.ts) | Looks up fast what was worked before and confirmed. | `core` | `county.test`, `hrdlog.test` |
+| [main/county.ts](../src/main/county.ts) | Finds the US county of a call. | `b4index`, `country`, `countyworker`, `datafiles` | `county.test` |
+| [main/countyworker.ts](../src/main/countyworker.ts) | Makes the county list in a thread of its own. | – | – |
+| [main/pskreporter.ts](../src/main/pskreporter.ts) | Sends the stations heard to PSK Reporter. | `core`, `country` | `foxhound.test`, `reporting.test` |
+| [main/wsjtxudp.ts](../src/main/wsjtxudp.ts) | Talks with other programs over WSJT-X's UDP protocol. | `core` | `reporting.test` |
+
+### Main process – Keyboard modes
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/rttyengine.ts](../src/main/rttyengine.ts) | Runs every keyboard mode: receive, transmit, waterfall and keying. | `core`, `signal` | `bandplan.test`, `cw.test`, `dominoex.test`, `fsq.test`, `hell.test`, `ifkp.test` and 12 more |
+| [main/rtty.ts](../src/main/rtty.ts) | RTTY modem. | `core`, `rttyengine` | `rtty.test`, `scanner.test` |
+| [main/psk.ts](../src/main/psk.ts) | PSK modem, all its variants. | `core`, `rttyengine`, `scanner`, `signal` | `psk.test`, `scanner.test` |
+| [main/olivia.ts](../src/main/olivia.ts) | Olivia and Contestia modem. | `core`, `rttyengine`, `scanner`, `signal` | `olivia.test`, `scanner.test` |
+| [main/jtty.ts](../src/main/jtty.ts) | JTTY modem. | `rttyengine` | `jtty.test` |
+| [main/cw.ts](../src/main/cw.ts) | CW modem. | `core`, `rttyengine` | `cw.test`, `scanner.test` |
+| [main/thor.ts](../src/main/thor.ts) | THOR modem. | `core`, `rttyengine`, `scanner` | `scanner.test`, `thor.test` |
+| [main/dominoex.ts](../src/main/dominoex.ts) | DominoEX modem. | `core`, `rttyengine`, `scanner` | `dominoex.test`, `scanner.test` |
+| [main/mfsk.ts](../src/main/mfsk.ts) | MFSK modem. | `core`, `rttyengine`, `scanner` | `mfsk.test`, `scanner.test` |
+| [main/mfskcore.ts](../src/main/mfskcore.ts) | What THOR, MFSK and others share: varicode, error correction, interleaver. | `mfsk`, `psk`, `thor` | `mfsk.test`, `psk.test`, `thor.test` |
+| [main/mt63.ts](../src/main/mt63.ts) | MT63 modem. | `core`, `rttyengine`, `scanner`, `signal` | `mt63.test`, `scanner.test` |
+| [main/throb.ts](../src/main/throb.ts) | Throb and ThrobX modem. | `core`, `rttyengine`, `scanner` | `throb.test` |
+| [main/fsq.ts](../src/main/fsq.ts) | FSQ modem. | `core`, `rttyengine`, `scanner` | `fsq.test`, `scanner.test` |
+| [main/ifkp.ts](../src/main/ifkp.ts) | IFKP modem. | `core`, `rttyengine`, `scanner` | `ifkp.test`, `scanner.test` |
+| [main/hell.ts](../src/main/hell.ts) | Feld Hell modem and its variants. | `core`, `rttyengine`, `scanhell`, `scanner` | `hell.test`, `scanner.test` |
+| [main/navtex.ts](../src/main/navtex.ts) | NAVTEX and SITOR-B receiver. | `core`, `rttyengine`, `scandetect` | `navtex.test`, `scanner.test` |
+| [main/wefax.ts](../src/main/wefax.ts) | Weather fax receiver. | `core`, `rttyengine`, `scanclip`, `scanner` | `scanner.test`, `wefax.test` |
+| [main/sstv.ts](../src/main/sstv.ts) | SSTV modem. | `core`, `rttyengine`, `scanner` | `scanner.test`, `sstv.test` |
+| [main/sstvfiles.ts](../src/main/sstvfiles.ts) | The saved SSTV pictures: names and list. | `core` | `sstvfiles.test` |
+| [main/signal.ts](../src/main/signal.ts) | Where the keyboard screen's signal lies in the audio. | `core` | `bandplan.test` |
+| [main/rsid.ts](../src/main/rsid.ts) | RSID: names the mode at the start of a transmission. | `rttyengine`, `scanner`, `sstv` | `rsid.test` |
+
+### Main process – Mode scanner
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/scanner.ts](../src/main/scanner.ts) | Names signals by their shape. | `main`, `rttyengine`, `scanworker` | `scanner.test` |
+| [main/scandetect.ts](../src/main/scandetect.ts) | Exact detectors for packet, FT8 and FT4. | `fec`, `scanner`, `soundmodem` | `scanner.test`, `soundmodem.test` |
+| [main/scanhell.ts](../src/main/scanhell.ts) | Tells the Hell modes apart by their letters. | `scanner` | `scanner.test` |
+| [main/scanworker.ts](../src/main/scanworker.ts) | Runs the scanner in a process of its own. | – | – |
+| [main/scanclip.ts](../src/main/scanclip.ts) | Saves and lists recordings of signals. | `core` | `scanclip.test` |
+| [main/scanai.ts](../src/main/scanai.ts) | Asks an AI what a recording is, when the user clicks Ask. | `core`, `scanclaude` | `scanclip.test` |
+| [main/scanclaude.ts](../src/main/scanclaude.ts) | Sends that question to Claude. | `core` | `scanclip.test` |
+
+### Main process – Digital voice
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/freedv.ts](../src/main/freedv.ts) | FreeDV, RADE and M17 through outside programs. | `core` | `freedv.test` |
+
+### Main process – Radio
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `tune.test`, `webfixes.test` |
+| [main/catshare.ts](../src/main/catshare.ts) | Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port. | `core` | `catshare.test` |
+| [main/hamlibbridge.ts](../src/main/hamlibbridge.ts) | Lets Ham Radio Deluxe reach a radio that Hamlib controls. | `core` | `hamlibbridge.test` |
+| [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test` |
+| [main/alarm.ts](../src/main/alarm.ts) | The SWR alarm: sound and light. | `core` | `alarm.test` |
+
+### Main process – Web and remote access
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [main/web.ts](../src/main/web.ts) | The web interface: sign-in, pages, files and the API over a WebSocket. | `main`, `remote` | – |
+| [main/web-settings-guard.ts](../src/main/web-settings-guard.ts) | Says which changes of the web interface's settings may not come from the web. | `web` | `web-settings-guard.test` |
+| [main/http-cookie.ts](../src/main/http-cookie.ts) | Reads a cookie. | `web` | `http-cookie.test` |
+| [main/remote.ts](../src/main/remote.ts) | Remote access: phones, what they may do, and stopping when one is lost. | `main` | `remote.test`, `remotetx.test` |
+| [main/remoteauth.ts](../src/main/remoteauth.ts) | Who may connect from away: password, devices and codes. | `remote`, `settings` | `remoteauth.test` |
+
+### Preload – Bridge between windows and main process
+
+| File | What it does |
+|---|---|
+| [src/preload/preload.ts](../src/preload/preload.ts) | Gives the main window its API (window.packet). |
+| [src/preload/audio-preload.ts](../src/preload/audio-preload.ts) | Gives the hidden audio window its API. |
+| [src/preload/cluster-preload.ts](../src/preload/cluster-preload.ts) | Gives a DXCluster-NG page the one thing it may do: tune the radio. |
+| [src/preload/cluster-native-preload.ts](../src/preload/cluster-native-preload.ts) | Gives DigiStation's own cluster window its API. |
+| [src/preload/remote-preload.ts](../src/preload/remote-preload.ts) | Gives the window with the phone connections its API. |
+
+### User interface – Main window
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [renderer/index.html](../src/renderer/index.html) | The main window's page, also used by the web interface. | – | – |
+| [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
+| [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals, dialogs and Settings. | – | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `tunepopup` | – |
+| [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
+| [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
+
+### User interface – Mode screens
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [renderer/ft8view.ts](../src/renderer/ft8view.ts) | The FT8 screen, for all WSJT-X modes. | `app`, `rttyview` | – |
+| [renderer/rttyview.ts](../src/renderer/rttyview.ts) | The keyboard screen, for all keyboard modes. | `app` | – |
+| [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
+| [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
+| [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | – |
+
+### User interface – Mail
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [renderer/mailview.ts](../src/renderer/mailview.ts) | The Mail window. | `app` | – |
+
+### User interface – DX cluster
+
+| File | What it does |
+|---|---|
+| [src/renderer/cluster.html](../src/renderer/cluster.html) | The cluster window's page. |
+| [src/renderer/cluster.css](../src/renderer/cluster.css) | The cluster window's look. |
+| [src/renderer/cluster.ts](../src/renderer/cluster.ts) | The cluster window: spots, watch list and terminal. |
+
+### User interface – Sound
+
+| File | What it does |
+|---|---|
+| [src/renderer/audio.html](../src/renderer/audio.html) | The hidden audio window's page. |
+| [src/renderer/audio.ts](../src/renderer/audio.ts) | All sound in and out, and the alarm light. |
+| [src/renderer/capture.worklet.js](../src/renderer/capture.worklet.js) | Collects received audio into pieces. |
+
+### User interface – Remote access
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [renderer/remoteview.ts](../src/renderer/remoteview.ts) | The remote access part of Settings. | `app` | – |
+| [renderer/remote-link.html](../src/renderer/remote-link.html) | The page of the hidden window that holds the phone connections. | – | – |
+| [renderer/remotelink.ts](../src/renderer/remotelink.ts) | The direct connections to phones. | – | – |
+
+### Shared – Used by main process and user interface
+
+| File | What it does | Used by | Tests |
+|---|---|---|---|
+| [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
+| [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
+| [shared/bandplan.ts](../src/shared/bandplan.ts) | Band plans, usual frequencies, and whether a signal is in range. | `core`, `signal`, `app`, `freedvview`, `freqbar`, `ft8view`, `rttyview` | `bandplan.test` |
+| [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |
+| [shared/countryfilter.ts](../src/shared/countryfilter.ts) | The country filters of the cluster window. | `cluster` | `countryfilter.test` |
+| [shared/scanactions.ts](../src/shared/scanactions.ts) | What to do with a signal the scanner names. | `core`, `rttyview` | `scanactions.test` |
+| [shared/theme.ts](../src/shared/theme.ts) | Light and dark theme. | `remote`, `web` | `webfixes.test` |
+| [shared/mulaw.ts](../src/shared/mulaw.ts) | Packs speech for a phone. | `remote` | `remote.test` |
+| [shared/qr.ts](../src/shared/qr.ts) | Makes a QR code. | `remoteview` | `remoteauth.test` |
+| [shared/blynclight.ts](../src/shared/blynclight.ts) | The Blynclight's USB report. | `alarm`, `main`, `audio` | – |
+
+### Introduction server – Remote access
+
+| File | What it does |
+|---|---|
+| [remote-server/server.js](../remote-server/server.js) | Brings phones and stations together. |
+| [remote-server/stations.js](../remote-server/stations.js) | The list of stations that may use the server. |
+| [remote-server/admin.js](../remote-server/admin.js) | Shows and changes that list. |
+| [remote-server/admin](../remote-server/admin) | Runs admin.js as the server's own user. |
+| [remote-server/phone.html](../remote-server/phone.html) | The page a phone opens to reach a station. |
+| [remote-server/screen.html](../remote-server/screen.html) | The empty frame the station's screens are shown in. |
+
+### Scripts – Build
+
+| File | What it does |
+|---|---|
+| [scripts/copy-common.js](../scripts/copy-common.js) | Copies the shared code of packages/common in before a build. |
+| [scripts/copy-static.js](../scripts/copy-static.js) | Copies pages, styles and data into the build. |
+| [scripts/check-comments.js](../scripts/check-comments.js) | Checks that every source file has the banner and its code is commented. |
+| [scripts/make-icon.js](../scripts/make-icon.js) | Draws the app icon. |
+| [scripts/make-counties.js](../scripts/make-counties.js) | Makes the table of ZIP codes and counties. |
+| [scripts/voice-bundle.js](../scripts/voice-bundle.js) | Collects the digital voice programs for the Windows installer. |
+| [scripts/freedv-tools-windows.ps1](../scripts/freedv-tools-windows.ps1) | Builds the digital voice programs for Windows. |
+
+### Scripts – Demos and stand-ins
+
+| File | What it does |
+|---|---|
+| [scripts/fake-bbs.js](../scripts/fake-bbs.js) | A pretend BBS, for tests without a radio. |
+| [scripts/mail-demo.js](../scripts/mail-demo.js) | Shows the Mail window with sample mail. |
+| [scripts/remote-demo.js](../scripts/remote-demo.js) | DigiStation with made-up decodes and a pretend radio. |
+| [scripts/guide-shots.js](../scripts/guide-shots.js) | Takes pictures for the user guide. |
+
+### Scripts – Tests in the real app
+
+| File | What it does |
+|---|---|
+| [scripts/smoke.js](../scripts/smoke.js) | The main path: connect, read and decode 7PLUS. |
+| [scripts/compat-7plus.sh](../scripts/compat-7plus.sh) | Compares our 7PLUS repair files with the original program. |
+| [scripts/cluster-test.js](../scripts/cluster-test.js) | The DX cluster windows. |
+| [scripts/cluster-test-native.js](../scripts/cluster-test-native.js) | DigiStation's own cluster window, for cluster-test.js. |
+| [scripts/country-filter-test.js](../scripts/country-filter-test.js) | The cluster window's country filters. |
+| [scripts/freqbar-test.js](../scripts/freqbar-test.js) | The frequency bar. |
+| [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
+| [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
+| [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
+| [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
+| [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
+| [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
+| [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |
+| [scripts/remote-screens-test.js](../scripts/remote-screens-test.js) | Remote access from end to end. |
+| [scripts/remote-server-test.js](../scripts/remote-server-test.js) | The introduction server. |
+| [scripts/remote-slow-test.js](../scripts/remote-slow-test.js) | The phone page with a slow station or no server. |
+| [scripts/remote-switch-test.js](../scripts/remote-switch-test.js) | Moving a station between two introduction servers. |
+| [scripts/contestia-test.js](../scripts/contestia-test.js) | Contestia on the keyboard screen. |
+| [scripts/cw-test.js](../scripts/cw-test.js) | CW on the keyboard screen. |
+| [scripts/dominoex-test.js](../scripts/dominoex-test.js) | DominoEX on the keyboard screen. |
+| [scripts/fsq-test.js](../scripts/fsq-test.js) | FSQ on the keyboard screen. |
+| [scripts/hell-test.js](../scripts/hell-test.js) | The Hell modes on the keyboard screen. |
+| [scripts/ifkp-test.js](../scripts/ifkp-test.js) | IFKP on the keyboard screen. |
+| [scripts/jtty-test.js](../scripts/jtty-test.js) | JTTY on the keyboard screen. |
+| [scripts/mfsk-test.js](../scripts/mfsk-test.js) | MFSK on the keyboard screen. |
+| [scripts/mt63-test.js](../scripts/mt63-test.js) | MT63 on the keyboard screen. |
+| [scripts/navtex-test.js](../scripts/navtex-test.js) | NAVTEX on the keyboard screen. |
+| [scripts/olivia-test.js](../scripts/olivia-test.js) | Olivia on the keyboard screen. |
+| [scripts/psk-test.js](../scripts/psk-test.js) | PSK on the keyboard screen. |
+| [scripts/rsid-test.js](../scripts/rsid-test.js) | RSID on the keyboard screen. |
+| [scripts/rtty-test.js](../scripts/rtty-test.js) | RTTY on the keyboard screen. |
+| [scripts/sstv-test.js](../scripts/sstv-test.js) | SSTV on the keyboard screen. |
+| [scripts/thor-test.js](../scripts/thor-test.js) | THOR on the keyboard screen. |
+| [scripts/throb-test.js](../scripts/throb-test.js) | Throb on the keyboard screen. |
+| [scripts/wefax-test.js](../scripts/wefax-test.js) | Weather fax on the keyboard screen. |
+
+The tests are in `src/test`, one file for each subject, with the name of what they test.
+
+## Comments and banners
+
+Every source file starts with the same banner. A new file gets it too:
+
+```
+/**
+ * File Name example.ts
+ * DigiStation
+ * Copyright (c) 2026 NA7KR
+ *
+ * (the GPL text, as in every other file)
+ */
+/*
+ * Part of : Main process – Radio
+ * Purpose : One line that says what the file is for.
+ *
+ * Anything more a reader needs: how it works, protocols, sources.
+ */
+```
+
+- Shell and PowerShell files use `#`, web pages `<!-- -->` after the doctype. A `#!` line stays first.
+- JSON, data and picture files have no banner: the format has no comments.
+- `remote-server/phone.html` is filled in by `server.js`, which replaces the first `STUN_PORT` and `ALSO_SERVER` in it.
+  Keep those two words out of its banner and comments.
+- Every function, class and type has a comment that says what it is for, and what must not be broken.
+- When you add, move or remove a file, or change what it does, change its banner and this guide too.
+- `node scripts/check-comments.js` finds missing or different banners and missing comments. Run it before each release.
+  It cannot tell whether a comment is still *right*: read the comments of the code you changed.
