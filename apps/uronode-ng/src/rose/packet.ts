@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : ROSE
+ * Purpose : Builds and reads ROSE packets.
+ *
  * ROSE packets: building and reading them. Written from "ROSE packet layer: a descriptive specification"
  * by Bernard Pidoux, F6BVP (draft 1, 2026-12-03, CC BY 4.0, https://github.com/f6bvp/rose-spec).
  * Section numbers in the comments are that document's.
@@ -46,12 +48,14 @@ const CAUSE_TEXT: Record<number, string> = {
   0x00: 'cleared by the other end', 0x01: 'number busy', 0x03: 'invalid facility', 0x05: 'network congestion', 0x09: 'out of order',
   0x0b: 'access barred', 0x0d: 'not obtainable', 0x11: 'remote procedure error', 0x13: 'local procedure error', 0x39: 'ship absent',
 };
+/** Why a call was cleared, in words for the user. Diagnostic 120 has a meaning of its own with two of the causes. */
 export function clearText(cause: number, diag: number): string {
   if (cause === CAUSE.CONGESTION && diag === 120) return 'nothing answers to that call there';
   if (cause === CAUSE.NOT_OBTAINABLE && diag === 120) return 'the call went round in a loop';
   return `${CAUSE_TEXT[cause] ?? `cause ${cause}`}${diag ? ` (diagnostic ${diag})` : ''}`;
 }
 
+/** The start of every packet: channel number, type, and the Q bit (data for a program, not for the user). */
 export interface Header { lci: number; type: number; q: boolean }
 
 /** The 3-byte header (5.1); null = not a ROSE packet. */
@@ -60,10 +64,12 @@ export function readHeader(b: Buffer): Header | null {
   return { lci: ((b[0] & 0x0f) << 8) | b[1], type: b[2], q: (b[0] & 0x80) !== 0 };
 }
 
+/** A packet without user data. */
 export function packet(lci: number, type: number, ...rest: number[]): Buffer {
   return Buffer.from([0x10 | ((lci >> 8) & 0x0f), lci & 0xff, type, ...rest]);
 }
 
+/** A data packet: `pr` is the next number we expect, `ps` the number of this one. */
 export function dataPacket(lci: number, pr: number, ps: number, data: Buffer): Buffer {
   return Buffer.concat([packet(lci, ((pr & 7) << 5) | ((ps & 7) << 1)), data]);
 }
@@ -82,6 +88,7 @@ function unbcd(b: Buffer): string { const s = b.toString('hex'); return /^\d+$/.
 
 // ---------------------------------------------------------------- Call Request (5.3, 5.4)
 
+/** Who calls whom, with the ROSE address of both. */
 export interface CallRequest {
   called: { address: string; call: string };
   calling: { address: string; call: string };
@@ -89,12 +96,14 @@ export interface CallRequest {
   tag: number;
 }
 
+/** One address block of a Call Request: the length twice, fixed bytes, the 10 digits and the callsign. */
 function addressFacility(code: number, address: string, call: string): Buffer {
   const a = parseCall(call)!;
   const text = Buffer.from(`${a.call}-${a.ssid}`, 'latin1'); // "-0" is written too (5.4.2)
   return Buffer.concat([Buffer.from([code, 10 + text.length, 2 * (9 + text.length), 0x47, 0x00, 0x11, 0x0a]), bcd(address), text]);
 }
 
+/** The whole Call Request packet. */
 export function buildCallRequest(lci: number, r: CallRequest): Buffer {
   const fac = Buffer.concat([
     Buffer.from([0x00, 0x00, 0x7f, r.tag >> 8, r.tag & 0xff]),

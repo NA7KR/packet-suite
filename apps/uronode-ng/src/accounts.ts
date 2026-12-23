@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Shared code
+ * Purpose : The suite's shared accounts; the code is in packages/common/src/accounts.ts.
  */
 // Shared by all four apps: lives in packages/common (one copy for the suite).
 export * from '@na7kr/packet-common/dist/accounts';

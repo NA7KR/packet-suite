@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Winlink
+ * Purpose : Connects to a Winlink server and logs the gateway in.
+ *
  * The link from an RMS gateway to a Winlink CMS: a plain TCP connection (no telnet option
  * handling: B2F compressed data passes through byte for byte) and the secure gateway login.
  *
@@ -49,6 +51,7 @@ export function secureResponse(challenge: string, password: string): string {
 
 /** A plain TCP connection as a node channel: bytes in and out unchanged. */
 export class TcpChannel extends Channel {
+  /** `first` = bytes that came in with the end of the login; they are handed on first. */
   constructor(private sock: net.Socket, call: string, first?: Buffer) {
     super(call, 'cms', 'telnet', '\r', true);
     sock.on('data', (d: Buffer) => this.feed(d));
@@ -56,11 +59,15 @@ export class TcpChannel extends Channel {
     sock.on('error', () => this.ended('error'));
     if (first?.length) setImmediate(() => this.feed(first));
   }
+  /** Straight to the socket. */
   protected sendRaw(b: Buffer) { if (!this.sock.destroyed) this.sock.write(b); }
+  /** Bytes the socket still has. */
   queued() { return this.sock.writableLength; }
+  /** Close; cut it off if that takes more than 2 s. */
   disconnect() { this.sock.end(); setTimeout(() => this.sock.destroy(), 2000).unref(); }
 }
 
+/** What the login needs. `frequency` (Hz) and `mode` tell Winlink about the channel. */
 export interface CmsLogin {
   host: string;
   port: number;

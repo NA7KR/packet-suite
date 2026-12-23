@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Web console
+ * Purpose : The node's web server: sign-in, the API and the live feed.
+ *
  * Web console: REST API + WebSocket live feed + static UI. The sysop signs
  * in with their callsign and password; the Terminal page is a real node
  * session, so every command works there exactly as over telnet or RF.
@@ -50,21 +52,29 @@ const MASK = '••••••••';
 const BUILD = String(Date.now());
 const SYSOP_EVENTS = new Set(['log', 'monitor', 'status']);
 
+/** A browser that is signed in. `viaSuite` = a call from another app's Settings screen. */
 interface Sess { call: string; sysop: boolean; expires: number; mustChange?: boolean; viaSuite?: boolean }
 
 /** A node session whose terminal is a browser tab. */
 class WebChannel extends Channel {
+  /** `out` sends text to the browser. */
   constructor(call: string, private out: (text: string) => void) { super(call, 'web', 'local', '\r\n'); }
+  /** A line typed in the browser. */
   input(line: string) { this.feed(Buffer.from(line + '\r', 'latin1')); }
+  /** Text for the browser. */
   protected sendRaw(b: Buffer) { this.out(b.toString('latin1')); }
+  /** Nothing waits here; the web socket has its own buffer. */
   queued() { return 0; }
+  /** The terminal is closed. */
   disconnect() { this.ended('closed'); }
 }
 
+/** The web server. Only a sysop gets settings, logs and the monitor; other users see the open pages. */
 export class WebConsole {
   private sessions = new Map<string, Sess>();
   /** the Settings screen for the whole station (packages/common suitehub.ts) */
   private suiteHub: SuiteHub | null = null;
+  /** Made when it is first needed. */
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.dataDir, 'node')); }
   private wss: WebSocketServer;
   private server: http.Server;
@@ -72,6 +82,7 @@ export class WebConsole {
   private wsSess = new WeakMap<WebSocket, Sess>();
   private monitorSubs = new WeakSet<WebSocket>();
 
+  /** Set up the server and the web socket; listen() starts it. */
   constructor(private node: Node, private dataDir: string) {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => {
       bus.error('web', `${req.method} ${req.url}: ${(e as Error).stack}`);
@@ -94,15 +105,18 @@ export class WebConsole {
     try { fs.writeFileSync(path.join(this.dataDir, '.desktop-session'), tok, { mode: 0o600 }); } catch { /* read-only data dir */ }
   }
 
+  /** Open the port. An error (port in use) is logged and does not stop the node. */
   listen(bind: string, port: number) {
     this.server.on('error', e => bus.error('web', `server: ${e.message}`));
     this.server.listen(port, bind, () => bus.info('web', `console on http://${bind === '0.0.0.0' ? 'localhost' : bind}:${port}/`));
   }
 
+  /** Cut off the browsers and close. */
   close() { for (const c of this.wss.clients) c.terminate(); this.server.close(); this.wss.close(); }
 
   // ------------------------------------------------------------ live feed
 
+  /** To every browser that may see this: the log and status go to sysops, monitor frames only to those that asked. */
   private broadcast(type: string, data: unknown) {
     const msg = JSON.stringify({ type, data });
     for (const c of this.wss.clients) {
@@ -114,6 +128,7 @@ export class WebConsole {
     }
   }
 
+  /** Pass the node's events on. Many changes at once become one message. */
   private wireEvents() {
     let t: NodeJS.Timeout | null = null;
     const changed = () => { if (t) return; t = setTimeout(() => { t = null; this.broadcast('status', this.status()); }, 400); };
@@ -122,6 +137,7 @@ export class WebConsole {
     bus.on('monitor', e => this.broadcast('monitor', e));
   }
 
+  /** One browser: a greeting with the state of now, then its messages (monitor on/off, the terminal). */
   private onWs(ws: WebSocket, sess: Sess) {
     this.wsSess.set(ws, sess);
     ws.on('error', e => bus.warn('web', `${sess.call}: ${e.message}`));   // too long or damaged: ws closes it
@@ -148,6 +164,7 @@ export class WebConsole {
 
   // ------------------------------------------------------------ views
 
+  /** What any signed-in user may see. */
   private publicStatus() {
     const n = this.node;
     return {
@@ -156,6 +173,7 @@ export class WebConsole {
     };
   }
 
+  /** Everything, for sysops. */
   private status() {
     const n = this.node;
     return {
@@ -174,11 +192,13 @@ export class WebConsole {
     };
   }
 
+  /** A user without the password. */
   private publicUser(u: User) {
     const { password, ...rest } = u;
     return { ...rest, hasPassword: !!password, online: this.node.findSessions(u.call).length > 0 };
   }
 
+  /** The settings without their secrets. A new secret in the settings has to be masked here and kept in POST /api/config. */
   private maskedConfig(): Config {
     const c = maskMysql(JSON.parse(JSON.stringify(this.node.cfg)) as Config);
     if (c.aprs?.igate) c.aprs.igate.passcode = c.aprs.igate.passcode ? MASK : '';
@@ -188,6 +208,7 @@ export class WebConsole {
 
   // ------------------------------------------------------------ helpers
 
+  /** One cookie of the request, or ''. */
   private cookie(req: http.IncomingMessage, name: string) {
     const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '');
     try { return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; }   // not one of ours
@@ -201,6 +222,7 @@ export class WebConsole {
     return (u?.sysop && !u.lockout) || call === Store.base(this.node.sysop) ? { call, sysop: true, expires: Date.now() + 60_000, viaSuite: true } : null;
   }
 
+  /** Who is signed in with this browser? Each request makes the sign-in last 12 hours again. */
   private auth(req: http.IncomingMessage): Sess | null {
     const tok = this.cookie(req, COOKIE);
     const s = tok ? this.sessions.get(tok) : undefined;
@@ -210,11 +232,16 @@ export class WebConsole {
     return s;
   }
 
+  /** Did this come through a web server we trust (Settings → web.trustProxy)? */
   private viaProxy(req: http.IncomingMessage) {
     const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     return (this.node.cfg.web.trustProxy ?? []).includes(peer);
   }
 
+  /**
+   * The visitor's address. The forwarded one counts only from a trusted proxy, and only the last entry: that is the
+   * one the proxy added.
+   */
   private clientIp(req: http.IncomingMessage) {
     const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
     if (!this.viaProxy(req)) return peer;
@@ -222,17 +249,20 @@ export class WebConsole {
     return xff.length ? xff[xff.length - 1] : peer;
   }
 
+  /** Refuse requests another web site makes with this browser. No Origin header = not a web page. */
   private sameOrigin(req: http.IncomingMessage) {
     const o = req.headers.origin;
     if (!o) return true;
     try { return new URL(o).host === req.headers.host; } catch { return false; }
   }
 
+  /** Answer with JSON. */
   private json(res: http.ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
     res.end(JSON.stringify(body));
   }
 
+  /** The request's JSON; refused above `max` bytes. */
   private async body(req: http.IncomingMessage, max = 1_000_000): Promise<any> {
     const chunks: Buffer[] = [];
     let n = 0;
@@ -241,6 +271,7 @@ export class WebConsole {
     return s ? JSON.parse(s) : {};
   }
 
+  /** A file of the web page, never from outside its folder. */
   private serveStatic(p: string, res: http.ServerResponse) {
     const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
     const file = path.normalize(path.join(STATIC, rel));
@@ -253,6 +284,10 @@ export class WebConsole {
 
   // ------------------------------------------------------------ routing
 
+  /**
+   * Every request. The order is the protection: sign-in, then the header that other sites cannot send, then "must
+   * change the password", then what any user may see, then sysop only.
+   */
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;

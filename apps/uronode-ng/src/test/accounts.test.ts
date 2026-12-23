@@ -15,7 +15,10 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
+/*
+ * Part of : Tests
+ * Purpose : Shared accounts as the node uses them.
  */
 /* Shared accounts: a password set in one app works in the others; access per app. */
 import { test } from 'node:test';

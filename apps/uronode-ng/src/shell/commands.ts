@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User commands
+ * Purpose : The commands a user can type at the node.
+ *
  * The node commands, as in URONode: the upper-case letters of each name
  * are what must be typed (STatus = ST, Connect = C).
  */
@@ -35,29 +37,37 @@ import { bus } from '../bus';
 import type { Session } from './session';
 import type { Channel } from '../channel';
 
+/** 'bye' ends the session; 'unknown' is counted, and three in a row disconnect. */
 type Result = 'ok' | 'bye' | 'unknown';
+/** A command: the session, the words after it, and the line as typed. */
 type Fn = (s: Session, args: string[], raw: string) => Promise<Result | void> | Result | void;
 
+/** An entry in the table. A hidden one works but is not in the list Help shows. */
 interface Cmd { name: string; fn: Fn; hidden?: boolean }
 
 const pad = (s: string | number, n: number) => String(s).padEnd(n);
 const lpad = (s: string | number, n: number) => String(s).padStart(n);
 
+/** A time as hours and minutes, UTC. */
 function hhmm(t: number) {
   const d = new Date(t);
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
+/** How long ago, in two units. */
 function since(t: number) {
   const s = Math.floor((Date.now() - t) / 1000);
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s % 60).padStart(2, '0')}s`;
 }
+/** Date and time, UTC. */
 function dateTime(t: number) {
   const d = new Date(t);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${hhmm(t)}`;
 }
 
+/** How many letters must be typed: the capitals at the start of the name. */
 function minLen(name: string) { const m = /^[A-Z?]+/.exec(name); return m ? m[0].length : name.length; }
+/** Is this word a short form of the command, with enough letters? */
 function matches(word: string, name: string, min = minLen(name)) {
   const w = word.toUpperCase();
   return w.length >= min && name.toUpperCase().startsWith(w);
@@ -72,6 +82,10 @@ function stayFlag(s: Session, args: string[]): boolean {
   return s.via !== 'netrom';
 }
 
+/**
+ * Join the user to the other end until one leaves. `stay` = back to the node's prompt afterwards; `quiet` = no
+ * "Connected" line; `raw` = pass bytes unchanged.
+ */
 async function runBridge(s: Session, remote: Channel, what: string, stay: boolean, autoCall?: string, quiet = false, raw = s.program): Promise<Result> {
   const { node } = s;
   s.remote = what;
@@ -86,6 +100,10 @@ async function runBridge(s: Session, remote: Channel, what: string, stay: boolea
   return 'ok';
 }
 
+/**
+ * Connect. Tried in this order: a port with a call, a ROSE address, an application of our own, a NET/ROM node, a
+ * fixed link, a station heard.
+ */
 async function doConnect(s: Session, args: string[]): Promise<Result> {
   const { node } = s;
   if (!args.length) { s.say(helpFor('connect')!); return 'ok'; }
@@ -180,6 +198,7 @@ async function doConnect(s: Session, args: string[]): Promise<Result> {
   return 'ok';
 }
 
+/** Call a station on a port for the user. On a shared radio the frequency is set first. */
 async function gatewayAx25(s: Session, port: string, call: string, digis: string[], stay: boolean): Promise<Result> {
   const what = `${call}${digis.length ? ' via ' + digis.join(',') : ''} on ${port}`;
   s.say(`${s.prefix}Trying ${what}... Type ${s.node.cfg.escapeChar} alone on a line to abort`);
@@ -197,6 +216,10 @@ async function gatewayAx25(s: Session, port: string, call: string, digis: string
   }
 }
 
+/**
+ * Telnet. The permission goes by the address the name stands for, and it is that address we connect to. `autoCall` =
+ * an alias to a local program: log them in behind the scenes.
+ */
 async function doTelnet(s: Session, args: string[], autoCall = false): Promise<Result> {
   if (!args.length) { s.say(helpFor('telnet')!); return 'ok'; }
   const stay = stayFlag(s, args);
@@ -231,6 +254,7 @@ async function doTelnet(s: Session, args: string[], autoCall = false): Promise<R
 
 // ---------------------------------------------------------------- lists
 
+/** The NET/ROM nodes: names only, all with "*", or the routes to one. */
 function doNodes(s: Session, args: string[]) {
   const nr = s.node.netrom;
   const list = nr.nodesList();
@@ -256,6 +280,7 @@ function doNodes(s: Session, args: string[]) {
   for (let i = 0; i < cells.length; i += 4) s.say(cells.slice(i, i + 4).join('').trimEnd());
 }
 
+/** The NET/ROM neighbours. */
 function doRoutes(s: Session) {
   const r = s.node.netrom.routesList();
   s.say(`${s.prefix}${s.node.nodeId} Routes:`);
@@ -264,6 +289,7 @@ function doRoutes(s: Session) {
   for (const x of r) s.say(`${pad(x.port, 5)} ${pad(x.call, 11)} ${lpad(x.quality, 4)}${x.locked ? '!' : ' '}${lpad(x.dests, 5)} ${pad(x.link || '-', 11)} ${x.inp3 ? (x.rtt !== null ? `${x.rtt} ms` : 'yes') : '-'}`.trimEnd());
 }
 
+/** Our ROSE address, neighbours and routes. */
 function doRose(s: Session) {
   const r = s.node.rose;
   if (!r.running) { s.say(`${s.prefix}ROSE is not on at this node.`); return; }
@@ -276,6 +302,7 @@ function doRose(s: Session) {
   if (!s.node.cfg.rose.routes.length) s.say('  no routes');
 }
 
+/** The fixed links and the AX.25 links that are up. */
 function doLinks(s: Session) {
   const { node } = s;
   s.say(`${s.prefix}${node.nodeId} Links:`);
@@ -291,6 +318,7 @@ function doLinks(s: Session) {
   }
 }
 
+/** The ports. */
 function doPorts(s: Session) {
   s.say(`${s.prefix}${s.node.nodeId} Interfaces:`);
   s.say('Port  Kind      Up  Description');
@@ -298,6 +326,7 @@ function doPorts(s: Session) {
   s.say('      telnet    ' + (s.node.cfg.telnet.enabled ? `yes port ${s.node.cfg.telnet.port}` : 'no'));
 }
 
+/** AX.25 links, NET/ROM circuits and ROSE calls with their state. */
 function doSessions(s: Session) {
   const { node } = s;
   s.say(`${s.prefix}${node.nodeId} Sessions:`);
@@ -319,6 +348,7 @@ function doSessions(s: Session) {
   }
 }
 
+/** Who is on and what they are doing. */
 function doUsers(s: Session) {
   const list = [...s.node.sessions];
   s.say(`${s.prefix}${s.node.nodeId} Users (${list.length}):`);
@@ -328,6 +358,7 @@ function doUsers(s: Session) {
   }
 }
 
+/** Stations heard, short in columns or `long` with destination and path. */
 function doHeard(s: Session, args: string[], long: boolean) {
   const port = args[0]?.toLowerCase();
   if (port && !s.node.stack.ports.has(port)) { s.say(`${s.prefix}No port ${port}`); return; }
@@ -344,6 +375,7 @@ function doHeard(s: Session, args: string[], long: boolean) {
   s.say('(* = NET/ROM node, times UTC)');
 }
 
+/** The last 20 logins. */
 function doWho(s: Session) {
   s.say(`${s.prefix}Last logins on ${s.node.nodeId}:`);
   for (const e of s.node.store.lastlog.slice(0, 20)) {
@@ -351,6 +383,7 @@ function doWho(s: Session) {
   }
 }
 
+/** Version, uptime, memory and counts. */
 function doStatus(s: Session) {
   const { node } = s;
   const mem = process.memoryUsage();
@@ -364,6 +397,7 @@ function doStatus(s: Session) {
   s.say(`            packets in ${node.netrom.l3In}, out ${node.netrom.l3Out}, forwarded ${node.netrom.l3Fwd}`);
 }
 
+/** A line to another user on the node. `raw` keeps the spaces of the text. */
 function doMsg(s: Session, args: string[], raw: string) {
   if (args.length < 2) { s.say(helpFor('msg')!); return; }
   const to = s.node.findSessions(args[0]);
@@ -373,6 +407,7 @@ function doMsg(s: Session, args: string[], raw: string) {
   s.say(`${s.prefix}Message sent to ${to.map(t => t.call).join(', ')}`);
 }
 
+/** The computer's own ping, four times. It is started without a shell, so the name cannot become a command. */
 async function doPing(s: Session, args: string[]) {
   const host = args[0];
   // not starting with '-': ping would take it as an option
@@ -390,6 +425,7 @@ async function doPing(s: Session, args: string[]) {
   });
 }
 
+/** A name or address in DNS. */
 async function doHost(s: Session, args: string[]) {
   const q = args[0];
   if (!q) { s.say(helpFor('host')!); return; }
@@ -402,6 +438,7 @@ async function doHost(s: Session, args: string[]) {
   } catch (e) { s.say(`${s.prefix}${q}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
 }
 
+/** Ask another host's finger service, with the same permissions as telnet; without a host it is our own user list. */
 async function doFinger(s: Session, args: string[]) {
   if (!args[0]) { doUsers(s); return; }
   const [user, host] = args[0].includes('@') ? args[0].split('@', 2) : ['', args[0]];
@@ -455,6 +492,7 @@ const COMMANDS: Cmd[] = [
   { name: 'Who', fn: s => doWho(s) },
 ];
 
+/** The list of commands, or help for one. The sysop's aliases come first. */
 function help(s: Session, args: string[]) {
   if (args[0]) {
     const a = s.node.cfg.aliases.find(x => matches(args[0], x.name, x.minLen));
@@ -471,6 +509,7 @@ function help(s: Session, args: string[]) {
   s.say('Type the capital letters at least. H <command> for help on one.');
 }
 
+/** Run one line. An alias is put in place first and its command then looked up in the table, never as another alias. */
 export async function runCommand(s: Session, line: string): Promise<Result> {
   const raw = line.trim();
   const args = raw.split(/\s+/);
@@ -500,5 +539,6 @@ export async function runCommand(s: Session, line: string): Promise<Result> {
   return r ?? 'ok';
 }
 
+/** All command names, also hidden ones; for the tests. */
 export const commandNames = () => COMMANDS.map(c => c.name);
 export { parseCall };

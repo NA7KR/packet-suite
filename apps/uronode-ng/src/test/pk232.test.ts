@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Tests
+ * Purpose : The Pactor port against a stand-in PK-232.
+ *
  * PK-232 Pactor port against a stand-in PK-232 in AEA host mode (HPOLL ON): getting it out of
  * host mode and set up, calls in and out, data both ways with changeover, a call that fails.
  */
@@ -33,6 +36,7 @@ import { aeaFrame } from '../transports/pk232';
 
 process.env.URO_QUIET = '1';
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 const until = async (cond: () => boolean, what: string, ms = 10000) => {
   const end = Date.now() + ms;
   while (!cond()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 50)); }
@@ -47,6 +51,7 @@ function fakePk(port: number) {
     onCmd: (_c: string) => {},
   };
   const reply = (b: Buffer | string) => f.sock!.write(aeaFrame(b));
+  /** What the stand-in does with one host-mode frame. */
   const handle = (fr: Buffer) => {
     const head = fr[0];
     if (head === 0x20) {                                 // link data

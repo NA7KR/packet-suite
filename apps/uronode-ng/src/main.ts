@@ -16,9 +16,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Start-up
+ * Purpose : Starts the node, or sets a password from the command line.
+ *
  * URONode-NG entry point.
  *
  *   node dist/main.js [--data DIR]                  start the node
@@ -37,6 +39,7 @@ import { runSession } from './shell/session';
 import { WebConsole } from './web/server';
 import { NodeStats } from './stats';
 
+/** The word after an option on the command line. */
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -91,6 +94,7 @@ export function boot(dataDir: string, onExit: (code: number) => void = code => p
     for (const c of closers) { try { c(); } catch { /* ignore */ } }
     setTimeout(() => { node.stats?.stop(); store.close(); resolve(); }, 1500);
   });
+  /** Stop, then leave. Exit code 75 asks the service or the desktop app to start us again. */
   const shutdown = (restart: unknown = false) => {
     if (node.shuttingDown) return;
     void stop().then(() => onExit(restart === true ? 75 : 0));

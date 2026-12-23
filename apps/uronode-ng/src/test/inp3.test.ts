@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : INP3: link times and routes by time.
+ *
  * INP3: RIF frames byte for byte, and three nodes in a row (A - B - C) on
  * AXUDP with INP3 on and NODES broadcasts off: L3RTT measures the links,
  * RIFs carry the routes, A reaches C over NET/ROM through B, and when C
@@ -60,20 +62,27 @@ test('RIF frames: our encoding, and one built by hand the way BPQ and XRouter se
   assert.equal(many.flatMap(b => parseRif(b)).length, 40);
 });
 
+/** A user at a keyboard: type() is what they type, `out` what they see. */
 class TestChannel extends Channel {
   out = '';
   constructor(call: string) { super(call, 'test', 'local', '\n'); }
+  /** One line and Enter. */
   type(line: string) { this.feed(Buffer.from(line + '\r')); }
+  /** What the node sends to the user. */
   protected sendRaw(b: Buffer) { this.out += b.toString('latin1'); }
+  /** Nothing ever waits. */
   queued() { return 0; }
+  /** The user is gone. */
   disconnect() { this.ended('closed'); }
 }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 15000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 30)); }
 }
 
+/** Settings for one of the two nodes. */
 function nodeConfig(call: string, alias: string, udp: number, peers: [string, number][]): Config {
   const c = defaultConfig();
   c.node.call = call; c.node.alias = alias; c.node.sysopCall = call.replace(/-\d+$/, '');
@@ -88,6 +97,7 @@ function nodeConfig(call: string, alias: string, udp: number, peers: [string, nu
 }
 
 const dirs: string[] = [];
+/** A node in a folder of its own. */
 function start(cfg: Config) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-inp3-'));
   dirs.push(d);

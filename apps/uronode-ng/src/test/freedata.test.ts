@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The FreeDATA port against a stand-in modem.
+ *
  * A FreeDATA port against a stand-in for FreeDATA's socket interface (as in FreeDATA 0.18):
  * "VERSION FREEDATA", extra status lines after CONNECT, "WRONG" for unknown commands, and
  * data that arrives stripped at the edges with a CR added to each piece.
@@ -35,6 +37,7 @@ process.env.URO_QUIET = '1';
 
 const KNOWN = ['CONNECT', 'DISCONNECT', 'MYCALL', 'BW', 'ABORT', 'PUBLIC', 'CWID', 'LISTEN', 'COMPRESSION', 'WINLINK SESSION', 'VERSION'];
 
+/** A stand-in for FreeDATA's socket interface. */
 function fakeFreedata(cmdPort: number) {
   const f = { cmds: [] as string[], wrong: [] as string[], cmd: null as net.Socket | null, data: null as net.Socket | null, rx: '', onCmd: (_l: string) => {} };
   const c = net.createServer(s => {
@@ -60,6 +63,7 @@ function fakeFreedata(cmdPort: number) {
   const say = (l: string) => f.cmd!.write(l + '\r');
   /** the far station's text, delivered as FreeDATA does: the piece plus a CR */
   const air = (t: string) => f.data!.write(Buffer.from(t.trim() + '\r', 'latin1'));
+  /** Wait until something is true; fail with `what` when it takes too long. */
   const until = async (cond: () => boolean, what: string, ms = 8000) => {
     const end = Date.now() + ms;
     while (!cond()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}; data ${JSON.stringify(f.rx)}; cmds ${f.cmds.join(' | ')}`); await new Promise(r => setTimeout(r, 50)); }

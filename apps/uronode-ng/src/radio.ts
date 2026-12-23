@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Radio sharing
+ * Purpose : Lets several ports take turns on one radio, and tunes it on a schedule.
+ *
  * One HF radio shared by several ports (Ports → Radio): VARA HF, ARDOP, FreeDATA, Pactor and
  * packet through Direwolf / SoundModem (KISS) or a 6PACK TNC. All of them listen at once on the
  * same audio; the first one a station connects to gets the radio, and the others stop listening,
@@ -48,6 +50,7 @@ export interface RadioMember {
   release(by: string | null, key?: HoldKey): void;
 }
 
+/** A radio for the Radios page. */
 export interface RadioStatus {
   name: string;
   /** how it is tuned, and whether that is connected */
@@ -65,6 +68,7 @@ export interface RadioStatus {
   error: string;
 }
 
+/** "HH:MM" as minutes since midnight; null when it is not a time. */
 const minutes = (hhmm: string): number | null => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm ?? '').trim());
   return m ? Math.min(24 * 60, Number(m[1]) * 60 + Number(m[2])) : null;
@@ -86,6 +90,7 @@ export function channelOn(ch: RadioChannel, d: Date): boolean {
 export const fmtKhz = (khz: number) => `${(khz / 1000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} MHz`;
 export const channelName = (ch: RadioChannel) => `${fmtKhz(ch.freqKhz)}${ch.label ? ` (${ch.label})` : ''}`;
 
+/** One radio and the ports on it. tick() decides everything; `now` can be replaced by the tests. */
 export class RadioGroup {
   readonly rig: Ptt | null;
   channel: RadioChannel | null = null;
@@ -105,17 +110,21 @@ export class RadioGroup {
     this.rig = cfg ? makePtt(`radio ${name}`, cfg.rigKind, cfg.rigHost, cfg.rigPort, 'tuning') : null;
   }
 
+  /** The schedule; empty when the radio has no settings of its own. */
   get channels(): RadioChannel[] { return this.cfg?.channels ?? []; }
+  /** Time on each channel while scanning, at least 10 s. */
   private get dwellMs() { return Math.max(10, Number(this.cfg?.dwellSec) || 60) * 1000; }
   /** a channel with no ports listed is for every port on the radio */
   private portOn(ch: RadioChannel, port: string) { return !ch.ports?.length || ch.ports.includes(port); }
 
+  /** Connect to the rig control and look every second. */
   start() {
     this.rig?.start();
     this.timer = setInterval(() => this.tick(), 1000);
     this.tick();
   }
 
+  /** Let go of the radio; it stays on the frequency it has. */
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -145,6 +154,7 @@ export class RadioGroup {
     this.setChannel(on.find(c => all.indexOf(c) > at) ?? on[0]);
   }
 
+  /** Go to a channel (null = none on the schedule): hold the ports that are not on it, free the others, and tune. */
   private setChannel(ch: RadioChannel | null) {
     const was = this.channel;
     this.channel = ch;
@@ -175,6 +185,7 @@ export class RadioGroup {
     return this.startTune(ch.freqKhz);
   }
 
+  /** Start one tuning. Nothing else may tune until it is done. */
   private startTune(khz: number): Promise<void> {
     this.lastTry = this.now();
     this.tuningKhz = khz;
@@ -193,6 +204,7 @@ export class RadioGroup {
     if (this.tunedKhz !== ch.freqKhz) throw new Error(this.lastError);
   }
 
+  /** Set frequency and mode. A failure stays in `lastError` and does not throw; tuneForCall() checks the result. */
   private async tune(khz: number) {
     const rig = this.rig!;
     try {
@@ -230,6 +242,10 @@ export class RadioGroup {
     return calling.ready;
   }
 
+  /**
+   * The channel for a call out on this port: the one the radio is on, else one that is on the schedule now, else the
+   * first.
+   */
   private callChannel(port: string): RadioChannel | undefined {
     if (this.channel && this.portOn(this.channel, port)) return this.channel;
     const now = new Date(this.now());
@@ -237,6 +253,7 @@ export class RadioGroup {
     return mine.find(c => channelOn(c, now)) ?? mine[0];
   }
 
+  /** Everything for the Radios page. */
   status(): RadioStatus {
     const now = this.now();
     const onNow = this.channels.filter(c => channelOn(c, new Date(now))).length;

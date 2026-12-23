@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Statistics
+ * Purpose : Records what the node does and answers the Stats page.
+ *
  * Stats page: what the node records (data/stats.db, optionally copied to MySQL) and what the page
  * shows. The log, the archive and the queries are shared with FBB-NG and Chat-NG (packages/common).
  *
@@ -40,6 +42,7 @@ export type { Range } from '@na7kr/packet-common/dist/stats';
 const KIND: Record<string, string> = { axudp: 'AXUDP', 'kiss-tcp': 'RF', sixpack: 'RF', vara: 'VARA', ardop: 'ARDOP', pk232: 'Pactor' };
 const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
 
+/** What the page gets. */
 export interface NodeStatsResult {
   buckets: { logins: number; users: number; circuits: number; rx: number; tx: number; known: number }[];
   totals: { logins: number; users: number; circuits: number; nodes: number; rx: number; tx: number; heard: number; known: number; knownAvg: number };
@@ -52,12 +55,14 @@ export interface NodeStatsResult {
   heard: { k: string; n: number }[];
 }
 
+/** Joins the node to the shared statistics (packages/common). */
 export class NodeStats {
   readonly log: StatLog;
   readonly archive: StatsArchive;
   readonly engine: StatsEngine<NodeStatsResult>;
   private seen = new Map<string, { rx: number; tx: number }>();
 
+  /** Opens the log, tells the engine which numbers this page needs, and hooks into the node. */
   constructor(private node: Node, dataDir: string) {
     this.log = new StatLog(path.join(dataDir, 'stats.db'));
     this.archive = new StatsArchive(this.log, () => node.cfg.mysql, () => node.call, bus);
@@ -102,9 +107,12 @@ export class NodeStats {
   }
   private timers: NodeJS.Timeout[] = [];
 
+  /** Start copying to MySQL, when that is set. */
   start() { this.archive.start(); }
+  /** Write what is left and close. */
   stop() { for (const t of this.timers) clearTimeout(t); this.archive.stop(); this.log.close(); }
 
+  /** The page for a period. Only a sysop's page shows who was on. */
   get(range: Range, sysop: boolean) { return this.engine.get(range, sysop); }
 
   /** How a login came in, from runSession's via and from ("vhf via N7XYZ-1", "hf (VARA)"). */
@@ -117,8 +125,10 @@ export class NodeStats {
     return this.log.add('login', base(call), KIND[kind] ?? (kind || 'RF'), port);
   }
 
+  /** Add how long the login lasted. */
   logout(id: number) { this.log.end(id); }
 
+  /** Log a NET/ROM circuit; an outgoing one only once it is up. */
   private circuit(c: NrCircuit) {
     let id = 0;
     const open = () => { if (!id) id = this.log.add('circuit', base(c.user), c.remoteNode, c.outgoing ? 'out' : 'in'); };
@@ -151,11 +161,13 @@ export class NodeStats {
     return out;
   }
 
+  /** Log how many nodes each partner gives us now. */
   sampleNodes(t = Date.now()) {
     for (const [call, x] of this.partnerNodes()) this.log.add('nodes', call, x.ports.join(',').slice(0, 40), '', x.n, x.best, t);
     this.log.add('nodes', '', '', '', this.node.netrom.dests.size, 0, t);
   }
 
+  /** Log the frames since the last time. */
   private sampleFrames() {
     const ports: { name: string; kind: string; rx: number; tx: number }[] = [];
     for (const p of this.node.stack.ports.values()) ports.push({ name: p.name, kind: p.cfg.kind, rx: p.rxFrames, tx: p.txFrames });

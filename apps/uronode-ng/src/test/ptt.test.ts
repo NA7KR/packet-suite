@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Tests
+ * Purpose : Keying the radio through HRD and rigctld, with the safety cut-off.
+ *
  * VARA HF can't key the radio: the VARA port keys it on VARA's PTT ON / OFF
  * through HRD (TCP 7809, v5 framing) or Hamlib rigctld, and unkeys it if
  * PTT OFF never comes or VARA goes away.
@@ -30,6 +33,7 @@ import type { PortConfig } from '../config';
 
 process.env.URO_QUIET = '1';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Wait until something is true; fail with `what` when it takes too long. */
 const until = async (cond: () => boolean, what: string, ms = 5000) => {
   const end = Date.now() + ms;
   while (!cond()) { if (Date.now() > end) throw new Error(`timeout: ${what}`); await sleep(20); }

@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+/*
+ * Part of : Ports
+ * Purpose : ARDOP (ardopcf) as a node port.
  *
-/*
-/*
  * ARDOP (ardopcf, the free sound-card modem used by Winlink and BPQ) as a node port.
  *
  * Like VARA it carries one connected (ARQ) session at a time, and the node talks to it over
@@ -34,6 +36,10 @@ import { VaraPort } from './vara';
 import type { ChannelKind } from '../channel';
 import { bus } from '../bus';
 
+/**
+ * A VARA port with ardopcf's own words for the same things. Only what differs is here; sessions, holding and keying
+ * are in vara.ts.
+ */
 export class ArdopPort extends VaraPort {
   override readonly channelKind: ChannelKind = 'ardop';
   protected override label = 'ARDOP';
@@ -45,6 +51,10 @@ export class ArdopPort extends VaraPort {
   /** ardopcf's protocol state: DISC, ISS (sending), IRS (receiving), IDLE ... */
   state = '';
 
+  /**
+   * ardopcf forgets everything at INITIALIZE, so the calls, bandwidth and time-out are sent again on every
+   * connection. LISTEN comes last.
+   */
   protected override hello() {
     const [mine, ...aux] = this.myCalls;
     this.send('INITIALIZE');
@@ -57,12 +67,16 @@ export class ArdopPort extends VaraPort {
     this.send(this.listenCmd(this.listening));
   }
 
+  /** Answer calls or not. */
   protected override listenCmd(on: boolean) { return `LISTEN ${on ? 'TRUE' : 'FALSE'}`; }
 
+  /** Why this path cannot be used; '' = it can. */
   protected override digiProblem(digis: string[]): string { return digis.length ? 'ARDOP cannot go via digipeaters' : ''; }
 
+  /** The command that calls a station. The from-call is always MYCALL. */
   protected override connectCmd(_from: string, target: string) { return `ARQCALL ${target} ${this.cfg.arqRepeats || 10}`; }
 
+  /** To the data port. */
   override sendData(b: Buffer) {
     // frames of up to 2000 bytes, each with its length in front
     for (let i = 0; i < b.length; i += 2000) {
@@ -73,6 +87,7 @@ export class ArdopPort extends VaraPort {
     }
   }
 
+  /** From the data port: take whole blocks out of the stream. Only ARQ blocks belong to the session. */
   protected override onDataBytes(d: Buffer) {
     this.rxBuf = Buffer.concat([this.rxBuf, d]);
     while (this.rxBuf.length >= 2) {
@@ -89,6 +104,7 @@ export class ArdopPort extends VaraPort {
     }
   }
 
+  /** One line from the command port. What VARA has too is left to vara.ts. */
   protected override onLine(line: string) {
     const [word, ...rest] = line.split(/\s+/);
     switch (word.toUpperCase()) {
@@ -119,6 +135,7 @@ export class ArdopPort extends VaraPort {
     }
   }
 
+  /** Also shows ardopcf's state. */
   override detail() {
     return super.detail() + (this.state && this.state !== 'DISC' ? ` · ${this.state}` : '');
   }

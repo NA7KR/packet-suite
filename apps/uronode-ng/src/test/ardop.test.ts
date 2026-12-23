@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Tests
+ * Purpose : The ARDOP port against a stand-in ardopcf.
+ *
  * ARDOP port against a stand-in ardopcf (framed data port), sharing one radio with a VARA port:
  * calls in and out, a call that fails, and the two ports taking turns on the radio.
  */
@@ -32,6 +35,7 @@ import { Store } from '../store';
 
 process.env.URO_QUIET = '1';
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 const until = async (cond: () => boolean, what: string, ms = 8000) => {
   const end = Date.now() + ms;
   while (!cond()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 50)); }

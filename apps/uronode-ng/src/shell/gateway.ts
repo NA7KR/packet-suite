@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Outgoing connections
+ * Purpose : Connects a user onward and passes the traffic both ways.
+ *
  * Outgoing connections for a user (AX.25, NET/ROM, telnet) and the bridge
  * that joins the user's channel to them.
  */
@@ -41,6 +43,7 @@ export function gatewayCall(node: Node, user: string): string {
   return c === node.call ? node.call : c;
 }
 
+/** An AX.25 connection for a user. */
 export async function ax25Out(node: Node, user: string, port: string, target: string, digis: string[]): Promise<Channel> {
   let from = gatewayCall(node, user);
   // two users with the same base call on at once: fall back to the node's call
@@ -50,11 +53,13 @@ export async function ax25Out(node: Node, user: string, port: string, target: st
   return new Ax25Channel(link);
 }
 
+/** A NET/ROM circuit for a user; the far node sees their call. */
 export async function netromOut(node: Node, user: string, dest: string): Promise<Channel> {
   const c = await node.netrom.connect(dest, user);
   return new NetromChannel(c, c.remoteNode);
 }
 
+/** A ROSE call for a user. */
 export async function roseOut(node: Node, user: string, call: string, address: string): Promise<Channel> {
   return new RoseChannel(await node.rose.connect(user, call, address));
 }
@@ -66,17 +71,20 @@ export function isLocalAddress(ip: string): boolean {
   return a === 10 || a === 127 || a === 44 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
+/** The address of a host name; an address is given back as it is. */
 export async function resolveHost(host: string): Promise<string> {
   if (net.isIP(host)) return host;
   return (await dns.lookup(host)).address;
 }
 
+/** A telnet connection for a user. */
 export async function telnetOut(host: string, port: number, user: string): Promise<Channel> {
   const ch = await telnetConnect(host, port, user);
   ch.eol = '\r\n';
   return ch;
 }
 
+/** How bridge() behaves. */
 export interface BridgeOpts {
   /** the user typed this alone on a line: drop the far end */
   escape: string;
@@ -101,6 +109,7 @@ export async function bridge(user: Channel, remote: Channel, o: BridgeOpts): Pro
   let seen = '';
   let wake: () => void = () => {};
   const stopped = new Promise<void>(r => { wake = r; });
+  /** The first reason counts. */
   const finish = (r: 'remote' | 'user' | 'escape' | 'idle') => { if (!result) result = r; wake(); };
   const esc = o.escape;
   const escText = esc.length === 1 && esc.charCodeAt(0) < 32 ? '^' + String.fromCharCode(esc.charCodeAt(0) + 64) : esc;
@@ -195,6 +204,7 @@ async function rawBridge(user: Channel, remote: Channel, idleMin: number, autoCa
     if (Date.now() - last > idleMin * 60_000 && !result) { finish('idle'); remote.disconnect(); }
   }, 15_000) : null;
   let seen = '';
+  /** One direction. The other end is hung up when this one closes. */
   const pipe = async (from: Channel, to: Channel, side: 'remote' | 'user') => {
     for (;;) {
       const b = await from.readSome();

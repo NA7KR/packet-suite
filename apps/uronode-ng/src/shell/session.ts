@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : User sessions
+ * Purpose : Login, greeting and prompt of one user.
+ *
  * A user on the node: login (callsign, and a password over telnet), the
  * greeting, then the command prompt until they leave.
  */
@@ -30,8 +32,10 @@ import { runCommand } from './commands';
 import { SOFTWARE, VERSION } from '../node';
 import type { Node } from '../node';
 
+/** The way a user came in. It decides whether a password is asked and which end of the text conventions is used. */
 export type Via = 'ax25' | 'netrom' | 'rose' | 'telnet' | 'web';
 
+/** One user on the node. `sysop` is only ever true after a password. */
 export class Session {
   call = '';
   state = 'login';
@@ -44,10 +48,13 @@ export class Session {
   /** a program on a trusted host (the BBS forwarding through the node): its connects pass bytes unchanged */
   program = false;
 
+  /** `from` is shown to others: the port and path, the node, or the address. */
   constructor(readonly node: Node, readonly ch: Channel, readonly via: Via, readonly from: string, public sysop = false) {}
 
+  /** The account, made now if there is none. */
   user(): User { return this.node.store.ensureUser(this.call); }
 
+  /** Where they may connect to: all for a sysop, else the user's own settings over the node's. */
   perms(): Perms {
     const d = this.node.cfg.perms;
     if (this.sysop) return { rf: true, netrom: true, telnetLocal: true, telnetInternet: true };
@@ -58,15 +65,22 @@ export class Session {
   /** NET/ROM users get node replies prefixed with ALIAS:CALL} and no prompt, as on other nodes */
   get prefix() { return this.via === 'netrom' ? `${this.node.nodeId}} ` : ''; }
 
+  /** One or more lines to the user. */
   say(text: string) { this.ch.writeLine(text); }
 
+  /** What they are doing, for the user list and the console. */
   setState(s: string) { this.state = s; this.ch.setState(s); bus.emit('sessions:changed'); }
 
+  /** The session for the web console. */
   info() {
     return { call: this.call, via: this.via, from: this.from, state: this.state, started: this.started, idle: Date.now() - this.lastCmd, remote: this.remote, sysop: this.sysop, channel: this.ch.id };
   }
 }
 
+/**
+ * Who is it, and may they come in? `presetCall` = the call is known from the radio, the circuit or the web sign-in.
+ * False = hang up.
+ */
 async function login(s: Session, presetCall?: string): Promise<boolean> {
   const { node, ch } = s;
   const cfg = node.cfg;
@@ -121,6 +135,7 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
   return true;
 }
 
+/** One user from login to goodbye. Whatever goes wrong, the session is taken off the list and the channel closed. */
 export async function runSession(node: Node, ch: Channel, via: Via, from: string, call?: string, sysop = false): Promise<void> {
   const s = new Session(node, ch, via, from, sysop);
   ch.setState('login');

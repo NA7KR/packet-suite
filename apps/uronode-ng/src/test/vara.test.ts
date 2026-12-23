@@ -15,8 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
+ */
 /*
+ * Part of : Tests
+ * Purpose : The VARA port against a stand-in VARA.
+ *
  * VARA port against a stand-in VARA program (command port + data port, as in
  * VARA's TNC commands document): a station calling the node gets the node
  * prompt, a user's "C vara <call>" makes VARA call out, and either end hangs up.
@@ -52,6 +55,7 @@ function fakeVara(cmdPort: number) {
   }).listen(cmdPort, '127.0.0.1');
   const d = net.createServer(s => { f.data = s; s.on('data', x => { f.rx += x.toString('latin1'); }); }).listen(cmdPort + 1, '127.0.0.1');
   const say = (l: string) => f.cmd!.write(l + '\r');
+  /** Wait until something is true; fail with `what` when it takes too long. */
   const until = async (cond: () => boolean, what: string, ms = 8000) => {
     const end = Date.now() + ms;
     while (!cond()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}; data so far: ${JSON.stringify(f.rx)}; cmds ${f.cmds.join(' | ')}`); await new Promise(r => setTimeout(r, 50)); }

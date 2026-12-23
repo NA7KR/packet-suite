@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : The Winlink gateway against a stand-in Winlink server.
+ *
  * Winlink RMS gateway: the secure login response, the CMS login dialog with a stand-in CMS,
  * byte-for-byte passing, failures, and an AX.25 station connecting to the gateway call of
  * another node over AXUDP.
@@ -36,16 +38,23 @@ import { Channel } from '../channel';
 import { Ax25Channel } from '../channels';
 import { boot } from '../main';
 
+/** A station at the gateway: push() is what it sends, all() what it gets. */
 class Pipe extends Channel {
   got: Buffer[] = [];
   constructor(call: string) { super(call, 'test', 'local', '\r'); }
+  /** Bytes from the station. */
   push(b: Buffer) { this.feed(b); }
+  /** Bytes to the station. */
   protected sendRaw(b: Buffer) { this.got.push(Buffer.from(b)); }
+  /** Nothing ever waits. */
   queued() { return 0; }
+  /** The station is gone. */
   disconnect() { this.ended('closed'); }
+  /** Everything the station got. */
   all() { return Buffer.concat(this.got); }
 }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 5000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 15)); }
@@ -78,6 +87,7 @@ function fakeCms(password: string) {
   return { srv, seen, echoed: () => echoed };
 }
 
+/** Settings with the gateway on and the stand-in as Winlink. */
 function cfgFor(port: number, password = 'GwPass1'): Config {
   const c = defaultConfig();
   c.node.call = 'TEST-3'; c.node.locator = 'CN85';

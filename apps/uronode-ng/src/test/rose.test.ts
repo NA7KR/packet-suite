@@ -15,9 +15,11 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- *
  */
 /*
+ * Part of : Tests
+ * Purpose : ROSE packets, and calls between two nodes.
+ *
  * ROSE: the packets against the example in F6BVP's specification, two nodes on this computer linked by AXUDP,
  * and a bare neighbour that sends exactly the packets we choose.
  */
@@ -38,21 +40,28 @@ process.env.URO_QUIET = '1';
 const EXAMPLE = Buffer.from(('10020b aa 2080178520 2080175520 2d 0000 7fc002 000f c91120470011 0a 2080178520 46364b4b522d38'
   + ' cb1120470011 0a 2080175520 46364256502d33').replace(/ /g, ''), 'hex');
 
+/** A user at a keyboard: type() is what they type, `out` what they see. */
 class TestChannel extends Channel {
   out = '';
   constructor(call: string) { super(call, 'test', 'local', '\n'); }
+  /** One line and Enter. */
   type(line: string) { this.feed(Buffer.from(line + '\r')); }
+  /** What the node sends to the user. */
   protected sendRaw(b: Buffer) { this.out += b.toString('latin1'); }
+  /** Nothing ever waits. */
   queued() { return 0; }
+  /** The user is gone. */
   disconnect() { this.ended('closed'); }
 }
 
+/** Wait until something is true; fail with `what` when it takes too long. */
 async function until(fn: () => boolean, ms = 8000, what = 'condition') {
   const end = Date.now() + ms;
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 15)); }
 }
 
 const ADDR_A = '3100503001', ADDR_B = '3100503002';
+/** Settings for node 1 or node 2. */
 function config(n: 1 | 2): Config {
   const o = n === 1 ? 2 : 1;
   const c = defaultConfig();
@@ -69,6 +78,7 @@ function config(n: 1 | 2): Config {
 }
 
 const dirs: string[] = [];
+/** A node in a folder of its own. */
 function start(cfg: Config) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-rose-'));
   dirs.push(d);
