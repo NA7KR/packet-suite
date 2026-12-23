@@ -121,6 +121,9 @@ its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` u
 ### Mail, spots and logging
 
 - **Mail**: `minibbs.ts` talks to the BBS, `maillist.ts` decides what is wanted and stores it. FBB-NG sends compressed (`lzhuf.ts`).
+  Deleting personal mail that was read puts its number in `kills` in the connection's Mail file. The next connect sends `K n`
+  for each, before the listing and also without "On connect". A number leaves `kills` only when `killAnswer()` understood
+  the BBS's answer, so a node prompt or a lost link loses nothing. Bulletins and other people's mail are never killed.
 - **DX cluster**: `clusterwin.ts` opens the window; `nativecluster.ts` holds the link and watch list; `dxc/` reads spots
   and looks up countries. A click on a spot goes through `tune.ts` to the radio.
 - **Logging**: `core.ts` writes the ADIF log, then sends the contact on: HRD Logbook over UDP (`adif.ts`), World Radio League
@@ -192,6 +195,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
 | `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
+| `maillist.ts`, `minibbs.ts` | What is downloaded, and what is **killed on the BBS** | `mail`, `scripts/mail-kill-test.js` |
 | `session.ts` | Terminal, login, YAPP and the mini BBS | `mail`, `yapp`, `scripts/smoke.js` |
 | `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
 | `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
@@ -479,6 +483,7 @@ are screens in `src/renderer`.
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
+| [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |

@@ -23,13 +23,14 @@
  * Mini BBS: on a connected BBS session, list the messages, keep the list, and download
  * personal mail, messages matching the user's TO / subject rules, and picked messages.
  * FBB-NG (SID [FBBNG-…]) sends them compressed with RC (one FBB B1 LZHUF block each);
- * other BBSs are read with R. Downloaded text goes through the 7PLUS collector, so
- * 7PLUS parts in mail become files by themselves.
+ * other BBSs are read with R. Before that, personal mail the user read and deleted here is
+ * killed on the BBS (K). Downloaded text goes through the 7PLUS collector, so 7PLUS parts in
+ * mail become files by themselves.
  */
 import { EventEmitter } from 'node:events';
 import type { MailEvent, MailState } from '../shared/types';
 import type { Session } from './session';
-import { MailStore, parseListing, toDownload } from './maillist';
+import { MailStore, killAnswer, parseListing, toDownload } from './maillist';
 import { SevenPlusStream, SevenPlusStore, PartEvent } from './collector';
 import { lzhufDecode } from './lzhuf';
 
@@ -133,14 +134,42 @@ export class MiniBbs extends EventEmitter {
     });
   }
 
-  /** List, then download. Safe to call again while running (ignored). */
-  async run(s: Session, why: 'connect' | 'user' = 'user'): Promise<void> {
+  /** Kill what the user read and deleted here. A message leaves the queue only when the BBS has answered for it. */
+  private async sendKills(s: Session, st: MailState, check: () => void): Promise<number> {
+    const nums = [...(st.kills ?? [])];
+    if (!nums.length) return 0;
+    this.status(st, `deleting ${nums.length} on the BBS…`, true, s);
+    let killed = 0;
+    for (const n of nums) {
+      check();
+      if (!st.kills?.includes(n)) continue;   // the user changed their mind meanwhile
+      const a = killAnswer((await this.command(s, `K ${n}`)).toString('latin1'));
+      if (!a) { s.notice(`Mail: no clear answer to "K ${n}"; will try again next time`, 'warn'); break; }
+      st.kills = (st.kills ?? []).filter(x => x !== n);
+      if (a === 'refused') s.notice(`Mail: the BBS would not delete message ${n}`, 'warn');
+      else { const row = st.rows.find(x => x.num === n); if (row) row.ts = row.ts[0] + 'K'; }
+      if (a === 'killed') killed++;
+      this.store.save(st);
+    }
+    return killed;
+  }
+
+  /** Kill, list, then download (killsOnly: just the first). Safe to call again while running (ignored). */
+  async run(s: Session, why: 'connect' | 'user' = 'user', killsOnly = false): Promise<void> {
     if (this.busy.has(s.id) || !s.connected) return;
     this.busy.add(s.id);
     this.stopFlag.delete(s.id);
     const st = this.store.get(s.profile.id, s.profile.name);
     const check = () => { if (this.stopFlag.has(s.id)) throw new Stopped(); if (!s.connected) throw new Error('link closed'); };
     try {
+      const killed = await this.sendKills(s, st, check);
+      const gone = killed ? `${killed} deleted on the BBS` : '';
+      if (killsOnly) {
+        this.status(st, gone ? `✔ ${gone}` : 'nothing deleted on the BBS', false, s);
+        if (why === 'connect') s.writeCmd('');
+        return;
+      }
+      check();
       const greet = s.greetingText();
       const fbbng = /\[FBBNG-/i.test(greet);
       const fbbFamily = fbbng || /\[FBB-/i.test(greet);
@@ -202,7 +231,7 @@ export class MiniBbs extends EventEmitter {
       }
       this.store.save(st);
       const saved = plain > wire && wire > 0 ? ` — ${(wire / 1024).toFixed(1)} kB on the link for ${(plain / 1024).toFixed(1)} kB of text` : '';
-      this.status(st, got ? `✔ ${got} downloaded${saved}` : `✔ list up to date (${st.rows.length} messages)`, false, s);
+      this.status(st, (got ? `✔ ${got} downloaded${saved}` : `✔ list up to date (${st.rows.length} messages)`) + (gone && `, ${gone}`), false, s);
       if (why === 'connect') s.writeCmd('');   // fresh prompt for the user
     } catch (e) {
       this.status(st, e instanceof Stopped ? 'stopped' : `stopped: ${(e as Error).message}`, false, s);
@@ -226,13 +255,18 @@ export class MiniBbs extends EventEmitter {
     st.flush();
   }
 
-  /** After connecting: wait for the first BBS prompt (login done), then run. */
+  /** After connecting: wait for the first BBS prompt (login done), then run. Without "On connect" only waiting deletes are sent. */
   async whenReady(s: Session) {
+    const pending = () => !!this.store.get(s.profile.id, s.profile.name).kills?.length;
+    if (!s.profile.mailAuto && !pending()) return;
     const t0 = Date.now();
     while (Date.now() - t0 < 90_000) {
       await sleep(500);
       if (!s.connected) return;
-      if (Date.now() - s.lastRx > 1500 && atPrompt(s.tailText())) { await this.run(s, 'connect'); return; }
+      if (Date.now() - s.lastRx > 1500 && atPrompt(s.tailText())) {
+        if (s.profile.mailAuto || pending()) await this.run(s, 'connect', !s.profile.mailAuto);
+        return;
+      }
     }
   }
 }
