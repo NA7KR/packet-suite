@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.45. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.46. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents

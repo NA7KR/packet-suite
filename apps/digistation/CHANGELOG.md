@@ -1,6 +1,6 @@
 # Release notes
 
-## Not released yet
+## 0.1.46 — 2026-12-24
 
 ### Added
 - **Auto ALC**, a switch beside the TX level on every mode screen, off at first. While DigiStation
