@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Received and Sent in the Mail window.** Two new filters beside *Personal*: personal mail to your call, and from your call.
+
+### Fixed
+- **Mail deleted on the BBS leaves the list.** It used to stay there, marked "gone". A message you still have a
+  downloaded copy of stays until you delete the copy.
+
 ## 0.1.46 — 2026-12-24
 
 ### Added

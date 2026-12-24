@@ -25,10 +25,8 @@
  * Personal mail for the user's call is always downloaded.
  */
 import type { MailRow, MailView, PacketApi, Profile } from '../shared/types';
+import { isKilled, isPersonal, listedRows, type MailFilter } from '../shared/mailrows.js';
 import { h, toast } from './ui.js';
-
-/** Which messages the list shows. */
-type Filter = 'all' | 'wanted' | 'got' | 'unread' | 'bulletins' | 'personal';
 
 let current: { dlg: HTMLDialogElement; profileId: string; refresh: () => Promise<void>; status: HTMLElement; busy: (b: boolean) => void } | null = null;
 
@@ -44,7 +42,7 @@ export function mailEvent(e: { profileId: string; status: string; busy: boolean 
 export async function openMail(api: PacketApi, sessionId: string | null, profile: Profile, mycall: string) {
   current?.dlg.close();
   let view: MailView = await api.mailView(profile.id);
-  let filter: Filter = 'all';
+  let filter: MailFilter = 'all';
   let search = '';
   let reading: number | null = null;
 
@@ -89,7 +87,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   /** TO values in the list with counts: one click makes it a rule (the "build list of TO") */
   function drawSeen() {
     const counts = new Map<string, number>();
-    for (const row of view.rows) if (row.ts[0] === 'B') counts.set(row.to, (counts.get(row.to) ?? 0) + 1);
+    for (const row of listedRows(view)) if (row.ts[0] === 'B') counts.set(row.to, (counts.get(row.to) ?? 0) + 1);
     const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40);
     seenBox.replaceChildren(
       h('span', { class: 'note' }, top.length ? 'Bulletin TO seen in this list — click to download them automatically:' : ''),
@@ -102,20 +100,19 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
 
   /** Deleted here, and waiting to be killed on the BBS. `kills` is missing in lists from before 0.1.45. */
   const killing = (n: number) => !!view.kills?.includes(n);
-  /** The last column: deleting (with Keep), downloaded, gone from the BBS, or why it will be downloaded. */
+  /** The last column: deleting (with Keep), downloaded, or why it will be downloaded. */
   const badge = (r: MailRow) => {
     if (killing(r.num)) return h('span', {}, h('span', { class: 'badge', title: 'Will be deleted on the BBS the next time you connect' }, 'deleting'), ' ',
       h('button', { type: 'button', title: 'Do not delete it on the BBS; download it again', onclick: async () => { view = await api.mailPick(profile.id, [r.num], true); draw(); } }, 'Keep'));
     if (view.got[r.num]) return h('span', { class: `badge got ${view.got[r.num].read ? '' : 'unread'}`, title: view.got[r.num].compressed ? 'Downloaded compressed' : 'Downloaded' }, view.got[r.num].read ? '✔' : '● new');
-    if (/K/.test(r.ts.slice(1))) return h('span', { class: 'badge gone' }, 'gone');
     const w = view.want[r.num];
     return w ? h('span', { class: `badge want ${w}`, title: 'Downloads next time' }, { mine: 'mine', to: 'TO', subject: 'subject', pick: 'picked' }[w]) : null;
   };
 
-  /** The messages that fit the filter and the search. */
+  /** The messages that fit the filter and the search. Ones deleted on the BBS, with no copy here, are left out. */
   function rowsShown() {
     const q = search.toLowerCase();
-    return view.rows.filter(r => {
+    return listedRows(view).filter(r => {
       if (q && !`${r.num} ${r.to} ${r.at} ${r.from} ${r.subject}`.toLowerCase().includes(q)) return false;
       switch (filter) {
         case 'wanted': return !!view.want[r.num] && !view.got[r.num] && !killing(r.num);
@@ -123,6 +120,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
         case 'unread': return !!view.got[r.num] && !view.got[r.num].read;
         case 'bulletins': return r.ts[0] === 'B';
         case 'personal': return r.ts[0] !== 'B';
+        case 'received': case 'sent': return isPersonal(r, filter, mycall);
         default: return true;
       }
     });
@@ -132,7 +130,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   function drawTable() {
     const rows = rowsShown().slice(0, 500);
     const pick = (r: MailRow) => {
-      if (view.got[r.num] || killing(r.num) || /K/.test(r.ts.slice(1))) return h('span');
+      if (view.got[r.num] || killing(r.num)) return h('span');
       const forced = view.want[r.num] && view.want[r.num] !== 'pick';
       const cb = h('input', { type: 'checkbox', checked: !!view.want[r.num], disabled: !!forced, title: forced ? 'Downloads by your rules' : 'Download this one',
         onchange: async () => { view = await api.mailPick(profile.id, [r.num], cb.checked); draw(); } }) as HTMLInputElement;
@@ -157,8 +155,9 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
         return tr;
       }))));
     const n = Object.keys(view.got).length;
-    const waiting = view.rows.filter(r => view.want[r.num] && !view.got[r.num] && !killing(r.num)).length;
-    countNote.textContent = `${view.rows.length} in the list · ${n} downloaded · ${waiting} to download${view.kills?.length ? ` · ${view.kills.length} to delete on the BBS` : ''}${view.compressed ? ' · this BBS sends compressed' : ''}`;
+    const listed = listedRows(view);
+    const waiting = listed.filter(r => view.want[r.num] && !view.got[r.num] && !killing(r.num)).length;
+    countNote.textContent = `${listed.length} in the list · ${n} downloaded · ${waiting} to download${view.kills?.length ? ` · ${view.kills.length} to delete on the BBS` : ''}${view.compressed ? ' · this BBS sends compressed' : ''}`;
   }
 
   let order: number[] = [];
@@ -169,7 +168,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
     reading = num;
     const r = view.rows.find(x => x.num === num);
     const i = order.indexOf(num);
-    const onBbs = r?.ts[0] === 'P' && view.want[num] === 'mine' && !/K/.test(r.ts.slice(1));
+    const onBbs = r?.ts[0] === 'P' && view.want[num] === 'mine' && !isKilled(r);
     const step = (d: number) => { const n = order[i + d]; if (n !== undefined) void read(n); };
     reader.replaceChildren(
       h('div', { class: 'reader-bar' },
@@ -189,7 +188,7 @@ export async function openMail(api: PacketApi, sessionId: string | null, profile
   function draw() { drawRules(); drawSeen(); if (reading === null) drawTable(); }
   async function refresh() { view = await api.mailView(profile.id); busy(view.busy); draw(); }
 
-  const filters: [Filter, string][] = [['all', 'All'], ['wanted', 'To download'], ['got', 'Downloaded'], ['unread', 'Unread'], ['bulletins', 'Bulletins'], ['personal', 'Personal']];
+  const filters: [MailFilter, string][] = [['all', 'All'], ['wanted', 'To download'], ['got', 'Downloaded'], ['unread', 'Unread'], ['bulletins', 'Bulletins'], ['personal', 'Personal'], ['received', 'Received'], ['sent', 'Sent']];
   const filterBox = h('div', { class: 'seg' }, ...filters.map(([f, label]) => h('button', { type: 'button', class: f === filter ? 'sel' : '',
     onclick: (e: Event) => { filter = f; for (const b of filterBox.children) b.classList.remove('sel'); (e.target as HTMLElement).classList.add('sel'); drawTable(); } }, label)));
   const searchBox = h('input', { type: 'search', placeholder: 'Search call, TO, subject…', oninput: () => { search = searchBox.value; drawTable(); } }) as HTMLInputElement;

@@ -799,7 +799,6 @@ body.login-page, body.files-page { overflow: auto; }
 .badge.got { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 .badge.want { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .badge.want.mine { color: var(--ok); }
-.badge.gone { color: var(--faint); }
 .mail-reader { flex: 1; overflow: auto; padding: 0 18px 14px; display: flex; flex-direction: column; }
 .mail-reader.hidden, .mail-table.hidden, .mail-actions .hidden { display: none; }
 .reader-bar { display: flex; gap: 10px; align-items: center; padding: 6px 0; position: sticky; top: 0; background: var(--panel); }

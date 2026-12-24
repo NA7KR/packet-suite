@@ -23,6 +23,8 @@
  * The Mail window of the real app against a small BBS in this script: download, disconnect,
  * read and delete offline, take one back with Keep, then connect again ("On connect" is off).
  *
+ * The killed message leaves the list, and Received and Sent show the right mail.
+ *
  *   npx electron scripts/mail-kill-test.js [screenshot folder]
  */
 const { app, BrowserWindow } = require('electron');
@@ -45,7 +47,7 @@ fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
 }));
 
 /** The BBS's messages, and every command it was sent. */
-const mail = new Map([[1, 'P N0CALL first'], [2, 'P N0CALL second'], [3, 'B WW bulletin']]);
+const mail = new Map([[1, 'P N0CALL first'], [2, 'P N0CALL second'], [3, 'B WW bulletin'], [4, 'P N2MH third N0CALL']]);
 const seen = [];
 net.createServer(sock => {
   sock.on('error', () => {});
@@ -60,7 +62,7 @@ net.createServer(sock => {
       const [c, n] = line.split(' ');
       const has = mail.has(Number(n));
       if (c === 'B') { sock.end('73\r'); return; }
-      if (c === 'L') send([...mail].map(([i, t]) => { const [type, to, subject] = t.split(' '); return `${i} ${type}N 20 ${to} K7EK 23-Nov ${subject}\r`; }).join(''));
+      if (c === 'L') send([...mail].map(([i, t]) => { const [type, to, subject, from = 'K7EK'] = t.split(' '); return `${i} ${type}N 20 ${to} ${from} 23-Nov ${subject}\r`; }).join(''));
       else if (c === 'R') send(has ? `From: K7EK\rText of message ${n}\r` : `Message ${n} not found\r`);
       else if (c === 'K') { mail.delete(Number(n)); send(has ? `Message #${n} Killed\r` : `Message ${n} not found\r`); }
       else send('');
@@ -143,7 +145,14 @@ app.whenReady().then(async () => {
   await sleep(2500);
   if (seen.join() !== 'K 1' || !mail.has(2) || !mail.has(3)) throw new Error('not just "K 1"');
   await openMail();
-  await until('"gone"', async () => /gone/.test(await rowText('first')));
+  await until('the list', () => js(`!!${row('second')}`));
+  if (await js(`!!${row('first')}`)) throw new Error('the message deleted on the BBS is still in the list');
+  // Received has the mail to this station, Sent has the mail from it
+  await js(`${button('Received')}.click()`);
+  if (!(await js(`!!${row('second')} && !${row('third')} && !${row('bulletin')}`))) throw new Error('wrong messages under Received');
+  await js(`${button('Sent')}.click()`);
+  if (!(await js(`!!${row('third')} && !${row('second')} && !${row('bulletin')}`))) throw new Error('wrong messages under Sent');
+  await js(`${button('All')}.click()`);
   await shot('mail-gone.png');
   console.log('MAIL KILL OK');
   app.exit(0);

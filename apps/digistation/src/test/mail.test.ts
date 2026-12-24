@@ -36,6 +36,7 @@ import { lzhufEncode } from '../main/lzhuf';
 import { Session } from '../main/session';
 import { SevenPlusStore } from '../main/collector';
 import { encode7plus } from '../main/sevenplus';
+import { isPersonal, listedRows } from '../shared/mailrows';
 import type { MailState, Profile, Settings } from '../shared/types';
 
 test('list lines from FBB-NG, F6FBB and BPQ', () => {
@@ -65,6 +66,24 @@ test('what to download: my personal mail, TO and subject rules, picks; not what 
   ].join('\n'));
   const st: MailState = { profileId: 'x', title: '', lastNum: 0, rows, rules: { to: ['WW'], subjects: ['ax25'] }, picks: [7], got: { 3: { file: '', ts: 0, read: false, compressed: false } }, lastRefresh: 0, compressed: false };
   assert.deepEqual(toDownload(st, 'K7ME'), [1, 4, 7, 8]);
+});
+
+test('the list: gone messages leave it unless a copy is here; received and sent personal mail apart', () => {
+  const rows = parseListing([
+    '1 PF 10 N2MH N2MH K7ME 24-Dec sent',
+    '2 PK 10 WP K7ME N2MH 24-Dec gone',
+    '3 PY 10 K7ME-5 K7EK 24-Dec received',
+    '4 PK 10 K7ME K7EK 24-Dec gone but kept here',
+    '5 B$ 10 WW WW K7ME 24-Dec bulletin',
+    '6 PN 10 K7XX K7EK 24-Dec for others',
+  ].join('\n'));
+  const got = { 4: { file: '', ts: 0, read: true, compressed: false } };
+  assert.deepEqual(listedRows({ rows, got }).map(r => r.num), [1, 3, 4, 5, 6]);
+  assert.deepEqual(listedRows({ rows, got: {} }).map(r => r.num), [1, 3, 5, 6]);
+  const nums = (way: 'received' | 'sent', call: string) => rows.filter(r => isPersonal(r, way, call)).map(r => r.num);
+  assert.deepEqual(nums('sent', 'K7ME-1'), [1]);
+  assert.deepEqual(nums('received', 'K7ME'), [3, 4]);
+  assert.deepEqual(nums('received', ''), []);
 });
 
 test('RC output: lines and B1 blocks decode; NONE and END', () => {
