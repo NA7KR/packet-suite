@@ -575,6 +575,7 @@ export class NetRom extends EventEmitter {
       e[20] = Math.max(1, Math.min(255, a.quality || 255));
       entries.push(e);
     }
+    const own = entries.length; // up to here: ours, all that a port with "only my own nodes" sends
     for (const d of this.dests.values()) {
       const r = d.routes[0];
       if (!r || r.quality < this.cfg.netrom.minQuality || (!r.locked && r.obs < this.cfg.netrom.obsMinBroadcast)) continue;
@@ -589,20 +590,24 @@ export class NetRom extends EventEmitter {
       entries.push(e);
     }
     const head = Buffer.concat([Buffer.from([0xff]), Buffer.from(this.cfg.node.alias.padEnd(6, ' ').slice(0, 6), 'latin1')]);
-    const sent: string[] = [];
+    const sent: string[] = [], fullPorts: string[] = [], ownPorts: string[] = [];
     for (const port of this.stack.ports.values()) {
       if (only && port !== only) continue;
       if (!port.cfg.enabled || !port.cfg.nodesBroadcast || !port.cfg.quality || !port.up) continue;
       this.lastPortBroadcast.set(port.name, Date.now());
-      // every route goes out on every port; a neighbour that is itself the best way to a node drops that entry (see the check of 'best' in the receiving part)
+      const list = port.cfg.nodesOwnOnly ? entries.slice(0, own) : entries;
+      // every route goes out on every port with the full list; a neighbour that is itself the best way to a node drops that entry (see the check of 'best' in the receiving part)
       const chunks: Buffer[][] = [];
-      for (let i = 0; i < entries.length; i += 11) chunks.push(entries.slice(i, i + 11));
+      for (let i = 0; i < list.length; i += 11) chunks.push(list.slice(i, i + 11));
       if (!chunks.length) chunks.push([]);
       for (const c of chunks) this.stack.sendUI(port, this.myCall, 'NODES', PID_NETROM, Buffer.concat([head, ...c]));
       sent.push(port.name);
+      (port.cfg.nodesOwnOnly ? ownPorts : fullPorts).push(port.name);
     }
     // only what really went out: a port with NODES broadcast off (fm991) logged "NODES broadcast on fm991" before
-    if (sent.length) bus.info('netrom', `NODES broadcast on ${sent.join(', ')}${only ? ' (port up)' : ''}: ${entries.length} destination(s)`);
+    const up = only ? ' (port up)' : '';
+    if (fullPorts.length) bus.info('netrom', `NODES broadcast on ${fullPorts.join(', ')}${up}: ${entries.length} destination(s)`);
+    if (ownPorts.length) bus.info('netrom', `NODES broadcast on ${ownPorts.join(', ')}${up}: only this node and its ${own} application call(s)`);
     return sent;
   }
 
@@ -852,11 +857,12 @@ export class NetRom extends EventEmitter {
     this.scheduleRif();
   }
 
-  /** what we tell one neighbour: ourselves, our application calls, our INP3 routes not through it */
+  /** what we tell one neighbour: ourselves, our application calls, our INP3 routes not through it (not on a port with "only my own nodes") */
   private rifTable(nb: Neighbour): Map<string, Rip> {
     const t = new Map<string, Rip>();
     t.set(this.myCall, { call: this.myCall, hops: 0, tt: 0, alias: this.cfg.node.alias });
     for (const a of this.cfg.applications ?? []) if (a.call) t.set(a.call.toUpperCase(), { call: a.call.toUpperCase(), hops: 0, tt: 0, alias: a.alias });
+    if (this.cfg.ports.find(p => p.name === nb.port)?.nodesOwnOnly) return t;
     for (const d of this.dests.values()) {
       const r = d.routes[0];
       if (!r || r.tt === undefined || r.hops === undefined || r.nb === nb.key || r.hops >= INP3_MAX_HOPS || t.has(d.call)) continue;

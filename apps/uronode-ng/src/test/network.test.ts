@@ -112,6 +112,53 @@ test('NODES broadcast is logged only for ports it went out on (none when the por
   }
 });
 
+test('"only my own nodes" sends this node and its application calls, not the nodes it learned', async () => {
+  const cfg = A.node.cfg, nr = A.node.netrom, port = A.node.stack.ports.get('udp')!;
+  const apps = cfg.applications;
+  const frames: Buffer[] = [], lines: string[] = [];
+  const sendUI = A.node.stack.sendUI;
+  const onLog = (e: { cat: string; text: string }) => { if (e.cat === 'netrom') lines.push(e.text); };
+  bus.on('log', onLog);
+  // a list too long for one frame, as on a node with internet links
+  const far = Array.from({ length: 30 }, (_, i) => `FAR${i}`);
+  for (const call of far) nr.dests.set(call, { call, alias: call, heard: Date.now(), routes: [{ nb: 'udp|TEST-2', quality: 200, obs: 5, locked: false }] });
+  cfg.applications = [{ ...(apps ?? [])[0], call: 'TEST-11', alias: 'AAABBS', quality: 255 }, { ...(apps ?? [])[0], call: 'TEST-12', alias: 'AAADX', quality: 255 }];
+  A.node.stack.sendUI = ((...a: Parameters<typeof sendUI>) => { frames.push(a[4] as Buffer); }) as typeof sendUI;
+  const text = () => Buffer.concat(frames).toString('latin1');
+  try {
+    port.cfg.nodesOwnOnly = true;
+    assert.deepEqual(nr.broadcast(), ['udp']);
+    assert.equal(frames.length, 1, 'one short packet');
+    assert.equal(frames[0].length, 7 + 2 * 21);
+    assert.equal(text().slice(1, 7).trim(), 'AAA');
+    assert.ok(text().includes('AAABBS') && text().includes('AAADX'));
+    assert.ok(!text().includes('FAR') && !text().includes('BBB'));
+    assert.ok(lines.some(l => l.includes('only this node and its 2 application call(s)')), JSON.stringify(lines));
+
+    // without application calls the node itself is still announced
+    frames.length = 0; cfg.applications = [];
+    nr.broadcast(port);
+    assert.deepEqual(frames.map(f => f.length), [7]);
+
+    // INP3 on such a port keeps to the same
+    const nb = { key: 'udp|TEST-9', port: 'udp', call: 'TEST-9' };
+    nr.dests.set('FARINP', { call: 'FARINP', alias: 'FARINP', heard: Date.now(), routes: [{ nb: 'udp|TEST-2', quality: 200, obs: 5, locked: false, tt: 5, hops: 1 }] });
+    const rif = () => [...(nr as unknown as { rifTable(n: unknown): Map<string, unknown> }).rifTable(nb).keys()];
+    assert.deepEqual(rif(), ['TEST-1']);
+
+    frames.length = 0; port.cfg.nodesOwnOnly = false;
+    nr.broadcast();
+    assert.ok(frames.length >= 3 && text().includes('FAR29'), 'the full list is as before');
+    assert.ok(rif().includes('FARINP'));
+  } finally {
+    A.node.stack.sendUI = sendUI;
+    cfg.applications = apps;
+    port.cfg.nodesOwnOnly = false;
+    for (const call of [...far, 'FARINP']) nr.dests.delete(call);
+    bus.off('log', onLog);
+  }
+});
+
 test('an AX.25 user connects into node A over AXUDP and uses commands', async () => {
   // B's stack calls A as a plain AX.25 user would
   const link = await B.node.stack.connect('udp', 'USER-7', 'TEST-1');

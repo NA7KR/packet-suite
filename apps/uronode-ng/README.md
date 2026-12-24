@@ -68,6 +68,11 @@ ENDPORT
 On this side: **Ports → udp → Add peer**, with their node call, host and UDP port, and *Send NODES* on. Both ends then
 learn each other from the NODES broadcasts. To see them at once, use Nodes → *Broadcast NODES now*.
 
+**Send NODES broadcasts** is set for each port: **Off** (neighbours there never list this node), **Only my own nodes**
+(this node and its application calls such as the BBS, cluster and chat: one short packet, best on a 1200 baud radio port)
+or **Full list** (every node known here, for internet links). A neighbour that gets only your own nodes can still send its
+users to this node, and they go on from here. Incoming NODES are used whatever is chosen.
+
 ### INP3
 
 INP3 replaces "quality" with measured time. Turn it on per port (**Ports → the port → NET/ROM → INP3**); the
@@ -85,6 +90,7 @@ the neighbour or port; see their own documentation). Then:
 - Routes with a time are used before quality-only routes. **N <node>** and the Nodes page show the time and
   hops, **R** and the Neighbours table the link time.
 - Three unanswered L3RTTs (or a lost link) and that neighbour's INP3 routes go.
+- On a port set to *Only my own nodes*, INP3 neighbours are told only about this node and its application calls too.
 - NODES broadcasts carry on as before for neighbours without INP3; INP3 routes go in them with a quality
   of the neighbour's quality less 10 % a hop.
 

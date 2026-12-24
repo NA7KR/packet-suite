@@ -9,7 +9,7 @@ DigiStation has [its own guide](../apps/digistation/docs/TECHNICAL.md).
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.34.
+Written for version 0.1.35.
 
 ## Contents
 
@@ -112,6 +112,10 @@ part.
 
 `netrom/netrom.ts` keeps the routes and the circuits. Routes come from NODES broadcasts and INP3, and are kept over a
 restart. `rose/rose.ts` does the same job for ROSE and is off by default. Both run on the AX.25 links.
+
+What a port tells its neighbours is set for each port: `nodesBroadcast` (off = nothing) and `nodesOwnOnly` (only this node
+and its application calls, for slow radio ports). `broadcast()` puts our own calls first in the list and cuts it there;
+`rifTable()` does the same for INP3. A new way to tell neighbours about routes has to look at `nodesOwnOnly` too.
 
 Real BPQ nodes are strict about the order of acknowledgements. A change in `link.ts` or `netrom.ts` that looks right
 in our own tests can still stall mail through BPQ, so test with a real LinBPQ.
