@@ -146,7 +146,8 @@ app.whenReady().then(async () => {
   if (seen.join() !== 'K 1' || !mail.has(2) || !mail.has(3)) throw new Error('not just "K 1"');
   await openMail();
   await until('the list', () => js(`!!${row('second')}`));
-  if (await js(`!!${row('first')}`)) throw new Error('the message deleted on the BBS is still in the list');
+  // the open window takes it out by itself once the BBS has answered
+  await until('the message deleted on the BBS to leave the list', () => js(`!${row('first')}`));
   // Received has the mail to this station, Sent has the mail from it
   await js(`${button('Received')}.click()`);
   if (!(await js(`!!${row('second')} && !${row('third')} && !${row('bulletin')}`))) throw new Error('wrong messages under Received');
