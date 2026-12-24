@@ -94,6 +94,8 @@ export interface PortConfig {
   quality: number;
   /** send NODES broadcasts on this port */
   nodesBroadcast: boolean;
+  /** tell neighbours on this port only about this node and its application calls (BBS, cluster, chat), not the whole list: for slow radio ports */
+  nodesOwnOnly?: boolean;
   /** INP3 with NET/ROM neighbours on this port: L3RTT link times and routing information frames (BPQ, XRouter) */
   inp3?: boolean;
   /** users may connect in on this port */
