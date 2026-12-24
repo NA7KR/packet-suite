@@ -23,7 +23,7 @@
  * The Mail window of the real app against a small BBS in this script: download, disconnect,
  * read and delete offline, take one back with Keep, then connect again ("On connect" is off).
  *
- * The killed message leaves the list, and Received and Sent show the right mail.
+ * The killed message leaves the list, Received and Sent show the right mail, and all filters fit on a phone.
  *
  *   npx electron scripts/mail-kill-test.js [screenshot folder]
  */
@@ -153,6 +153,12 @@ app.whenReady().then(async () => {
   await js(`${button('Sent')}.click()`);
   if (!(await js(`!!${row('third')} && !${row('second')} && !${row('bulletin')}`))) throw new Error('wrong messages under Sent');
   await js(`${button('All')}.click()`);
+  // as narrow as a phone: every filter is still inside the row
+  win.setMinimumSize(320, 400); win.setContentSize(375, 740);
+  await until('the narrow window', () => js('innerWidth <= 400'));
+  const cut = await js(`(() => { const s = document.querySelector('.mail-dialog .seg'), r = s.getBoundingClientRect(); return [...s.children].filter(b => { const c = b.getBoundingClientRect(); return c.right > Math.min(r.right, innerWidth) + 1 || c.bottom > r.bottom + 1; }).map(b => b.textContent); })()`);
+  await shot('mail-phone.png');
+  if (cut.length) throw new Error(`cut off on a phone: ${cut}`);
   await shot('mail-gone.png');
   console.log('MAIL KILL OK');
   app.exit(0);

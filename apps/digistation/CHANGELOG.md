@@ -8,6 +8,7 @@
 ### Fixed
 - **Mail deleted on the BBS leaves the list.** It used to stay there, marked "gone". A message you still have a
   downloaded copy of stays until you delete the copy.
+- On a phone the last filters in the Mail window were cut off. Now they go on to a second row.
 
 ### Known issues
 - Choosing FT4 or FT8 right after a band, before the radio has changed, can bring the old band back. Choose the band again.
