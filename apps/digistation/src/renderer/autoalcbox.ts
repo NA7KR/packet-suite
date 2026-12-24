@@ -18,7 +18,7 @@
  */
 /*
  * Part of : User interface – Mode screens
- * Purpose : The Auto ALC switch and what it says, beside the TX level on the FT8 screen and in the Tune window.
+ * Purpose : The Auto ALC switch and what it says, beside the TX level on every mode screen.
  *
  * The work is done in main/autoalc.ts; this only switches it, shows its state and moves the slider along.
  */

@@ -99,34 +99,35 @@ async function run() {
   const settled = () => alcNow() <= 0.15 && near(rig.level, saved().txLevel);
   await waitFor(() => js("!!document.querySelector('#open-ft8')?.onclick"));
   await js("document.querySelector('#open-ft8').click()");
-  const box = "document.querySelector('.ft8-tx .auto-alc input')", tuneBox = "document.querySelector('.tune-modal .auto-alc input')";
+  const box = "document.querySelector('.ft8-tx .auto-alc input')", bar = ".rtty-view .tx-bar ";
+  const tune = "document.querySelector('.ft8-tx .tune-btn')";
   await ok('the switch is beside the TX level, and off', () => js(`!!${box} && !${box}.checked`));
   await js('packet.rttyStart()'); // opens the radio; the FT8 decoder is not needed here
   await sleep(1500);
 
   // off: nothing moves
-  await js("[...document.querySelectorAll('.ft8-tx button')].find(b => b.textContent === 'Tune').click()");
-  await js("document.querySelector('.tune-go').click()");
+  await js(tune + '.click()');
   await ok('Tune is on the air at the saved level', () => rig.keyed && near(rig.level, 0.5));
   await sleep(3000);
   if (saved().txLevel !== 0.5) throw new Error('switched off, but the level moved');
   console.log('OK  switched off: the level stays');
 
   // on, during Tune
-  await js(`${tuneBox}.click()`);
-  await ok('switched on in the Tune window: kept, and the FT8 panel shows it too', async () => saved().autoAlc === true && await js(`${box}.checked`));
+  await js(`${box}.click()`);
+  await ok('switched on during Tune: kept', async () => saved().autoAlc === true && await js(`${box}.checked`));
+  await ok('no window opened', () => js("!document.querySelector('dialog[open]')"));
   await ok('the level goes down until the ALC barely lifts', settled, 15000);
-  await ok('both sliders follow', () => js("document.querySelector('.tune-level-num').textContent === document.querySelector('.tx-level-num').textContent").then(async same => same && near(parseFloat(await js("document.querySelector('.tx-level-num').textContent")) / 100, saved().txLevel)));
+  await ok('the slider follows', async () => near(parseFloat(await js("document.querySelector('.ft8-tx .tx-level-num').textContent")) / 100, saved().txLevel));
   await shot('auto-alc-tune');
 
   // the user takes over
-  await js("(() => { const s = document.querySelector('.tune-level-range'); s.value = 40; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); })()");
-  await ok('the slider takes over at once', () => near(rig.level, 0.4) && saved().txLevel === 0.4, 1000);
+  await js("(() => { const s = document.querySelector('.ft8-tx .tx-level input'); s.value = 100 * (1 + Math.log10(0.4) / 3); s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); })()");
+  await ok('the slider takes over at once', () => near(rig.level, 0.4) && near(saved().txLevel, 0.4), 1000);
   await sleep(3000);
-  if (saved().txLevel !== 0.4) throw new Error('Auto moved the level that the user set');
+  if (!near(saved().txLevel, 0.4)) throw new Error('Auto moved the level that the user set');
   console.log('OK  and Auto leaves it alone until the carrier ends');
-  await js("document.querySelector('.tune-modal').close()");
-  await ok('closing the window unkeys the radio', () => !rig.keyed);
+  await js(tune + '.click()');
+  await ok('Stop tune unkeys the radio', () => !rig.keyed);
   const n = rig.keyings;
   await sleep(1500);
   if (rig.keyings !== n || rig.keyed) throw new Error('Auto ALC keyed the radio');
@@ -134,10 +135,12 @@ async function run() {
 
   // Settings saved with an older copy of the level does not undo Auto's
   await js("packet.getSettings().then(s => packet.saveSettings({ ...s, ft8: { ...s.ft8, txLevel: 0.77 } }))");
-  if (saved().txLevel !== 0.4) throw new Error('an old copy of the settings changed the level');
+  if (!near(saved().txLevel, 0.4)) throw new Error('an old copy of the settings changed the level');
   console.log('OK  an old copy of the settings does not change the level');
 
   // a keyboard mode, where the level is in the samples
+  await js("document.querySelector('#open-rtty').click()");
+  await ok('the keyboard screen shows the same level and Auto ALC', async () => near(parseFloat(await js(`document.querySelector('${bar}.tx-level-num').textContent`)) / 100, 0.4) && await js(`document.querySelector('${bar}.auto-alc input').checked`));
   await js("packet.rttySend('TEST TEST TEST DE N0CALL N0CALL N0CALL ')");
   await ok('RTTY starts at the saved level, applied once', () => rig.keyed && near(rig.level, 0.4));
   await ok('RTTY: the level goes down during the transmission', settled, 20000);

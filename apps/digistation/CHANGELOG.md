@@ -3,7 +3,7 @@
 ## Not released yet
 
 ### Added
-- **Auto ALC**, a switch beside the TX level on the FT8 screen and in the Tune window, off at first. While DigiStation
+- **Auto ALC**, a switch beside the TX level on every mode screen, off at first. While DigiStation
   transmits it sets the TX level by itself, so that the radio's ALC barely lifts: down quickly when there is too much, up
   slowly when there is none. It needs an ALC reading, through Hamlib or radio sharing; without one it leaves the level
   alone and says so. Move the slider and you take over until the transmission ends. It never keys the radio, and the SWR
@@ -17,15 +17,19 @@
     Off unless you turn it on.
   - It never moves during a QSO or while transmitting. As the Fox it stays in the Fox's part of the band, and in WSPR
     inside the WSPR window. A Hound, and MSK144, have no such button. It works from the web interface too.
-- **The waterfall can be set as you like it, as in WSJT-X's Wide Graph.** The ⚙ button in its corner opens the controls, on the
+- **The waterfall can be set as you like it, as in WSJT-X's Wide Graph.** The **⚙ Waterfall** button in its corner opens the controls, on the
   FT8 screen, in the keyboard modes and in the web interface: palette, gain (contrast), zero (brightness), averaging (speed),
   flatten, the range shown, height, and Reset. Changes show at once, also on what was already received. FT8 and the keyboard
   modes each keep their own settings, on each device.
 - **30 palettes:** DigiStation's own, still the usual one, and the 29 that come with WSJT-X.
-- **Import of WSJT-X palettes** (`.pal` files, also your own from WSJT-X's Adjust → Export). They are kept by name on the station
+- **Load palette…** takes WSJT-X palettes (`.pal` files, also your own from WSJT-X's Adjust → Export). They are kept by name on the station
   for all your devices, and can be deleted. Choose `WSJT-X.ini` instead, and the settings of its Wide Graph are taken over.
 
 ### Changed
+- **No more Tune window.** The TX level, Auto ALC, the SWR and ALC meters and Tune are on the screen itself, in the keyboard and
+  voice modes too. **Tune now puts the radio on the air at the first click**; click again to stop. Halt TX, Stop TX, going to
+  another screen and starting to transmit end the carrier as well, and FT8 calls wait while it is on.
+- **TX Hz, Find clear and Slots** are higher up in the FT8 transmit panel, in sight without scrolling.
 - **The Settings window is easier to find your way in.** Nothing you set is lost, and every option is still there.
   - The pages are in groups on the left (a list at the top on a phone), instead of eleven tabs in two to four rows.
   - Every option looks the same: its name, a short help, and the control beside it. Options few people need are folded

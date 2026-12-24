@@ -44,7 +44,7 @@ async function waitFor(fn, ms = 40000) {
 const fail = m => { console.error('LINK FAIL: ' + m); app.exit(1); };
 
 const ver = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
-const next = ver.replace(/(\d+)$/, n => String(Number(n) + 1));
+const next = ver.replace(/-.*$/, '').replace(/(\d+)$/, n => String(Number(n) + 1));
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
   mycall: 'NA7KR', dataDir: path.join(tmp, 'data'), theme: 'dark', updateCheck: true, profiles: [],
 }));

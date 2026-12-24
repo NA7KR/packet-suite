@@ -198,8 +198,9 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 3. **HRD lost while it transmits**: `catshare.ts` (radio sharing) and `hamlibbridge.ts` (Hamlib) put the radio back to
    receive (`toReceive`). **The radio itself lost while keyed**: `core.reopenLater()` connects again and unkeys it.
 4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
-5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only the Tune window's carrier is let
-   through with a warning (`setTuning`); it must always be switched back when Tune ends.
+5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only Tune's carrier is let
+   through with a warning (`setTuning`); it must always be switched back when Tune ends. So nothing may transmit on top of
+   that carrier: `endTune()` in `core.ts` ends it first, and `carrier()` holds FT8's calls. Halt TX and Stop TX end it too.
 6. **FT8's two limits** (`limitReached()` in `ft8tx.ts`) end calling: by hand after a number of calls without an answer (10 by
    default), Auto and the WSPR beacon after a time (60 minutes). Only an answer starts Auto's time again, never another station to call.
 7. **Auto ALC** (`autoalc.ts`) only sets the level. It never keys the radio, acts only while DigiStation itself transmits, does
@@ -253,7 +254,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 
 ## Every file
 
-*Used by* names files in `src/main` unless it says otherwise; names ending in `view`, `app`, `freqbar`, `tunepopup` and `ui`
+*Used by* names files in `src/main` unless it says otherwise; names ending in `view`, `app`, `freqbar`, `txbar` and `ui`
 are screens in `src/renderer`.
 
 ### Main process – Start and settings
@@ -420,7 +421,7 @@ are screens in `src/renderer`.
 | [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
 | [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals and dialogs. | – | – |
 | [renderer/settingsview.ts](../src/renderer/settingsview.ts) | The Settings window. | `app` | – |
-| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `tunepopup`, `autoalcbox`, `waterfall` | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `txbar`, `autoalcbox`, `waterfall` | – |
 | [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
 | [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
 
@@ -433,8 +434,8 @@ are screens in `src/renderer`.
 | [renderer/waterfall.ts](../src/renderer/waterfall.ts) | The waterfall, for the FT8 and the keyboard screens. | `ft8view`, `rttyview` | – |
 | [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
 | [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
-| [renderer/autoalcbox.ts](../src/renderer/autoalcbox.ts) | The Auto ALC switch beside the TX level. | `ft8view`, `tunepopup` | – |
-| [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
+| [renderer/autoalcbox.ts](../src/renderer/autoalcbox.ts) | The Auto ALC switch beside the TX level. | `txbar` | – |
+| [renderer/txbar.ts](../src/renderer/txbar.ts) | TX level, SWR and ALC meters and the Tune button of every mode screen. | `app`, `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
 
 ### User interface – Mail
 
@@ -534,7 +535,7 @@ are screens in `src/renderer`.
 | [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
-| [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune window, and the radio or HRD lost while the radio is keyed. |
+| [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune button, and the radio or HRD lost while the radio is keyed. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
 | [scripts/auto-alc-test.js](../scripts/auto-alc-test.js) | Auto ALC, with a pretend radio whose ALC follows the sound that is really sent. |
 | [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |

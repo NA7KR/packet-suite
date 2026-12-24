@@ -28,7 +28,7 @@ import type { Detection, KeyboardMode, PacketApi, RttyEvent, RttyMacro, RttySett
 import { FSQ_BW_HZ, FSQ_KEYBOARD_SPEEDS, IFKP_BW_HZ, IFKP_KEYBOARD_SPEEDS, NAVTEX_KEYBOARD_MODES, WEFAX_KEYBOARD_LPMS, WEFAX_KEYBOARD_MODES, RTTY_BAUDS, RTTY_SHIFTS, HELL_KEYBOARD_MODES, HELL_WIDTH_HZ, DOMINO_BW_HZ, DOMINO_KEYBOARD_SPEEDS, MT63_KEYBOARD_SPEEDS, THROB_BW_HZ, THROB_KEYBOARD_SPEEDS, MFSK_BW_HZ, MFSK_KEYBOARD_SPEEDS, PSK_KEYBOARD_MODES, THOR_BW_HZ, THOR_KEYBOARD_SPEEDS } from '../shared/types.js';
 import { keyboardNow } from '../shared/bandplan.js';
 import { createFreqBar } from './freqbar.js';
-import { tunePopup } from './tunepopup.js';
+import { txBar } from './txbar.js';
 import { h, toast } from './ui.js';
 import { MODE_FAMILIES, SSTV_KEYBOARD_MODES, modeFamily, modeHzKey, orderedModes } from '../shared/types.js';
 import { SCAN_KINDS, scanAction, scanPlan, tunedOf, type ScanAction } from '../shared/scanactions.js';
@@ -481,8 +481,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
   const txBtn = h('button', { class: 'tx-enable', title: 'Transmit the box, then whatever you type' }, 'TX') as HTMLButtonElement;
   const rxBtn = h('button', { title: 'Back to receive after what is already typed' }, 'RX') as HTMLButtonElement;
   const abortBtn = h('button', { class: 'danger', title: 'Stop transmitting now (Esc)' }, 'Stop TX') as HTMLButtonElement;
-  const tuneBtn = h('button', { type: 'button', class: 'ghost', title: 'Open the Tune window: a steady carrier to set drive or an ATU, with live SWR' }, 'Tune') as HTMLButtonElement;
-  tuneBtn.onclick = () => tunePopup(api).open();
+  const txLine = txBar(api);
   txBtn.onclick = () => {
     let t = txBox.value; txBox.value = '';
     // JTTY waits for the end of a line: TX ends the one in the box
@@ -512,8 +511,8 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
       titleText, modeSel, oliviaSel, contestiaSel, thorSel, dominoSel, mt63Sel, throbSel, fsqSel, ifkpSel, navtexSel, wefaxSel, lpmSel, sstvSel, sstvPickBtn, sstvTextIn, sstvSendBtn, sstvGalleryBtn, sstvFile, hellSel, mfskSel, jttyProfSel, wpmSel, startBtn, picBtn, baudSel, shiftSel, customShift, bitsSel, paritySel, stopSel, sideSel, pskSideSel,
       revLabel, pilotLabel, rxidSel, txidLabel, scanLabel, scanSetBtn, clipsBtn,
       sqlLabel, meter, freqText),
-    freq.el, statusLine, detectBar, wf.el, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar,
-    h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn, tuneBtn)));
+    freq.el, statusLine, detectBar, wf.el, scanList, hellCanvas, wefaxCanvas, sstvCanvas, rx, qsoBar, macroBar, txLine.el,
+    h('div', { class: 'rtty-txrow' }, txBox, h('div', { class: 'rtty-txbtns' }, txBtn, rxBtn, abortBtn)));
 
   view.addEventListener('keydown', e => {
     const k = (e as KeyboardEvent).key;
@@ -1000,6 +999,7 @@ export function createRttyView(api: PacketApi, settings: () => Settings, onClose
     /** the app's settings changed (Settings → Modes): draw again */
     refresh() { render(); },
     async shown() {
+      txLine.load();
       if (!loaded) { loaded = true; st = await api.rttyStatus(); render(); }
       txBox.focus();
     },

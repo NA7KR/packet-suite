@@ -300,6 +300,8 @@ export interface TxDeps {
   /** play at wall time startMs; resolves when done (or stopped) */
   play(samples: Float32Array, rate: number, startMs: number): Promise<void>;
   stopPlay(): void;
+  /** is Tune's steady carrier on: no call starts until it is over */
+  carrier?(): boolean;
   level(): number;
   /** by hand: stop after this many calls without an answer; 0 = no limit */
   stopCalls(): number;
@@ -1126,7 +1128,7 @@ export class Ft8Tx extends EventEmitter {
       const c = this.callers()[0];
       if (c) { this.work(c); this.changed(); } else if (this.st.autoCq) this.callCq();
     }
-    if (!this.st.enabled || this.st.transmitting || this.st.tuning) return;
+    if (!this.st.enabled || this.st.transmitting || this.st.tuning || this.d.carrier?.()) return;
     const now = this.now();
     const P = this.periodMs();
     const slot = Math.floor(now / P) * P;

@@ -87,9 +87,9 @@ slot's decodes fill the **decode list**:
 
 - **TX level** — a logarithmic slider from 0.1 % to 100 %, with the exact percentage beside it, so the low-drive end
   where the data modes live gets a wide, fine sweep. Set it so the **ALC** bar barely lifts. **SWR** and **ALC** bar
-  meters sit beside it in a fixed spot so the panel never jumps. (The same level is also on the Tune window; both set the
-  one transmit level, from 1 % there.)
-- **Auto ALC** (off at first; also on the Tune window) sets the TX level for you while DigiStation transmits, so that the
+  meters sit beside it in a fixed spot so the panel never jumps. (The keyboard and voice screens have the
+  same slider, switch and meters in a row of their own; there is one transmit level for all.)
+- **Auto ALC** (off at first; on the keyboard and voice screens too) sets the TX level for you while DigiStation transmits, so that the
   ALC barely lifts (1 to 15 %):
   - Too much ALC: the level goes down within a second or two. No ALC at all: it goes up slowly, half a dB at a time.
   - It needs the radio's ALC reading, from the source of the *SWR meter* (Hamlib or radio sharing). Without a reading the
@@ -100,15 +100,15 @@ slot's decodes fill the **decode list**:
   - Move the slider and you take over at once; Auto goes on from your level with the next transmission.
   - It works in every mode that has a TX level except packet, whose bursts are too short to measure. There is one level for
     all bands: after a change of band Auto finds it again.
-  - It never keys the radio. To set it quickly, open **Tune**, switch it on and start the carrier.
-- **Enable TX** starts and stops transmitting, **Halt TX** stops at once, **Call CQ** calls CQ, and **Tune** opens the
-  Tune window (a steady carrier to set drive or an ATU, with live SWR — see below).
+  - It never keys the radio. To set it quickly, switch it on and press **Tune**.
+- **Enable TX** starts and stops transmitting, **Halt TX** stops at once, **Call CQ** calls CQ, and **Tune** sends a
+  steady carrier to set drive or an ATU (see below).
 - **Operating as**: Normal, or **Hound**/**Fox** for FT8 DXpedition mode (the Fox is the DXpedition, the Hounds call it).
 - **Auto CQ** keeps calling CQ and returns to CQ after each QSO; **Auto Call** answers the best qualifying station when
   you are not in a QSO (what qualifies — a new DXCC, state and so on — is set from the Auto… dialog).
 - **DX call / grid / report**, the **message list**, **free text** (up to 13 characters, sent instead of the next
   message), and **TX Hz / Slots** (your transmit audio frequency, and whether you transmit in the even or the odd periods).
-- **Find clear** (beside TX Hz) moves your transmit frequency to the widest clear gap between 300 and 2700 Hz, says which
+- **Find clear** (beside TX Hz, under the transmit buttons) moves your transmit frequency to the widest clear gap between 300 and 2700 Hz, says which
   frequency it chose, and shows it in green on the waterfall for 20 seconds. It looks at the last periods received, up to
   four of each slot: the decodes, and the sound itself, so carriers and signals nobody could decode count as well. The slot
   you transmit in counts most. If you are on a clear spot already, it stays there. It needs at least one period received in
@@ -130,12 +130,13 @@ radio control it works as *Fake It*).
 QSOs go to the ADIF log and, when set, to HRD Logbook, World Radio League, PSK Reporter and the WSJT-X UDP server — see
 **Logging** and **Reporting**, and the full field-by-field list under **Settings**.
 
-## The Tune window
+## Tune
 
-The **Tune** button on the FT8, keyboard and voice screens opens one shared **Tune** window. It needs radio control
-(Settings → Radio) and a screen that has been started, so that the radio is open. **Start tune** keys a **steady carrier** to set drive or tune
-an ATU, shows **SWR** and **ALC** live, carries the **TX level** slider and the **Auto ALC** switch, and **stops on its own after 30 seconds**. **Stop
-tune** or closing the window ends it sooner.
+The **Tune** button is on the FT8, keyboard and voice screens. It needs radio control (Settings → Radio) and a screen that has
+been started, so that the radio is open. **A click puts the radio on the air** with a **steady carrier**, to set drive or tune
+an ATU: watch **SWR** and **ALC**, and move the **TX level**, all on the same screen. The button turns red and says **Stop
+tune**; click it again to stop. The carrier also **stops on its own after 30 seconds**, and with Halt TX, Stop TX, when you go to
+another screen, and when you start to transmit. FT8 calls wait while it is on.
 
 **While tuning, DigiStation's own high-SWR stop is off**, so that you can adjust an ATU: a high SWR only gives a warning.
 Use low power, and stop if the SWR stays high. In ordinary transmissions the stop works as set (see *SWR meter*).
@@ -508,12 +509,12 @@ and X9, MFSK4, and RTTY other than 45.45 and 50 Bd at
 
 ## Waterfall
 
-The **⚙** button in the waterfall's corner shows its controls, on the FT8 screen, in the keyboard modes and in the web interface:
+The **⚙ Waterfall** button (on a phone just ⚙) in the waterfall's corner shows its controls, on the FT8 screen, in the keyboard modes and in the web interface:
 
 ![The waterfall with its controls](docs/waterfall.png)
 
 - **Palette**: the colours. DigiStation's own is the usual one; the 29 of WSJT-X are there too.
-- **Import…**: a WSJT-X palette file (`.pal`), such as one you made in WSJT-X with Wide Graph → Adjust → Export. It is kept under the
+- **Load palette…**: a WSJT-X palette file (`.pal`), such as one you made in WSJT-X with Wide Graph → Adjust → Export. It is kept under the
   file's name on the station, for all your devices; **Delete** removes it. Or choose `WSJT-X.ini` (on Windows in
   `%LOCALAPPDATA%\WSJT-X`, on Linux `~/.config/WSJT-X.ini`) to take over palette, gain, zero, averaging, flatten and range from
   WSJT-X's Wide Graph. Nothing else in that file is used.

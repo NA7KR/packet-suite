@@ -200,6 +200,7 @@ export class Core extends EventEmitter {
       rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
       play: (s, r, at) => this.audio ? this.playTx(s, r, at) : Promise.reject(new Error('Audio is not available')),
       stopPlay: () => { this.audio?.stopPlay(); this.autoAlc.silence(); },
+      carrier: () => this.tuning,
       level: () => 1, // the audio window sets the level, so that it can be moved on the air
       stopCalls: () => f().stopCalls ?? 10,
       autoStopMin: () => f().autoStopMin ?? 60,
@@ -779,7 +780,16 @@ export class Core extends EventEmitter {
   }
   /** where the user last put the slider, until it is saved or Auto ALC moves on */
   private userLevel: number | null = null;
-  /** The Tune window's steady carrier. It ends by itself after its time limit, or with tuneCarrier(false). */
+  /** settles when Tune's carrier is over and the radio unkeyed */
+  private tuneOver: Promise<void> = Promise.resolve();
+  /** Ends Tune's carrier and waits until the radio is unkeyed, so that what starts next is not unkeyed with it. */
+  private async endTune(): Promise<void> {
+    if (!this.tuning) return;
+    this.stopTuneFn?.();
+    await Promise.race([this.tuneOver, new Promise<void>(r => setTimeout(r, 2000))]);
+    if (this.tuning) throw new Error('Tune has not ended yet: try again.');
+  }
+  /** Tune's steady carrier. It ends by itself after its time limit, or with tuneCarrier(false), Halt TX, Stop TX or any transmission. */
   async tuneCarrier(on: boolean): Promise<void> {
     if (!on) { this.stopTuneFn?.(); return; }
     if (this.tuning) return;
@@ -789,6 +799,8 @@ export class Core extends EventEmitter {
     const rig = this.rig; // the one that is keyed is the one to unkey: this.rig is null once it is lost
     const freq = 1500; // a mid-passband audio tone; the RF carrier sits this far from the dial
     this.tuning = true;
+    let over: () => void = () => undefined;
+    this.tuneOver = new Promise<void>(r => { over = r; });
     this.swr.setTuning(true);
     this.emit('radio', { type: 'tune', on: true } satisfies RadioEvent);
     let stopped = false;
@@ -805,6 +817,7 @@ export class Core extends EventEmitter {
       this.stopTuneFn = null;
       this.tuning = false;
       this.swr.setTuning(false);
+      over();
       this.emit('radio', { type: 'tune', on: false } satisfies RadioEvent);
     }
   }
@@ -870,7 +883,7 @@ export class Core extends EventEmitter {
   /** Halt TX in every mode, or only on the FT8 screen or in the others, and nothing starts again by itself until someone starts it. */
   holdTx(ft8 = true, others = true): Ft8TxState {
     if (ft8) this.tx.hold();
-    if (others) { this.rtty.abort(); this.freedv.cut(); }
+    if (others) { this.stopTuneFn?.(); this.rtty.abort(); this.freedv.cut(); }
     return this.ft8TxState();
   }
 
@@ -890,10 +903,12 @@ export class Core extends EventEmitter {
       return this.ft8TxState();
     }
     const was = this.tx.st.enabled;
+    // Halt TX ends Tune's carrier too, and so does starting to transmit: the first call waits until it is over (Ft8Tx's carrier())
+    if (c.a === 'halt' || (starts && c.a !== 'tune') || (c.a === 'auto' && (c.cq || c.call))) this.stopTuneFn?.();
     switch (c.a) {
       case 'enable': this.tx.enable(c.on); break;
       case 'halt': this.tx.halt(); break;
-      case 'tune': void this.tx.tune(c.on); break;
+      case 'tune': if (!c.on || !this.tuning) void this.tx.tune(c.on); break;
       case 'level': this.setTxGain(c.level); break;
       case 'cq': this.tx.callCq(); break;
       case 'call': this.tx.callStation(c.decode); break;
@@ -1237,7 +1252,8 @@ export class Core extends EventEmitter {
   /** a phone talks (remote.ts): its microphone is sent, not this computer's */
   private phoneTalks = false;
   /** Push to talk. `phone` says the voice comes from a connected phone instead of this computer's microphone. */
-  freedvTalk(on: boolean, phone = false): Promise<FreeDvStatus> {
+  async freedvTalk(on: boolean, phone = false): Promise<FreeDvStatus> {
+    if (on && this.tuning) await this.endTune();
     if (on && !this.freedv.status().talking) this.phoneTalks = phone;
     if (on && !this.freedv.isRunning) this.freedvStart();
     return this.freedv.talk(on);
@@ -1340,16 +1356,17 @@ export class Core extends EventEmitter {
   }
 
   /** Types text into the transmitter (at most 4000 characters at once). */
-  async rttySend(text: string) { await this.rtty.send(String(text).slice(0, 4000)); }
+  async rttySend(text: string) { if (this.tuning) await this.endTune(); await this.rtty.send(String(text).slice(0, 4000)); }
   /** Back to receive after what is typed has been sent. */
   rttyRx() { this.rtty.rx(); }
   /** Back to receive at once. */
-  rttyAbort() { this.rtty.abort(); }
+  rttyAbort() { this.stopTuneFn?.(); this.rtty.abort(); }
   /** SSTV: start a picture now (no VIS heard), or end the one coming in */
   rttyPicture(what: 'start' | 'end') { this.rtty.picture(what === 'end' ? 'end' : 'start'); return this.rtty.status(); }
   /** SSTV: send a picture (RGB, base64, the mode's size) in mode `id` */
   async rttySendPicture(rgbB64: string, id: string) {
     const rgb = new Uint8Array(Buffer.from(String(rgbB64), 'base64'));
+    if (this.tuning) await this.endTune();
     await this.rtty.sendPicture(rgb, String(id));
     return this.rtty.status();
   }

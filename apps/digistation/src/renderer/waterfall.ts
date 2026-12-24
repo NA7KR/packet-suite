@@ -78,7 +78,7 @@ export function createWaterfall(api: PacketApi, settings: () => Settings, o: Wat
   const times = h('canvas', { width: 640, height: 170, class: 'wf-time' }) as HTMLCanvasElement;
   const g = canvas.getContext('2d', { alpha: false })!, tg = times.getContext('2d')!;
   const axis = h('div', { class: 'wf-axis' });
-  const gear = h('button', { class: 'wf-gear', type: 'button', title: 'Waterfall: colours, gain, speed, range and height', 'aria-label': 'Waterfall settings', 'aria-expanded': 'false' }, '⚙') as HTMLButtonElement;
+  const gear = h('button', { class: 'wf-gear', type: 'button', title: 'Waterfall: colours, gain, speed, range and height', 'aria-label': 'Waterfall settings', 'aria-expanded': 'false' }, '⚙', h('span', {}, ' Waterfall')) as HTMLButtonElement;
   const wrap = h('div', { class: 'wf-wrap', title: o.title }, canvas, times, ...o.over, gear, axis);
 
   const rows: Row[] = [];
@@ -210,7 +210,7 @@ export function createWaterfall(api: PacketApi, settings: () => Settings, o: Wat
   const pal = h('select', { title: 'Colours of the waterfall' }) as HTMLSelectElement;
   const del = h('button', { class: 'small ghost', type: 'button', title: 'Delete this imported palette' }, 'Delete') as HTMLButtonElement;
   const file = h('input', { type: 'file', accept: '.pal,.ini', hidden: true }) as HTMLInputElement;
-  const load = h('button', { class: 'small', type: 'button', title: 'A WSJT-X palette (.pal), or WSJT-X.ini to take over the settings of its Wide Graph' }, 'Import…') as HTMLButtonElement;
+  const load = h('button', { class: 'small', type: 'button', title: 'A WSJT-X palette (.pal), or WSJT-X.ini to take over the settings of its Wide Graph' }, 'Load palette…') as HTMLButtonElement;
   /** A slider with its value beside it. */
   const slider = (min: number, max: number) => ({ in: h('input', { type: 'range', min, max }) as HTMLInputElement, out: h('output') });
   const gain = slider(-50, 50), zero = slider(-50, 50), avg = slider(1, WF_MAX_AVG), height = slider(WF_MIN_HEIGHT, WF_MAX_HEIGHT);

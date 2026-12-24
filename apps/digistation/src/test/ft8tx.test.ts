@@ -169,6 +169,26 @@ test('Auto Call picks the strongest qualifying CQ', () => {
   assert.equal(standardMessages('NA7KR', 'CN84', '', -10, 'dx')[5], 'CQ DX NA7KR CN84');
 });
 
+test('controller: no call starts while the carrier of Tune is on', async () => {
+  const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
+  let now = t0 + 14_000, carrier = true, played = 0;
+  const tx = new Ft8Tx({
+    me: () => 'NA7KR', myGrid: () => 'CN84', ft8code: () => 'ft8code', encode: async m => ({ tones: [0], decoded: m, kind: '' }), rig: () => null, rigLabel: () => 'VOX',
+    play: async () => { played++; }, stopPlay: () => undefined, carrier: () => carrier, level: () => 0.3, stopCalls: () => 10, autoStopMin: () => 60, autoLog: () => true,
+    dialHz: () => 14_074_000, log: async () => 'log', now: () => now,
+  });
+  tx.start();
+  try {
+    tx.callCq();
+    for (const n of [1, 2]) { now = t0 + n * 15_000 + 50; await new Promise(r => setTimeout(r, 300)); }
+    assert.equal(played, 0);
+    assert.equal(tx.state().enabled, true, 'still wanted');
+    carrier = false;
+    for (const n of [3, 4]) { now = t0 + n * 15_000 + 50; await new Promise(r => setTimeout(r, 300)); }
+    assert.equal(played, 1, 'the next own period goes out');
+  } finally { tx.stop(); }
+});
+
 test('controller automation: Auto Call gives up and moves on, Auto CQ resumes, callers answered, the time limit ends it', async () => {
   const t0 = Date.UTC(2026, 10, 17, 12, 0, 0);
   let now = t0 + 14_000;

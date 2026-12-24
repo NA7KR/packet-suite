@@ -27,7 +27,7 @@ import type { FreeDvEvent, FreeDvSettings, FreeDvStatus, PacketApi, Settings } f
 import { FREEDV_MODES } from '../shared/types.js';
 import { voiceNow } from '../shared/bandplan.js';
 import { createFreqBar } from './freqbar.js';
-import { tunePopup } from './tunepopup.js';
+import { txBar } from './txbar.js';
 import { h, toast } from './ui.js';
 
 /** The digital voice screen, as app.ts uses it. */
@@ -47,8 +47,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const modeSel = h('select', { class: 'band', title: 'FreeDV mode: the other station must use the same one' },
     ...FREEDV_MODES.map(m => h('option', { value: m.id, title: m.note }, m.label))) as HTMLSelectElement;
   const startBtn = h('button', { class: 'primary' }, 'Start') as HTMLButtonElement;
-  const tuneBtn = h('button', { type: 'button', class: 'ghost', title: 'Open the Tune window: a steady carrier to set drive or an ATU, with live SWR' }, 'Tune') as HTMLButtonElement;
-  tuneBtn.onclick = () => tunePopup(api).open();
+  const txLine = txBar(api);
   const talkBtn = h('button', { class: 'freedv-talk', title: 'Talk: keys the radio and sends your microphone in FreeDV; click again to go back to receiving' }, 'Talk') as HTMLButtonElement;
   const syncBox = h('div', { class: 'freedv-sync' });
   const modeNote = h('div', { class: 'note' });
@@ -143,11 +142,12 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
   const view = h('section', { class: 'view freedv-view' },
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, 'FreeDV · M17'), h('span', { class: 'sub' }, 'digital voice')),
-      modeSel, syncBox, startBtn, talkBtn, tuneBtn),
+      modeSel, syncBox, startBtn, talkBtn),
     freq.el,
+    txLine.el,
     h('div', { class: 'freedv-body' },
       modeNote, problem,
-      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The transmit level is the TX level of the FT8 screen.'),
+      h('p', { class: 'note' }, 'FreeDV: put the radio on USB with its usual voice filter and turn speech processing off. On HF, RADE V1 is what most FreeDV stations use now. M17: an FM radio\'s 9600 Bd data port (flat audio); the sound card runs at 48 kHz. The TX level is the same one as in the other modes.'),
       setup));
 
   api.onFreedv((e: FreeDvEvent) => { if (e.type === 'status') { st = e.status; render(); } });
@@ -158,6 +158,7 @@ export function createFreeDvView(api: PacketApi, settings: () => Settings, onClo
     /** the app's settings changed (the country, the radio) */
     refresh: () => freq.update(),
     shown: () => {
+      txLine.load();
       void api.freedvStatus().then(s => { st = s; render(); }).catch(() => undefined);
       // the folders as saved now (they may have been set from another window or the web page)
       void api.getSettings().then(s => {

@@ -27,6 +27,7 @@ import { PSK_KEYBOARD_MODES, orderedModes } from '../shared/types.js';
 declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
 
+import { leaveTune } from './txbar.js';
 import { h, $, toast, field, Attrs, PLATFORM_NAMES } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
@@ -296,6 +297,7 @@ function submit(id: string) {
 
 /** Shows a tab. */
 function activate(id: string) {
+  if (active !== id) leaveTune();
   active = id;
   for (const [vid, v] of views) {
     v.tab.classList.toggle('active', vid === id);
@@ -341,6 +343,7 @@ function openFreedv() {
 /** Closing the tab only hides the screen; receiving keeps going until Stop. */
 function closeFreedv() {
   if (!freedvScreen || !freedvOpen) return;
+  leaveTune();
   freedvScreen.tab.remove();
   freedvScreen.view.remove();
   freedvOpen = false;
@@ -372,6 +375,7 @@ function openRtty(mode?: KeyboardMode) {
 /** Closing the tab only hides the screen; receiving keeps going until Stop. */
 function closeRtty() {
   if (!rttyScreen || !rttyOpen) return;
+  leaveTune();
   rttyScreen.tab.remove();
   rttyScreen.view.remove();
   rttyOpen = false;
@@ -404,6 +408,7 @@ function openFt8() {
 /** Closing the tab only hides the screen; decoding keeps running until Stop. */
 function closeFt8() {
   if (!ft8Screen || !ft8Open) return;
+  leaveTune();
   ft8Screen.tab.remove();
   ft8Screen.view.remove();
   ft8Open = false;

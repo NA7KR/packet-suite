@@ -42,7 +42,7 @@ module.exports = async function nativeTest({ mjs, others, waitFor, sleep, shot, 
   // live spots: country, flag, band, mode, and tune on click
   dxcSend('spot|21074.0|JA1XYZ|FT8 -12');
   dxcSend('spot|14195.0|3Y0K|up 5 ssb');
-  if (!(await waitFor(() => js(`[...document.querySelectorAll('table.spots tbody tr')].some(r => r.textContent.includes('3Y0K') && r.textContent.includes('Antarctica') && r.querySelector('img.flag'))`), 15000))) {
+  if (!(await waitFor(() => js(`[...document.querySelectorAll('table.spots tbody tr')].some(r => r.textContent.includes('3Y0K') && r.textContent.includes('Bouvet') && r.querySelector('img.flag'))`), 15000))) {
     return fail('native: spot with country and flag not shown\n--- telnet text:\n' + (await js(`window.dxc.hello().then(x => x.text + '\\n--- spots: ' + x.spots.length)`)).slice(-1500));
   }
   await js(`[...document.querySelectorAll('button.tune')].find(b => b.textContent === '21074.0').click()`);
