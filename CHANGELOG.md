@@ -2,16 +2,19 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.35 — pre-release beta — 2026-12-24
 
 ### Added
 - **URONode-NG: a port can announce only your own nodes.** *Send NODES broadcasts* on a port is now **Off**, **Only my own
   nodes** (the node, BBS, cluster and chat) or **Full list**. On a 1200 baud radio port the full list takes the better part
-  of a minute of transmitting when hundreds of nodes are known; your own nodes fit in one short packet. Ports keep what they had: on is
-  the full list, off is off.
+  of a minute of transmitting when hundreds of nodes are known; your own nodes fit in one short packet. Choose it under
+  Ports → Edit → NET/ROM. Ports keep what they had: on is the full list, off is off.
 
 ### Fixed
 - URONode-NG: the word "null" no longer shows under the settings of a radio port.
+
+### Known issues
+- "Only my own nodes" was tested with a stand-in radio, not yet on the air, and not with a real INP3 neighbour.
 
 ## 0.1.34 — pre-release beta — 2026-12-23
 
