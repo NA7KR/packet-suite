@@ -29,13 +29,13 @@ import { MODES, modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes.js';
 import { wsjtNow } from '../shared/bandplan.js';
 import { bandOf } from '../shared/bands.js';
 import { createFreqBar } from './freqbar.js';
-import { tunePopup } from './tunepopup.js';
+import { txControls } from './txbar.js';
 import { h, toast } from './ui.js';
+import { createWaterfall } from './waterfall.js';
 
-const WF_MAX_HZ = 3200;
+/** the clear spot just found is shown this long on the waterfall */
+const CLEAR_MS = 20_000;
 /** what the decode list's colours mean (from the log), shown on hover */
-/** ALC above this share of the meter, for a few readings in a row, is too much drive for a digital mode */
-const ALC_HIGH = 30;
 const DX_TIP: Record<string, string> = { new: 'Something new on this band and mode', done: 'Nothing new on this band and mode' };
 /** the worked-before columns: B this call, S its US state, C its county, Cty its DXCC country, P its WPX prefix */
 const B4_COLS = [['b', 'B', 'This call'], ['s', 'S', 'US state'], ['c', 'C', 'US county'], ['cty', 'Cty', 'DXCC country'], ['p', 'P', 'WPX prefix']] as const;
@@ -47,19 +47,6 @@ const b4Cell = (d: Ft8Decode, k: typeof B4_COLS[number][0], name: string) => {
   return h('span', { class: `b4 col-${k} ${v === undefined ? 'na' : v === 0 ? 'no' : v === 2 ? 'conf' : 'yes'}`, title: tip }, v === undefined ? '–' : v === 0 ? '✗' : '✓');
 };
 const fmtPeriod = (s: number) => (s >= 60 ? `${s / 60} min` : `${s} s`);
-
-/** dark blue → cyan → yellow → red */
-export const PALETTE = (() => {
-  const stops: [number, number, number, number][] = [[0, 8, 12, 28], [70, 20, 50, 130], [140, 6, 182, 212], [200, 253, 224, 71], [255, 239, 68, 68]];
-  const out = new Uint8ClampedArray(256 * 3);
-  for (let i = 0; i < 256; i++) {
-    const k = stops.findIndex(s => s[0] >= i);
-    const [p0, r0, g0, b0] = stops[Math.max(0, k - 1)], [p1, r1, g1, b1] = stops[k];
-    const t = p1 === p0 ? 0 : (i - p0) / (p1 - p0);
-    out[i * 3] = r0 + (r1 - r0) * t; out[i * 3 + 1] = g0 + (g1 - g0) * t; out[i * 3 + 2] = b0 + (b1 - b0) * t;
-  }
-  return out;
-})();
 
 const fmtMHz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -168,22 +155,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const statusLine = h('div', { class: 'ft8-status note' });
 
   // ---------------- waterfall
-  const canvas = h('canvas', { width: 640, height: 200, class: 'wf' }) as HTMLCanvasElement;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#080c1c';
-  g.fillRect(0, 0, canvas.width, canvas.height);
   const marks = h('div', { class: 'wf-marks' });
   const txMark = h('div', { class: 'wf-tx', title: 'Your transmit frequency' });
-  const axis = h('div', { class: 'wf-axis' }, ...[0, 500, 1000, 1500, 2000, 2500, 3000].map(f =>
-    h('span', { style: `left:${(f / WF_MAX_HZ) * 100}%` }, f ? `${f}` : '0 Hz')));
   // where you are in the QSO, in the waterfall's bottom corner (FT8 and FT4)
   const wfProgress = h('div', { class: 'wf-progress', hidden: true });
   const wfHint = h('div', { class: 'wf-hint' }, 'Click to set your transmit frequency');
-  const wf = h('div', { class: 'wf-wrap', title: 'Click to set your transmit frequency' }, canvas, marks, txMark, axis, wfHint, wfProgress);
-  canvas.addEventListener('click', e => {
-    const r = canvas.getBoundingClientRect();
-    const hz = Math.round(((e.clientX - r.left) / r.width) * WF_MAX_HZ);
-    api.ft8Tx({ a: 'set', p: { txFreq: hz } });
+  // the clear spot just found, for a short time
+  const clearMark = h('div', { class: 'wf-clear', hidden: true });
+  let clearAt = 0, clearSeen = 0;
+  const wf = createWaterfall(api, settings, {
+    kind: 'ft8', title: 'Click to set your transmit frequency', over: [marks, clearMark, txMark, wfHint, wfProgress],
+    period: () => status.period || 15, onClick: hz => { void api.ft8Tx({ a: 'set', p: { txFreq: hz } }); },
   });
 
   // ---------------- transmit panel
@@ -200,64 +182,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   };
   hrdText();
   void api.getSettings().then(s => hrdText(s.rig?.kind as string | undefined)).catch(() => undefined);
-  // transmit level, live; the slider is logarithmic (1%–100%) so the low drive end — where data modes run — gets a wide, fine sweep
-  const txLevel = h('input', { type: 'range', min: 0, max: 100, step: 0.1, title: 'Transmit audio level — set it so the ALC bar barely lifts' }) as HTMLInputElement;
-  const txLevelNum = h('span', { class: 'tx-level-num' });                            // read-only % of the current level
-  let alcHigh = 0;
-  const MIN_GAIN = 0.001;                                                             // slider bottom = 0.1%, so a hot setup can still reach near-zero ALC
-  const DECADES = -Math.log10(MIN_GAIN);                                              // decades of range (3)
-  const posToGain = (p: number) => Math.pow(10, (Math.max(0, Math.min(100, p)) / 100 - 1) * DECADES);   // 0→0.1%, 100→100%
-  const gainToPos = (g: number) => Math.max(0, Math.min(100, Math.round((Math.log10(Math.max(MIN_GAIN, Math.min(1, g))) / DECADES + 1) * 1000) / 10));
-  const pctOf = (g: number) => Math.round(g * 1000) / 10;                             // gain -> % with one decimal
-  let txGain = 0.3;
-  const showPct = (g: number) => { txLevelNum.textContent = pctOf(g) + '%'; };
-  const sendGain = (g: number) => void api.ft8Tx({ a: 'level', level: g });          // heard at once, also during Tune
-  /** Keeps the transmit level. */
-  const saveGain = async (g: number) => {
-    const cur = await api.getSettings();
-    cur.ft8 = { ...(cur.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8', saveWav: false }), txLevel: g };
-    await api.saveSettings(cur).then(keepFt8).catch(e => toast((e as Error).message, 'err'));
-  };
-  void api.getSettings().then(s => { txGain = s.ft8?.txLevel ?? 0.3; txLevel.value = String(gainToPos(txGain)); showPct(txGain); });
-  txLevel.addEventListener('input', () => { txGain = posToGain(Number(txLevel.value)); showPct(txGain); sendGain(txGain); });
-  txLevel.addEventListener('change', () => void saveGain(txGain));
-  // SWR and ALC meters — always on, in a fixed spot, so the panel never jumps (set the TX level so the ALC bar barely lifts)
-  const swrFill = h('div', { class: 'meter-fill' });
-  const alcFill = h('div', { class: 'meter-fill' });
-  const swrVal = h('span', { class: 'meter-val' }, '—');
-  const alcVal = h('span', { class: 'meter-val' }, '—');
-  const meters = h('div', { class: 'tx-meters' },
-    h('div', { class: 'meter' }, h('span', { class: 'meter-label' }, 'SWR'), h('div', { class: 'meter-track' }, swrFill), swrVal),
-    h('div', { class: 'meter', title: 'Drive: set the TX level so this barely lifts' }, h('span', { class: 'meter-label' }, 'ALC'), h('div', { class: 'meter-track' }, alcFill), alcVal));
-  /** Draws the SWR meter. */
-  const showSwr = (st?: { tx?: boolean; swr?: number | null; high?: boolean } | null) => {
-    const v = st?.swr ?? null;
-    if (v === null) { swrFill.style.width = '0%'; swrFill.className = 'meter-fill'; swrVal.textContent = st?.tx ? '…' : '—'; return; }
-    swrFill.style.width = Math.max(0, Math.min(100, (v - 1) / 2 * 100)) + '%';        // 1.0 → empty, 3.0 → full
-    swrFill.className = 'meter-fill' + (st?.high || v > 2 ? ' high' : v > 1.5 ? ' warn' : '');
-    swrVal.textContent = v.toFixed(1);
-  };
-  /** Draws the ALC meter. */
-  const showAlc = (tx: boolean, alc: number | null) => {
-    if (!tx || alc === null) { alcFill.style.width = '0%'; alcFill.className = 'meter-fill'; alcVal.textContent = tx ? '…' : '—'; alcHigh = 0; return; }
-    alcHigh = alc > ALC_HIGH ? alcHigh + 1 : 0;
-    const high = alcHigh >= 3;                                                        // a moment of ALC at the start is normal
-    alcFill.style.width = Math.max(0, Math.min(100, alc)) + '%';
-    alcFill.className = 'meter-fill' + (high ? ' high' : alc > ALC_HIGH ? ' warn' : '');
-    alcVal.textContent = alc + '%';
-  };
+  const txc = txControls(api, keepFt8);
   let hrdOptional = false;
   let lastShare: { on?: boolean; hrd?: boolean } | undefined;
   const applyShare = () => { hrdLine.hidden = hrdOptional || !lastShare?.on || !!lastShare.hrd; };
   const shareState = (st?: { on?: boolean; hrd?: boolean }) => { lastShare = st; applyShare(); };
-  // "I don't always run HRD" in Settings → Radio sharing silences the HRD note entirely; re-read it on each share change so it never goes stale
+  // "I don't always run HRD" in Settings → Radio silences the HRD note entirely; re-read it on each share change so it never goes stale
   const loadHrdOpt = () => void api.getSettings().then(s => { hrdOptional = !!s.catShare?.hrdOptional; applyShare(); }).catch(() => undefined);
   loadHrdOpt();
   void api.catShareStatus?.().then(shareState).catch(() => undefined);
   api.onRadio(e => {
     if (e.type === 'share') { shareState(e.status); loadHrdOpt(); }
-    else if (e.type === 'swr') showSwr(e.swr);
-    else if (e.type === 'alc') showAlc(e.tx, e.alc);
   });
   const txBanner = h('div', { class: 'tx-banner' });
   const dxCall = h('input', { placeholder: 'DX call', style: 'text-transform:uppercase' }) as HTMLInputElement;
@@ -266,11 +201,12 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   const msgList = h('div', { class: 'tx-msgs' });
   const freeText = h('input', { placeholder: 'Free text (sent instead, max 13 chars)', maxlength: 13, style: 'text-transform:uppercase' }) as HTMLInputElement;
   const txFreq = h('input', { type: 'number', min: 200, max: 3000, title: 'Transmit audio frequency, Hz (or click the waterfall)' }) as HTMLInputElement;
+  const clearBtn = h('button', { type: 'button', class: 'tx-clear' }, 'Find clear') as HTMLButtonElement;
+  const CLEAR_TIP = 'Find a clear spot: looks at what was received in the last periods, most of all in the slot you transmit in, and moves your transmit frequency to the widest gap. It stays where it is when that is clear';
   const parity = h('select', { title: 'Which 15-second slots you transmit in' },
     h('option', { value: 0 }, 'Even (1st)'), h('option', { value: 1 }, 'Odd (2nd)')) as HTMLSelectElement;
   const enableBtn = h('button', { class: 'tx-enable' }, 'Enable TX') as HTMLButtonElement;
   const haltBtn = h('button', { class: 'danger' }, 'Halt TX') as HTMLButtonElement;
-  const tuneBtn = h('button', { title: 'Open the Tune window: a steady carrier to set drive or an ATU, with live SWR' }, 'Tune') as HTMLButtonElement;
   const cqBtn = h('button', {}, 'Call CQ') as HTMLButtonElement;
   // a finished QSO pops up over the screen; not modal, so Halt TX and the rest stay usable
   const logCard = h('dialog', { class: 'tx-log', 'aria-label': 'Log QSO' }) as HTMLDialogElement;
@@ -333,6 +269,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     const priority = h('select', {}, opt('last', 'Last decoded', a.priority), opt('snr', 'Signal strength', a.priority), opt('distance', 'Distance', a.priority)) as HTMLSelectElement;
     const callBand = chk(a.skipWorked), callAny = chk(a.skipCallAny), gridBand = chk(a.skipGridBand), gridAny = chk(a.skipGridAny);
     const treat73 = chk(a.treat73AsCq), pounce = chk(a.pounce), autoIgn = chk(a.autoIgnore), always = chk(a.alwaysAnswer);
+    const clearFirst = chk(a.clearSpot);
     const ignReset = num(a.ignoreResetMin, 0, 1440);
     const callOrder = order(a.callerOrder);
     const ignore = h('textarea', { placeholder: 'Calls never to call, e.g. K1ABC W9XYZ', rows: 2 }, a.ignore) as HTMLTextAreaElement;
@@ -348,6 +285,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         h('div', { class: 'full section-title' }, 'Auto CQ'),
         lab('CQ as', cqWord, '', 'Tx6, e.g. "CQ DX NA7KR CN84"'),
         lab('Stop after (QSOs, 0 = no limit)', stopAfter, '', 'Also applies to Auto Call'),
+        box(clearFirst, 'Find a clear TX spot before calling CQ, with Call CQ too (never during a QSO)', 'check full'),
         h('div', { class: 'full section-title' }, 'Auto Call — which station'),
         lab('Priority', priority, '', 'Distance uses the grid in their CQ'),
         lab('Only stations at least (dB)', minSnr),
@@ -367,7 +305,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
         h('div', { class: 'full section-title' }, 'Both'),
         box(always, 'Always answer stations calling me, even when TX is off', 'check full'),
         lab('Several stations calling me', callOrder, 'full', 'Auto works them all, one after the other, then goes back to CQ. After RR73 it listens for one period: if they repeat their report they get RR73 again'),
-        h('div', { class: 'full note' }, 'Auto also switches itself off after a time without an answer: 60 minutes, unless you change it in Settings → Digital modes.')),
+        h('div', { class: 'full note' }, 'Auto also switches itself off after a time without an answer: 60 minutes, unless you change it in Settings → FT8 and WSPR.')),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, 'Cancel'),
         h('button', { type: 'submit', class: 'primary' }, 'Save')));
@@ -385,7 +323,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
           cqTargetMode: tgtMode.value as 'off' | 'include' | 'exclude' | 'prefer', cqTargets: tgts.value.trim().toUpperCase(),
           prefixMode: pfxMode.value as 'off' | 'include' | 'exclude', prefixes: pfxs.value.trim().toUpperCase(),
           stopAfter: Math.max(0, Number(stopAfter.value) || 0),
-          callerOrder: callOrder.value as CallerOrder,
+          callerOrder: callOrder.value as CallerOrder, clearSpot: clearFirst.checked,
         },
       };
       keepFt8(await api.saveSettings(cur));
@@ -404,20 +342,23 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
   onChange(report, () => set({ a: 'set', p: { report: Number(report.value) } }));
   onChange(freeText, () => set({ a: 'set', p: { freeText: freeText.value.trim().toUpperCase() } }));
   onChange(txFreq, () => set({ a: 'set', p: { txFreq: Number(txFreq.value) } }));
+  clearBtn.onclick = () => set({ a: 'clearSpot' });
   onChange(parity, () => set({ a: 'set', p: { parity: Number(parity.value) as 0 | 1 } }));
   enableBtn.onclick = () => set({ a: 'enable', on: !tx?.enabled });
   haltBtn.onclick = () => set({ a: 'halt' });
-  tuneBtn.onclick = () => tunePopup(api).open();
   cqBtn.onclick = () => set({ a: 'cq' });
   const txPanel = h('aside', { class: 'ft8-tx' },
     h('div', { class: 'tx-head' }, h('span', {}, 'Transmit'), rigLine),
     hrdLine,
     txBanner,
     // what is needed while on the air comes first, in sight without scrolling
-    h('label', { class: 'tx-level' }, 'TX level', txLevel, txLevelNum),
-    meters,
-    h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, tuneBtn, cqBtn),
-    h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 / FT4).'),
+    txc.level,
+    txc.autoAlc,
+    txc.meters,
+    txc.warn,
+    h('div', { class: 'tx-buttons' }, enableBtn, haltBtn, txc.tuneBtn, cqBtn),
+    h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), clearBtn, h('label', {}, 'Slots', parity)),
+    h('div', { class: 'wspr-note note' }, 'WSPR beacon: Enable TX sends your call, grid and power in a random share of 2-minute periods (Settings → FT8 and WSPR).'),
     roleRow,
     roleNote,
     foxRow,
@@ -427,7 +368,6 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     h('div', { class: 'tx-dx' }, dxCall, dxGrid, report),
     msgList,
     freeText,
-    h('div', { class: 'tx-row' }, h('label', {}, 'TX Hz', txFreq), h('label', {}, 'Slots', parity)),
     h('div', { class: 'note tx-hint' }, 'Double-click a decode to call that station. Click the waterfall to move your transmit frequency.'));
 
   /** Draws the transmit panel, but not a box that is being typed in. */
@@ -484,7 +424,17 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     rigLine.classList.toggle('err-note', !!t.rigError);
     if (t.rigError) rigLine.append(' ', h('button', { class: 'ghost', onclick: () => set({ a: 'reconnectRig' }) }, 'Retry'));
     hrdText(t.rigKind); // keep the sharing note in step with the radio-control mode, so it never goes stale
-    txMark.style.left = `${(t.txFreq / WF_MAX_HZ) * 100}%`;
+    wf.place(txMark, t.txFreq);
+    // a Hound moves by itself, and MSK144 fills the passband: nothing to look for
+    clearBtn.hidden = t.role === 'hound' || status.mode === 'MSK144';
+    const inQso = (t.enabled && !!t.dxCall && t.next !== 5) || !!t.working?.length;
+    clearBtn.disabled = t.transmitting || t.tuning || inQso;
+    clearBtn.title = inQso ? 'Not in the middle of a QSO' : clearBtn.disabled ? 'Not while transmitting' : CLEAR_TIP;
+    const c = t.clearSpot;
+    // timed from when it got here: this may be another computer, with another clock
+    if (c && c.at !== clearAt) { clearAt = c.at; clearSeen = Date.now(); }
+    clearMark.hidden = !c || c.freq !== t.txFreq || Date.now() - clearSeen > CLEAR_MS;
+    if (c) wf.place(clearMark, c.from, c.to - c.from);
     const q = t.pendingLog;
     const shown = q ? JSON.stringify(q) : '';
     if (shown !== logShown) {
@@ -510,7 +460,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
 
   const freq = createFreqBar(api, settings, () => ({
     mode: wsjtNow(status.mode, tx?.txFreq), dialHz: tx?.dialFromRig ?? status.dialHz, dialName: tx?.dialFromRig ? 'Radio on' : 'Dial',
-    mine: settings().ft8?.myFreqs?.[status.mode], pick: status.dialHz, busy: tx?.transmitting, rigMode: () => 'DATA',
+    mine: settings().ft8?.myFreqs?.[status.mode], pick: status.dialHz, busy: tx?.transmitting, rigMode: () => settings().rig?.mode ?? 'DATA',
   }), async dialHz => { if (tx) tx = { ...tx, dialFromRig: dialHz }; status = await api.ft8Set({ dialHz }); renderStatus(); },
   async dialHz => { status = await api.ft8Set({ dialHz }); renderStatus(); },
   async list => {
@@ -528,7 +478,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     freq.el,
     statusLine,
     listLine,
-    wf,
+    wf.el,
     logCard,   // a pop-up: placed over the screen, whatever the window's size
     h('div', { class: 'ft8-main' },
       h('div', { class: 'ft8-rx' },
@@ -559,6 +509,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     txPanel.classList.toggle('no-tx', !def.tx);
     txPanel.classList.toggle('wspr', s.mode === 'WSPR');
     roleRow.hidden = s.mode !== 'FT8';
+    clearBtn.hidden = tx?.role === 'hound' || s.mode === 'MSK144';
     (view.querySelector('.dial') as HTMLElement).textContent = `${fmtMHz(s.dialHz)} MHz USB`;
     freq.update();
     startBtn.textContent = s.running ? 'Stop' : 'Start';
@@ -638,29 +589,13 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     if (stick) list.scrollTop = list.scrollHeight;
     if (live) {
       // label the stations on the waterfall
-      marks.replaceChildren(...decodes.slice(0, 40).map(d => h('span', {
-        class: `wf-mark${d.msg.startsWith('CQ ') ? ' cq' : ''}`, style: `left:${(d.freq / WF_MAX_HZ) * 100}%`,
-      }, callOf(d.msg, d.mode))));
+      marks.replaceChildren(...decodes.slice(0, 40).map(d => wf.place(h('span', { class: `wf-mark${d.msg.startsWith('CQ ') ? ' cq' : ''}` }, callOf(d.msg, d.mode)), d.freq)));
     }
-  };
-
-  /** Adds a line to the waterfall. */
-  const drawRow = (b64: string) => {
-    const bin = atob(b64);
-    const w = canvas.width;
-    g.drawImage(canvas, 0, 0, w, canvas.height - 1, 0, 1, w, canvas.height - 1);
-    const img = g.createImageData(w, 1);
-    const n = bin.length;
-    for (let x = 0; x < w; x++) {
-      const v = bin.charCodeAt(Math.floor((x * n) / w));
-      img.data[x * 4] = PALETTE[v * 3]; img.data[x * 4 + 1] = PALETTE[v * 3 + 1]; img.data[x * 4 + 2] = PALETTE[v * 3 + 2]; img.data[x * 4 + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
   };
 
   api.onFt8((e: Ft8Event) => {
     if (e.type === 'decodes') addDecodes(e.decodes, true);
-    else if (e.type === 'spectrum') drawRow(e.row);
+    else if (e.type === 'spectrum') wf.push(e.row);
     else if (e.type === 'status') { status = { ...e.status, recent: undefined }; renderStatus(); }
     else if (e.type === 'tx') { tx = e.tx; renderTx(); freq.update(); }
     else if (e.type === 'notice') toast(e.text, e.level === 'error' ? 'err' : '');
@@ -679,6 +614,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     clock.textContent = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
     const slotMs = (status.period || 15) * 1000;
     slotBar.style.width = `${((now % slotMs) / slotMs) * 100}%`;
+    if (now - clearSeen > CLEAR_MS) clearMark.hidden = true;
   }, 200);
 
   renderStatus();
@@ -686,6 +622,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
     tab, view,
     refresh: () => { freq.update(); if (loaded) watchLists(); },
     async shown() {
+      txc.load();
       if (loaded) return;
       loaded = true;
       status = await api.ft8Status();

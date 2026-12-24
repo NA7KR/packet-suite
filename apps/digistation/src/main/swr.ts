@@ -119,7 +119,7 @@ class RigctldAsk {
 /** SWR that stops transmitting, held this long (ms), unless the settings say otherwise */
 export const SWR_STOP = 3;
 
-/** Events: 'swr' (SwrState), 'notice' (text, 'info' | 'error'), 'stop' (swr) when it stays over the stop limit. */
+/** Events: 'swr' (SwrState) when something changed, 'alc' (percent) at every reading, 'notice' (text, 'info' | 'error'), 'stop' (swr) when it stays over the stop limit. */
 export class SwrMeter extends EventEmitter {
   state: SwrState = { tx: false, swr: null, high: false };
   private n = 0;
@@ -186,6 +186,7 @@ export class SwrMeter extends EventEmitter {
         let alc: number | null = null;
         try { alc = parseAlc(await a.ask('l ALC')); if (this.n !== n) return; } catch { alc = null; }
         this.show(true, parseSwr(line), alc);
+        if (alc !== null) this.emit('alc', alc); // also when it is the same as before: Auto ALC must know that it is fresh
         await wait(ms?.every ?? 300);
       } catch (e) {
         if (this.n !== n) return;

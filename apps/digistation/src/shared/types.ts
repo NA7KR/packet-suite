@@ -22,6 +22,7 @@
  *
  * Types shared by the main process, preload and renderer.
  */
+import type { OwnPalette } from './waterfall';
 
 /** The kinds of connection. A new one is also needed in session.ts and in app.ts's dialog. */
 export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8' | 'ardop' | 'vara';
@@ -163,6 +164,8 @@ export interface Settings {
   updateCheck?: boolean;
   /** where each extra window was last (DX cluster windows), by window key */
   windowBounds?: Record<string, WindowBounds>;
+  /** waterfall palettes the user imported (changed with setPalettes only) */
+  palettes?: OwnPalette[];
 }
 
 /** Where a window was. */
@@ -736,6 +739,8 @@ export interface Ft8Settings {
   outputLabel?: string;
   /** transmit audio level 0–1 */
   txLevel?: number;
+  /** Auto ALC: set txLevel from the radio's ALC while transmitting (default off) */
+  autoAlc?: boolean;
   /** transmit audio offset, Hz */
   txFreq?: number;
   /** by hand: stop after this many calls without an answer (10); 0 = no limit */
@@ -791,6 +796,8 @@ export interface AutoSettings {
   prefixes?: string;
   /** turn Auto CQ / Auto Call off after this many QSOs (0 = no limit) */
   stopAfter?: number;
+  /** look for a clear transmit frequency before calling CQ, by hand too (default off) */
+  clearSpot?: boolean;
   /** several stations calling me: whose turn it is (default distance) */
   callerOrder?: CallerOrder;
 }
@@ -911,6 +918,8 @@ export type RadioEvent =
   | { type: 'share'; status: CatShareStatus }
   /** the radio's ALC while transmitting, 0-100 % of its meter (radio sharing only); null when not known */
   | { type: 'alc'; tx: boolean; alc: number | null }
+  /** Auto ALC: switched on or not, the transmit level (0 to 1) it is at, and what it is doing */
+  | { type: 'autoalc'; on: boolean; level: number; state: string; text: string }
   /** a deliberate carrier Tune started or stopped */
   | { type: 'tune'; on: boolean }
   | { type: 'notice'; text: string; level: 'info' | 'error' };
@@ -945,6 +954,8 @@ export interface Ft8TxState {
   /** 0 = even (first) slots, 1 = odd (second) */
   parity: 0 | 1;
   txFreq: number;
+  /** the clear spot found last: its TX frequency, the edges of our signal there (Hz), and when */
+  clearSpot?: { freq: number; from: number; to: number; at: number };
   dxCall: string;
   dxGrid: string;
   /** report we send (their SNR at our end) */
@@ -1009,7 +1020,7 @@ export interface Ft8Decode {
   dxWhy?: string;
   /** distance from my grid, when the message gives the station's grid ("1724 mi") */
   dist?: string;
-  /** uploads to LoTW (within Settings → Digital modes → LoTW days) */
+  /** uploads to LoTW (within Settings → Decode list → LoTW days) */
   lotw?: boolean;
   /** US state from the station's grid square, as WSJT-X ("IL"); on a state line the licence's if known, else the main one */
   state?: string;
@@ -1103,6 +1114,8 @@ export type Ft8TxCommand =
   | { a: 'cq' }
   | { a: 'call'; decode: Ft8Decode }
   | { a: 'set'; p: Partial<Pick<Ft8TxState, 'parity' | 'txFreq' | 'dxCall' | 'dxGrid' | 'report' | 'next' | 'freeText'>> }
+  /** move the transmit frequency to a clear spot */
+  | { a: 'clearSpot' }
   | { a: 'log' }
   | { a: 'dismissLog' }
   | { a: 'reconnectRig' }
@@ -1258,6 +1271,8 @@ export interface SerialPortInfo { path: string; manufacturer?: string; friendlyN
 export interface PacketApi {
   getSettings(): Promise<Settings>;
   saveSettings(s: Settings): Promise<Settings>;
+  /** the waterfall palettes the user imported: saves the whole list and gives what was kept */
+  setPalettes(p: OwnPalette[]): Promise<OwnPalette[]>;
   listSerialPorts(): Promise<SerialPortInfo[]>;
   openSession(profileId: string): Promise<SessionInfo>;
   closeSession(id: string): Promise<void>;

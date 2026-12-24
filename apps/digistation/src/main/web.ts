@@ -362,6 +362,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     switch (m) {
       case 'getSettings': return c.getSettings();
       case 'saveSettings': return c.saveSettings(guardWebSettings(a[0] as Parameters<Core['saveSettings']>[0], c.getSettings()));
+      case 'setPalettes': return c.setPalettes(a[0]);
       case 'listSerialPorts': return c.listSerialPorts();
       case 'openSession': return c.openSession(str(0));
       case 'closeSession': return c.closeSession(str(0));

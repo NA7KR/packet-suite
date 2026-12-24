@@ -18,7 +18,7 @@
  */
 /*
  * Part of : Scripts – Tests in the real app
- * Purpose : The Tune window, the radio lost while it is keyed, and HRD lost while it transmits.
+ * Purpose : The Tune button, the radio lost while it is keyed, and HRD lost while it transmits.
  *
  * The real app with a stand-in for rigctld that can be cut off, and one for HRD on the HRD bridge. The radio must always
  * go back to receive.
@@ -79,36 +79,47 @@ async function run() {
   const ok = async (what, fn, ms) => { if (!await waitFor(fn, ms)) throw new Error(what); console.log('OK  ' + what); };
   await waitFor(() => js("!!document.querySelector('#open-freedv')?.onclick"));
   await js("document.querySelector('#open-freedv').click()");
-  const button = "document.querySelector('.tune-go')";
-  /** Opens the Tune window from the voice screen. */
-  const openTune = () => js("[...document.querySelectorAll('button')].find(b => /^Tune/.test(b.textContent.trim()) && b !== " + button + " && b.offsetParent).click()");
-  const closeTune = () => js("document.querySelector('.tune-modal').close()");
+  const button = "document.querySelector('.freedv-view .tune-btn')";
   const says = t => () => js(button + '.textContent').then(x => x === t);
   await js('packet.rttyStart()');
   await ok('the radio is connected', () => rig.socks.length >= 1);
 
-  await openTune();
   await js(button + '.click()');
   await ok('Tune keys the radio', () => rig.keyed);
   await ok('the button says Stop', says('Stop tune'));
-  await closeTune();
-  await ok('closing the window unkeys it', () => !rig.keyed);
-  await sleep(200);
-  await openTune();
-  await ok('opened again, the button says Start', says('Start tune'), 1000);
+  await ok('no window opened', () => js("!document.querySelector('dialog[open]')"));
+  await js("document.querySelector('#open-ft8').click()");
+  await ok('another screen: the carrier stops', () => !rig.keyed);
+  await ok('and the button says Tune', says('Tune'), 1000);
 
-  await js(button + '.click(); document.querySelector(".tune-modal").close()');
+  await js("document.querySelector('#open-freedv').click()");
+  await js(button + ".click(); document.querySelector('#open-ft8').click()");
   await sleep(1000);
-  if (rig.keyed) throw new Error('closed at once after Start: still keyed');
-  console.log('OK  closed at once after Start: not keyed');
+  if (rig.keyed) throw new Error('left at once after Tune: still keyed');
+  console.log('OK  left at once after Tune: not keyed');
 
-  await openTune();
+  const ft8Tune = "document.querySelector('.ft8-tx .tune-btn')";
+  await js(ft8Tune + '.click()');
+  await ok('Tune on the FT8 screen keys the radio', () => rig.keyed);
+  await js("[...document.querySelectorAll('.ft8-tx button')].find(b => b.textContent === 'Halt TX').click()");
+  await ok('Halt TX stops it', () => !rig.keyed);
+  await sleep(300);
+  await js(ft8Tune + '.click()');
+  await ok('Tune again', () => rig.keyed);
+  await js("packet.rttySend('TEST DE N0CALL ')");
+  await ok('a transmission ends Tune first', () => js(ft8Tune + ".textContent === 'Tune'"));
+  await ok('and is on the air', () => rig.keyed);
+  await js('packet.rttyAbort()');
+  await ok('back to receive', () => !rig.keyed);
+  await js("document.querySelector('#open-freedv').click()");
+  await sleep(300);
+
   await js(button + '.click()');
   await ok('Tune keys it again', () => rig.keyed);
   await sleep(500);
   rig.socks.splice(0).forEach(s => s.destroy());
   await ok('the radio lost during Tune: connected again and back to receive', () => rig.socks.length && !rig.keyed);
-  await ok('the button says Start', says('Start tune'), 2000);
+  await ok('the button says Tune', says('Tune'), 2000);
   await sleep(500);
   await js(button + '.click()');
   await ok('Tune works again', () => rig.keyed);

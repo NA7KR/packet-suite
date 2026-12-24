@@ -124,8 +124,8 @@ app.whenReady().then(() => {
   core.ft8.emit('status', core.ft8.status());
   setInterval(() => {
     if (!on) return;
-    const row = new Uint8Array(500);
-    for (let i = 0; i < row.length; i++) row[i] = noise() + (ASK.some((_, k) => Math.abs(i - 40 - k * 55) < 3) && Date.now() % 15000 < 12600 ? 150 : 0);
+    const row = new Uint8Array(1093);   // the waterfall's columns and scale: shared/waterfall.ts
+    for (let i = 0; i < row.length; i++) row[i] = 60 + noise() + (ASK.some((_, k) => Math.abs(i - 111 - k * 99) < 9) && Date.now() % 15000 < 12600 ? 60 : 0);
     core.emit('ft8', { type: 'spectrum', row: Buffer.from(row).toString('base64') });
   }, 200);
   const slot = () => {

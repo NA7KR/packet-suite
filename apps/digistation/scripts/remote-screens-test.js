@@ -279,7 +279,7 @@ async function attach(url) {
   }
   // a whole QSO from the phone: two taps on a CQ
   await until('a CQ from W1AW', () => f("const r = [...document.querySelectorAll('.ft8-view.active .ft8-row')].filter(r => r.textContent.includes('CQ W1AW')).at(-1); if (!r) return false; r.click(); r.click(); return true"), 60000);
-  await until('answering it', async () => { const t = await txState(); return t.enabled && t.dxCall === 'W1AW'; }, 5000); check(true, 'two taps on a CQ: answering it');
+  await until('answering it', async () => { const t = await txState(); return t.enabled && t.dxCall === 'W1AW'; }, 5000).catch(async e => { console.log('the phone shows', new Date().toISOString(), await f("return [...document.querySelectorAll('.toast')].map(t => t.textContent)"), await line(), await button()); throw e; }); check(true, 'two taps on a CQ: answering it');
   await until('the QSO done', () => f("return [...document.querySelectorAll('.ft8-view.active button')].some(b => b.textContent === 'Log QSO' && b.offsetParent)"), 150000); await shot('log');
   await f("[...document.querySelectorAll('.ft8-view.active button')].find(b => b.textContent === 'Log QSO' && b.offsetParent).click()"); await until('logged', async () => !(await txState()).pendingLog, 5000); check(true, 'the QSO is made and logged from the phone');
   await until('receiving', async () => { const t = await txState(); return !t.enabled && !t.transmitting; }, 40000);
@@ -327,7 +327,9 @@ async function attach(url) {
   await until('the station sees it', async () => /introduction server went away/.test(read(logFile)), 10000); check((await st()).state === 'online', 'the main server is down: the station can still be reached');
   await top.send('Page.navigate', { url: ORIGIN + '/' }); await until('the page from the copy', () => top.js("return document.readyState === 'complete' && !!document.querySelector('[data-call=N0CALL]')").catch(() => false), 15000); check(true, 'the page opens all the same');
   await top.js("document.querySelector('[data-call=N0CALL]').click()"); await until('in through the backup', () => inside(top), 30000).catch(async e => { console.log(await status(), srv2.out); throw e; });
-  check(await inFrame(top, "return !!window.packet && (await packet.getSettings()).mycall") === 'N0CALL', 'and the phone gets in through the backup server, with the pass it had');
+  // the screen may still be loading in the frame when the phone is in: ask until it answers
+  await until('its screen, through the backup', async () => await inFrame(top, "return !!window.packet && (await packet.getSettings()).mycall").catch(() => '') === 'N0CALL', 10000);
+  check(true, 'and the phone gets in through the backup server, with the pass it had');
   fs.writeFileSync(path.join(state2, 'stations.json'), '{}'); await until('off the list', async () => (await st()).state !== 'online', 10000); check(true, 'removed from the list there too: it can\'t be reached any more');
   check(!/Uncaught|TypeError|ReferenceError/.test(ds.out), 'no errors in DigiStation', ds.out.slice(-600));
 })().catch(e => { bad++; console.log('FAIL ' + e.stack); console.log(read(logFile)); }).finally(async () => {

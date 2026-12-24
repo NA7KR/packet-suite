@@ -1,15 +1,70 @@
 # Release notes
 
-## Not released yet
+## 0.1.46 — 2026-12-24
+
+### Added
+- **Auto ALC**, a switch beside the TX level on every mode screen, off at first. While DigiStation
+  transmits it sets the TX level by itself, so that the radio's ALC barely lifts: down quickly when there is too much, up
+  slowly when there is none. It needs an ALC reading, through Hamlib or radio sharing; without one it leaves the level
+  alone and says so. Move the slider and you take over until the transmission ends. It never keys the radio, and the SWR
+  stop and Tune's 30 seconds work as before. Tested with a simulated radio, not yet on a real one.
+- The TX level now also counts at once during an SSTV picture and digital voice, not only from the next transmission.
+- **Find a clear spot to transmit on.** The new **Find clear** button beside TX Hz, in FT8 and the other WSJT-X modes,
+  looks at what was received in the last periods and moves your transmit frequency to the widest gap. Signals that could
+  not be decoded count too, and the periods you transmit in count most, because you never hear those stations while you
+  transmit. If your present spot is clear it stays there. The spot is shown in green on the waterfall for a while.
+  - **⚙ Auto… → Find a clear TX spot before calling CQ** does the same each time you start a CQ, by hand or with Auto CQ.
+    Off unless you turn it on.
+  - It never moves during a QSO or while transmitting. As the Fox it stays in the Fox's part of the band, and in WSPR
+    inside the WSPR window. A Hound, and MSK144, have no such button. It works from the web interface too.
+- **The waterfall can be set as you like it, as in WSJT-X's Wide Graph.** The **⚙ Waterfall** button in its corner opens the controls, on the
+  FT8 screen, in the keyboard modes and in the web interface: palette, gain (contrast), zero (brightness), averaging (speed),
+  flatten, the range shown, height, and Reset. Changes show at once, also on what was already received. FT8 and the keyboard
+  modes each keep their own settings, on each device.
+- **30 palettes:** DigiStation's own, still the usual one, and the 29 that come with WSJT-X.
+- **Load palette…** takes WSJT-X palettes (`.pal` files, also your own from WSJT-X's Adjust → Export). They are kept by name on the station
+  for all your devices, and can be deleted. Choose `WSJT-X.ini` instead, and the settings of its Wide Graph are taken over.
 
 ### Changed
+- **No more Tune window.** The TX level, Auto ALC, the SWR and ALC meters and Tune are on the screen itself, in the keyboard and
+  voice modes too. **Tune now puts the radio on the air at the first click**; click again to stop. Halt TX, Stop TX, going to
+  another screen and starting to transmit end the carrier as well, and FT8 calls wait while it is on.
+- **TX Hz, Find clear and Slots** are higher up in the FT8 transmit panel, in sight without scrolling.
+- **The Settings window is easier to find your way in.** Nothing you set is lost, and every option is still there.
+  - The pages are in groups on the left (a list at the top on a phone), instead of eleven tabs in two to four rows.
+  - Every option looks the same: its name, a short help, and the control beside it. Options few people need are folded
+    away, and what depends on a switch shows once the switch is on.
+  - **Search settings** finds an option by its name or its help, also when it is folded away or switched off.
+  - Moved: the **sound cards** to Radio, **My grid** to General; "Digital modes" is now **FT8 and WSPR**, and all about the
+    decode list, also its highlight style from Reporting, has its own page **Decode list**.
+  - A number out of range is shown when you press Save. Before, Save did nothing if it was on a tab not in sight.
+- **A better waterfall:** nearly twice the detail, sharp on high-resolution screens, times (UTC) at the start of the periods, a
+  closer frequency scale, and FT8's noise is evened out over the band (Flatten). A window that changes size no longer smears
+  the picture or loses the past.
 - **FT8 and the other weak-signal modes have two limits on calling, instead of the 6-minute watchdog.** Both are in
-  Settings → Digital modes, and 0 means no limit.
+  Settings → FT8 and WSPR, and 0 means no limit.
   - **When you call CQ or a station yourself**, calling stops after 10 calls without an answer.
   - **Auto CQ and Auto Call** switch themselves off after 60 minutes without an answer. Only an answer starts the time
     again; before, every new station that Auto Call tried did too, so it could go on without end.
 - **The WSPR beacon** runs for the Auto time, 60 minutes at first, instead of stopping after 6 minutes.
 - A watchdog time you set before is not taken over: look at the two new boxes once.
+
+### Fixed
+- **Choosing a band.** The screen could jump back to the old band for a few seconds although the radio had changed, because
+  many radios still give their old frequency for a moment. After a change between FT8 and FT4 the frequency box kept the old
+  frequency. Both now show where the radio is.
+- **Transmit mode USB is kept when you choose a band** or click an FT8 spot. The radio was put in DATA every time.
+- Another band or mode is never set in the middle of a transmission: Tune's carrier or the call is ended first.
+- **Split.** With **Rig**, VFO B now also gets your transmit mode; it kept its own, which could be CW or LSB. A radio that
+  refuses split is now worked with Fake It, or without split; before, the signal went out up to 1300 Hz beside your
+  frequency. Halt TX while the split is being set no longer keys the radio for a moment. The dial is put back also when the
+  radio was lost during the transmission. Messages are prepared before the period starts, as without split.
+- The frequency box and the Slots list are wide enough for what they show.
+
+### Known issues
+- Choosing FT4 or FT8 right after a band, before the radio has changed, can bring the old band back. Choose the band again.
+- With Hamlib, "Radio: rigctld not connected" can stay on a keyboard mode's screen after Start although the radio works. Stop
+  and Start clears it.
 
 ## 0.1.45 — 2026-12-23
 

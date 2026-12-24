@@ -196,3 +196,15 @@ test('SWR over the stop limit for a moment stops transmitting, once a transmissi
   await sleep(150);
   assert.deepEqual(none, [], '0: never');
 });
+
+test('every ALC reading is told, also an unchanged one', async t => {
+  const srv = await rigctld(t, q => q === 'l ALC' ? '0.25' : '1.35');
+  const s: SwrSettings = { source: 'net', host: '127.0.0.1', port: srv.port };
+  const { m, states } = meter(t, s);
+  const alc: number[] = [];
+  m.on('alc', (x: number) => alc.push(x));
+  m.keyed(true);
+  await until('three readings', () => alc.length >= 3);
+  assert.deepEqual([...new Set(alc)], [25]);
+  assert.equal(states.filter(x => x.alc === 25).length, 1);
+});

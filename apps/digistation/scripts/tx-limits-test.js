@@ -20,7 +20,7 @@
  * Part of : Scripts – Tests in the real app
  * Purpose : The two limits on calling, in Settings.
  *
- * The two limits on calling in Settings → Digital modes: 10 calls and 60 minutes at first (an old watchdog time is
+ * The two limits on calling in Settings → FT8 and WSPR: 10 calls and 60 minutes at first (an old watchdog time is
  * not taken over), a change is kept, 0 is kept as "no limit", and a box left empty means the usual limit.
  * Run: npx electron scripts/tx-limits-test.js [folder for screenshots]
  */
@@ -56,11 +56,11 @@ app.whenReady().then(async () => {
   await waitFor(() => js(`!!document.querySelector('#open-settings')?.onclick`));
   const box = text => `[...document.querySelectorAll('#settings-dialog label')].find(l => l.textContent.includes(${JSON.stringify(text)})).querySelector('input')`;
   const calls = box('Stop after calls without an answer'), mins = box('Auto: stop after minutes without an answer');
-  /** Opens Settings on Digital modes and gives what the two boxes show. */
+  /** Opens Settings on FT8 and WSPR and gives what the two boxes show. */
   const open = async () => {
     await js(`document.querySelector('#open-settings').click()`);
     await waitFor(() => js(`!!document.querySelector('#settings-dialog[open] .tab-btn')`));
-    await js(`[...document.querySelectorAll('#settings-dialog .tab-btn')].find(b => b.textContent === 'Digital modes').click()`);
+    await js(`[...document.querySelectorAll('#settings-dialog .tab-btn')].find(b => b.textContent === 'FT8 and WSPR').click()`);
     return js(`[${calls}.value, ${mins}.value].join('/')`);
   };
   /** Fills in the two boxes, saves, and gives what is in the settings file. */

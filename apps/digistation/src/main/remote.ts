@@ -92,7 +92,7 @@ const isCall = (v: unknown, max = 15) => typeof v === 'string' && v.length <= ma
 const whole = (v: unknown, from: number, to: number) => Number.isInteger(v) && (v as number) >= from && (v as number) <= to;
 /** What the phone in control may do on the FT8 screen to transmit, when Settings allows that too. */
 const TRANSMIT: Readonly<Record<string, (c: Record<string, unknown>) => boolean>> = {
-  enable: c => typeof c.on === 'boolean', cq: () => true, log: () => true, dismissLog: () => true,
+  enable: c => typeof c.on === 'boolean', cq: () => true, clearSpot: () => true, log: () => true, dismissLog: () => true,
   call: c => { const d = c.decode as Record<string, unknown> | undefined; return !!d && typeof d === 'object' && typeof d.msg === 'string' && d.msg.length <= 60 && [d.slot, d.snr, d.freq].every(Number.isFinite); },
   caller: c => isCall(c.call) && c.call !== '' && (c.drop === undefined || typeof c.drop === 'boolean'),
   set: c => only(c.p, (k, v) => (k === 'parity' ? v === 0 || v === 1 : k === 'txFreq' ? whole(v, 0, 5000) : k === 'report' ? whole(v, -50, 50) : k === 'next' ? whole(v, 0, 5)

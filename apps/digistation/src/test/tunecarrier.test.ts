@@ -18,7 +18,7 @@
  */
 /*
  * Part of : Tests – npm test
- * Purpose : Tests the Tune carrier and its window: the radio always goes back to receive and Tune works again.
+ * Purpose : Tests the Tune carrier and its button: the radio always goes back to receive and Tune works again.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -71,11 +71,13 @@ function station(port: number, bridgePort?: number) {
   const stopPlay = () => { plays.on = false; done?.(); };
   const c = Object.create(Core.prototype) as Record<string, unknown>;
   EventEmitter.call(c as never);
+  // Auto ALC has its own tests: here only what Tune tells it
+  const autoAlc = { sound: () => undefined, silence: () => undefined };
   const events: { type: string; on?: boolean; text?: string }[] = [];
   Object.assign(c, {
-    tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
+    autoAlc, tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, sentTo: { hz: 0, at: 0 }, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
     swr: new SwrMeter({ settings: () => ({ source: 'off' }) as never, rig: () => undefined }),
-    tx: Object.assign(new EventEmitter(), { state: () => ({ transmitting: false, tuning: false }), halt: stopPlay }),
+    tx: Object.assign(new EventEmitter(), { state: () => ({ transmitting: false, tuning: false }), halt: stopPlay, splitBack: async () => undefined, splitBusy: false }),
     ft8: { running: !!bridgePort, dialHz: 14_074_000, setDial: () => undefined }, rtty: { transmitting: false }, freedv: { status: () => ({ talking: false }), isRunning: false },
     audio: { play: () => { plays.n++; plays.on = true; return new Promise<void>(r => { done = r; }); }, stopPlay },
   });
@@ -175,9 +177,9 @@ test('Tune: refused while a keyboard mode transmits', async () => {
   } finally { await core.tuneCarrier(false); core.closeRig(); r.end(); }
 });
 
-// ---- the window, with as much of a page as it needs
+// ---- the button, with as much of a page as it needs
 
-/** An element with only what the Tune window uses. */
+/** An element with only what the Tune button uses. */
 class El {
   l: Record<string, (() => void)[]> = {}; kids: unknown[] = []; className = ''; textContent = ''; open = false; onclick: (() => void) | null = null;
   classList = { toggle() { /* looks only */ } };
@@ -192,36 +194,61 @@ class El {
   appendChild<T>(k: T) { this.kids.push(k); return k; }
   /** New children. */
   replaceChildren(...k: unknown[]) { this.kids = k; }
-  /** Opens the dialog. */
-  showModal() { this.open = true; }
-  /** Closes it; as in a browser, 'close' comes a moment later. */
-  close() { this.open = false; queueMicrotask(() => (this.l.close ?? []).forEach(f => f())); }
-  /** The first element with this class. */
-  find(cls: string): El | undefined { return this.className.includes(cls) ? this : this.kids.map(k => k instanceof El ? k.find(cls) : undefined).find(Boolean); }
 }
 
-test('Tune window: closing always stops the carrier, and Start works after it is opened again', async () => {
-  const body = new El('body');
-  (globalThis as unknown as { document: unknown }).document = { createElement: (t: string) => new El(t), body };
+test('Tune button: leaving the screen always stops the carrier started there, and Tune works afterwards', async () => {
+  (globalThis as unknown as { document: unknown }).document = { createElement: (t: string) => new El(t) };
   // built for the browser, so not known to this project's types
-  const { tunePopup } = require(path.join(__dirname, '../web/renderer/tunepopup.js')) as { tunePopup(api: unknown): { open(): void } };
+  const { tuneButton, leaveTune } = require(path.join(__dirname, '../web/renderer/txbar.js')) as { tuneButton(api: unknown): El; leaveTune(): void };
   const calls: boolean[] = [];
   let tell: (e: { type: 'tune'; on: boolean }) => void = () => undefined;
-  const popup = tunePopup({ onRadio: (f: typeof tell) => { tell = f; }, tune: async (on: boolean) => { calls.push(on); }, getSettings: async () => ({}), setTxGain: async () => undefined });
-  popup.open();
-  const dlg = body.kids[0] as El, btn = dlg.find('tune-go')!;
-  btn.onclick!();
-  dlg.close();                             // before DigiStation said that the carrier is on
-  await sleep(5);
+  const api = { onRadio: (f: typeof tell) => { tell = f; }, tune: async (on: boolean) => { calls.push(on); } };
+  const a = tuneButton(api), b = tuneButton(api);
+  leaveTune();                             // nothing started: nothing to stop
+  assert.deepEqual(calls, []);
+  a.onclick!(); leaveTune();               // before DigiStation said that the carrier is on
   assert.deepEqual(calls, [true, false]);
   tell({ type: 'tune', on: true }); tell({ type: 'tune', on: false });
 
-  popup.open(); btn.onclick!(); tell({ type: 'tune', on: true });
-  dlg.close(); await sleep(5);
-  tell({ type: 'tune', on: false });       // comes when the window is closed already
-  popup.open();
-  assert.equal(btn.textContent, 'Start tune');
   calls.length = 0;
-  btn.onclick!();
-  assert.deepEqual(calls, [true]);
+  a.onclick!(); tell({ type: 'tune', on: true });
+  assert.equal(b.textContent, 'Stop tune', 'every screen shows it');
+  b.onclick!(); tell({ type: 'tune', on: false });
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(a.textContent, 'Tune');
+
+  calls.length = 0;
+  tell({ type: 'tune', on: true });        // started on another device
+  leaveTune();
+  assert.deepEqual(calls, [], 'not ours to stop by leaving a screen');
+  a.onclick!();
+  assert.deepEqual(calls, [false], 'but the button stops it');
+  tell({ type: 'tune', on: false });
+});
+
+test('Tune: Halt TX and Stop TX end it, and a transmission starts only after the radio is unkeyed', async () => {
+  const r = await radio(), { core } = station(r.port);
+  const seen: string[] = [];
+  const c = core as unknown as { rtty: object; freedv: object; tx: object; ft8TxState(): unknown; rttyAbort(): void; holdTx(): void; ft8Tx(c: object): void; rttySend(t: string): Promise<void> };
+  Object.assign(c.rtty, { abort: () => undefined, send: async () => { seen.push(`${r.keyed} ${core.tuning}`); } });
+  Object.assign(c.freedv, { cut: () => undefined });
+  Object.assign(c.tx, { hold: () => undefined, enable: () => undefined, st: {} });
+  Object.assign(c, { ft8: { mode: 'FT8', dialHz: 14_074_000, setDial: () => undefined }, ft8TxState: () => ({}) });
+  /** Keys the radio with Tune, does something and expects receive. */
+  const ends = async (what: string, f: () => void) => {
+    void core.tuneCarrier(true);
+    await until('on the air', () => r.keyed);
+    f();
+    await until(what, () => !r.keyed && !core.tuning, 1000);
+  };
+  try {
+    await core.openRig(false);
+    await ends('Halt TX', () => c.ft8Tx({ a: 'halt' }));
+    await ends('Enable TX', () => c.ft8Tx({ a: 'enable', on: true }));
+    await ends('Stop TX', () => c.rttyAbort());
+    await ends('a phone lets go', () => c.holdTx());
+    await ends('a keyboard transmission', () => void c.rttySend('CQ'));
+    await until('sent', () => seen.length === 1);
+    assert.deepEqual(seen, ['false false'], 'unkeyed and over before the transmission started');
+  } finally { await core.tuneCarrier(false); core.closeRig(); r.end(); }
 });

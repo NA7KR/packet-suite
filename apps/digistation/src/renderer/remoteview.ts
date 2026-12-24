@@ -25,7 +25,7 @@
  */
 import type { PacketApi, RemoteSettings, RemoteStatus, Settings } from '../shared/types';
 import { qr } from '../shared/qr.js';
-import { h, toast } from './ui.js';
+import { h, toast, setRow as row, setBlock as block, setSection as section } from './ui.js';
 
 const clean = (e: unknown) => String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -54,7 +54,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
   const transmit = h('input', { type: 'checkbox', checked: r.control === true && r.transmit === true, disabled: r.control !== true }) as HTMLInputElement;
   control.addEventListener('change', () => { transmit.disabled = !control.checked; if (!control.checked) transmit.checked = false; });
   const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: r.hasPassword ? '•••••• (saved)' : 'at least 10 characters' }) as HTMLInputElement;
-  const state = h('div', { class: 'full remote-state', role: 'status' }), codeBox = h('div', { class: 'full remote-code' }), devices = h('div', { class: 'full remote-devices' }), backup = h('div', { class: 'full' });
+  const state = h('div', { class: 'remote-state', role: 'status' }), codeBox = h('div', { class: 'remote-code' }), devices = h('div', { class: 'remote-devices' }), backup = h('div');
   const ask = async (c: Parameters<PacketApi['remote']>[0]) => { try { const a = await api.remote(c); draw(a); return a; } catch (e) { toast(clean(e), 'err'); return undefined; } };
   let codeDrawn = '', codeOn = false;
 
@@ -68,7 +68,7 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
       taken: `Another DigiStation uses the name ${st.name}. Use another one below (such as ${st.name.replace(/-\d+$/, '')}-2), or ask for the old one to be removed.`,
       error: st.error ?? 'Not working.',
     };
-    state.className = `full remote-state ${st.state === 'online' ? 'ok' : st.state === 'taken' || st.state === 'error' ? 'bad' : ''}`;
+    state.className = `remote-state ${st.state === 'online' ? 'ok' : st.state === 'taken' || st.state === 'error' ? 'bad' : ''}`;
     state.textContent = text[st.state];
     const key = `${st.state} ${st.code ?? ''}`;
     if (key !== codeDrawn) {
@@ -97,19 +97,20 @@ export function remoteSection(api: PacketApi, s: Settings): RemoteSection {
   listeners.add(draw);
   void ask({ a: 'status' });
 
-  const label = (t: string, el: Node, note = '') => h('label', {}, t, el, note ? h('span', { class: 'note' }, note) : null);
   return {
     els: [
-      h('label', { class: 'check full' }, on, 'Use this DigiStation from away, on a phone or any browser (no VPN, nothing to change in the router)'),
-      state, codeBox,
-      h('label', { class: 'check full' }, control, 'They may change the frequency and the mode (otherwise only look)'),
-      h('label', { class: 'check full' }, transmit, 'They may also transmit: on the FT8 screen, in the keyboard modes, SSTV pictures and voice'),
-      h('div', { class: 'full note' }, 'One at a time, after Control was tapped. Transmitting stops by itself 2 seconds after the phone is lost, also when it is locked. Packet connections, Tune, Auto, the TX level, Fox and Hound, and Settings stay at this computer.'),
-      h('div', { class: 'full section-title' }, 'Phones and computers let in'), devices,
-      h('div', { class: 'full section-title' }, 'Signing in on another computer'),
-      label('Callsign to sign in with', name), label('Password', pass, 'It never leaves this computer: the server can\'t see it'),
-      h('div', { class: 'full note' }, 'After the password, you also have to tap Allow on a phone that was let in, or here; or give a backup code.'),
-      h('div', { class: 'full section-title' }, 'Backup codes, for when your phone isn\'t there'), backup,
+      section('Use from away',
+        row('Use this DigiStation from away', on, 'On a phone or any browser: no VPN, nothing to change in the router'),
+        block(state, codeBox)),
+      section('What they may do',
+        row('They may change the frequency and the mode', control, 'Off: only look'),
+        row('They may also transmit', transmit, 'On the FT8 screen, in the keyboard modes, SSTV pictures and voice'),
+        block(h('div', { class: 'note' }, 'One at a time, after Control was tapped. Transmitting stops by itself 2 seconds after the phone is lost, also when it is locked. Packet connections, Tune, Auto, the TX level, Fox and Hound, and Settings stay at this computer.'))),
+      section('Phones and computers let in', block(devices)),
+      section('Signing in on another computer',
+        row('Callsign to sign in with', name), row('Password', pass, 'It never leaves this computer: the server can\'t see it'),
+        block(h('div', { class: 'note' }, 'After the password, you also have to tap Allow on a phone that was let in, or here; or give a backup code.'))),
+      section('Backup codes, for when your phone isn\'t there', block(backup)),
     ],
     read: () => {
       const p = pass.value;

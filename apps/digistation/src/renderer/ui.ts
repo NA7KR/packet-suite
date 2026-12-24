@@ -48,3 +48,40 @@ export function toast(text: string, kind: 'ok' | 'err' | '' = '') {
   $('#toasts').append(t);
   setTimeout(() => t.remove(), 5000);
 }
+
+/** A label with its control and, below it, a line of help. */
+export function field(label: string, input: HTMLElement, cls = '', note?: string) {
+  return h('label', { class: cls }, label, input, note ? h('span', { class: 'note' }, note) : null);
+}
+
+export const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', linux: 'Linux', darwin: 'macOS', web: 'web interface' };
+
+/**
+ * One option in Settings: its name and a short help on the left, the control on the right (below, if wide or on a phone).
+ * A set of buttons is no label's control: a click on the name would press the first.
+ */
+export function setRow(name: string, control: HTMLElement, help = '', cls = ''): HTMLElement {
+  const box = control.matches('input[type=checkbox]');
+  const buttons = control.matches('div') && !control.querySelector('input, select, textarea');
+  return h(buttons ? 'div' : 'label', { class: `set-row${box ? ' toggle' : ''}${cls ? ' ' + cls : ''}` },
+    h('span', { class: 'set-text' }, h('span', { class: 'set-name' }, name), help ? h('span', { class: 'note' }, help) : null), control);
+}
+
+/** Text or buttons between the options of Settings, as wide as the page. */
+export const setBlock = (...kids: (Node | string | null)[]) => h('div', { class: 'set-block' }, ...kids);
+
+/** Options that belong together, under a heading. */
+export const setSection = (title: string, ...kids: (Node | null)[]) =>
+  h('section', { class: 'set-section' }, h('h3', { class: 'section-title' }, title), h('div', { class: 'set-card' }, ...kids));
+
+/** Options few people need, folded away. */
+export const setMore = (title: string, ...kids: (Node | null)[]) => h('details', { class: 'set-more' }, h('summary', {}, title), ...kids);
+
+/** Options that only matter while another one is set so; the search finds them all the same. */
+export function setWhen(master: HTMLElement, on: () => boolean, ...kids: (Node | null)[]) {
+  const box = h('div', { class: 'set-dep' }, ...kids);
+  const show = () => box.classList.toggle('off', !on());
+  master.addEventListener('change', show);
+  show();
+  return box;
+}

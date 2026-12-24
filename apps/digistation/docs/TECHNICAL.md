@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.45. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.46. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -102,6 +102,24 @@ voice stop each other, because they share one sound card and radio.
 message, has `txmodes.ts` make the audio, keys the radio and plays it at the right moment. `foxhound.ts` holds the
 DXpedition rules. What modes exist, their periods and frequencies is one table in `shared/modes.ts`.
 
+**A clear transmit frequency** (`clearspot.ts`): for each period we did not send in, `ft8.ts` emits `heard` with the sound.
+`core.ts` hands it, and later the decodes, to `HeardPeriods`, which forgets everything when dial, mode, period or submode
+change. `levelsOf()` turns the sound into dB over the noise near it, with the parts outside the radio's filter marked as
+never clear. `pickSpot()` weighs up to four heard periods of each slot, newer ones more, and wants our own slot clear, and
+the other one too if possible. `Ft8Tx.clearSpot()` asks it (command `{ a: 'clearSpot' }`) and refuses in a QSO, on the air
+and as a Hound; with the option `ft8.auto.clearSpot`, `enable()` calls it when a CQ starts. The result is in
+`Ft8TxState.clearSpot`, for the waterfall. The widths in `signalShape()` must follow `txmodes.ts`.
+
+### The waterfall
+
+`spectrumRow()` in `ft8.ts` makes a row for both engines: 1093 FFT bins of 2.93 Hz, a byte each, (dB over the row's noise floor
++ 20) × 4. It goes to the screens as a `spectrum` event in base64, about 5 a second; remote access may leave rows out. The scale is
+in `shared/waterfall.ts`, with all the sums: which frequency is where, gain and zero, flattening, palettes, and reading WSJT-X's
+files. `renderer/waterfall.ts` draws, for the FT8 and the keyboard screen. It keeps the rows, not only the picture, so that any
+change (palette, range, size, another screen) draws the past again in the screen's own pixels. **Everything over the waterfall
+goes through its `place(element, hz, width)`**, which moves or hides it when the range changes; do not work out a `left` yourself.
+The decoders do not use these rows.
+
 ### Keyboard modes
 
 `rttyengine.ts` runs all of them. Each modem file has a modulator (text to audio) and a demodulator (audio to text), and
@@ -113,10 +131,16 @@ knows nothing of radio or screen. While sending, the engine makes only about 0.8
 ### The radio
 
 `rig.ts` gives every kind of radio control the same interface (`Rig`). `core.openRig()` opens the one that is set and wraps
-its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes. A radio lost while
+its `ptt`, so the SWR meter (`swr.ts`) follows every keying. `core.closeRig()` unkeys first, then closes.
+`swr.ts` and `catshare.ts` also give every ALC reading ('alc'), from which `autoalc.ts` sets the transmit level. The level is in
+the audio window's gain for sound that is played whole (FT8, Tune), and in the samples for the keyboard modes and voice. A radio lost while
 keyed sets `unkeyDue`: `reopenLater()` opens it again until it takes the unkeying. Without a keying it does so only for the
 HRD bridge, while a mode is running.
 
+- **Moving the dial**: every change made by DigiStation goes through `movedTo()` or sets `sentTo`. For `DIAL_SETTLE_MS` after it
+  the poll ignores any other answer, because radios give the old frequency for a moment. Later on the radio is right.
+- **Split** (`splitPlan()` in `ft8tx.ts`): the tone goes to 1500 Hz and the VFO is moved by the difference. `apply` tells whether
+  the radio did it; if not, the user's own tone must be sent. `splitBack()` puts it back, also after a lost radio is open again.
 - **Radio sharing** (`catshare.ts`): DigiStation owns the CAT port and lets Ham Radio Deluxe in over TCP.
 - **HRD bridge** (`hamlibbridge.ts`): the same idea when Hamlib's `rigctld` owns the port. A missing answer means a new
   connection to `rigctld` (`rcRenew`), because a late one would be taken for the next command's.
@@ -148,8 +172,14 @@ talk directly. `remoteauth.ts` checks password, device pass or code at the stati
 
 `settings.json` is in Electron's user-data folder. `settings.ts` is the only file that reads or writes it. A new setting
 needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). Secrets are stored encrypted where the
-system offers it, and are never sent to a window. `web-settings-guard.ts` keeps the web interface from changing paths and
+system offers it, and are never sent to a window. Window places and imported palettes are written by their own calls
+(`setWindowBounds`, `setPalettes`); `saveSettings` keeps the stored ones, because a screen's copy may be old. How the waterfall is
+shown is not in this file: each device keeps it (`localStorage`, `digistation-waterfall-ft8` and `-keyboard`). `web-settings-guard.ts` keeps the web interface from changing paths and
 certificates.
+
+In the Settings window (`settingsview.ts`) an option is one `row` in a `section` of its page: name, control, short help. Put it
+in `more` if few people need it, in `when` if it only matters with another one on; the search finds it by itself. Read it back in
+the `submit` handler, add it to the list in `scripts/settings-test.js`, and describe it in the README's page of that name.
 
 The data folder (Documents/DigiStation unless changed; `dirs` in `settings.ts`):
 
@@ -172,14 +202,17 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 3. **HRD lost while it transmits**: `catshare.ts` (radio sharing) and `hamlibbridge.ts` (Hamlib) put the radio back to
    receive (`toReceive`). **The radio itself lost while keyed**: `core.reopenLater()` connects again and unkeys it.
 4. **A phone lost while it transmits**: `remote.ts` stops after 2 s without a sign of life (`TX_LOST_MS`).
-5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only the Tune window's carrier is let
-   through with a warning (`setTuning`); it must always be switched back when Tune ends.
+5. **SWR over the stop limit** halts every mode (`swr.ts`, and its handler in `core.ts`). Only Tune's carrier is let
+   through with a warning (`setTuning`); it must always be switched back when Tune ends. So nothing may transmit on top of
+   that carrier: `endTune()` in `core.ts` ends it first, and `carrier()` holds FT8's calls. Halt TX and Stop TX end it too.
 6. **FT8's two limits** (`limitReached()` in `ft8tx.ts`) end calling: by hand after a number of calls without an answer (10 by
    default), Auto and the WSPR beacon after a time (60 minutes). Only an answer starts Auto's time again, never another station to call.
-7. **What a phone may do is a list of what is allowed**, never of what is forbidden.
-8. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
-9. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.
-10. **Passwords and keys** do not go into logs, events or a window.
+7. **Auto ALC** (`autoalc.ts`) only sets the level. It never keys the radio, acts only while DigiStation itself transmits, does
+   nothing without a fresh reading, and without having seen the ALC lift goes up by 3 dB at most.
+8. **What a phone may do is a list of what is allowed**, never of what is forbidden.
+9. **Text from the air, a cluster or a BBS** goes on the screen as text, never as HTML (`h()` in `ui.ts` and `cluster.ts`).
+10. **File names from outside** (YAPP, 7PLUS, uploads, picture ids) must not lead out of their folder.
+11. **Passwords and keys** do not go into logs, events or a window.
 
 ## If you change this, check that
 
@@ -187,15 +220,17 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 |---|---|---|
 | `shared/types.ts` | Everything; a changed setting also needs old `settings.json` files to load | the whole `npm test` |
 | `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
-| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge` |
+| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `split`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge`, `scripts/band-test.js` |
 | `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js`, `scripts/tune-lost-test.js` |
-| `swr.ts` | The high-SWR stop and the alarm | `swr`, `alarm`, `scripts/swr-alarm-test.js` |
+| `swr.ts` | The high-SWR stop, the alarm and Auto ALC's readings | `swr`, `alarm`, `scripts/swr-alarm-test.js`, `scripts/auto-alc-test.js` |
+| `autoalc.ts`, or how `core.ts` plays, streams or sets the level | The transmit level in every mode: it must be applied live, and once | `autoalc`, `scripts/auto-alc-test.js` |
 | `rttyengine.ts` | All keyboard modes, pictures, RSID | every modem's test, `scripts/rtty-test.js` and one more mode |
 | `mfskcore.ts` | THOR, MFSK and PSK | `thor`, `mfsk`, `psk` |
 | `rsid.ts` | Finding the mode; SSTV and the scanner use it too | `rsid`, `sstv`, `scanner` |
 | Any modem | The scanner reads several modems' tables | the modem's test and `scanner` |
-| `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, and the frequency lists | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan` |
-| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `foxhound`, `remotetx` |
+| `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, the frequency lists, finding a clear spot | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan`, `clearspot` |
+| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `split`, `foxhound`, `remotetx`, `clearspot` |
+| `clearspot.ts` | The Find clear button, and where a CQ starts with that option on | `clearspot`, `scripts/clear-spot-test.js` |
 | `transports.ts` | Every kind of connection; radio sharing loads the serial port from it | `hflinks`, `js8api`, `catshare`, `scripts/smoke.js` |
 | `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
@@ -208,8 +243,10 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `remote.ts`, `remoteauth.ts`, `remotelink.ts` | Who may do what from away. `remote-server/phone.html` speaks the same messages, and phones may still have the old page | `remote`, `remoteauth`, `remotetx`, `scripts/remote-*-test.js` |
 | `remote-server/` | Stations of every version that are connected to it | `scripts/remote-server-test.js` and the other `remote-*` ones |
 | A preload file | Its window: `audio.ts` and `cluster.ts` each keep their own copy of the types | start that window |
+| `settingsview.ts`, `setRow` and the others in `ui.ts` | Every option; texts all over the app say "Settings → page" | `scripts/settings-test.js`, `scripts/web-layout-test.js`; a renamed page or option: search `src`, `remote-server`, `scripts` and the README for it |
 | `styles.css` | Light and dark theme are switched by replacing its `@media (prefers-color-scheme: …)` text | `webfixes`, `scripts/web-layout-test.js` |
-| `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js` |
+| `shared/waterfall.ts`, `renderer/waterfall.ts`, `spectrumRow()` | Both waterfalls: clicks, markers, station and scanner names must agree on the frequency | `waterfall`, `ft8`, `scripts/waterfall-test.js` |
+| `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js`, `scripts/band-test.js` |
 
 ## Tests
 
@@ -221,7 +258,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 
 ## Every file
 
-*Used by* names files in `src/main` unless it says otherwise; names ending in `view`, `app`, `freqbar`, `tunepopup` and `ui`
+*Used by* names files in `src/main` unless it says otherwise; names ending in `view`, `app`, `freqbar`, `txbar` and `ui`
 are screens in `src/renderer`.
 
 ### Main process – Start and settings
@@ -283,10 +320,11 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `core`, `rttyengine`, `scanclip` | `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
-| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test` |
-| [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `ft8tx` | `scanner.test`, `txmodes.test` |
-| [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `foxhound.test` |
+| [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `clearspot`, `core`, `rttyengine`, `scanclip` | `clearspot.test`, `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
+| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `clearspot.test`, `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test`, `split.test` |
+| [main/clearspot.ts](../src/main/clearspot.ts) | Finds a clear spot in the passband to transmit on. | `core`, `ft8tx` | `clearspot.test` |
+| [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `clearspot`, `ft8tx` | `scanner.test`, `txmodes.test` |
+| [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `clearspot.test`, `foxhound.test` |
 | [main/wspr.ts](../src/main/wspr.ts) | Encodes WSPR. | `txmodes` | `modes.test` |
 | [main/ldpc174.ts](../src/main/ldpc174.ts) | The LDPC table FT8 and FT4 need. | `txmodes` | – |
 
@@ -352,10 +390,11 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `tune.test`, `webfixes.test` |
+| [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `split.test`, `tune.test`, `webfixes.test` |
 | [main/catshare.ts](../src/main/catshare.ts) | Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port. | `core` | `catshare.test` |
 | [main/hamlibbridge.ts](../src/main/hamlibbridge.ts) | Lets Ham Radio Deluxe reach a radio that Hamlib controls. | `core` | `hamlibbridge.test` |
 | [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test`, `tunecarrier.test` |
+| [main/autoalc.ts](../src/main/autoalc.ts) | Auto ALC: sets the transmit level so that the radio's ALC barely lifts. | `core` | `autoalc.test` |
 | [main/alarm.ts](../src/main/alarm.ts) | The SWR alarm: sound and light. | `core` | `alarm.test` |
 
 ### Main process – Web and remote access
@@ -384,8 +423,9 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [renderer/index.html](../src/renderer/index.html) | The main window's page, also used by the web interface. | – | – |
 | [renderer/styles.css](../src/renderer/styles.css) | The look of every screen, light and dark. | – | – |
-| [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals, dialogs and Settings. | – | – |
-| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `tunepopup` | – |
+| [renderer/app.ts](../src/renderer/app.ts) | The main window: sidebar, terminals and dialogs. | – | – |
+| [renderer/settingsview.ts](../src/renderer/settingsview.ts) | The Settings window. | `app` | – |
+| [renderer/ui.ts](../src/renderer/ui.ts) | Small helpers to build the screens. | `app`, `freedvview`, `freqbar`, `ft8view`, `mailview`, `remoteview`, `rttyview`, `settingsview`, `txbar`, `autoalcbox`, `waterfall` | – |
 | [renderer/web-api.ts](../src/renderer/web-api.ts) | The same API as the preload's, for a browser or phone. | – | – |
 | [renderer/sw.js](../src/renderer/sw.js) | Service worker for the web interface as a phone app. | – | – |
 
@@ -393,11 +433,13 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [renderer/ft8view.ts](../src/renderer/ft8view.ts) | The FT8 screen, for all WSJT-X modes. | `app`, `rttyview` | – |
+| [renderer/ft8view.ts](../src/renderer/ft8view.ts) | The FT8 screen, for all WSJT-X modes. | `app` | – |
 | [renderer/rttyview.ts](../src/renderer/rttyview.ts) | The keyboard screen, for all keyboard modes. | `app` | – |
+| [renderer/waterfall.ts](../src/renderer/waterfall.ts) | The waterfall, for the FT8 and the keyboard screens. | `ft8view`, `rttyview` | – |
 | [renderer/freedvview.ts](../src/renderer/freedvview.ts) | The digital voice screen. | `app` | – |
 | [renderer/freqbar.ts](../src/renderer/freqbar.ts) | The frequency bar on every mode screen. | `freedvview`, `ft8view`, `rttyview` | – |
-| [renderer/tunepopup.ts](../src/renderer/tunepopup.ts) | The Tune window. | `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
+| [renderer/autoalcbox.ts](../src/renderer/autoalcbox.ts) | The Auto ALC switch beside the TX level. | `txbar` | – |
+| [renderer/txbar.ts](../src/renderer/txbar.ts) | TX level, SWR and ALC meters and the Tune button of every mode screen. | `app`, `freedvview`, `ft8view`, `rttyview` | `tunecarrier.test` |
 
 ### User interface – Mail
 
@@ -425,7 +467,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [renderer/remoteview.ts](../src/renderer/remoteview.ts) | The remote access part of Settings. | `app` | – |
+| [renderer/remoteview.ts](../src/renderer/remoteview.ts) | The remote access part of Settings. | `app`, `settingsview` | – |
 | [renderer/remote-link.html](../src/renderer/remote-link.html) | The page of the hidden window that holds the phone connections. | – | – |
 | [renderer/remotelink.ts](../src/renderer/remotelink.ts) | The direct connections to phones. | – | – |
 
@@ -439,6 +481,8 @@ are screens in `src/renderer`.
 | [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |
 | [shared/countryfilter.ts](../src/shared/countryfilter.ts) | The country filters of the cluster window. | `cluster` | `countryfilter.test` |
 | [shared/scanactions.ts](../src/shared/scanactions.ts) | What to do with a signal the scanner names. | `core`, `rttyview` | `scanactions.test` |
+| [shared/waterfall.ts](../src/shared/waterfall.ts) | The waterfall's sums: rows, range, palettes. | `ft8`, `settings`, `waterfall` | `ft8.test`, `waterfall.test` |
+| [shared/wsjtxpalettes.ts](../src/shared/wsjtxpalettes.ts) | WSJT-X's waterfall palettes. | `shared/waterfall` | `waterfall.test` |
 | [shared/theme.ts](../src/shared/theme.ts) | Light and dark theme. | `remote`, `web` | `webfixes.test` |
 | [shared/mulaw.ts](../src/shared/mulaw.ts) | Packs speech for a phone. | `remote` | `remote.test` |
 | [shared/qr.ts](../src/shared/qr.ts) | Makes a QR code. | `remoteview` | `remoteauth.test` |
@@ -484,16 +528,21 @@ are screens in `src/renderer`.
 | [scripts/compat-7plus.sh](../scripts/compat-7plus.sh) | Compares our 7PLUS repair files with the original program. |
 | [scripts/cluster-test.js](../scripts/cluster-test.js) | The DX cluster windows. |
 | [scripts/cluster-test-native.js](../scripts/cluster-test-native.js) | DigiStation's own cluster window, for cluster-test.js. |
+| [scripts/band-test.js](../scripts/band-test.js) | Choosing a band, with every kind of radio control. |
+| [scripts/clear-spot-test.js](../scripts/clear-spot-test.js) | The Find clear button on the FT8 screen. |
 | [scripts/country-filter-test.js](../scripts/country-filter-test.js) | The cluster window's country filters. |
 | [scripts/freqbar-test.js](../scripts/freqbar-test.js) | The frequency bar. |
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
+| [scripts/settings-test.js](../scripts/settings-test.js) | The Settings window: every option can be reached and is saved. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
+| [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
 | [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
-| [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune window, and the radio or HRD lost while the radio is keyed. |
+| [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune button, and the radio or HRD lost while the radio is keyed. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
+| [scripts/auto-alc-test.js](../scripts/auto-alc-test.js) | Auto ALC, with a pretend radio whose ALC follows the sound that is really sent. |
 | [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |
 | [scripts/remote-screens-test.js](../scripts/remote-screens-test.js) | Remote access from end to end. |
 | [scripts/remote-server-test.js](../scripts/remote-server-test.js) | The introduction server. |

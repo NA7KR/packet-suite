@@ -28,6 +28,7 @@ import type { AiSettings, LogSettings, Profile, RemoteSettings, Settings, WebSet
 import { makePassword, type StoredPassword } from './remoteauth';
 import { parseSettings } from './settings-load';
 import { saveFile } from './safefile';
+import { cleanPalettes, type OwnPalette } from '../shared/waterfall';
 
 /** A connection as stored: the password encrypted, or plain where the system offers no encryption. */
 type StoredProfile = Profile & { loginPassEnc?: string; loginPassPlain?: string };
@@ -257,8 +258,8 @@ export function saveSettings(next: Settings): Settings {
       if (safeStorage.isEncryptionAvailable()) remote.keyEnc = safeStorage.encryptString(key).toString('base64'); else remote.keyPlain = key;
     }
   }
-  // window places are kept by the main process; the renderer's copy may be older
-  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, scanAi, remote, windowBounds: old.windowBounds });
+  // window places and the waterfall's palettes have their own calls; the renderer's copy may be older
+  persist({ ...next, mycall: next.mycall.trim().toUpperCase(), profiles, web, logging, scanAi, remote, windowBounds: old.windowBounds, palettes: old.palettes });
   return getSettings();
 }
 
@@ -268,6 +269,13 @@ export function setWindowBounds(key: string, b: WindowBounds | undefined) {
   const all = { ...s.windowBounds };
   if (b) all[key] = b; else delete all[key];
   persist({ ...s, windowBounds: all });
+}
+
+/** Saves the waterfall palettes the user imported; what is not right is left out. */
+export function setPalettes(raw: unknown): OwnPalette[] {
+  const palettes = cleanPalettes(raw);
+  persist({ ...load(), palettes });
+  return palettes;
 }
 
 /** A connection's password. For the main process only: never send it to a window. */

@@ -29,7 +29,8 @@
  * feeds the waterfall.
  *
  * Events: 'decodes' (Ft8Decode[] for one period), 'spectrum' (Uint8Array row),
- * 'level' (dBFS), 'status' (Ft8Status), 'error' (text).
+ * 'level' (dBFS), 'status' (Ft8Status), 'error' (text), 'heard' (slot, Int16Array: the
+ * sound of a period we did not send in, for finding a clear spot).
  */
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -38,6 +39,7 @@ import path from 'node:path';
 
 import type { DigiMode, Ft8Decode, Ft8Status } from '../shared/types';
 import { modeDef } from '../shared/modes';
+import { WF_BELOW_DB, WF_COLS, WF_PER_DB } from '../shared/waterfall';
 export type { DigiMode, Ft8Decode, Ft8Status } from '../shared/types';
 
 export const RATE = 12000;
@@ -178,13 +180,10 @@ export function runJt9(jt9: string, wav: string, mode: DigiMode | DecodeOpts, wo
 
 // ---------------------------------------------------------------- spectrum
 
-const FFT_N = 4096;
-const WF_COLS = 640;
-/** waterfall covers 0 .. WF_MAX_HZ */
-export const WF_MAX_HZ = 3200;
+export const FFT_N = 4096;
 
 /** An FFT in place, length a power of two, leaving the magnitudes for the waterfall. */
-function fftMag(re: Float64Array, im: Float64Array) {
+export function fftMag(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -208,25 +207,20 @@ function fftMag(re: Float64Array, im: Float64Array) {
   }
 }
 
-const HANN = Float64Array.from({ length: FFT_N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
+export const HANN = Float64Array.from({ length: FFT_N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
 
-/** One waterfall row, 0..255 per column, relative to this row's noise floor. */
+/** One waterfall row, a byte per FFT bin, relative to this row's noise floor (see shared/waterfall.ts for the scale). */
 export function spectrumRow(block: Int16Array): Uint8Array {
   const re = new Float64Array(FFT_N), im = new Float64Array(FFT_N);
   for (let i = 0; i < FFT_N; i++) re[i] = (block[i] ?? 0) * HANN[i];
   fftMag(re, im);
-  const maxBin = Math.floor((WF_MAX_HZ / RATE) * FFT_N);
   const db = new Float64Array(WF_COLS);
-  for (let c = 0; c < WF_COLS; c++) {
-    const b0 = Math.floor((c * maxBin) / WF_COLS), b1 = Math.max(b0 + 1, Math.floor(((c + 1) * maxBin) / WF_COLS));
-    let p = 0;
-    for (let b = b0; b < b1; b++) p = Math.max(p, re[b] * re[b] + im[b] * im[b]);
-    db[c] = 10 * Math.log10(p + 1e-9);
-  }
+  for (let c = 0; c < WF_COLS; c++) db[c] = 10 * Math.log10(re[c] * re[c] + im[c] * im[c] + 1e-9);
   const sorted = Float64Array.from(db).sort();
-  const floor = sorted[Math.floor(WF_COLS * 0.4)];
+  // 2 dB over the 40 % point of single bins: the level the picture's brightness has always been set from
+  const floor = sorted[Math.floor(WF_COLS * 0.4)] + 2;
   const out = new Uint8Array(WF_COLS);
-  for (let c = 0; c < WF_COLS; c++) out[c] = Math.max(0, Math.min(255, Math.round((db[c] - floor + 3) * 9)));
+  for (let c = 0; c < WF_COLS; c++) out[c] = Math.max(0, Math.min(255, Math.round((db[c] - floor + WF_BELOW_DB) * WF_PER_DB)));
   return out;
 }
 
@@ -399,6 +393,7 @@ export class Ft8Engine extends EventEmitter {
       this.decoded.add(s);
       // as WSJT-X: a period we transmitted in is not decoded, or our own signal would come back as a decode
       if (this.o.sentDuring?.(s, s + slotMs)) continue;
+      if (modeDef(this.mode).tx && !this.dialMovedSince(s)) this.emit('heard', s, this.audioFor(s, slotMs));
       this.decodeSlot(s).catch(e => this.fail(`Decoder: ${(e as Error).message}`));
     }
     for (const s of this.decoded) if (s < slot - 4 * slotMs) this.decoded.delete(s);

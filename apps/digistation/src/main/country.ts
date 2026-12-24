@@ -142,7 +142,7 @@ export interface CountryOptions {
   /** distance in miles (default) or km */
   miles?: boolean;
   ctyFile?: string;
-  /** is this call a LoTW user? (Settings → Digital modes) */
+  /** is this call a LoTW user? (Settings → Decode list) */
   lotw?: (call: string) => boolean;
   /** the US county of a call's licence address (the FCC list, once downloaded) */
   countyOf?: (call: string) => County | undefined;

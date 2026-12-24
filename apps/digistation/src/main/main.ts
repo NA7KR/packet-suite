@@ -247,6 +247,7 @@ async function openOne(title: string, filters?: Electron.FileFilter[]) {
 
 ipcMain.handle('settings:get', () => core.getSettings());
 ipcMain.handle('settings:save', (_e, s: Settings) => core.saveSettings(s));
+ipcMain.handle('settings:palettes', (_e, p: unknown) => core.setPalettes(p));
 ipcMain.handle('serial:list', () => core.listSerialPorts());
 ipcMain.handle('session:list', () => core.listSessions());
 ipcMain.handle('session:open', (_e, profileId: string) => core.openSession(profileId));
