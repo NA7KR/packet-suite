@@ -240,7 +240,7 @@ function table(cols, rows, onclick, empty = 'Nothing here yet.') {
       cols.map(c => h('td', { class: [c.num && 'num', c.cls].filter(Boolean).join(' ') }, c.f(r))))))));
 }
 
-function openDrawer(...content) { $('#drawer-panel').replaceChildren(...content); $('#drawer').classList.remove('hidden'); }
+function openDrawer(...content) { $('#drawer-panel').replaceChildren(...content.filter(x => x)); $('#drawer').classList.remove('hidden'); }
 function closeDrawer() { $('#drawer').classList.add('hidden'); $('#drawer-panel').replaceChildren(); }
 $('#drawer').addEventListener('click', e => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });

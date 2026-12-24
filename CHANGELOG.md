@@ -10,6 +10,9 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   of a minute of transmitting when hundreds of nodes are known; your own nodes fit in one short packet. Ports keep what they had: on is
   the full list, off is off.
 
+### Fixed
+- URONode-NG: the word "null" no longer shows under the settings of a radio port.
+
 ## 0.1.34 — pre-release beta — 2026-12-23
 
 ### Changed
