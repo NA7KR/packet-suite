@@ -240,7 +240,7 @@ function table(cols, rows, onclick, empty = 'Nothing here yet.') {
       cols.map(c => h('td', { class: [c.num && 'num', c.cls].filter(Boolean).join(' ') }, c.f(r))))))));
 }
 
-function openDrawer(...content) { $('#drawer-panel').replaceChildren(...content); $('#drawer').classList.remove('hidden'); }
+function openDrawer(...content) { $('#drawer-panel').replaceChildren(...content.filter(x => x)); $('#drawer').classList.remove('hidden'); }
 function closeDrawer() { $('#drawer').classList.add('hidden'); $('#drawer-panel').replaceChildren(); }
 $('#drawer').addEventListener('click', e => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
@@ -626,6 +626,14 @@ function field(obj, path, label, kind = 'text', options = null, cls = '') {
   return h('label', { class: cls }, label, input);
 }
 
+/** What a port tells its neighbours in NODES broadcasts: nothing, only this node and its application calls, or every node it knows. */
+function nodesField(p) {
+  const now = !p.nodesBroadcast ? 'off' : p.nodesOwnOnly ? 'own' : 'full';
+  return h('label', {}, 'Send NODES broadcasts', h('select', { onchange: e => { p.nodesBroadcast = e.target.value !== 'off'; p.nodesOwnOnly = e.target.value === 'own'; } },
+    [['off', 'Off (neighbours do not see this node)'], ['own', 'Only my own nodes (node, BBS, cluster, chat): best on radio'], ['full', 'Full list (every node known here)']]
+      .map(([k, t]) => h('option', { value: k, selected: k === now }, t))));
+}
+
 /** Save the whole settings. The server restarts the ports, which ends the links on them. */
 async function saveConfig(cfg) {
   const r = await api('POST', '/api/config', cfg);
@@ -681,7 +689,7 @@ VIEWS.ports = async view => {
           : `${p.host}:${p.tcpPort} channel ${p.channel}`),
         p.radio ? [h('b', {}, 'Radio'), h('span', {}, `${p.radio} (shared with ${cfg.ports.filter(o => o !== p && o.radio === p.radio).map(o => o.name).join(', ') || 'no other port'})`,
           !isModem(p) && live[p.name]?.held ? [' ', pill(false, '', `${live[p.name].held}: not sending`, false)] : null)] : null,
-        h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? ', broadcasts NODES' : ''}${p.inp3 ? ', INP3' : ''}` : 'off'),
+        h('b', {}, 'NET/ROM'), h('span', {}, p.quality ? `quality ${p.quality}${p.nodesBroadcast ? p.nodesOwnOnly ? ', broadcasts only its own nodes' : ', broadcasts NODES' : ''}${p.inp3 ? ', INP3' : ''}` : 'off'),
         h('b', {}, 'Users'), h('span', {}, p.users ? 'may connect in' : 'node links only'),
         live[p.name] ? [h('b', {}, 'Frames'), h('span', {}, `${live[p.name].rxFrames} in, ${live[p.name].txFrames} out, ${live[p.name].rxErrors} bad`)] : null),
       p.kind === 'axudp' ? h('div', { style: { marginTop: '12px' } }, table([
@@ -777,7 +785,7 @@ function editPort(cfg, idx, isNew = false) {
       field(p, 'frack', 'FRACK (seconds before a retry)', 'number'), field(p, 'retries', 'RETRIES', 'number'),
       field(p, 'users', 'Users may connect in on this port', 'check'), field(p, 'digipeat', 'Digipeat for the node call', 'check'),
       field(p, 'beacon', 'ID beacon text ($A alias, $C call)'), field(p, 'beaconMin', 'Beacon every (min, 0 = off)', 'number')),
-    isModem(p) ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), field(p, 'nodesBroadcast', 'Send NODES broadcasts', 'check'),
+    isModem(p) ? null : sec('NET/ROM', field(p, 'quality', 'Quality for neighbours on this port (0 = no NET/ROM here)', 'number'), nodesField(p),
       field(p, 'inp3', 'INP3 with neighbours on this port (BPQ, XRouter): measured link times, routes by time', 'check')),
     p.kind === 'axudp' ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, 'Peers'), peersBox) : null,
     h('div', { class: 'actions' },
