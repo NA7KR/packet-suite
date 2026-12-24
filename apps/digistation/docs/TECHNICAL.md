@@ -137,6 +137,10 @@ the audio window's gain for sound that is played whole (FT8, Tune), and in the s
 keyed sets `unkeyDue`: `reopenLater()` opens it again until it takes the unkeying. Without a keying it does so only for the
 HRD bridge, while a mode is running.
 
+- **Moving the dial**: every change made by DigiStation goes through `movedTo()` or sets `sentTo`. For `DIAL_SETTLE_MS` after it
+  the poll ignores any other answer, because radios give the old frequency for a moment. Later on the radio is right.
+- **Split** (`splitPlan()` in `ft8tx.ts`): the tone goes to 1500 Hz and the VFO is moved by the difference. `apply` tells whether
+  the radio did it; if not, the user's own tone must be sent. `splitBack()` puts it back, also after a lost radio is open again.
 - **Radio sharing** (`catshare.ts`): DigiStation owns the CAT port and lets Ham Radio Deluxe in over TCP.
 - **HRD bridge** (`hamlibbridge.ts`): the same idea when Hamlib's `rigctld` owns the port. A missing answer means a new
   connection to `rigctld` (`rcRenew`), because a late one would be taken for the next command's.
@@ -216,7 +220,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 |---|---|---|
 | `shared/types.ts` | Everything; a changed setting also needs old `settings.json` files to load | the whole `npm test` |
 | `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
-| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge` |
+| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `split`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge`, `scripts/band-test.js` |
 | `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js`, `scripts/tune-lost-test.js` |
 | `swr.ts` | The high-SWR stop, the alarm and Auto ALC's readings | `swr`, `alarm`, `scripts/swr-alarm-test.js`, `scripts/auto-alc-test.js` |
 | `autoalc.ts`, or how `core.ts` plays, streams or sets the level | The transmit level in every mode: it must be applied live, and once | `autoalc`, `scripts/auto-alc-test.js` |
@@ -225,7 +229,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `rsid.ts` | Finding the mode; SSTV and the scanner use it too | `rsid`, `sstv`, `scanner` |
 | Any modem | The scanner reads several modems' tables | the modem's test and `scanner` |
 | `ft8.ts`, `txmodes.ts`, `shared/modes.ts` | All WSJT-X modes, the frequency lists, finding a clear spot | `ft8`, `modes`, `txmodes`, `ft8tx`, `bandplan`, `clearspot` |
-| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `foxhound`, `remotetx`, `clearspot` |
+| `ft8tx.ts` | The QSO sequence, Fox and Hound, transmitting from a phone | `ft8tx`, `split`, `foxhound`, `remotetx`, `clearspot` |
 | `clearspot.ts` | The Find clear button, and where a CQ starts with that option on | `clearspot`, `scripts/clear-spot-test.js` |
 | `transports.ts` | Every kind of connection; radio sharing loads the serial port from it | `hflinks`, `js8api`, `catshare`, `scripts/smoke.js` |
 | `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
@@ -242,7 +246,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `settingsview.ts`, `setRow` and the others in `ui.ts` | Every option; texts all over the app say "Settings → page" | `scripts/settings-test.js`, `scripts/web-layout-test.js`; a renamed page or option: search `src`, `remote-server`, `scripts` and the README for it |
 | `styles.css` | Light and dark theme are switched by replacing its `@media (prefers-color-scheme: …)` text | `webfixes`, `scripts/web-layout-test.js` |
 | `shared/waterfall.ts`, `renderer/waterfall.ts`, `spectrumRow()` | Both waterfalls: clicks, markers, station and scanner names must agree on the frequency | `waterfall`, `ft8`, `scripts/waterfall-test.js` |
-| `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js` |
+| `shared/bandplan.ts` | The frequency bar and the range check on every mode screen | `bandplan`, `scripts/freqbar-test.js`, `scripts/band-test.js` |
 
 ## Tests
 
@@ -317,7 +321,7 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [main/ft8.ts](../src/main/ft8.ts) | Receives the WSJT-X modes: cuts audio into periods and runs WSJT-X's decoder. | `clearspot`, `core`, `rttyengine`, `scanclip` | `clearspot.test`, `foxhound.test`, `ft8.test`, `ft8tx.test`, `modes.test`, `txmodes.test` |
-| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `clearspot.test`, `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test` |
+| [main/ft8tx.ts](../src/main/ft8tx.ts) | Transmits them: messages, QSO sequence, timing and keying. | `core`, `jtty` | `clearspot.test`, `foxhound.test`, `ft8tx.test`, `remotetx.test`, `scanner.test`, `split.test` |
 | [main/clearspot.ts](../src/main/clearspot.ts) | Finds a clear spot in the passband to transmit on. | `core`, `ft8tx` | `clearspot.test` |
 | [main/txmodes.ts](../src/main/txmodes.ts) | Makes the transmit audio for the WSJT-X modes. | `clearspot`, `ft8tx` | `scanner.test`, `txmodes.test` |
 | [main/foxhound.ts](../src/main/foxhound.ts) | FT8 DXpedition mode (Fox and Hound). | `ft8tx` | `clearspot.test`, `foxhound.test` |
@@ -386,7 +390,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `tune.test`, `webfixes.test` |
+| [main/rig.ts](../src/main/rig.ts) | Radio control: Ham Radio Deluxe, Hamlib, radio sharing or VOX. | `core`, `ft8tx`, `hamlibbridge`, `tune` | `catshare.test`, `ft8tx.test`, `split.test`, `tune.test`, `webfixes.test` |
 | [main/catshare.ts](../src/main/catshare.ts) | Radio sharing: DigiStation and Ham Radio Deluxe on one CAT port. | `core` | `catshare.test` |
 | [main/hamlibbridge.ts](../src/main/hamlibbridge.ts) | Lets Ham Radio Deluxe reach a radio that Hamlib controls. | `core` | `hamlibbridge.test` |
 | [main/swr.ts](../src/main/swr.ts) | Reads the SWR and stops transmitting when it is too high. | `core` | `swr.test`, `tunecarrier.test` |
@@ -524,6 +528,7 @@ are screens in `src/renderer`.
 | [scripts/compat-7plus.sh](../scripts/compat-7plus.sh) | Compares our 7PLUS repair files with the original program. |
 | [scripts/cluster-test.js](../scripts/cluster-test.js) | The DX cluster windows. |
 | [scripts/cluster-test-native.js](../scripts/cluster-test-native.js) | DigiStation's own cluster window, for cluster-test.js. |
+| [scripts/band-test.js](../scripts/band-test.js) | Choosing a band, with every kind of radio control. |
 | [scripts/clear-spot-test.js](../scripts/clear-spot-test.js) | The Find clear button on the FT8 screen. |
 | [scripts/country-filter-test.js](../scripts/country-filter-test.js) | The cluster window's country filters. |
 | [scripts/freqbar-test.js](../scripts/freqbar-test.js) | The frequency bar. |

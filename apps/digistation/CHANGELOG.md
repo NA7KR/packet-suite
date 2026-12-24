@@ -49,6 +49,18 @@
 - **The WSPR beacon** runs for the Auto time, 60 minutes at first, instead of stopping after 6 minutes.
 - A watchdog time you set before is not taken over: look at the two new boxes once.
 
+### Fixed
+- **Choosing a band.** The screen could jump back to the old band for a few seconds although the radio had changed, because
+  many radios still give their old frequency for a moment. After a change between FT8 and FT4 the frequency box kept the old
+  frequency. Both now show where the radio is.
+- **Transmit mode USB is kept when you choose a band** or click an FT8 spot. The radio was put in DATA every time.
+- Another band or mode is never set in the middle of a transmission: Tune's carrier or the call is ended first.
+- **Split.** With **Rig**, VFO B now also gets your transmit mode; it kept its own, which could be CW or LSB. A radio that
+  refuses split is now worked with Fake It, or without split; before, the signal went out up to 1300 Hz beside your
+  frequency. Halt TX while the split is being set no longer keys the radio for a moment. The dial is put back also when the
+  radio was lost during the transmission. Messages are prepared before the period starts, as without split.
+- The frequency box and the Slots list are wide enough for what they show.
+
 ## 0.1.45 — 2026-12-23
 
 ### Added

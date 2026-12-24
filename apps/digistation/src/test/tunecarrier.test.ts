@@ -75,9 +75,9 @@ function station(port: number, bridgePort?: number) {
   const autoAlc = { sound: () => undefined, silence: () => undefined };
   const events: { type: string; on?: boolean; text?: string }[] = [];
   Object.assign(c, {
-    autoAlc, tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
+    autoAlc, tuning: false, stopTuneFn: null, rig: null, rigPoll: null, rigOpening: null, hamlibBridge: null, dialSets: 0, sentTo: { hz: 0, at: 0 }, reopenMs: 100, unkeyDue: false, reopenTimer: null, ending: false, packet: null,
     swr: new SwrMeter({ settings: () => ({ source: 'off' }) as never, rig: () => undefined }),
-    tx: Object.assign(new EventEmitter(), { state: () => ({ transmitting: false, tuning: false }), halt: stopPlay }),
+    tx: Object.assign(new EventEmitter(), { state: () => ({ transmitting: false, tuning: false }), halt: stopPlay, splitBack: async () => undefined, splitBusy: false }),
     ft8: { running: !!bridgePort, dialHz: 14_074_000, setDial: () => undefined }, rtty: { transmitting: false }, freedv: { status: () => ({ talking: false }), isRunning: false },
     audio: { play: () => { plays.n++; plays.on = true; return new Promise<void>(r => { done = r; }); }, stopPlay },
   });

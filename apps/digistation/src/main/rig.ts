@@ -52,8 +52,8 @@ export interface Rig extends EventEmitter {
   /** best match the radio offers; a radio without the mode is left as it is */
   setMode(m: RadioMode): Promise<void>;
   ptt(on: boolean): Promise<void>;
-  /** optional: the radio's own split — put the TX VFO on this frequency, or null to turn split off. Rigs without it fall back to a VFO shift. */
-  setSplit?(txHz: number | null): Promise<void>;
+  /** optional: the radio's own split — put the TX VFO on this frequency and mode, or null to turn split off. Rigs without it fall back to a VFO shift. */
+  setSplit?(txHz: number | null, mode?: RadioMode): Promise<void>;
 }
 
 /**
@@ -337,10 +337,14 @@ export class HamlibRig extends EventEmitter implements Rig {
   /** Keys or unkeys the radio. */
   ptt(on: boolean) { return this.simple(`T ${on ? 1 : 0}`); }
 
-  /** Transmits on VFO B at this frequency; null switches split off. */
-  async setSplit(txHz: number | null) {
-    if (txHz === null) { await this.simple('S 0 VFOA').catch(() => undefined); return; }
+  /** Transmits on VFO B at this frequency and in this mode; null switches split off. */
+  async setSplit(txHz: number | null, mode?: RadioMode) {
+    if (txHz === null) { await this.simple('S 0 VFOA'); return; }
     await this.simple('S 1 VFOB');           // split on, transmit on VFO B
+    // VFO B has a mode of its own, perhaps CW or LSB from before. Before the frequency: a new mode may move the dial
+    if (mode) for (const m of HAMLIB_MODES[mode]) {
+      try { await this.simple(`X ${m} 0`); break; } catch { /* the radio lacks it: try the next */ }
+    }
     await this.simple(`I ${Math.round(txHz)}`); // VFO B frequency
   }
 

@@ -39,7 +39,7 @@ import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
 import { Ft8Engine, findJt9 } from './ft8';
 import { modeDef, DEFAULT_AUTO, DEFAULT_FOX } from '../shared/modes';
-import { Ft8Tx, findFt8code, toneWave } from './ft8tx';
+import { DIAL_SETTLE_MS, Ft8Tx, findFt8code, toneWave } from './ft8tx';
 import { HeardPeriods } from './clearspot';
 import { makeRig, modeKeepDial, rigLabel, tuneRig, Rig, findRigctld, hamlibModels, ShareRig } from './rig';
 import { CatShare, makeCatShare } from './catshare';
@@ -197,6 +197,7 @@ export class Core extends EventEmitter {
       ft8code: () => findFt8code(findJt9(f().jt9Path)),
       rig: () => this.rig,
       split: () => getSettings().rig?.split ?? 'none',
+      rigMode: () => getSettings().rig?.mode ?? 'DATA',
       rigLabel: () => rigLabel(getSettings().rig ?? { kind: 'vox' }),
       play: (s, r, at) => this.audio ? this.playTx(s, r, at) : Promise.reject(new Error('Audio is not available')),
       stopPlay: () => { this.audio?.stopPlay(); this.autoAlc.silence(); },
@@ -681,18 +682,20 @@ export class Core extends EventEmitter {
         this.unkeyDue = false;
         if (rs.kind !== 'vox') this.emit('radio', { type: 'notice', text: 'The radio is connected again and back to receive.', level: 'info' } satisfies RadioEvent);
       }
+      await this.tx.splitBack(rig); // lost in a transmission with split: the dial is still where that put it
       if (rs.kind === 'hamlib' && rs.hrdBridge) this.startHamlibBridge(rs);
       if (rs.kind !== 'vox') {
         if (dataMode) await modeKeepDial(rig, rs.mode ?? 'DATA').catch(() => undefined);
         let missed = 0, asking = false;
         const poll = async () => {
           if (asking) return;
-          if (this.tx.state().transmitting || this.tx.state().tuning) return; // don't read/sync the dial mid-transmit — split may have shifted it
+          const shifted = () => this.tx.state().transmitting || this.tx.state().tuning || this.tx.splitBusy; // split may have moved the dial
+          if (shifted()) return;
           asking = true;
           const sets = this.dialSets;
           const hz = await rig.getFreq().catch(() => null);
           asking = false;
-          if (this.rig !== rig) return;
+          if (this.rig !== rig || shifted()) return;
           if (!hz) {
             if (++missed < 4 || this.rigSilent) return;
             this.rigSilent = true;
@@ -703,6 +706,8 @@ export class Core extends EventEmitter {
           }
           missed = 0;
           if (sets !== this.dialSets) return; // moved meanwhile: the next answer counts
+          // just moved: many radios give the old frequency for a moment, which would put the screen back on the old band
+          if (hz !== this.sentTo.hz && Date.now() - this.sentTo.at < DIAL_SETTLE_MS) return;
           const back = this.rigSilent;
           if (back) { this.rigSilent = false; this.rigError = undefined; }
           // the radio is right, also when it did not go where DigiStation sent it
@@ -721,6 +726,15 @@ export class Core extends EventEmitter {
       if (this.unkeyDue) this.reopenLater();
     }
     this.tx.emit('state', this.tx.state());
+  }
+
+  /** where DigiStation last put the dial, and when */
+  private sentTo = { hz: 0, at: 0 };
+  /** The radio has been put on this frequency: answers from before no longer count. */
+  private movedTo(hz: number) {
+    this.dialSets++;
+    this.sentTo = { hz, at: Date.now() };
+    this.rigDial = hz;
   }
 
   /** Lets the radio go. PTT is switched off first, always: closing must never leave a carrier on. */
@@ -755,6 +769,7 @@ export class Core extends EventEmitter {
   private async rigToTune(): Promise<Rig> {
     const rs = getSettings().rig;
     if (!rs || rs.kind === 'vox') throw new Error('No radio control is set up: Settings → Radio (HRD or Hamlib).');
+    await this.endTune(); // never another band with the carrier on
     const sending = () => this.tx.state().transmitting || this.rtty.transmitting || this.freedv.status().talking;
     if (sending()) throw new Error('Transmitting: try again when the transmission ends.');
     // data mode only for the WSJT-X screen: the others set their own
@@ -828,8 +843,9 @@ export class Core extends EventEmitter {
       const hz = Math.round(Number(p.dialHz));
       if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error('That is not a frequency a radio can tune.');
       const rig = await this.rigToTune();
+      this.sentTo = { hz, at: Date.now() };
       await tuneRig(rig, hz, p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode) ? p.mode : undefined);
-      this.rigDial = hz;
+      this.movedTo(hz);
       if (this.ft8.running) this.ft8.setDial(hz);
       this.tx.emit('state', this.tx.state());
       return { ok: true };
@@ -856,9 +872,11 @@ export class Core extends EventEmitter {
         if (rs.reverse !== usb) this.rttySet({ reverse: usb });
         plan.note += ` (${plan.mode}, dial ${(plan.hz / 1000).toFixed(1)} kHz, mark at ${Math.round(markAudio)} Hz)`;
       }
+      if (plan.digi) plan.mode = getSettings().rig?.mode ?? 'DATA'; // as set for FT8 and FT4
       if (plan.digi && this.ft8.running) this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
+      this.sentTo = { hz: plan.hz, at: Date.now() };
       await tuneRig(rig, plan.hz, plan.mode);
-      this.rigDial = plan.hz;
+      this.movedTo(plan.hz);
       if (this.ft8.running) this.ft8.setDial(plan.hz);
       return { ok: true, note: `${plan.note}${req.call ? ' · ' + String(req.call).slice(0, 20) : ''}` };
     } catch (e) {
@@ -1438,6 +1456,8 @@ export class Core extends EventEmitter {
   ft8Set(p: { mode?: DigiMode; dialHz?: number; period?: number; submode?: string }): Ft8Status {
     const s = getSettings();
     const ft8 = { ...(s.ft8 ?? { depth: 3, dialHz: 14_074_000, mode: 'FT8' as const, saveWav: false }) };
+    // never to another band or mode in the middle of a transmission
+    if (this.tx.state().transmitting && ((p.dialHz && p.dialHz !== this.ft8.dialHz) || (p.mode && p.mode !== this.ft8.mode))) this.tx.halt();
     if (p.mode || p.period || p.submode) {
       const mode = p.mode ?? ft8.mode;
       if (mode !== this.ft8.mode && !modeDef(mode).tx) this.tx.halt(); // can't transmit in that mode yet
@@ -1452,8 +1472,13 @@ export class Core extends EventEmitter {
       this.ft8.setDial(p.dialHz);
       // Move the radio too, if that's wanted and we're connected.
       if (this.rig && s.rig?.qsy && s.rig.kind !== 'vox') {
-        const n = ++this.dialSets;
-        this.rig.setFreq(p.dialHz).then(() => { if (n === this.dialSets) this.rigDial = p.dialHz; })
+        const n = ++this.dialSets, hz = p.dialHz, rig = this.rig;
+        this.sentTo = { hz, at: Date.now() };
+        this.endTune().then(() => rig.setFreq(hz)).then(() => {
+          if (n !== this.dialSets) return;
+          this.movedTo(hz);
+          this.tx.emit('state', this.tx.state()); // the screens show the radio's dial
+        })
           .catch(e => {
             // still where it was: that is the band to report
             if (n === this.dialSets && this.rigDial) this.ft8.setDial(this.rigDial);

@@ -460,7 +460,7 @@ export function createFt8View(api: PacketApi, settings: () => Settings, onClose:
 
   const freq = createFreqBar(api, settings, () => ({
     mode: wsjtNow(status.mode, tx?.txFreq), dialHz: tx?.dialFromRig ?? status.dialHz, dialName: tx?.dialFromRig ? 'Radio on' : 'Dial',
-    mine: settings().ft8?.myFreqs?.[status.mode], pick: status.dialHz, busy: tx?.transmitting, rigMode: () => 'DATA',
+    mine: settings().ft8?.myFreqs?.[status.mode], pick: status.dialHz, busy: tx?.transmitting, rigMode: () => settings().rig?.mode ?? 'DATA',
   }), async dialHz => { if (tx) tx = { ...tx, dialFromRig: dialHz }; status = await api.ft8Set({ dialHz }); renderStatus(); },
   async dialHz => { status = await api.ft8Set({ dialHz }); renderStatus(); },
   async list => {

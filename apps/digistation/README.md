@@ -121,8 +121,9 @@ slot's decodes fill the **decode list**:
 
 **Transmit mode and Split** (Settings → Radio, with HRD, Hamlib or radio sharing): the radio is put in **Data (DATA-U)**
 or **USB** to transmit, and **Split** (None / Fake It / Rig) keeps the transmit tone in the flat part of the passband the
-way WSJT-X does — *Fake It* shifts the VFO on transmit and puts it back, *Rig* uses the radio's own VFO-B split (Hamlib; with other
-radio control it works as *Fake It*).
+way WSJT-X does — *Fake It* shifts the VFO on transmit and puts it back, *Rig* uses the radio's own VFO-B split, in the same
+transmit mode (Hamlib; with other radio control, or a radio without split, it works as *Fake It*). If the radio refuses that
+too, DigiStation says so and sends without split, on the frequency you chose.
 
 **WSPR**: Enable TX beacons your call, grid and power (Settings → FT8 and WSPR → *WSPR power*) in a random share of the
 2-minute periods (*WSPR transmit %*).
