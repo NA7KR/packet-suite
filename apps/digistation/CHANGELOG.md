@@ -61,6 +61,11 @@
   radio was lost during the transmission. Messages are prepared before the period starts, as without split.
 - The frequency box and the Slots list are wide enough for what they show.
 
+### Known issues
+- Choosing FT4 or FT8 right after a band, before the radio has changed, can bring the old band back. Choose the band again.
+- With Hamlib, "Radio: rigctld not connected" can stay on a keyboard mode's screen after Start although the radio works. Stop
+  and Start clears it.
+
 ## 0.1.45 — 2026-12-23
 
 ### Added

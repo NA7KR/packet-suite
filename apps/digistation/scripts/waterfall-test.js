@@ -244,6 +244,8 @@ async function run() {
   await ses.cookies.set({ url: base, name, value });
   const web = new BrowserWindow({ width: 1100, height: 760, useContentSize: true, webPreferences: { session: ses } }), wjs = asker(web);
   await web.loadURL(base + '/');
+  // without a screen (Linux, headless) a second window is 1 pixel wide: give the page its size
+  if (await wjs('return innerWidth') < 100) web.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width: 1100, height: 760 }, viewSize: { width: 1100, height: 760 }, deviceScaleFactor: 1, viewPosition: { x: 0, y: 0 }, scale: 1 });
   await waitFor(() => wjs(`return !!document.querySelector('#open-psk')?.onclick`));
   await wjs(`document.querySelector('#open-psk').click(); await w(500);`);
   ok('web: rows arrive and are drawn', !!(await waitFor(() => wjs(`return filled('${KEY}') > 40`))));
