@@ -476,6 +476,7 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
+| [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the Mail window lists: gone ones left out, received and sent apart. | `mailview` | `mail.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
 | [shared/bandplan.ts](../src/shared/bandplan.ts) | Band plans, usual frequencies, and whether a signal is in range. | `core`, `signal`, `app`, `freedvview`, `freqbar`, `ft8view`, `rttyview` | `bandplan.test` |
 | [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |

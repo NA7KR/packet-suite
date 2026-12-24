@@ -710,7 +710,8 @@ order, over different sessions, or across restarts; two files with the same 7PLU
 - Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
 - **Deleting mail.** In the downloaded mail (✉ next to a connection), a personal message to you that you have read has a
   **Delete** button: it is deleted here now, and on the BBS the next time you connect, whether or not *On connect* is
-  ticked. Until the BBS has confirmed it, the list shows it as *deleting*, with **Keep** to change your mind. Bulletins and
+  ticked. Until the BBS has confirmed it, the list shows it as *deleting*, with **Keep** to change your mind.
+  Then it leaves the list. **Received** and **Sent** show the personal mail to you and from you. Bulletins and
   mail to other calls have **Delete copy**: only the copy on this computer goes.
 - **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP W1AW`), title, part size,
   with recent destinations one click away.
