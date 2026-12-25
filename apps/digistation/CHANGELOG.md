@@ -1,5 +1,18 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+- **USB stays USB.** With USB chosen as the radio mode, DigiStation could still put the radio in Data:
+  - In RTTY, PSK and the other keyboard modes, a new choice of USB, Data or LSB counted only after Stop and Start. Now the
+    radio follows at once. If you are transmitting, that ends first.
+  - A DX cluster spot for PSK, Olivia, SSTV and the like always set Data. Now it sets what you chose on the keyboard screen, and
+    leaves the radio's mode alone if you chose that. SSTV spots below 10 MHz go to LSB, as on the SSTV screen.
+  - An FT8 or FT4 spot away from the usual frequencies set Data, also with *Transmit mode* on USB.
+  - A phone or browser opened before you changed *Transmit mode* could set the old one.
+- **Saving Settings no longer undoes what you chose on the keyboard and voice screens.** The same happened after adding, changing
+  or deleting a connection, and after sending a 7PLUS file.
+
 ## 0.1.47 — 2026-12-24
 
 ### Added
