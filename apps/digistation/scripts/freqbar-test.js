@@ -90,7 +90,7 @@ async function run() {
   const country = async code => {
     await js("document.querySelector('#open-settings').click()");
     const sel = "[...document.querySelectorAll('#settings-dialog label')].find(l => l.textContent.startsWith('Country')).querySelector('select')";
-    await waitFor(() => js('!!' + sel));
+    await waitFor(() => js("document.querySelector('#settings-dialog').open && !!" + sel)); // not the form of the last time
     await js(sel + ".value = '" + code + "'");
     if (code === 'US') await shot('settings');
     await js("document.querySelector('#settings-dialog button[type=submit]').click()");
