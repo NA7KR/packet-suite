@@ -211,6 +211,7 @@ app.whenReady().then(async () => {
   console.log('OK  what the BBS lost is still in the Inbox');
 
   // as narrow as a phone: the list, then the message, and nothing cut off
+  win.show(); win.focus();   // a covered window does not lay itself out again
   win.setMinimumSize(320, 400); win.setContentSize(375, 740);
   await until('the narrow window', () => js('innerWidth <= 400'));
   const wide = () => js("[...document.querySelectorAll('.mail-dialog button, .mail-dialog select, .mail-item')].filter(b => b.offsetParent && b.getBoundingClientRect().right > innerWidth + 1).map(b => b.textContent)");
