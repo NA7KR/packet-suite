@@ -255,7 +255,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
       h('button', { type: 'button', onclick: () => end() }, 'Save and close'),
       h('button', { type: 'button', class: 'danger', onclick: () => { if (key() !== before && !confirm('Throw this message away?')) return; done = true; if (id) void api.mailDelete([id]); end(); } }, 'Discard'));
     const dlg = h('dialog', { class: 'modal mail-compose' }, h('h2', {}, d.subject ? d.subject : 'New message'),
-      h('div', { class: 'compose-grid' }, h('label', {}, 'To', to), h('label', {}, 'Over', from), h('label', { class: 'wide' }, 'Subject', subject)), text,
+      h('div', { class: 'compose-grid' }, h('label', {}, 'To', to), h('label', {}, 'Send through', from), h('label', { class: 'wide' }, 'Subject', subject)), text,
       h('datalist', { id: 'mail-calls' }, ...boxes.calls.map(c => h('option', { value: c }))), problem, buttons, ask) as HTMLDialogElement;
     /** Closes it, and keeps what was not sent. Not left to the close event alone: that waits while the window is covered. */
     const end = () => {

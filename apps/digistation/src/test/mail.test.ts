@@ -215,6 +215,7 @@ async function sendBbs() {
   const sp = new SevenPlusStore(() => tmp, () => tmp);
   const store = new MailStore(() => path.join(tmp, 'Mail'), () => 'K7ME-1');
   const mini = new MiniBbs(store, sp, () => 'K7ME-1');
+  /** One connection: does what a real one does once the BBS shows its prompt, then ends. */
   const connect = async () => {
     const s = new Session('s', profile, () => settings, sp, () => undefined, () => undefined, () => tmp);
     s.start();

@@ -800,6 +800,7 @@ body.login-page, body.files-page { overflow: auto; }
 .badge.want { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .badge.want.mine { color: var(--ok); }
 .mail-actions .hidden, .mail-compose .hidden { display: none; }
+.mail-actions select { width: auto; max-width: 200px; }
 .mail-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px minmax(240px, 34%) minmax(0, 1fr); border-top: 1px solid var(--border); }
 .mail-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-right: 1px solid var(--border); overflow: auto; }
 .mail-nav button { display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: 6px; }

@@ -103,8 +103,8 @@ app.whenReady().then(async () => {
   const js = code => win.webContents.executeJavaScript(code);
   const shot = async name => {
     if (!shots) return;
-    win.webContents.invalidate();
-    await sleep(400);
+    win.show(); win.focus(); win.webContents.invalidate();   // a covered window gives its old picture
+    await sleep(500);
     try { fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG()); } catch (e) { console.log('(no picture ' + name + ': ' + e.message + ')'); }
   };
   const press = (box, text) => js('(() => { const b = [...document.querySelectorAll(' + S(box + ' button') + ')].find(b => b.offsetParent && b.textContent.trim() === ' + S(text) + '); if (!b) throw new Error("no button " + ' + S(text) + '); b.click(); })()');
