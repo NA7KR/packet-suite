@@ -26,7 +26,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { saveFile } from '../main/safefile';
-import { MailStore } from '../main/maillist';
 
 /** A folder of its own, and fs.renameSync that fails this many times with the code. */
 function setup(t: { after(f: () => void): void }) {
@@ -51,11 +50,4 @@ test('a real fault is told, and the old file is kept', t => {
   held(Infinity, 'ENOSPC');
   assert.throws(() => saveFile(f, 'two'), /ENOSPC/);
   assert.equal(fs.readFileSync(f, 'utf8'), 'one');
-});
-
-test('the mail list is saved while a virus scanner holds it', t => {
-  const { dir, held } = setup(t), s = new MailStore(() => dir), m = s.get('p1', 'BBS');
-  m.rules.to.push('WW');
-  held(4); s.save(m);
-  assert.deepEqual(new MailStore(() => dir).get('p1', 'BBS').rules.to, ['WW']);
 });

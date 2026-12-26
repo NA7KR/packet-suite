@@ -76,7 +76,7 @@ export interface Profile {
   eol: 'CR' | 'CRLF' | 'LF';
   charset: 'latin1' | 'utf8';
   lineDelayMs?: number;
-  /** mini BBS: refresh the message list and download wanted mail each time this connection is made */
+  /** mail: send, list and download each time this connection is made; unset = yes if a BBS answers */
   mailAuto?: boolean;
   // dxcluster: its own window. 'console' = a DXCluster-NG's web console; 'native' = DigiStation's
   // own window on any cluster's telnet port (host/port), watch list synced with webUrl if given.
@@ -91,9 +91,9 @@ export interface Profile {
 export interface MailRow { num: number; ts: string; size: number; to: string; at: string; from: string; date: string; subject: string; seen: number }
 /** What is downloaded by itself. */
 export interface MailRules { to: string[]; subjects: string[] }
-/** A message that is on this computer. */
-export interface MailGot { file: string; ts: number; read: boolean; compressed: boolean }
-/** What is kept of a connection's mail. */
+/** A message that was downloaded; id is its number in the mail file, null when it was deleted here for good. */
+export interface MailGot { id: number | null; read: boolean; compressed: boolean }
+/** What is kept of a BBS's message list. */
 export interface MailState {
   profileId: string;
   title: string;
@@ -104,17 +104,35 @@ export interface MailState {
   /** single messages the user ticked (removed once downloaded) */
   picks: number[];
   got: Record<number, MailGot>;
-  /** personal mail read and deleted here: killed on the BBS at the next connect */
-  kills?: number[];
+  /** mail to the user deleted here: killed on the BBS at the next connect */
+  kills: number[];
   lastRefresh: number;
   /** the BBS answered RC (FBB-NG): downloads are compressed */
   compressed: boolean;
   /** RC was tried and the BBS didn't know it: read with R */
   rcFailed?: boolean;
 }
+/** Why a message is downloaded: to the user, from the user, a rule, or ticked. */
+export type MailWant = 'mine' | 'sent' | 'to' | 'subject' | 'pick';
 /** what the window gets: the state plus why each row is wanted */
-export interface MailView extends MailState { want: Record<number, 'mine' | 'to' | 'subject' | 'pick'>; busy: boolean }
-/** How a mail download is doing. */
+export interface MailView extends MailState { want: Record<number, MailWant>; busy: boolean }
+/** The folders of the mail file. */
+export type MailFolder = 'inbox' | 'drafts' | 'outbox' | 'sent' | 'deleted' | 'bulletins';
+/** A message in a folder, without its text. */
+export interface MailHead {
+  id: number; folder: MailFolder; profileId: string; bbs: string; type: string; from: string; to: string; at: string; subject: string;
+  date: number; size: number; read: boolean;
+  /** in the Outbox: waiting, being sent, refused by the BBS, or perhaps sent (the link was lost) */
+  state: '' | 'queued' | 'sending' | 'failed' | 'unsure' | 'sent';
+  error: string;
+  /** deleted here, and waiting to be killed on the BBS */
+  killing: boolean;
+}
+/** How much is in each folder, who the user writes with, and where the mail file is. */
+export interface MailBoxes { counts: Record<MailFolder, { total: number; unread: number }>; killing: number; calls: string[]; file: string; size: number; notice: string }
+/** A message being written. `to` may have several addresses. */
+export interface MailDraft { id?: number; profileId: string; to: string; subject: string; text: string }
+/** How sending and downloading is doing. An empty profileId: something in the folders changed. */
 export interface MailEvent { profileId: string; status: string; busy: boolean }
 
 /** DigiStation's settings, as the screens see them: secrets are left out. Defaults are in main/settings.ts. */
@@ -1392,13 +1410,26 @@ export interface PacketApi {
   hamlibModels(): Promise<{ id: number; name: string }[]>;
   // mini BBS (per connection profile)
   mailView(profileId: string): Promise<MailView>;
-  /** list and download now, on this open session */
-  mailRun(sessionId: string): Promise<void>;
-  mailStop(sessionId: string): Promise<void>;
+  /** stops sending and downloading after what it is doing now */
+  mailStop(profileId: string): Promise<void>;
   mailSetRules(profileId: string, rules: MailRules): Promise<MailView>;
   mailPick(profileId: string, nums: number[], on: boolean): Promise<MailView>;
-  mailRead(profileId: string, num: number): Promise<string | null>;
-  mailForget(profileId: string, nums: number[]): Promise<MailView>;
+  // mail folders (one file for all connections)
+  mailBoxes(): Promise<MailBoxes>;
+  mailList(folder: MailFolder, search: string): Promise<MailHead[]>;
+  /** one message and its text, now marked read; null if it is not here */
+  mailOpen(id: number): Promise<{ head: MailHead; text: string } | null>;
+  mailMark(ids: number[], read: boolean): Promise<void>;
+  /** to Deleted, and mail to the user is killed on the BBS at the next connect; from Deleted: gone for good */
+  mailDelete(ids: number[]): Promise<void>;
+  mailRestore(ids: number[]): Promise<void>;
+  mailDraft(d: MailDraft): Promise<number>;
+  /** into the Outbox; `now` also connects if needed and sends */
+  mailSend(d: MailDraft, now: boolean): Promise<void>;
+  /** a message in the Outbox: send it again, or it did arrive */
+  mailOutbox(ids: number[], what: 'again' | 'arrived'): Promise<void>;
+  /** send, list and download now; connects first if needed */
+  mailSync(profileId: string): Promise<void>;
   mailSetAuto(profileId: string, on: boolean): Promise<void>;
   onMail(cb: (e: MailEvent) => void): void;
   /** true in a browser using the web interface */

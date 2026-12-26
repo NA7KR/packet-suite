@@ -45,7 +45,7 @@ test('remote: everything the web interface can do is refused, except looking', a
     if (LOOK_ONLY.has(n)) { assert.deepEqual(called, [n]); assert.equal(r.r, 'R'); } else { assert.deepEqual(called, [], `${n} must not be called`); assert.equal(r.e, LOOKING_ONLY); }
   }
   // the ones that would hurt, by name
-  for (const n of ['ft8Tx', 'ft8Start', 'ft8Set', 'rigTune', 'freedvTalk', 'rttySend', 'rttySendPicture', 'send', 'send7plus', 'sendYapp', 'saveSettings', 'openSession', 'scanAsk', 'alarmTest', 'sstvDelete', 'mailRun']) assert.ok(!LOOK_ONLY.has(n), n);
+  for (const n of ['ft8Tx', 'ft8Start', 'ft8Set', 'rigTune', 'freedvTalk', 'rttySend', 'rttySendPicture', 'send', 'send7plus', 'sendYapp', 'saveSettings', 'openSession', 'scanAsk', 'alarmTest', 'sstvDelete', 'mailSync', 'mailSend', 'mailDelete', 'mailOpen']) assert.ok(!LOOK_ONLY.has(n), n);
 });
 
 /** every call web.ts has, taken from its source, so a call added there later is covered too */

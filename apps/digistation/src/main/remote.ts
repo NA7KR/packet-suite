@@ -56,7 +56,7 @@ import { fromMulaw, toMulaw } from '../shared/mulaw';
 export const LOOK_ONLY: ReadonlySet<string> = new Set([
   'getSettings', 'listSessions', 'transfers', 'updateInfo', 'dataFiles', 'clockStatus', 'lotwLogStatus', 'appInfo',
   'ft8Status', 'ft8TxState', 'rttyStatus', 'freedvStatus', 'catShareStatus', 'audioDevices', 'hamlibModels',
-  'scanClips', 'sstvPictures', 'sstvPicture', 'mailView',
+  'scanClips', 'sstvPictures', 'sstvPicture', 'mailView', 'mailBoxes', 'mailList',
 ]);
 export const LOOKING_ONLY = 'Looking only: the station doesn\'t let phones change anything.';
 export const TAKE_CONTROL = 'Looking only: tap Control at the top first.';

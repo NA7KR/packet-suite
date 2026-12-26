@@ -24,7 +24,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, utilityProcess
 import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
-import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
+import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailDraft, MailFolder, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
 import { dirs, takeSettingsWarning } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
@@ -366,12 +366,19 @@ ipcMain.handle('sstv:delete', (_e, name: string) => core.sstvDelete(name));
 ipcMain.handle('net:interfaces', () => core.netInterfaces());
 ipcMain.handle('hamlib:models', () => core.hamlibModels());
 ipcMain.handle('mail:view', (_e, p: string) => core.mailView(p));
-ipcMain.handle('mail:run', (_e, id: string) => core.mailRun(id));
-ipcMain.handle('mail:stop', (_e, id: string) => core.mailStop(id));
+ipcMain.handle('mail:stop', (_e, p: string) => core.mailStop(p));
 ipcMain.handle('mail:rules', (_e, p: string, r: MailRules) => core.mailSetRules(p, r));
 ipcMain.handle('mail:pick', (_e, p: string, nums: number[], on: boolean) => core.mailPick(p, nums, on));
-ipcMain.handle('mail:read', (_e, p: string, n: number) => core.mailRead(p, n));
-ipcMain.handle('mail:forget', (_e, p: string, nums: number[]) => core.mailForget(p, nums));
+ipcMain.handle('mail:boxes', () => core.mailBoxes());
+ipcMain.handle('mail:list', (_e, f: MailFolder, q: string) => core.mailList(f, q));
+ipcMain.handle('mail:open', (_e, id: number) => core.mailOpen(id));
+ipcMain.handle('mail:mark', (_e, ids: number[], read: boolean) => core.mailMark(ids, read));
+ipcMain.handle('mail:delete', (_e, ids: number[]) => core.mailDelete(ids));
+ipcMain.handle('mail:restore', (_e, ids: number[]) => core.mailRestore(ids));
+ipcMain.handle('mail:draft', (_e, d: MailDraft) => core.mailDraft(d));
+ipcMain.handle('mail:send', (_e, d: MailDraft, now: boolean) => core.mailSend(d, now));
+ipcMain.handle('mail:outbox', (_e, ids: number[], what: 'again' | 'arrived') => core.mailOutbox(ids, what));
+ipcMain.handle('mail:sync', (_e, p: string) => core.mailSync(p));
 ipcMain.handle('mail:auto', (_e, p: string, on: boolean) => core.mailSetAuto(p, on));
 
 ipcMain.handle('app:info',(): AppInfo => ({
