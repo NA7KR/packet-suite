@@ -277,10 +277,11 @@ async function attach(url) {
     }
     return;
   }
-  // a whole QSO from the phone: two taps on a CQ
-  await until('a CQ from W1AW', () => f("const r = [...document.querySelectorAll('.ft8-view.active .ft8-row')].filter(r => r.textContent.includes('CQ W1AW')).at(-1); if (!r) return false; r.click(); r.click(); return true"), 60000);
+  // a whole QSO from the phone: two taps on a CQ. The made-up decodes come just after we began to send, so every message goes
+  // out twice: about 150 s in all; and W1AW is heard in 7 of 10 periods only
+  await until('a CQ from W1AW', () => f("const r = [...document.querySelectorAll('.ft8-view.active .ft8-row')].filter(r => r.textContent.includes('CQ W1AW')).at(-1); if (!r) return false; r.click(); r.click(); return true"), 150000);
   await until('answering it', async () => { const t = await txState(); return t.enabled && t.dxCall === 'W1AW'; }, 5000).catch(async e => { console.log('the phone shows', new Date().toISOString(), await f("return [...document.querySelectorAll('.toast')].map(t => t.textContent)"), await line(), await button()); throw e; }); check(true, 'two taps on a CQ: answering it');
-  await until('the QSO done', () => f("return [...document.querySelectorAll('.ft8-view.active button')].some(b => b.textContent === 'Log QSO' && b.offsetParent)"), 150000); await shot('log');
+  await until('the QSO done', () => f("return [...document.querySelectorAll('.ft8-view.active button')].some(b => b.textContent === 'Log QSO' && b.offsetParent)"), 240000); await shot('log');
   await f("[...document.querySelectorAll('.ft8-view.active button')].find(b => b.textContent === 'Log QSO' && b.offsetParent).click()"); await until('logged', async () => !(await txState()).pendingLog, 5000); check(true, 'the QSO is made and logged from the phone');
   await until('receiving', async () => { const t = await txState(); return !t.enabled && !t.transmitting; }, 40000);
   await top.js("document.querySelector('#control').click()"); await mayTx(false); await until('control back', async () => await button() === 'Control', 5000);

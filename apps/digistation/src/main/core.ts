@@ -59,7 +59,8 @@ import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
 import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
 import { serialModule } from './transports';
-import { MailStore, wantReason } from './maillist';
+import { wantReason } from './maillist';
+import { MailStore } from './mailfile';
 import { MiniBbs } from './minibbs';
 import { UpdateChecker } from './update';
 import { tunePlan } from './tune';
@@ -84,7 +85,7 @@ import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
 import { isPskMode, pskHalfWidth, OFDM } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
-import type { DataFileKind, HrdLogTest, LotwLogStatus, MailEvent, MailRules, MailView } from '../shared/types';
+import type { DataFileKind, HrdLogTest, LotwLogStatus, ConnKind, MailDraft, MailEvent, MailFolder, MailRules, MailView } from '../shared/types';
 import { HELL_LOG_MODE, PSK_KEYBOARD_MODES } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
@@ -126,13 +127,16 @@ export interface AudioAdapter {
   alarm?(c: AlarmCmd): Promise<AlarmResult>;
 }
 
+/** connections that are not a BBS session: no mail goes over them */
+const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs', 'js8'];
+
 /**
  * Events: 'session' (SessionEvent), 'transfer' (TransferStatus), 'sessions' (SessionsEvent),
  * 'settings' (Settings), 'ft8' (Ft8Event).
  */
 export class Core extends EventEmitter {
   readonly store = new SevenPlusStore(dirs.incoming, dirs.downloads);
-  readonly mail = new MailStore(dirs.mail);
+  readonly mail = new MailStore(dirs.mail, () => getSettings().mycall);
   readonly update = new UpdateChecker(() => getSettings().updateCheck !== false);
   /** country file and LoTW user list, downloaded monthly (Settings → Decode list) */
   readonly files = new DataFiles(() => path.join(dirs.data(), 'Data'), () => getSettings().ft8?.dataAuto !== false,
@@ -1560,7 +1564,7 @@ export class Core extends EventEmitter {
   /** Saves the waterfall palettes the user imported and gives what was kept. */
   setPalettes(p: unknown) { return setPalettes(p); }
 
-  // ------------------------------------------------------------ mini BBS (mail list)
+  // ------------------------------------------------------------ mail (folders in one file, and the BBSs' lists)
 
   /** One BBS's message list, with why each message will be downloaded. */
   mailView(profileId: string): MailView {
@@ -1573,23 +1577,67 @@ export class Core extends EventEmitter {
     return { ...st, want, busy };
   }
 
-  /** The Update button: lists and downloads now. */
-  async mailRun(sessionId: string) {
-    const s = this.need(sessionId);
-    if (!s.connected) { s.notice('Not connected — connect first.', 'warn'); return; }
-    await this.mini.run(s, 'user');
-  }
-
-  /** Stops a list or download that is running. */
-  mailStop(sessionId: string) { this.mini.stop(sessionId); }
+  /** Stops sending and downloading, after the message it is working on. */
+  mailStop(profileId: string) { for (const e of this.entries.values()) if (e.session.profile.id === profileId) this.mini.stop(e.session.id); }
   /** Saves the download rules (TO and subject words). */
   mailSetRules(profileId: string, rules: MailRules) { this.mail.setRules(profileId, rules); return this.mailView(profileId); }
   /** Ticks messages to download, or takes the tick off. A tick also calls off a delete that is waiting for the BBS. */
   mailPick(profileId: string, nums: number[], on: boolean) { this.mail.setPicks(profileId, nums, on); return this.mailView(profileId); }
-  /** The text of a downloaded message, now marked read; null if it is not on this computer. */
-  mailRead(profileId: string, num: number) { return this.mail.readText(profileId, num); }
-  /** Deletes the copies here; personal mail to the user that was read is also killed on the BBS at the next connect. */
-  mailForget(profileId: string, nums: number[]) { this.mail.forget(profileId, nums, getSettings().mycall); return this.mailView(profileId); }
+  /** Tells every screen that something in the folders changed. */
+  private mailChanged() { this.emit('mail', { profileId: '', status: '', busy: false } satisfies MailEvent); }
+  /** How much is in each folder. */
+  mailBoxes() { return this.mail.boxes(); }
+  /** A folder's messages. */
+  mailList(folder: MailFolder, search: string) { return this.mail.list(folder, search); }
+  /** A message and its text, now marked read. */
+  mailOpen(id: number) {
+    const unread = this.mail.peek(id)?.head.read === false, m = this.mail.open(id);
+    if (unread) this.mailChanged();
+    return m;
+  }
+  /** Marks messages read or unread. */
+  mailMark(ids: number[], read: boolean) { this.mail.mark(ids, read); this.mailChanged(); }
+  /** To Deleted (mail to the user is also killed on the BBS at the next connect), or from Deleted for good. */
+  mailDelete(ids: number[]) { this.mail.remove(ids); this.mailChanged(); }
+  /** Back from Deleted. */
+  mailRestore(ids: number[]) { this.mail.restore(ids); this.mailChanged(); }
+  /** Keeps a message that is being written. */
+  mailDraft(d: MailDraft) { const id = this.mail.saveDraft(d); this.mailChanged(); return id; }
+  /** Puts a message in the Outbox: sent now, or when this connection is made the next time. */
+  async mailSend(d: MailDraft, now: boolean) {
+    this.mailBbs(d.profileId);
+    this.mail.queue(d);
+    this.mailChanged();
+    if (now) await this.mailSync(d.profileId, true);
+  }
+  /** A message in the Outbox that failed or may have arrived: again, or it is there. */
+  mailOutbox(ids: number[], what: 'again' | 'arrived') {
+    if (what === 'again') this.mail.requeue(ids); else for (const id of ids) this.mail.sent(id);
+    this.mailChanged();
+  }
+
+  /** The connection mail goes over, or an error in the user's words. */
+  private mailBbs(profileId: string) {
+    const p = getSettings().profiles.find(x => x.id === profileId);
+    if (!p || NOT_BBS.includes(p.kind)) throw new Error('Choose the BBS this message goes to.');
+    return p;
+  }
+
+  /** Send / Receive: on the open connection, or connects first. `waitingOnly`: just the Outbox and deletes, if it is connected. */
+  async mailSync(profileId: string, waitingOnly = false) {
+    const p = this.mailBbs(profileId);
+    const mine = [...this.entries.values()].filter(e => e.session.profile.id === profileId);
+    const up = mine.find(e => e.session.connected);
+    if (up) {
+      if (this.mini.isBusy(up.session.id)) throw new Error('Mail is already working on this connection. What is in the Outbox goes out the next time.');
+      void this.mini.run(up.session, 'user', waitingOnly);
+      return;
+    }
+    if (!waitingOnly) this.mini.ask(profileId);
+    this.emit('mail', { profileId, status: `connecting to ${p.name}…`, busy: true } satisfies MailEvent);
+    if (mine.some(e => e.state === 'connecting')) return;   // it goes out as soon as the BBS answers
+    if (mine[0]) this.reconnect(mine[0].info.id); else this.openSession(profileId);
+  }
 
   /** "On connect" for one connection, also for the sessions open now. */
   mailSetAuto(profileId: string, on: boolean) {
@@ -1617,9 +1665,19 @@ export class Core extends EventEmitter {
   private record(e: SessionEvent) {
     const entry = this.entries.get(e.id);
     if (entry) {
+      const before = entry.state;
       if (e.type === 'state') entry.state = e.state;
-      // mini BBS: once the BBS prompt is there, send waiting deletes, and list and download if "On connect" is set
-      if (e.type === 'state' && e.state === 'connected') void this.mini.whenReady(entry.session);
+      // mail: once the BBS prompt is there, send what waits, and list and download unless that is switched off
+      const bbs = !NOT_BBS.includes(entry.info.kind);   // a monitor shows other stations' BBSs: nothing is sent there
+      if (bbs && e.type === 'state' && e.state === 'connected') {
+        const profileId = entry.info.profileId;
+        void this.mini.whenReady(entry.session).catch(err => entry.session.notice(`Mail: ${(err as Error).message}`, 'error'))
+          .finally(() => { if (!this.mini.isBusy(e.id)) this.emit('mail', { profileId, status: '', busy: false } satisfies MailEvent); });
+      }
+      if (bbs && e.type === 'state' && e.state === 'closed') {
+        this.mini.unask(entry.info.profileId);
+        if (before !== 'connected') this.emit('mail', { profileId: entry.info.profileId, status: 'Not connected. What is in the Outbox waits for the next time.', busy: false } satisfies MailEvent);
+      }
       if (e.type !== 'sending') {
         entry.history.push(e);
         entry.chars += 'text' in e ? e.text.length : 0;

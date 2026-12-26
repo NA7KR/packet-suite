@@ -113,12 +113,8 @@ function renderProfiles() {
       h('div', { class: `kind ${p.kind}` }, KIND_LABEL[p.kind]),
       h('div', { class: 'meta' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, profileSub(p))),
       !NOT_BBS.includes(p.kind) ? h('button', {
-        class: 'icon-btn mail', title: 'Mail: read downloaded messages (no connection needed)',
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          const open = [...views.values()].find(v => v.info.profileId === p.id && v.state !== 'closed');
-          void openMail(api, open ? open.info.id : null, p, settings.mycall);
-        },
+        class: 'icon-btn mail', title: 'Mail: read and write messages (no connection needed)',
+        onclick: (e: Event) => { e.stopPropagation(); mailWindow(p.id); },
       }, '✉') : null,
       h('button', {
         class: 'icon-btn edit', title: 'Edit',
@@ -138,6 +134,19 @@ function renderProfiles() {
   const b4 = settings.ft8?.b4Color;
   // the old default amber (before the B S C Cty P columns) is yellow now
   document.documentElement.style.setProperty('--b4', b4 && /^#[0-9a-f]{6}$/i.test(b4) && b4.toLowerCase() !== '#f59e0b' ? b4 : '#eab308');
+}
+
+/** Opens the Mail window, ready to send to and receive from this connection (or the first BBS). */
+function mailWindow(profileId: string | null = null) {
+  openMail(api, settings.profiles.filter(p => !NOT_BBS.includes(p.kind)), profileId, settings.mycall).catch(e => toast(String((e as Error).message ?? e), 'err'));
+}
+
+/** Shows on the Mail button how many messages in the Inbox are unread. */
+async function mailBadge() {
+  const n = await api.mailBoxes().then(b => b.counts.inbox.unread, () => 0);
+  const b = $('#mail-unread');
+  b.textContent = n ? String(n) : '';
+  b.hidden = !n;
 }
 
 /** Draws the list of 7PLUS transfers, with a dot for each part. */
@@ -230,7 +239,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
   const view = h('section', { class: 'view' },
     h('div', { class: 'toolbar' },
       h('div', { class: 'title' }, h('span', {}, profile.name), h('span', { class: 'sub' }, profileSub(profile))),
-      !NOT_BBS.includes(info.kind) ? h('button', { title: 'Mini BBS: the message list, your TO / subject rules, downloaded mail', onclick: () => void openMail(api, info.id, settings.profiles.find(p => p.id === info.profileId) ?? profile, settings.mycall) }, '✉ Mail') : null,
+      !NOT_BBS.includes(info.kind) ? h('button', { title: 'Mail: Inbox, Outbox and bulletins, kept on this computer', onclick: () => mailWindow(info.profileId) }, '✉ Mail') : null,
       !NOT_BBS.includes(info.kind) ? h('button', { title: 'Encode a file as 7PLUS and send it over this connection', onclick: () => openSendDialog(info.id) }, '⇡ Send 7PLUS') : null,
       !NOT_BBS.includes(info.kind) ? h('button', { title: 'Send a file with YAPP (binary, no 7PLUS). Start the upload on the BBS first: on FBB type YU, then press this.', onclick: () => void sendYapp(info.id) }, '⇡ YAPP') : null,
       h('button', { title: 'Clear screen (Ctrl+L)', onclick: () => clearTerm(info.id) }, 'Clear'),
@@ -1035,7 +1044,9 @@ async function boot() {
   });
 
   api.onSessionEvent(onSessionEvent);
-  api.onMail(mailEvent);
+  api.onMail(e => { mailEvent(e); if (!e.busy) void mailBadge(); });
+  $('#open-mail').addEventListener('click', () => mailWindow());
+  void mailBadge();
   api.onTransfer(t => {
     const prev = transfers.get(t.key);
     transfers.delete(t.key);

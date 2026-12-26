@@ -41,6 +41,7 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
+import type { MailDraft, MailFolder } from '../shared/types';
 import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
 import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
@@ -359,6 +360,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
   async call(m: string, a: unknown[]): Promise<unknown> {
     const c = this.core;
     const str = (i: number) => String(a[i] ?? '');
+    const ids = (i: number) => (Array.isArray(a[i]) ? a[i] as unknown[] : []).map(Number).filter(Number.isSafeInteger);
+    const draft = (i: number): MailDraft => { const d = (a[i] ?? {}) as Record<string, unknown>, t = (k: string) => String(d[k] ?? ''); return { id: Number(d.id) || undefined, profileId: t('profileId'), to: t('to'), subject: t('subject'), text: t('text') }; };
     switch (m) {
       case 'getSettings': return c.getSettings();
       case 'saveSettings': return c.saveSettings(guardWebSettings(a[0] as Parameters<Core['saveSettings']>[0], c.getSettings()));
@@ -439,12 +442,19 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'netInterfaces': return c.netInterfaces();
       case 'hamlibModels': return c.hamlibModels();
       case 'mailView': return c.mailView(str(0));
-      case 'mailRun': return c.mailRun(str(0));
       case 'mailStop': return c.mailStop(str(0));
       case 'mailSetRules': return c.mailSetRules(str(0), a[1] as Parameters<Core['mailSetRules']>[1]);
       case 'mailPick': return c.mailPick(str(0), (a[1] as unknown[]).map(Number), !!a[2]);
-      case 'mailRead': return c.mailRead(str(0), Number(a[1]));
-      case 'mailForget': return c.mailForget(str(0), (a[1] as unknown[]).map(Number));
+      case 'mailBoxes': return c.mailBoxes();
+      case 'mailList': return c.mailList(str(0) as MailFolder, str(1));
+      case 'mailOpen': return c.mailOpen(Number(a[0]));
+      case 'mailMark': return c.mailMark(ids(0), !!a[1]);
+      case 'mailDelete': return c.mailDelete(ids(0));
+      case 'mailRestore': return c.mailRestore(ids(0));
+      case 'mailDraft': return c.mailDraft(draft(0));
+      case 'mailSend': return c.mailSend(draft(0), !!a[1]);
+      case 'mailOutbox': return c.mailOutbox(ids(0), a[1] === 'arrived' ? 'arrived' : 'again');
+      case 'mailSync': return c.mailSync(str(0));
       case 'mailSetAuto': return c.mailSetAuto(str(0), !!a[1]);
       case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
       default: throw new Error(`Not available in the web interface: ${m}`);

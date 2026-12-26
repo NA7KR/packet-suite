@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.47. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.48. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -85,7 +85,7 @@ phones, in `remote.ts`. `settings`, `restore-window`, `ft8-by-hand` and `speech`
    on a TNC or our own modem in `soundmodem.ts`), ARDOP or VARA (`hflinks.ts`), JS8Call (`js8api.ts`), APRS (`aprs.ts`).
 3. Data goes through YAPP (`yapp.ts`) if a transfer runs, else through `collector.ts`, which takes 7PLUS parts out.
 4. What is left is shown, logged and looked through for a login prompt.
-5. The mini BBS (`minibbs.ts`) can borrow the session to list and download mail; typing is refused meanwhile.
+5. The mini BBS (`minibbs.ts`) can borrow the session to send, list, download and delete mail; typing is refused meanwhile.
 
 Every transport has the same few methods and events, so the rest does not know which one it has.
 
@@ -147,12 +147,22 @@ HRD bridge, while a mode is running.
 
 ### Mail, spots and logging
 
-- **Mail**: `minibbs.ts` talks to the BBS, `maillist.ts` decides what is wanted and stores it. FBB-NG sends compressed (`lzhuf.ts`).
-  Deleting personal mail that was read puts its number in `kills` in the connection's Mail file. The next connect sends `K n`
-  for each, before the listing and also without "On connect". A number leaves `kills` only when `killAnswer()` understood
-  the BBS's answer, so a node prompt or a lost link loses nothing. Bulletins and other people's mail are never killed.
-  Killed messages (status K) stay in the Mail file, but `shared/mailrows.ts` leaves them out of the window unless a
-  copy is here. It also tells received from sent personal mail, by callsign without the SSID.
+- **Mail**: `minibbs.ts` talks to the BBS, `maillist.ts` reads its answers and decides what is wanted, `mailfile.ts` keeps it all
+  in one SQLite file (`node:sqlite`). FBB-NG sends compressed (`lzhuf.ts`). One run does: Outbox, kills, listing, download.
+  - **Tables**: `messages` (all folders; `was` is the folder it was deleted from, `state` is for the Outbox), `copies` (which number a
+    message has on which BBS; `kill` = to be killed there; `msg` NULL = deleted here for good, so not fetched again), `bbs` (each
+    BBS's list, rules and ticks as JSON) and `meta` (which old files were copied in).
+  - **Deleting**: from the Inbox sets `kill`. The next connect sends `K n` for each, also without "On connect". `kill` is
+    cleared only when `killAnswer()` understood the BBS's answer, so a node prompt or a lost link loses nothing. Bulletins, sent
+    mail and other people's mail are never killed. If a number belongs to another message now (the BBS counts from 1 again),
+    `merge()` forgets the old copy.
+  - **Sending**: `SP call`, title, text, `/EX`. States: `queued` → `sending` → folder Sent, or `failed` (the BBS said no), or
+    `unsure` (the link or the app ended after the text went out, or `sendAnswer()` did not understand). Only `queued` goes out by itself.
+    **Keep it so: it is what stops a message from being sent twice.** `wireLines()` puts a dot before a line that would end the message.
+  - **On connect**: unset means yes, but only if the greeting has a BBS's SID (`isBbsGreeting()`): a node or shell gets no `L`.
+  - **The same message twice** (two connections to one BBS, or sent here and then listed) is found by its BID, or by address and
+    subject, and stored once.
+  - **A damaged file** is renamed, never overwritten, and the daily `.bak` takes its place. A file another program holds is left alone.
 - **DX cluster**: `clusterwin.ts` opens the window; `nativecluster.ts` holds the link and watch list; `dxc/` reads spots
   and looks up countries. A click on a spot goes through `tune.ts` to the radio.
 - **Logging**: `core.ts` writes the ADIF log, then sends the contact on: HRD Logbook over UDP (`adif.ts`), World Radio League
@@ -188,7 +198,7 @@ The data folder (Documents/DigiStation unless changed; `dirs` in `settings.ts`):
 | Folder | Holds | Written by |
 |---|---|---|
 | `Logs` | Session logs, `digistation.adi`, `remote.log` | `session.ts`, `core.ts`, `remote.ts` |
-| `Mail` | One JSON file for each connection, and the messages | `maillist.ts` |
+| `Mail` | `DigiStation-Mail.db` (all mail) and its daily copy `.bak`; JSON and text files are from before 0.1.48 and only read | `mailfile.ts` |
 | `7plus/incoming`, `7plus/outgoing` | 7PLUS parts and reports | `collector.ts`, `core.ts` |
 | `Downloads` | Finished files | `collector.ts`, `yapp.ts` |
 | `FT8` | Saved recordings | `ft8.ts` |
@@ -237,7 +247,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `ax25.ts` | Packet, APRS, the sound card modem, the scanner's packet detector | `ax25`, `ax25-retries`, `aprs`, `fec`, `soundmodem`, `scanner` |
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
 | `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
-| `maillist.ts`, `minibbs.ts` | What is downloaded, and what is **killed on the BBS** | `mail`, `scripts/mail-kill-test.js` |
+| `mailfile.ts`, `maillist.ts`, `minibbs.ts`, `mailtext.ts` | The user's only copy of the mail; what is downloaded, **sent**, and **killed on the BBS** | `mail`, `mailfile`, `scripts/mail-test.js` |
 | `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `mail`, `yapp`, `scripts/smoke.js` |
 | `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
 | `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
@@ -271,7 +281,7 @@ are screens in `src/renderer`.
 | [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test`, `tunecarrier.test` |
 | [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test`, `tunecarrier.test` |
 | [main/settings-load.ts](../src/main/settings-load.ts) | Parses settings.json over the defaults and says whether it was damaged. | `settings` | `settings-load.test` |
-| [main/safefile.ts](../src/main/safefile.ts) | Saves a file in one step, also when a virus scanner holds it. | `maillist`, `nativecluster`, `remoteauth`, `settings` | `safefile.test` |
+| [main/safefile.ts](../src/main/safefile.ts) | Saves a file in one step, also when a virus scanner holds it. | `nativecluster`, `remoteauth`, `settings` | `safefile.test` |
 | [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
 | [main/update.ts](../src/main/update.ts) | Looks whether a newer version is out, and only says so. | `core`, `main`, `web` | – |
 | [main/links.ts](../src/main/links.ts) | Opens web links, also on a computer with no browser. | `clusterwin`, `main` | – |
@@ -301,8 +311,9 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/minibbs.ts](../src/main/minibbs.ts) | Lists and downloads mail on a connected BBS. | `core` | `mail.test` |
-| [main/maillist.ts](../src/main/maillist.ts) | Keeps the message list, the rules for downloading, and the messages. | `core`, `minibbs` | `mail.test` |
+| [main/minibbs.ts](../src/main/minibbs.ts) | Sends, lists, downloads and deletes mail on a connected BBS. | `core` | `mail.test` |
+| [main/maillist.ts](../src/main/maillist.ts) | Reads the BBS's answers and lists, and decides what is downloaded. | `core`, `minibbs` | `mail.test` |
+| [main/mailfile.ts](../src/main/mailfile.ts) | The mail file: every folder, message and BBS list in one SQLite file. | `core`, `minibbs` | `mailfile.test`, `mail.test` |
 
 ### Main process – DX cluster
 
@@ -478,7 +489,8 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
-| [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the Mail window lists: gone ones left out, received and sent apart. | `mailview` | `mail.test` |
+| [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
+| [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `mailfile.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
 | [shared/bandplan.ts](../src/shared/bandplan.ts) | Band plans, usual frequencies, and whether a signal is in range. | `core`, `signal`, `app`, `freedvview`, `freqbar`, `ft8view`, `rttyview` | `bandplan.test` |
 | [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |
@@ -540,7 +552,7 @@ are screens in `src/renderer`.
 | [scripts/settings-test.js](../scripts/settings-test.js) | The Settings window: every option can be reached and is saved. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
-| [scripts/mail-kill-test.js](../scripts/mail-kill-test.js) | Personal mail deleted offline is killed on the BBS at the next connect. |
+| [scripts/mail-test.js](../scripts/mail-test.js) | The Mail window: everything offline, and the Outbox, deletes and new mail at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
 | [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune button, and the radio or HRD lost while the radio is keyed. |

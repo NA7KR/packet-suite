@@ -162,6 +162,18 @@ export class Session {
     this.recent = '';
   }
 
+  /** Lines of a mail message, sent without echo and no faster than the link takes them. False if the link was lost. */
+  async writeLines(lines: string[]): Promise<boolean> {
+    const delay = this.profile.lineDelayMs ?? (this.profile.kind === 'serial' ? 60 : 0);
+    for (const l of lines) {
+      if (!this.connected || !this.transport) return false;
+      this.writeCmd(l);
+      while (this.transport && this.connected && this.transport.queued() > 2048) await sleep(150);
+      if (delay) await sleep(delay);
+    }
+    return this.connected;
+  }
+
   /** Last bit of what the remote sent; used to spot a password prompt. */
   private recent = '';
 

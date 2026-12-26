@@ -18,16 +18,13 @@
  */
 /*
  * Part of : Main process – Mail
- * Purpose : Keeps the message list, the rules for downloading, and the messages.
+ * Purpose : Reads the BBS's answers and lists, and decides what is downloaded.
  *
- * The mini BBS's message list: parsing BBS "L" listings (FBB, FBB-NG, BPQ and similar),
- * the user's rules (TO and subject words), picks, and what was downloaded.
- * One JSON file per connection in <data>/Mail, message texts beside it.
+ * The mini BBS's message list: parsing BBS "L" listings (FBB, FBB-NG, BPQ and similar), the user's rules
+ * (TO and subject words) and picks, and what a BBS says when mail is killed or sent. Kept in mailfile.ts.
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import type { MailRow, MailRules, MailState } from '../shared/types';
-import { saveFile } from './safefile';
+import type { MailRow, MailState, MailWant } from '../shared/types';
+import { baseCall as base } from '../shared/mailtext';
 
 const TS = /^[PBTE][$NYFKHAD]?[A-Z$]?$/;
 const DATE = /^(\d{1,2}-[A-Za-z]{3}(-\d{2})?|\d{4}\/\d{4}|\d{1,2}\/\d{1,2}(\/\d{2,4})?|\d{6}|\d{4}Z?)$/;
@@ -72,8 +69,6 @@ export function parseListing(text: string): MailRow[] {
   return out;
 }
 
-const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
-
 /** What the BBS answered to "K n". '' = not understood (a node prompt, another language, a read-only port). */
 export function killAnswer(text: string): 'killed' | 'missing' | 'refused' | '' {
   if (/only kill your own|not your (message|msg)/i.test(text)) return 'refused';
@@ -82,127 +77,44 @@ export function killAnswer(text: string): 'killed' | 'missing' | 'refused' | '' 
   return '';
 }
 
-/** Messages to fetch: personal mail for me always, rule matches, and picks — not yet downloaded, not killed or about to be. */
-export function toDownload(st: MailState, mycall: string): number[] {
-  const me = base(mycall || '');
-  const subj = st.rules.subjects.map(s => s.toLowerCase()).filter(Boolean);
-  const tos = new Set(st.rules.to.map(t => t.toUpperCase()));
-  return st.rows
-    .filter(r => !st.got[r.num] && !st.kills?.includes(r.num) && !/K/.test(r.ts.slice(1)))
-    .filter(r =>
-      (r.ts[0] === 'P' && me && base(r.to) === me) ||
-      tos.has(r.to) ||
-      subj.some(s => r.subject.toLowerCase().includes(s)) ||
-      st.picks.includes(r.num))
-    .map(r => r.num)
-    .sort((a, b) => a - b);
+/** A BBS says what it is when one connects: "[FBB-7.0-AB1FHMRX$]", "[BPQ-6.0.24.1-B2FWIHJM$]", "[JNOS-2.0-B1FHIM$]". A node does not. */
+export const isBbsGreeting = (greeting: string) => /\[[A-Za-z0-9]+-[^\]\r\n]*\$[^\]\r\n]*\]/.test(greeting);
+
+/** The BBS asks for the title, in the languages BBSs have. Only the last lines count: help text may come before. */
+export const asksTitle = (text: string) => /\b(title|subject|titel|titre|t[ií]tulo|titolo|betreff|sujet|onderwerp|asunto|oggetto)\b/i.test(text.trimEnd().split(/[\r\n]+/).slice(-2).join('\n'));
+
+/** The command itself was not known: this is a node or a shell, not the BBS. */
+export const notABbs = (text: string) => /(unknown|invalid|illegal|bad) command|command not (found|known)|not recognized|\b(what|eh|huh)\?/i.test(text);
+
+/** What the BBS said after the end of a message: its number and BID there, refused, or not understood. */
+export function sendAnswer(text: string): { ok: 'sent' | 'refused' | ''; num: number; bid: string; said: string } {
+  const lines = text.replace(/[\s\S]*\/EX[^\S\r\n]*[\r\n]+/i, '').split(/[\r\n]+/).map(l => l.trim()).filter(l => l && !/>$/.test(l));
+  const said = lines.slice(-4).join(' ').slice(0, 200);
+  const num = Number(/\b(?:msg|message|mail|mid|nr)\b\s*(?:#|nr\.?|no\.?|number)?\s*:?\s*#?\s*(\d+)/i.exec(said)?.[1] ?? 0);
+  const bid = /\bbid\b\s*:?\s*(\S+)/i.exec(said)?.[1]?.replace(/[.,;]$/, '') ?? '';
+  const bad = /cancel|abort|refused|reject|error|too long|not (sent|stored|saved|accepted|allowed)|invalid|denied/i.test(said);
+  const good = num > 0 || /\b(saved|stored|queued|accepted|sent|filed|received)\b/i.test(said);
+  return { ok: bad ? 'refused' : good ? 'sent' : '', num, bid, said };
 }
 
 /** Why a row is wanted, for the list's badge. */
-export function wantReason(st: MailState, r: MailRow, mycall: string): 'mine' | 'to' | 'subject' | 'pick' | '' {
-  if (r.ts[0] === 'P' && mycall && base(r.to) === base(mycall)) return 'mine';
+export function wantReason(st: MailState, r: MailRow, mycall: string): MailWant | '' {
+  const me = base(mycall || '');
+  if (r.ts[0] === 'P' && me && base(r.to) === me) return 'mine';
+  if (r.ts[0] === 'P' && me && base(r.from) === me) return 'sent';
   if (st.rules.to.some(t => t.toUpperCase() === r.to)) return 'to';
   if (st.rules.subjects.some(s => s && r.subject.toLowerCase().includes(s.toLowerCase()))) return 'subject';
   if (st.picks.includes(r.num)) return 'pick';
   return '';
 }
 
-/** The lists of all BBSs, on disk and in memory. */
-export class MailStore {
-  private cache = new Map<string, MailState>();
-  constructor(private dir: () => string) {}
-
-  /** The list's file. The id is cleaned, so it cannot point elsewhere. */
-  private file(profileId: string) { return path.join(this.dir(), `${profileId.replace(/[^\w-]/g, '_')}.json`); }
-  /** The folder of the message texts. */
-  textDir(profileId: string) { return path.join(this.dir(), profileId.replace(/[^\w-]/g, '_')); }
-
-  /** One BBS's list; an empty one when it is new. What is returned is the live object: call save after changing it. */
-  get(profileId: string, title = ''): MailState {
-    let s = this.cache.get(profileId);
-    if (!s) {
-      try { s = JSON.parse(fs.readFileSync(this.file(profileId), 'utf8')) as MailState; } catch { /* new */ }
-      s ??= { profileId, title, lastNum: 0, rows: [], rules: { to: [], subjects: [] }, picks: [], got: {}, lastRefresh: 0, compressed: false };
-      s.rules ??= { to: [], subjects: [] };
-      s.picks ??= [];
-      s.got ??= {};
-      this.cache.set(profileId, s);
-    }
-    if (title) s.title = title;
-    return s;
-  }
-
-  /** Writes the list in one step (written beside it, then renamed). */
-  save(s: MailState) {
-    saveFile(this.file(s.profileId), JSON.stringify(s));
-  }
-
-  /** New rows from a listing; keeps the newest 2000. */
-  merge(s: MailState, rows: MailRow[]): number {
-    const have = new Map(s.rows.map(r => [r.num, r]));
-    let added = 0;
-    for (const r of rows) {
-      const old = have.get(r.num);
-      if (old) { old.ts = r.ts; continue; }
-      have.set(r.num, r); added++;
-    }
-    s.rows = [...have.values()].sort((a, b) => b.num - a.num).slice(0, 2000);
-    s.lastNum = Math.max(s.lastNum, ...rows.map(r => r.num), 0);
-    return added;
-  }
-
-  /** Cleans and saves the rules, at most 100 of each. */
-  setRules(profileId: string, rules: MailRules) {
-    const s = this.get(profileId);
-    const clean = (a: string[]) => [...new Set(a.map(x => String(x).trim()).filter(Boolean))].slice(0, 100);
-    s.rules = { to: clean(rules.to).map(t => t.toUpperCase()), subjects: clean(rules.subjects) };
-    this.save(s);
-    return s;
-  }
-
-  /** Ticks or unticks messages; ones downloaded or not in the list are left out. */
-  setPicks(profileId: string, nums: number[], on: boolean) {
-    const s = this.get(profileId);
-    const set = new Set(s.picks);
-    for (const n of nums) on ? set.add(n) : set.delete(n);
-    if (on) s.kills = (s.kills ?? []).filter(n => !nums.includes(n));   // wanted after all: don't kill it
-    s.picks = [...set].filter(n => s.rows.some(r => r.num === n) && !s.got[n]).sort((a, b) => a - b);
-    this.save(s);
-    return s;
-  }
-
-  /** Keeps a downloaded message. The caller saves the list. */
-  saveText(s: MailState, num: number, text: string, compressed: boolean) {
-    const d = this.textDir(s.profileId);
-    fs.mkdirSync(d, { recursive: true });
-    const f = path.join(d, `${num}.txt`);
-    fs.writeFileSync(f, text, 'latin1');
-    s.got[num] = { file: f, ts: Date.now(), read: false, compressed };
-    s.picks = s.picks.filter(n => n !== num);
-  }
-
-  /** A message's text, now marked as read; null when it is not here. */
-  readText(profileId: string, num: number): string | null {
-    const s = this.get(profileId);
-    const g = s.got[num];
-    if (!g) return null;
-    try {
-      const t = fs.readFileSync(g.file, 'latin1');
-      if (!g.read) { g.read = true; this.save(s); }
-      return t;
-    } catch { return null; }
-  }
-
-  /** Delete the copies here. Personal mail to me that was read is also queued to be killed on the BBS. */
-  forget(profileId: string, nums: number[], mycall: string) {
-    const s = this.get(profileId);
-    for (const n of nums) {
-      const g = s.got[n];
-      const r = s.rows.find(x => x.num === n);
-      if (g?.read && r?.ts[0] === 'P' && !/K/.test(r.ts.slice(1)) && mycall && base(r.to) === base(mycall)) s.kills = [...new Set([...(s.kills ?? []), n])];
-      if (g) { try { fs.unlinkSync(g.file); } catch { /* gone */ } delete s.got[n]; }
-    }
-    this.save(s);
-    return s;
-  }
+/**
+ * Messages to fetch: personal mail to and from me always, rule matches, and picks. Not what was fetched before (also when it
+ * was deleted here since), and not what is gone on the BBS.
+ */
+export function toDownload(st: MailState, mycall: string): number[] {
+  return st.rows
+    .filter(r => !st.got[r.num] && !/K/.test(r.ts.slice(1)) && wantReason(st, r, mycall))
+    .map(r => r.num)
+    .sort((a, b) => a - b);
 }

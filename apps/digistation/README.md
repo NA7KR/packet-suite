@@ -698,6 +698,41 @@ With a DXCluster-NG web address, the telnet window's watch list is kept the same
 `npx electron scripts/cluster-test.js` tests both windows against a real DXCluster-NG (apps/dxcluster-ng in this repo, built)
 and a fake rigctld.
 
+## Mail
+
+**✉ Mail** above the connections (or ✉ next to one) opens your mail. It works like Outlook, and needs no connection: reading,
+searching, writing, answering and deleting are all done on this computer, and the BBS catches up the next time you connect.
+
+- **Inbox** has the personal mail to you, from all your BBSs. It stays until **you** delete it, also when the BBS has deleted it.
+- **Drafts** has what you began to write. Closing the window you write in keeps the message there.
+- **Outbox** has what waits to be sent, and what the BBS did not take, with the reason. *Edit* takes a message back.
+- **Sent** has your messages once the BBS has confirmed them, and personal mail you sent with another program.
+- **Deleted** has what you deleted. *Put back* undoes it. *Delete for good* and *Empty Deleted* can't be undone.
+- **Bulletins** has the bulletins you downloaded, and personal mail for other calls you ticked.
+- **BBS list** shows what is on the BBS. Tick a message to download it, or make a rule: all bulletins to an address (*TO*), or
+  with a word in the *Subject*.
+
+**Sending.** *To* takes a callsign or `CALL@BBS`; several with a comma, up to 20. After **Send…** you choose:
+- **Send now** sends it at once. If you are not connected to the BBS, DigiStation connects first, and stays connected.
+- **At the next connect** leaves it in the Outbox until you connect the next time.
+
+A message counts as sent only when the BBS says it has it. If the link is lost just then, or the answer is not clear, it stays in
+the Outbox as *perhaps sent*: look on the BBS, then choose *Send again* or *It arrived*. DigiStation never sends it twice by itself.
+Long lines are split at 79 characters, and letters the BBS's character set does not have become `?`.
+
+**Deleting.** Deleting from the Inbox also deletes the message on the BBS, the next time you connect. Deleting from another folder
+only deletes it here. Ctrl or Shift and a click mark several messages, and the Del key deletes them.
+
+**Send / Receive** sends, deletes and downloads now, and connects first if needed. **On connect** (on unless you switch it off)
+does the same each time you connect to that BBS yourself. With it off, only the Outbox and your deletes are done. If you go to the
+BBS through a node, press Send / Receive once you are on the BBS. While mail is working you can't type on that connection.
+
+**The mail file.** Everything is in one file, `Mail/DigiStation-Mail.db` in the data folder: copy that file to keep or move your mail,
+with DigiStation closed. Once a day DigiStation makes a copy itself (`.bak`). If the file is ever damaged, it is kept under another
+name and the copy is used. Mail from before version 0.1.48 is copied in at the first start; the old files stay where they are.
+
+On a phone through *Remote* you can see the lists, but not open, write or delete mail yet. In the web interface all of it works.
+
 ## Auto 7PLUS
 
 Read a message that carries a 7PLUS file and the terminal doesn't fill with code lines: each part is pulled out of the
@@ -709,11 +744,6 @@ order, over different sessions, or across restarts; two files with the same 7PLU
 - Still missing lines? The transfer card offers **Send report…**, which sends the 7PLUS error report (`.err`) to the
   sender. Their correction file (`.cor`) is applied automatically when it arrives.
 - Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
-- **Deleting mail.** In the downloaded mail (✉ next to a connection), a personal message to you that you have read has a
-  **Delete** button: it is deleted here now, and on the BBS the next time you connect, whether or not *On connect* is
-  ticked. Until the BBS has confirmed it, the list shows it as *deleting*, with **Keep** to change your mind.
-  Then it leaves the list. **Received** and **Sent** show the personal mail to you and from you. Bulletins and
-  mail to other calls have **Delete copy**: only the copy on this computer goes.
 - **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP W1AW`), title, part size,
   with recent destinations one click away.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.

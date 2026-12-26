@@ -18,23 +18,15 @@
  */
 /*
  * Part of : Shared – Mail
- * Purpose : Which messages the Mail window lists: gone ones left out, received and sent apart.
+ * Purpose : Which messages the BBS list in the Mail window shows: gone ones are left out.
  */
 import type { MailRow, MailState } from './types';
 
 /** Which messages the list shows. */
-export type MailFilter = 'all' | 'wanted' | 'got' | 'unread' | 'bulletins' | 'personal' | 'received' | 'sent';
-
-/** A callsign without its SSID, for comparing. */
-const base = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
+export type MailFilter = 'all' | 'wanted' | 'got';
 
 /** Deleted on the BBS (status K). */
 export const isKilled = (r: MailRow) => /K/.test(r.ts.slice(1));
 
 /** The messages there is still something to do with: on the BBS, or a copy on this computer. */
-export const listedRows = (v: Pick<MailState, 'rows' | 'got'>) => v.rows.filter(r => !isKilled(r) || !!v.got[r.num]);
-
-/** Whether a message is personal mail to (received) or from (sent) this callsign, whatever the SSID. */
-export function isPersonal(r: MailRow, way: 'received' | 'sent', mycall: string): boolean {
-  return r.ts[0] === 'P' && !!mycall && base(way === 'received' ? r.to : r.from) === base(mycall);
-}
+export const listedRows = (v: Pick<MailState, 'rows' | 'got'>) => v.rows.filter(r => !isKilled(r) || !!v.got[r.num]?.id);

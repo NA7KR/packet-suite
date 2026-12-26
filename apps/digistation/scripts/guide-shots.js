@@ -59,7 +59,7 @@ for (const p of enc.parts.slice(1)) fs.writeFileSync(path.join(tdir, p.fileName)
 
 // "a new version is out", for the sidebar shot only: the next patch version, so it looks real
 const ver = require('../package.json').version;
-const next = ver.replace(/(\d+)$/, n => String(Number(n) + 1));
+const next = ver.replace(/-.*/, '').replace(/(\d+)$/, n => String(Number(n) + 1));
 let offer = true;
 const server = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ version: offer ? next : ver, date: new Date().toISOString().slice(0, 10) })); });
 server.listen(0, '127.0.0.1');
@@ -118,8 +118,7 @@ async function run() {
 
   // connect: mail is listed and downloaded on connect
   await js(`document.querySelectorAll('.profile')[0].click()`);
-  const mailJson = path.join(dataDir, 'Mail', 'demo.json');
-  if (!(await waitFor(() => fs.existsSync(mailJson) && Object.keys(JSON.parse(fs.readFileSync(mailJson, 'utf8')).got || {}).length >= 2, 60000))) throw new Error('mail not downloaded');
+  if (!(await waitFor(() => js(`document.querySelector('#mail-unread').textContent === '2'`), 60000))) throw new Error('mail not downloaded');
   await sleep(1500);
   await shot('g02-session.png');
 
@@ -127,24 +126,41 @@ async function run() {
   await js(`(() => { const v = document.querySelector('.view.active'); v.querySelector('textarea').value = 'B'; v.querySelector('.inputbar .primary').click(); })()`);
   await waitFor(() => js(`document.querySelector('.tab.active .status-dot').className.includes('closed')`), 10000);
   await js(`document.querySelector('.profile .icon-btn.mail').click()`);
-  await waitFor(() => js(`!!document.querySelector('.mail-dialog[open] tbody tr')`));
+  await waitFor(() => js(`!!document.querySelector('.mail-dialog[open] .mail-item')`));
+  const press = (box, t) => js(`[...document.querySelectorAll('${box} button')].find(b => b.offsetParent && b.textContent.trim() === '${t}').click()`);
+  const place = p => js(`document.querySelector('.mail-nav button[data-place=${p}]').click()`);
+  await js(`[...document.querySelectorAll('.mail-item')].find(x => x.textContent.includes('AXUDP')).click()`);
+  await waitFor(() => js(`!!document.querySelector('.mail-reader pre')`));
   await shot('g03-mail-offline.png');
-  await js(`[...document.querySelectorAll('.mail-dialog .seg button')].find(b => b.textContent === 'Downloaded').click()`);
-  await sleep(300);
-  await js(`document.querySelector('.mail-dialog tbody tr.click').click()`);
-  await waitFor(() => js(`!!document.querySelector('.mail-dialog .reader-bar .nav')`));
-  await js(`document.querySelectorAll('.mail-dialog .reader-bar .nav button')[1].click()`);
-  await sleep(500);
-  await shot('g04-mail-reader.png');
-  // deleted here, and on the BBS at the next connection: the list shows it as deleting, with Keep
-  await js(`[...document.querySelectorAll('.mail-dialog .reader-bar button')].find(b => b.textContent === 'Delete').click()`);
-  await sleep(600);
-  await js(`[...document.querySelectorAll('.mail-dialog .seg button')].find(b => b.textContent === 'All').click()`);
-  if (!(await waitFor(() => js(`[...document.querySelectorAll('.mail-dialog tbody button')].some(b => b.textContent === 'Keep')`), 5000))) throw new Error('nothing is deleting');
+  // a reply, and the question when it should go out
+  await press('.mail-reader', '↩ Reply');
+  await js(`document.querySelector('.mail-compose textarea').value = 'Thanks, the link is up.\\n\\n73'`);
+  await press('.mail-compose', 'Send…');
+  await shot('g04-mail-compose.png');
+  await press('.mail-ask', 'At the next connect');
+  await sleep(400);
+  await place('outbox');
+  await sleep(400);
+  await js(`document.querySelector('.mail-item').click()`);
+  await sleep(400);
+  await shot('g04-mail-outbox.png');
+  // deleted here, and on the BBS at the next connection
+  await place('inbox');
+  await sleep(400);
+  await js(`document.querySelector('.mail-item').click()`);
+  await sleep(400);
+  await press('.mail-reader', 'Delete');
+  await sleep(400);
+  await place('deleted');
+  if (!(await waitFor(() => js(`!!document.querySelector('.mail-item .badge')`), 5000))) throw new Error('nothing is deleting');
+  await js(`document.querySelector('.mail-item').click()`);
   await shot('g04-mail-deleting.png');
+  await place('list');
+  await waitFor(() => js(`!!document.querySelector('.mail-bbs tbody tr')`));
+  await shot('g04-mail-bbs-list.png');
 
   // About: version, the new-version notice, links, data folder, licence
-  await js(`document.querySelector('.mail-dialog[open]')?.close()`);
+  await press('.mail-actions', 'Close');
   await js(`document.querySelector('#app-version').click()`);
   await waitFor(() => js(`!!document.querySelector('#about-dialog[open] .about-grid')`));
   // About remembers the example offer from the sidebar shot: leave it out here

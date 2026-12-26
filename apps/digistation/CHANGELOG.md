@@ -1,6 +1,22 @@
 # Release notes
 
-## Unreleased
+## 0.1.48 — 2026-12-26
+
+### Added
+- **Mail works like Outlook.** Folders on the left (Inbox, Drafts, Outbox, Sent, Deleted, Bulletins), the messages in the
+  middle, the message on the right. **✉ Mail** above the connections opens it and shows how many are unread.
+  - **Your mail stays.** Personal mail is downloaded into the Inbox and stays there until you delete it, also when the BBS
+    has deleted it.
+  - **Delete here, and it is deleted on the BBS too** the next time you connect. Until you empty Deleted, *Put back* undoes it.
+  - **All of it works with no connection**: read, search, write, answer, forward and delete.
+  - **Write a message** and choose: *Send now* (connects by itself if needed) or *At the next connect*. A message goes to Sent only when the BBS has
+    confirmed it. If the link is lost at the end, it stays in the Outbox and is never sent twice by itself.
+  - **One mail file**, `Mail/DigiStation-Mail.db` in your data folder, like Outlook's PST, with a daily copy beside it. Your
+    old mail is copied in at the first start; the old files are not touched.
+
+### Changed
+- **On connect** in Mail is now on unless you switch it off: when you connect to a BBS, waiting mail goes out and new mail comes in.
+- The Mail window's filters are gone. What is on the BBS, and the rules for downloading bulletins, are in **BBS list**.
 
 ### Fixed
 - **USB stays USB.** With USB chosen as the radio mode, DigiStation could still put the radio in Data:
@@ -12,6 +28,14 @@
   - A phone or browser opened before you changed *Transmit mode* could set the old one.
 - **Saving Settings no longer undoes what you chose on the keyboard and voice screens.** The same happened after adding, changing
   or deleting a connection, and after sending a 7PLUS file.
+
+### Known issues
+- The new Mail was tested with an FBB-NG BBS, and with stand-ins that answer like BPQ, F6FBB and JNOS, not yet with a real one of
+  those. If mail does not come in or go out on your BBS, untick **On connect** and tell us which BBS it is.
+- On a phone, through *Use this DigiStation from away*, you can look at the lists of messages, but not open, write or delete mail.
+- Choosing FT4 or FT8 right after a band, before the radio has changed, can bring the old band back. Choose the band again.
+- With Hamlib, "Radio: rigctld not connected" can stay on a keyboard mode's screen after Start although the radio works. Stop
+  and Start clears it.
 
 ## 0.1.47 — 2026-12-24
 
