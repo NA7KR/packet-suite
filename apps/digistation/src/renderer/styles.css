@@ -222,7 +222,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .update-note b { color: var(--accent); }
 .update-note:hover { background: var(--panel-2); }
 .update-note.hidden { display: none; }
-.reader-bar .nav { display: inline-flex; gap: 4px; margin-left: auto; }
 .side-foot { display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }
 .side-foot button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 6px 8px; }
 .ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -807,7 +806,6 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-nav button:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .mail-nav button.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .mail-nav button.new { font-weight: 650; }
-.mail-nav .ico { width: 18px; text-align: center; }
 .mail-nav b { margin-left: auto; color: var(--accent); font-variant-numeric: tabular-nums; }
 .mail-mid { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .mail-mid .mail-tools { padding: 8px 10px; border-top: 0; border-bottom: 1px solid var(--border); }
@@ -826,7 +824,7 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-item .badge.failed, .mail-item .badge.unsure { color: var(--warn); }
 .mail-none { padding: 24px 16px; color: var(--muted); text-align: center; }
 .mail-reader { overflow: auto; padding: 0 16px 14px; }
-.mail-reader .reader-bar { padding: 8px 0; flex-wrap: wrap; z-index: 1; }
+.reader-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .mail-reader .back { display: none; }
 .mail-reader h3 { margin: 8px 0 4px; font-size: 17px; overflow-wrap: anywhere; }
 .mail-who { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -865,7 +863,6 @@ body.login-page, body.files-page { overflow: auto; }
   .mail-main, .mail-main.bbs-list { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .mail-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--border); padding: 4px 8px; }
   .mail-nav button { padding: 5px 7px; }
-  .mail-nav .ico { display: none; }
   .mail-mid { border-right: 0; }
   .mail-reader { display: none; }
   .mail-main.reading .mail-mid { display: none; }

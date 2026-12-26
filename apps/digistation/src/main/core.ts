@@ -85,7 +85,7 @@ import { RTTY_PARITIES, framing, type RttyParity } from './rtty';
 import { isPskMode, pskHalfWidth, OFDM } from './psk';
 import { CW_DEFAULT_HZ, CW_DEFAULT_WPM } from './cw';
 import { wrlLog, wrlWhoAmI } from './wrl';
-import type { DataFileKind, HrdLogTest, LotwLogStatus, MailDraft, MailEvent, MailFolder, MailRules, MailView } from '../shared/types';
+import type { DataFileKind, HrdLogTest, LotwLogStatus, ConnKind, MailDraft, MailEvent, MailFolder, MailRules, MailView } from '../shared/types';
 import { HELL_LOG_MODE, PSK_KEYBOARD_MODES } from '../shared/types';
 import { WsjtxUdp, listInterfaces, slotFromTime, type UdpRequest, type UdpStatus } from './wsjtxudp';
 import { PskReporter } from './pskreporter';
@@ -126,6 +126,9 @@ export interface AudioAdapter {
   /** the SWR alarm on (sound and/or light) or off; resolves with what was found */
   alarm?(c: AlarmCmd): Promise<AlarmResult>;
 }
+
+/** connections that are not a BBS session: no mail goes over them */
+const NOT_BBS: ConnKind[] = ['monitor', 'dxcluster', 'aprs', 'js8'];
 
 /**
  * Events: 'session' (SessionEvent), 'transfer' (TransferStatus), 'sessions' (SessionsEvent),
@@ -1616,7 +1619,7 @@ export class Core extends EventEmitter {
   /** The connection mail goes over, or an error in the user's words. */
   private mailBbs(profileId: string) {
     const p = getSettings().profiles.find(x => x.id === profileId);
-    if (!p || ['monitor', 'dxcluster', 'aprs', 'js8'].includes(p.kind)) throw new Error('Choose the BBS this message goes to.');
+    if (!p || NOT_BBS.includes(p.kind)) throw new Error('Choose the BBS this message goes to.');
     return p;
   }
 
@@ -1665,12 +1668,13 @@ export class Core extends EventEmitter {
       const before = entry.state;
       if (e.type === 'state') entry.state = e.state;
       // mail: once the BBS prompt is there, send what waits, and list and download unless that is switched off
-      if (e.type === 'state' && e.state === 'connected') {
+      const bbs = !NOT_BBS.includes(entry.info.kind);   // a monitor shows other stations' BBSs: nothing is sent there
+      if (bbs && e.type === 'state' && e.state === 'connected') {
         const profileId = entry.info.profileId;
         void this.mini.whenReady(entry.session).catch(err => entry.session.notice(`Mail: ${(err as Error).message}`, 'error'))
           .finally(() => { if (!this.mini.isBusy(e.id)) this.emit('mail', { profileId, status: '', busy: false } satisfies MailEvent); });
       }
-      if (e.type === 'state' && e.state === 'closed') {
+      if (bbs && e.type === 'state' && e.state === 'closed') {
         this.mini.unask(entry.info.profileId);
         if (before !== 'connected') this.emit('mail', { profileId: entry.info.profileId, status: 'Not connected. What is in the Outbox waits for the next time.', busy: false } satisfies MailEvent);
       }

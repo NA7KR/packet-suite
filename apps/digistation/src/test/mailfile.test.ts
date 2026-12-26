@@ -177,6 +177,7 @@ test('mail text: the BBS header, the home BBS, addresses, dates and what goes on
   assert.ok(lines.every(l => l.length <= 81));
   assert.deepEqual(lines.slice(-3), ['. /ex', '. ***END', 'bc']);
   const seen = Date.UTC(2026, 0, 5, 15);
-  assert.equal(new Date(listDate('24-Dec', seen)).getUTCFullYear(), 2025);
+  assert.equal(listDate('24-Dec', seen), new Date(2025, 11, 24).getTime(), 'the day as the BBS wrote it, in any time zone');
+  assert.equal(listDate('1224/1530', seen), Date.UTC(2025, 11, 24, 15, 30));
   assert.equal(listDate('nonsense', seen), seen);
 });

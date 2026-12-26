@@ -164,7 +164,8 @@ export class MiniBbs extends EventEmitter {
       }
       // the BBS now asks for the text, in its own words and language: anything that is not its command prompt
       const title = await this.command(s, wireLine(m.subject, utf8), { quietMs: 1200, until: t => !atPrompt(t) });
-      if (atPrompt(title.subarray(-200).toString('latin1'))) { this.store.notSent(m.id, 'failed', `The BBS did not take the subject: ${say(title)}`); return true; }
+      const next = title.subarray(-200).toString('latin1');
+      if (atPrompt(next) && !/\/ex\b|ctrl|\^z/i.test(next)) { this.store.notSent(m.id, 'failed', `The BBS did not take the subject: ${say(title)}`); return true; }
       textOut = true;
       s.tap = () => undefined;   // a BBS that echoes would fill the terminal with it
       if (!(await s.writeLines(wireLines(m.text, utf8)))) throw new Error('link closed');

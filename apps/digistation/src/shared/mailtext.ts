@@ -99,13 +99,13 @@ export function wireLines(text: string, utf8 = false): string[] {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-/** The date in a BBS's list as a time. Without a year it is the latest one that fits; not understood: when it was seen. */
+/** The date in a BBS's list as a time. Without a year it is the latest one that fits, without a time it is midnight here; not understood: when it was seen. */
 export function listDate(date: string, seen: number): number {
   const m = /^(\d{1,2})-([A-Za-z]{3})(?:-(\d{2}))?$/.exec(date), n = /^(\d{2})(\d{2})\/(\d{2})(\d{2})$/.exec(date);
   const mon = m ? MONTHS.indexOf(m[2].toLowerCase()) : n ? Number(n[1]) - 1 : -1;
   if (mon < 0 || mon > 11) return seen;
   const year = new Date(seen).getUTCFullYear();
-  const at = (y: number) => (m ? Date.UTC(y, mon, Number(m[1])) : Date.UTC(y, mon, Number(n![2]), Number(n![3]), Number(n![4])));
+  const at = (y: number) => (m ? new Date(y, mon, Number(m[1])).getTime() : Date.UTC(y, mon, Number(n![2]), Number(n![3]), Number(n![4])));
   const t = m?.[3] ? at(2000 + Number(m[3])) : at(year) > seen + 2 * 86_400_000 ? at(year - 1) : at(year);
   // a list without the time of day: today's mail keeps the time it was first seen
   return m && new Date(t).toDateString() === new Date(seen).toDateString() ? seen : t;

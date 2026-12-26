@@ -31,7 +31,7 @@ import { h, toast } from './ui.js';
 
 /** What the left column has: the folders, and the BBS's own list. */
 type Place = MailFolder | 'list';
-const PLACES: [Place, string, string][] = [['inbox', '📥', 'Inbox'], ['drafts', '📝', 'Drafts'], ['outbox', '📤', 'Outbox'], ['sent', '✉', 'Sent'], ['deleted', '🗑', 'Deleted'], ['bulletins', '📰', 'Bulletins'], ['list', '☰', 'BBS list']];
+const PLACES: [Place, string][] = [['inbox', 'Inbox'], ['drafts', 'Drafts'], ['outbox', 'Outbox'], ['sent', 'Sent'], ['deleted', 'Deleted'], ['bulletins', 'Bulletins'], ['list', 'BBS list']];
 
 let current: { event: (e: { profileId: string; status: string; busy: boolean }) => void; shut: () => void } | null = null;
 
@@ -39,10 +39,10 @@ let current: { event: (e: { profileId: string; status: string; busy: boolean }) 
 export function mailEvent(e: { profileId: string; status: string; busy: boolean }) { current?.event(e); }
 
 const err = (e: unknown) => toast(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''), 'err');
-/** Today: the time. This year: day and month. Else the date. */
+/** Today: the time. This year: day and month. Else the date. Midnight to the second is a BBS list's date without a time. */
 function when(t: number, long = false) {
   const d = new Date(t), now = new Date();
-  if (long) return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  if (long) return d.getHours() + d.getMinutes() + d.getSeconds() + d.getMilliseconds() ? d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : d.toLocaleDateString([], { dateStyle: 'medium' });
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
 }
@@ -90,10 +90,10 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
 
   /** Draws the left column with the counts. */
   function drawNav() {
-    nav.replaceChildren(...PLACES.map(([p, icon, name]) => {
+    nav.replaceChildren(...PLACES.map(([p, name]) => {
       const c = p === 'list' ? null : boxes.counts[p];
       const n = !c ? 0 : p === 'inbox' || p === 'bulletins' ? c.unread : p === 'drafts' || p === 'outbox' ? c.total : 0;
-      return h('button', { type: 'button', class: `${p === place ? "sel" : ""} ${n && p === "inbox" ? "new" : ""}`, 'data-place': p, onclick: () => go(p) }, h('span', { class: 'ico' }, icon), h('span', {}, name), n ? h('b', {}, String(n)) : null);
+      return h('button', { type: 'button', class: `${p === place ? "sel" : ""} ${n && p === "inbox" ? "new" : ""}`, 'data-place': p, onclick: () => go(p) }, h('span', {}, name), n ? h('b', {}, String(n)) : null);
     }));
     fileNote.replaceChildren(h('span', { title: boxes.file }, `Mail file: ${boxes.file} (${kb(boxes.size)})`), api.isWeb ? '' : h('button', { type: 'button', class: 'ghost', onclick: () => void api.openFolder('data') }, 'Open folder'),
       h('span', { class: 'muted' }, boxes.killing ? `${boxes.killing} to delete on the BBS at the next connect` : ''), h('span', { class: 'warn' }, boxes.notice));

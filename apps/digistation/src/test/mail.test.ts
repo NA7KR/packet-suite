@@ -188,7 +188,7 @@ async function sendBbs() {
       buf += d.toString('latin1');
       for (let x = /\r/.exec(buf); x; x = /\r/.exec(buf)) {
         const l = buf.slice(0, x.index); buf = buf.slice(x.index + 1);
-        if (step === 'title') { m.title = l; step = 'text'; say('Enter the text, end with Ctrl-Z or /EX\r'); continue; }
+        if (step === 'title') { m.title = l; step = 'text'; say(m.title === 'arrow' ? 'Text, end with /EX >\r' : 'Enter the text, end with Ctrl-Z or /EX\r'); continue; }
         if (step === 'text') {
           if (l !== '/EX') { m.text.push(l); continue; }
           step = '';
@@ -287,13 +287,13 @@ test('at a node on the way nothing is lost: the Outbox waits; asked for by hand,
   const t = await sendBbs();
   try {
     t.b.mode = 'node';
-    t.store.queue(letter('one')); t.store.queue(letter('two'));
+    t.store.queue(letter('one')); t.store.queue(letter('arrow'));
     await t.connect();
     assert.deepEqual(t.store.list('outbox').map(m => m.state), ['queued', 'queued']);
     t.b.mode = 'ok';
     t.mini.ask('p');
     await t.connect();
-    assert.deepEqual(t.b.got.map(m => m.title), ['one', 'two']);
+    assert.deepEqual(t.b.got.map(m => m.title), ['one', 'arrow'], 'also with a ">" at the end of the question for the text');
     assert.deepEqual(t.b.other, ['LL 200'], 'Send / Receive also lists');
     delete t.profile.mailAuto;
     t.b.other.length = 0;

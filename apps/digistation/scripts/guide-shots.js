@@ -59,7 +59,7 @@ for (const p of enc.parts.slice(1)) fs.writeFileSync(path.join(tdir, p.fileName)
 
 // "a new version is out", for the sidebar shot only: the next patch version, so it looks real
 const ver = require('../package.json').version;
-const next = ver.replace(/(\d+)$/, n => String(Number(n) + 1));
+const next = ver.replace(/-.*/, '').replace(/(\d+)$/, n => String(Number(n) + 1));
 let offer = true;
 const server = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ version: offer ? next : ver, date: new Date().toISOString().slice(0, 10) })); });
 server.listen(0, '127.0.0.1');
