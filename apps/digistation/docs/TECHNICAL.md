@@ -222,7 +222,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 |---|---|---|
 | `shared/types.ts` | Everything; a changed setting also needs old `settings.json` files to load | the whole `npm test` |
 | `core.ts` | Every screen, the web interface and phones | the whole `npm test`, `scripts/smoke.js` |
-| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `split`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge`, `scripts/band-test.js` |
+| `rig.ts`, or PTT in `core.ts` | Every mode that transmits, tuning from spots, the HRD bridge, the SWR meter | `ft8tx`, `split`, `webfixes`, `tune`, `tunecarrier`, `catshare`, `swr`, `hamlibbridge`, `scripts/band-test.js`, `scripts/usb-mode-test.js` |
 | `catshare.ts`, `hamlibbridge.ts` | HRD, and unkeying the radio | `catshare`, `hamlibbridge`, `scripts/radio-share-test.js`, `scripts/tune-lost-test.js` |
 | `swr.ts` | The high-SWR stop, the alarm and Auto ALC's readings | `swr`, `alarm`, `scripts/swr-alarm-test.js`, `scripts/auto-alc-test.js` |
 | `autoalc.ts`, or how `core.ts` plays, streams or sets the level | The transmit level in every mode: it must be applied live, and once | `autoalc`, `scripts/auto-alc-test.js` |
@@ -544,6 +544,7 @@ are screens in `src/renderer`.
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |
 | [scripts/tune-lost-test.js](../scripts/tune-lost-test.js) | The Tune button, and the radio or HRD lost while the radio is keyed. |
+| [scripts/usb-mode-test.js](../scripts/usb-mode-test.js) | USB chosen as the radio mode stays USB. |
 | [scripts/swr-alarm-test.js](../scripts/swr-alarm-test.js) | The SWR alarm. |
 | [scripts/auto-alc-test.js](../scripts/auto-alc-test.js) | Auto ALC, with a pretend radio whose ALC follows the sound that is really sent. |
 | [scripts/remote-link-test.js](../scripts/remote-link-test.js) | The direct connection between phone and station. |

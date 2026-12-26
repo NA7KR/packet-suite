@@ -31,11 +31,12 @@ test('a spot becomes a dial frequency and a radio mode', () => {
   assert.equal(tunePlan(7185, 'SSB').mode, 'LSB');
   assert.equal(tunePlan(14250, 'SSB').mode, 'USB');
   assert.equal(tunePlan(5357, 'SSB').mode, 'USB', '60 m is USB');
-  assert.deepEqual(tunePlan(14075.2, 'FT8'), { hz: 14_074_000, mode: 'DATA', digi: 'FT8', note: '14074.0 kHz FT8 (data)' });
+  assert.deepEqual(tunePlan(14075.2, 'FT8'), { hz: 14_074_000, mode: 'DATA', data: 'wsjt', digi: 'FT8', note: '14074.0 kHz FT8' });
   assert.equal(tunePlan(7048.9, 'FT4').hz, 7_047_500);
   assert.deepEqual([tunePlan(14090, 'FT8').hz, tunePlan(14090, 'FT8').digi], [14_088_500, undefined], 'off the usual window: signal at 1500 Hz');
   assert.deepEqual([tunePlan(14080, 'RTTY').mode, tunePlan(14080, 'RTTY').rtty], ['LSB', true]);
   assert.deepEqual([tunePlan(14070, 'OLIVIA').mode, tunePlan(14070, 'PSK63').mode], ['DATA', 'DATA']);
+  assert.deepEqual([tunePlan(14070, 'PSK63').data, tunePlan(14230, 'SSTV').data, tunePlan(14090, 'FT4').data, tunePlan(14250, 'SSB').data], ['keyboard', 'sstv', 'wsjt', undefined], 'whose choice of USB or data counts');
   assert.equal(tunePlan(14070, 'THOR').mode, 'DATA');
   assert.equal(tunePlan(14070, 'DOMINO').mode, 'DATA');
   assert.equal(tunePlan(14070, 'MT63').mode, 'DATA');

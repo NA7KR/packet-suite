@@ -105,6 +105,8 @@ app.whenReady().then(async () => {
     saved = s;
     const back = JSON.parse(JSON.stringify(s));   // as the app: a password doesn't come back
     for (const k of ['web', 'remote']) if (back[k]?.newPassword) { delete back[k].newPassword; back[k].hasPassword = true; }
+    ipcMain.removeHandler('settings:get');        // Settings reads them again when it opens
+    ipcMain.handle('settings:get', () => back);
     return back;
   });
   let win;

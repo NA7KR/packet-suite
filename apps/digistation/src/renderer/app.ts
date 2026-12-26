@@ -780,6 +780,7 @@ async function editProfile(existing?: Profile) {
       existing ? h('button', {
         type: 'button', class: 'ghost danger left',
         onclick: async () => {
+          await freshSettings();
           settings.profiles = settings.profiles.filter(x => x.id !== p.id);
           settings = await api.saveSettings(settings);
           renderProfiles();
@@ -794,6 +795,7 @@ async function editProfile(existing?: Profile) {
     e.preventDefault();
     collect();
     if (!p.name) p.name = p.kind === 'agw' ? (p.target || 'AGW') : p.host || p.serialPath || 'Connection';
+    await freshSettings();
     const i = settings.profiles.findIndex(x => x.id === p.id);
     if (i >= 0) settings.profiles[i] = p; else settings.profiles.push(p);
     settings = await api.saveSettings(settings);
@@ -922,6 +924,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
     if (!raw) {
       const dest: SendDestination = { ...d };
       const key = (x: SendDestination) => `${x.type}|${x.to}|${x.at}`;
+      await freshSettings();
       settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
       settings = await api.saveSettings(settings);
     }
@@ -934,14 +937,23 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   if (!raw) pick();
 }
 
+/**
+ * Reads the settings again. Do it before changing one and saving them all: the screens save their own, and so do other
+ * windows and phones, and an older copy would undo that.
+ */
+async function freshSettings() { settings = await api.getSettings(); }
+
 /** Opens Settings; after Save every screen takes the new ones. */
-const openSettings = () => editSettings(api, settings, s => {
-  settings = s;
-  renderProfiles();
-  rttyScreen?.refresh();
-  freedvScreen?.refresh();
-  ft8Screen?.refresh();
-});
+const openSettings = async () => {
+  await freshSettings();
+  await editSettings(api, settings, s => {
+    settings = s;
+    renderProfiles();
+    rttyScreen?.refresh();
+    freedvScreen?.refresh();
+    ft8Screen?.refresh();
+  });
+};
 
 // ---------------------------------------------------------------- about
 

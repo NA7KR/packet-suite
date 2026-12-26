@@ -33,7 +33,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AudioDevices, DigiMode, Ft8Decode, Ft8Event, Ft8Status, Ft8Qso, Ft8TxCommand, Ft8TxState,
   PickedFile, SendRequest, SessionEvent, SessionInfo, SessionSnapshot, SessionsEvent, Settings, TransferStatus,
-  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, RigSettings, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState, AlarmCmd, AlarmResult, SwrAlarmSettings,
+  Detection, ScanClip, SstvPic, RttyEvent, RttyQso, RttySettings, RttyStatus, FreeDvSettings, FreeDvStatus, FreeDvMode, RigTune, RigSettings, CatShareSettings, CatShareStatus, RadioEvent, SwrSettings, SwrState, AlarmCmd, AlarmResult, SwrAlarmSettings, KeyboardMode,
 } from '../shared/types';
 import { FREEDV_MODES } from '../shared/types';
 import { FreeDvStation } from './freedv';
@@ -243,12 +243,8 @@ export class Core extends EventEmitter {
       mycall: () => getSettings().mycall ?? '',
       setSideband: async () => {
         await this.openRig(false);
-        const r = rs();
-        const want = (r.mode ?? 'RTTY') === 'RTTY' ? r.sideband : (r.pskSideband ?? 'USB');
-        if (!this.rig || want === 'leave') return;
-        // SSTV is sent on LSB below 10 MHz (not on 60 m), as voice is
-        const lsb = r.mode === 'SSTV' && this.rigDial && sidebandAt(keyboardNow('SSTV', r, keyboardSignal(r)), this.rigDial) === 'LSB';
-        await modeKeepDial(this.rig, lsb ? 'LSB' : want);
+        const want = this.keyboardRadioMode(rs().mode ?? 'RTTY', this.rigDial);
+        if (this.rig && want) await modeKeepDial(this.rig, want);
       },
     });
     // FreeDV voice: the same sound card and radio, its own speaker and microphone
@@ -844,7 +840,10 @@ export class Core extends EventEmitter {
       if (!(hz >= 100_000 && hz <= 1_300_000_000)) throw new Error('That is not a frequency a radio can tune.');
       const rig = await this.rigToTune();
       this.sentTo = { hz, at: Date.now() };
-      await tuneRig(rig, hz, p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode) ? p.mode : undefined);
+      let mode = p.mode && ['USB', 'LSB', 'DATA', 'FM'].includes(p.mode) ? p.mode : undefined;
+      // for FT8 what is set now counts: a phone or browser may still have the Transmit mode of before
+      if (this.ft8.running && (mode === 'USB' || mode === 'DATA')) mode = getSettings().rig?.mode ?? 'DATA';
+      await tuneRig(rig, hz, mode);
       this.movedTo(hz);
       if (this.ft8.running) this.ft8.setDial(hz);
       this.tx.emit('state', this.tx.state());
@@ -852,6 +851,15 @@ export class Core extends EventEmitter {
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
+  }
+
+  /** The radio mode chosen on the keyboard screen for this mode, or none to leave the radio as it is. */
+  private keyboardRadioMode(mode: KeyboardMode, dialHz?: number): 'LSB' | 'USB' | 'DATA' | undefined {
+    const r = { ...RTTY_DEFAULTS, ...getSettings().rtty };
+    const want = mode === 'RTTY' ? r.sideband : (r.pskSideband ?? 'USB');
+    if (want === 'leave') return undefined;
+    // SSTV is sent on LSB below 10 MHz (not on 60 m), as voice is
+    return mode === 'SSTV' && dialHz && sidebandAt(keyboardNow('SSTV', r, keyboardSignal(r)), dialHz) === 'LSB' ? 'LSB' : want;
   }
 
   /**
@@ -872,7 +880,11 @@ export class Core extends EventEmitter {
         if (rs.reverse !== usb) this.rttySet({ reverse: usb });
         plan.note += ` (${plan.mode}, dial ${(plan.hz / 1000).toFixed(1)} kHz, mark at ${Math.round(markAudio)} Hz)`;
       }
-      if (plan.digi) plan.mode = getSettings().rig?.mode ?? 'DATA'; // as set for FT8 and FT4
+      if (plan.data) {
+        // the mode the user chose: Transmit mode for FT8 and FT4, the keyboard screen's own for the others
+        plan.mode = plan.data === 'wsjt' ? getSettings().rig?.mode ?? 'DATA' : this.keyboardRadioMode(plan.data === 'sstv' ? 'SSTV' : 'PSK31', plan.hz);
+        plan.note += ` (${plan.mode === 'DATA' ? 'data' : plan.mode ?? 'radio mode left as it is'})`;
+      }
       if (plan.digi && this.ft8.running) this.ft8Set({ mode: plan.digi, dialHz: plan.hz });
       this.sentTo = { hz: plan.hz, at: Date.now() };
       await tuneRig(rig, plan.hz, plan.mode);
@@ -934,7 +946,7 @@ export class Core extends EventEmitter {
       case 'clearSpot': this.tx.clearSpot(); break;
       case 'log': void this.tx.logQso().catch(e => this.emit('ft8', { type: 'notice', text: `Log: ${(e as Error).message}`, level: 'error' })); break;
       case 'dismissLog': this.tx.dismissLog(); break;
-      case 'reconnectRig': void this.openRig(); break;
+      case 'reconnectRig': void this.openRig(!this.rtty.running && !this.freedv.isRunning && !this.packet); break; // those have a radio mode of their own
       case 'auto':
         if ((c.cq || c.call) && !modeDef(this.ft8.mode).tx) {
           this.emit('ft8', { type: 'notice', text: `Transmitting in ${this.ft8.mode} isn't available yet — receive only`, level: 'error' });
@@ -1364,12 +1376,14 @@ export class Core extends EventEmitter {
     next.hellHz = Math.min(3200 - hellHalf, Math.max(200 + hellHalf, Math.round(Number(next.hellHz) || cur.hellHz || 1000)));
     // another mode, or another Olivia or THOR speed, while sending: stop sending first, it would change the signal mid-way
     const modeChanged = (next.mode ?? 'RTTY') !== (cur.mode ?? 'RTTY') || (next.mode === 'OLIVIA' && next.oliviaPreset !== cur.oliviaPreset) || (next.mode === 'CONTESTIA' && next.contestiaPreset !== cur.contestiaPreset) || (next.mode === 'THOR' && next.thorSpeed !== cur.thorSpeed) || (next.mode === 'DOMINO' && next.dominoSpeed !== cur.dominoSpeed) || (next.mode === 'MT63' && (next.mt63Speed !== cur.mt63Speed || next.mt63Hz !== cur.mt63Hz)) || (next.mode === 'THROB' && next.throbSpeed !== cur.throbSpeed) || (next.mode === 'FSQ' && next.fsqSpeed !== cur.fsqSpeed) || (next.mode === 'IFKP' && next.ifkpSpeed !== cur.ifkpSpeed) || (next.mode === 'NAVTEX' && next.navtexMode !== cur.navtexMode) || (next.mode === 'WEFAX' && (next.wefaxMode !== cur.wefaxMode || next.wefaxLpm !== cur.wefaxLpm)) || (next.mode === 'HELL' && next.hellMode !== cur.hellMode) || (next.mode === 'MFSK' && next.mfskSpeed !== cur.mfskSpeed);
+    // the radio mode chosen on the screen (USB, Data …) counts at once, not only at the next Start
+    const radioChanged = (next.mode ?? 'RTTY') === 'RTTY' ? next.sideband !== cur.sideband : next.pskSideband !== cur.pskSideband;
     // another mode while sending: stop sending first, it would change the signal mid-way
-    if (modeChanged) this.rtty.abort();
+    if (modeChanged || radioChanged) this.rtty.abort();
     saveSettings({ ...s, rtty: next });
     this.rtty.applySettings();
     // RTTY and PSK want the radio on different sidebands
-    if (modeChanged && this.rtty.running) void this.rtty.restartRadio();
+    if ((modeChanged || radioChanged) && this.rtty.running) void this.rtty.restartRadio();
     return this.rttyStatus();
   }
 

@@ -140,7 +140,7 @@ async function attach(url) {
 
   // ---------------- control
   const button = () => top.js("const b = document.querySelector('#control'); return b.hidden ? '' : b.textContent");
-  const allow = on => s(`document.querySelector('#open-settings').click(); let l; for (let i = 0; i < 100 && !l; i++) { await w(50); l = [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith('They may change')); }
+  const allow = on => s(`document.querySelector('#open-settings').click(); let l; for (let i = 0; i < 100 && !l; i++) { await w(50); if (document.querySelector('#settings-dialog').open) l = [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith('They may change')); }
     const b = l.querySelector('input'), was = b.checked; b.checked = ${on}; document.querySelector('#settings-dialog button[type=submit]').click(); for (let i = 0; i < 100 && document.querySelector('#settings-dialog').open; i++) await w(50); return was;`);
   check(await button() === '', 'no Control button while the station only lets phones look');
   check(await allow(true) === false, 'off until it is turned on in the station\'s Settings');
@@ -172,7 +172,7 @@ async function attach(url) {
   await top.js("ch.close()"); await until('coming back by itself', async () => (await top.js("return !document.querySelector('#live').hidden && !!port")) && (read(logFile).match(/connected directly/g) ?? []).length === 2, 20000); check(true, 'lost: it comes back by itself, without a new code');
   await until('the button after that', async () => await button() === 'Control', 5000); check(true, 'and control was given back');
   // ---------------- transmitting, with a pretend radio
-  const mayTx = on => s(`document.querySelector('#open-settings').click(); let l; const find = t => [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith(t)); for (let i = 0; i < 100 && !l; i++) { await w(50); l = find('They may also transmit'); }
+  const mayTx = on => s(`document.querySelector('#open-settings').click(); let l; const find = t => [...document.querySelectorAll('#settings-dialog label')].find(x => x.textContent.startsWith(t)); for (let i = 0; i < 100 && !l; i++) { await w(50); if (document.querySelector('#settings-dialog').open) l = find('They may also transmit'); }
     const b = l.querySelector('input'), was = b.checked; b.checked = ${on}; document.querySelector('#settings-dialog button[type=submit]').click(); for (let i = 0; i < 100 && document.querySelector('#settings-dialog').open; i++) await w(50); return was;`);
   const take = async () => { await until('the button', async () => await button() === 'Control', 20000); await top.js("document.querySelector('#control').click()"); await until('control', async () => await button() === 'Give back', 5000); };
   const line = () => top.js("return document.querySelector('#line').textContent"), stopShown = () => top.js("return !document.querySelector('#halt').hidden");
