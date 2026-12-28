@@ -372,6 +372,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'reconnect': return c.reconnect(str(0));
       case 'disconnect': return c.disconnect(str(0));
       case 'stopSending': return c.stopSending(str(0));
+      case 'continueSending': return c.continueSending(str(0));
       case 'send': return c.send(str(0), str(1));
       case 'send7plus': {
         const req = a[1] as Parameters<Core['send7plus']>[1];

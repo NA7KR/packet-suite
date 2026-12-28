@@ -255,6 +255,7 @@ ipcMain.handle('session:close', (_e, id: string) => core.closeSession(id));
 ipcMain.handle('session:reconnect', (_e, id: string) => core.reconnect(id));
 ipcMain.handle('session:disconnect', (_e, id: string) => core.disconnect(id));
 ipcMain.handle('session:stopSending', (_e, id: string) => core.stopSending(id));
+ipcMain.handle('session:continueSending', (_e, id: string) => core.continueSending(id));
 ipcMain.handle('session:send', (_e, id: string, text: string) => core.send(id, text));
 ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => core.send7plus(id, req));
 ipcMain.handle('session:sendYapp', (_e, id: string, p: string) => core.sendYapp(id, p));

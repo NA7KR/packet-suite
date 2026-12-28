@@ -156,6 +156,46 @@ app.whenReady().then(async () => {
   if (!saved.recentSends || saved.recentSends[0].to !== 'N0CALL') return fail('send destination not remembered: ' + JSON.stringify(saved.recentSends));
   console.log('recent destination saved:', saved.recentSends[0].type, saved.recentSends[0].to);
 
+  // The same file in 5 parts, two at a time: it waits for Continue. Then parts 1-2 now and 3-5 as a second send.
+  const uploads = async () => (await termText()).split(`Upload OK: upload test.bin 15000 bytes sha ${sha}`).length - 1;
+  const openSend = async (parts, pause) => {
+    await js(`[...document.querySelectorAll('.view.active .toolbar button')].find(b => b.textContent.includes('Send 7PLUS')).click()`);
+    await sleep(800);
+    return js(`(() => {
+      const d = document.querySelector('#send-dialog');
+      const set = (name, v) => { const i = [...d.querySelectorAll('label')].find(l => l.firstChild.textContent === name).querySelector('input'); i.value = v; i.dispatchEvent(new Event('input')); };
+      set('Lines per part', '60'); set('Pause after', ${JSON.stringify(pause)});
+      set('Send parts', '9'); const refused = d.querySelector('button[type=submit]').disabled;
+      set('Send parts', ${JSON.stringify(parts)});
+      return { refused, ok: !d.querySelector('button[type=submit]').disabled, preview: d.querySelector('.send-preview').textContent };
+    })()`);
+  };
+  const submitSend = () => js(`document.querySelector('#send-dialog button[type=submit]').click()`);
+  const barText = () => js(`(() => { const b = document.querySelector('.view.active .sendbar'); return b.classList.contains('show') ? b.innerText : ''; })()`);
+  const goOn = () => js(`[...document.querySelectorAll('.view.active .sendbar button')].find(b => b.textContent === 'Continue').click()`);
+  let form = await openSend('', '2');
+  if (!form.refused || !form.ok) return fail('send form: part 9 of 5 must be refused, all parts accepted: ' + JSON.stringify(form));
+  await shot('06-send-form-parts.png');
+  await submitSend();
+  for (const next of ['next 3-4', 'next 5']) {
+    if (!(await waitFor(async () => (await barText()).includes(next)))) return fail(`pause: the bar does not say "${next}": ` + await barText());
+    await sleep(1200);   // the bar of the last part would have gone by now
+    if (!(await barText()).includes('Continue')) return fail('pause: the Continue button went away');
+    if (next === 'next 3-4') await shot('06-send-paused.png');
+    if (await uploads() !== 1) return fail('pause: the BBS has the whole file already');
+    await goOn();
+  }
+  if (!(await waitFor(async () => await uploads() === 2))) return fail('pause: BBS did not confirm\n' + (await termText()).slice(-1500));
+  form = await openSend('1-2', '');
+  await submitSend();
+  if (!(await waitFor(async () => (await termText()).includes('parts 1-2 of 5 sent')))) return fail('parts 1-2 not sent\n' + (await termText()).slice(-1500));
+  if (await uploads() !== 2) return fail('parts 1-2: more was sent');
+  form = await openSend('3-', '');
+  if (!form.preview.includes('upload test.bin 3/5')) return fail('parts 3-5: preview is ' + form.preview);
+  await submitSend();
+  if (!(await waitFor(async () => await uploads() === 3))) return fail('parts 3-5: BBS did not confirm\n' + (await termText()).slice(-1500));
+  console.log('parts OK — two at a time with Continue, and 1-2 and 3-5 as two sends');
+
   // Repair loop: damaged file -> error report sent from the card -> BBS answers with a .cor -> decoded.
   await type('R 2');
   const hasReportBtn = () => js(`[...document.querySelectorAll('.transfer button')].some(b => b.textContent === 'Send report…')`);

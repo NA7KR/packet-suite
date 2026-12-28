@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Send a 7PLUS file a few parts at a time**, for a BBS that does not take them all at once. Two new boxes in **⇡ Send 7PLUS**:
+  - **Pause after**: for example 2. DigiStation sends two parts and waits until you press **Continue**. You can type to the BBS
+    meanwhile. It is remembered with the destination.
+  - **Send parts**: for example `1-2` today and `3-4` tomorrow. Choose the same file and the same *Lines per part* each time.
+- If sending stops, or the link is lost, DigiStation says which parts did not go.
+
+### Fixed
+- The bar with **Stop** no longer stays over the terminal after you stop a file.
+
 ## 0.1.48 — 2026-12-26
 
 ### Added

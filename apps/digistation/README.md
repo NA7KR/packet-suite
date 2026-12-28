@@ -746,6 +746,9 @@ order, over different sessions, or across restarts; two files with the same 7PLU
 - Someone sent you an `.err` for your file? **Open files…** makes the `.cor` from your original and offers to send it.
 - **⇡ Send 7PLUS** opens a send form: file, bulletin (`SB PIC @ WW`) or personal (`SP W1AW`), title, part size,
   with recent destinations one click away.
+- **A few parts at a time**, if the BBS does not take them all at once: *Pause after* 2 sends two parts and waits for
+  **Continue** (you can type to the BBS meanwhile). Or put `1-2` in *Send parts* now and `3-4` later, also on another
+  day: choose the same file and the same lines per part. `3-` is part 3 to the last.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
 
 The 7PLUS format is by Axel Bauda, DG1BBQ. DigiStation's codec (`src/main/codec7plus.ts`, shared with the NA7KR
