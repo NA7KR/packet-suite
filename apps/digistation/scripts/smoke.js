@@ -334,6 +334,13 @@ app.whenReady().then(async () => {
     d.querySelector('button[type=submit]').click();
   })()`);
   if (!(await waitFor(() => bjs(`document.querySelector('.view.active .sendbar').innerText.includes('next 4-5')`)))) return fail('web UI: no pause after 3 parts');
+  // on a phone the bar must be readable: inside the window, its text on three lines at most
+  bw.setSize(390, 800);
+  await sleep(400);
+  const bar = await bjs(`(() => { const b = document.querySelector('.view.active .sendbar'), r = b.getBoundingClientRect(), t = b.querySelector('span'); return { left: r.left, right: r.right, wide: innerWidth, lines: Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight) * 10) / 10 || t.getClientRects().length, text: t.getBoundingClientRect().width }; })()`);
+  try { fs.writeFileSync(path.join(shots, '10-web-phone-paused.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  if (bar.left < 0 || bar.right > bar.wide || bar.text < 120 || bar.lines > 3) return fail('web UI: the pause bar does not fit on a phone: ' + JSON.stringify(bar));
+  bw.setSize(1200, 800);
   await bjs(`[...document.querySelectorAll('.view.active .sendbar button')].find(b => b.textContent === 'Continue').click()`);
   if (!(await waitFor(async () => (await termText()).includes('Upload OK: web.bin 15000 bytes')))) return fail('web UI: the file did not arrive after Continue');
   console.log('web send OK — a file from the browser, paused after 3 parts, then Continue');
