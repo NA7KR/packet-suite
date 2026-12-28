@@ -27,6 +27,7 @@ import type { Profile, SessionEvent, Settings } from '../shared/types';
 import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
 import { encode7plus } from './sevenplus';
+import { parsePartList, partListText } from '../shared/partlist';
 import { Js8Transport } from './js8api';
 import { HfLinkTransport } from './hflinks';
 import { KissTransport } from './kiss';
@@ -46,6 +47,10 @@ export class Session {
   private log: fs.WriteStream | null = null;
   private sending = false;
   private cancelSend = false;
+  /** a 7PLUS file is on its way, also while it waits between parts */
+  private sending7plus = false;
+  /** ends the wait for Continue: true goes on, false stops */
+  private endPause: ((goOn: boolean) => void) | null = null;
   connected = false;
   /** the mini BBS takes the incoming bytes while it runs a command (not shown on screen) */
   tap: ((d: Buffer) => void) | null = null;
@@ -210,6 +215,7 @@ export class Session {
   start() {
     const p = this.profile;
     const s = this.settings();
+    this.endPause?.(false);
     if (this.transport) {
       const old = this.transport;
       old.removeAllListeners();
@@ -317,6 +323,7 @@ export class Session {
       this.connected = false;
       this.cancelSend = true;
       this.transport = null;
+      this.endPause?.(false);
       this.sys('Connection closed.');
       this.emit({ id: this.id, type: 'state', state: 'closed' });
     });
@@ -369,7 +376,11 @@ export class Session {
     const delay = this.profile.lineDelayMs ?? (this.profile.kind === 'serial' ? 60 : 0);
     try {
       for (let i = 0; i < lines.length; i++) {
-        if (this.cancelSend || !this.transport) { this.sys(`Sending ${label} stopped.`, 'warn'); return; }
+        if (this.cancelSend || !this.transport) {
+          this.sys(`Sending ${label} stopped.`, 'warn');
+          this.emit({ id: this.id, type: 'paused', on: false, label });   // takes the bar with Stop away
+          return;
+        }
         const buf = Buffer.from(lines[i] + eol, latin1 ? 'latin1' : this.profile.charset === 'utf8' ? 'utf8' : 'latin1');
         this.transport.write(buf);
         while (this.transport && this.transport.queued() > 2048 && !this.cancelSend) await sleep(150);
@@ -384,8 +395,25 @@ export class Session {
   /** Cancels a file transfer in either direction. */
   stopSending() {
     this.cancelSend = true;
+    this.endPause?.(false);
     this.yappRx?.cancel();
     this.yappTx?.cancel();
+  }
+
+  /** Goes on with a 7PLUS file that waits after some parts; not while mail or YAPP uses the connection. */
+  continueSending() {
+    if (!this.endPause) return;
+    if (this.tap || this.sending) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
+    this.endPause(true);
+  }
+
+  /** Waits for Continue (true), or for Stop or the end of the link (false). The user can type meanwhile. */
+  private async pause(label: string): Promise<boolean> {
+    this.emit({ id: this.id, type: 'paused', on: true, label });
+    const goOn = await new Promise<boolean>(r => { this.endPause = r; });
+    this.endPause = null;
+    this.emit({ id: this.id, type: 'paused', on: false, label });
+    return goOn;
   }
 
   // ------------------------------------------------------------ YAPP
@@ -430,7 +458,7 @@ export class Session {
   async sendYapp(filePath: string) {
     if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
     if (['monitor', 'aprs', 'js8'].includes(this.profile.kind)) return;
-    if (this.tap || this.sending) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
+    if (this.tap || this.sending || this.sending7plus) { this.sys('Busy with another transfer on this connection — wait for it to finish.', 'warn'); return; }
     const data = fs.readFileSync(filePath);
     const name = path.basename(filePath);
     const tx = new YappSender({
@@ -455,15 +483,40 @@ export class Session {
     }
   }
 
-  /** Encodes a file and sends its parts, with a head and foot line around each if wanted. */
-  async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number } = {}) {
+  /**
+   * Encodes a file and sends its parts, or only the ones in `parts`, with a head and foot line around each if wanted.
+   * With `pauseEvery` it waits for Continue after that many: some BBSs take only a few messages at a time.
+   */
+  async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number } = {}) {
+    if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
+    if (this.sending || this.sending7plus) { this.sys('Already sending, wait for it to finish.', 'warn'); return; }
+    this.sending7plus = true;
+    try { await this.sendParts(filePath, opts); } finally { this.sending7plus = false; }
+  }
+
+  /** The work of send7plus. */
+  private async sendParts(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number }) {
     const s = this.settings();
     const data = fs.readFileSync(filePath);
     const stat = fs.statSync(filePath);
     const enc = encode7plus(path.basename(filePath), data, opts.linesPerPart ?? s.linesPerPart, stat.mtime);
     const name = path.basename(filePath);
-    this.sys(`⇡ Sending ${name} as 7PLUS: ${enc.parts.length} part${enc.parts.length > 1 ? 's' : ''}.`);
-    for (const part of enc.parts) {
+    const total = enc.parts.length;
+    const todo = parsePartList(String(opts.parts ?? ''), total);
+    const every = Math.max(0, Math.floor(Number(opts.pauseEvery) || 0));
+    const some = todo.length < total;
+    /** Says what still has to go, so that the user can send the rest later. */
+    const stopped = (left: number[]) => this.sys(`${name}: stopped. Not sent: part${left.length > 1 ? 's' : ''} ${partListText(left)} of ${total}. `
+      + `To send the rest later, choose the same file and the same lines per part (${opts.linesPerPart ?? s.linesPerPart}), and put ${partListText(left)} in Send parts.`, 'warn');
+    this.sys(`⇡ Sending ${name} as 7PLUS: ${some ? `part${todo.length > 1 ? 's' : ''} ${partListText(todo)} of ${total}` : `${total} part${total > 1 ? 's' : ''}`}.`);
+    for (let n = 0; n < todo.length; n++) {
+      const part = enc.parts[todo[n] - 1];
+      if (every && n && n % every === 0) {
+        const next = todo.slice(n, n + every);
+        const label = `${name}: ${n} of ${todo.length} parts sent, next ${partListText(next)}`;
+        this.sys(`${label}. Press Continue when the BBS is ready.`);
+        if (!(await this.pause(label))) { stopped(todo.slice(n)); return; }
+      }
       const vars: Record<string, string> = {
         O: name, N: part.fileName.toUpperCase(), P: String(part.part), Q: String(part.parts), C: s.mycall,
       };
@@ -473,13 +526,14 @@ export class Session {
       if (head.length && head[head.length - 1] === '') head.pop();
       if (foot.length && foot[foot.length - 1] === '') foot.pop();
       await this.sendBulk([...head, ...part.lines, ...foot], `${name} part ${part.part}/${part.parts}`);
-      if (this.cancelSend || !this.transport) return;
+      if (this.cancelSend || !this.transport) { stopped(todo.slice(n)); return; }
     }
-    this.sys(`✔ ${name} sent.`);
+    this.sys(some ? `✔ ${name}: part${todo.length > 1 ? 's' : ''} ${partListText(todo)} of ${total} sent.` : `✔ ${name} sent.`);
   }
 
   /** Send a text file (a 7PLUS .err or .cor) as one message, line by line. */
   async sendTextFile(filePath: string, head: string, foot: string) {
+    if (this.sending7plus) { this.sys('Already sending, wait for it to finish.', 'warn'); return; }
     const name = path.basename(filePath);
     const vars: Record<string, string> = { O: name, N: name.toUpperCase(), P: '1', Q: '1', C: this.settings().mycall };
     const fill = (tpl: string) => tpl ? tpl.replace(/%([ONPQC%])/g, (_, k) => (k === '%' ? '%' : vars[k])).split(/\r\n|\r|\n/) : [];
@@ -496,6 +550,7 @@ export class Session {
   /** Closes the connection; the tab stays. */
   close() {
     this.cancelSend = true;
+    this.endPause?.(false);
     if (this.transport) this.transport.close();
     else this.emit({ id: this.id, type: 'state', state: 'closed' });
   }

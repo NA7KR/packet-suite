@@ -156,6 +156,46 @@ app.whenReady().then(async () => {
   if (!saved.recentSends || saved.recentSends[0].to !== 'N0CALL') return fail('send destination not remembered: ' + JSON.stringify(saved.recentSends));
   console.log('recent destination saved:', saved.recentSends[0].type, saved.recentSends[0].to);
 
+  // The same file in 5 parts, two at a time: it waits for Continue. Then parts 1-2 now and 3-5 as a second send.
+  const uploads = async () => (await termText()).split(`Upload OK: upload test.bin 15000 bytes sha ${sha}`).length - 1;
+  const openSend = async (parts, pause) => {
+    await js(`[...document.querySelectorAll('.view.active .toolbar button')].find(b => b.textContent.includes('Send 7PLUS')).click()`);
+    await sleep(800);
+    return js(`(() => {
+      const d = document.querySelector('#send-dialog');
+      const set = (name, v) => { const i = [...d.querySelectorAll('label')].find(l => l.firstChild.textContent === name).querySelector('input'); i.value = v; i.dispatchEvent(new Event('input')); };
+      set('Lines per part', '60'); set('Pause after', ${JSON.stringify(pause)});
+      set('Send parts', '9'); const refused = d.querySelector('button[type=submit]').disabled;
+      set('Send parts', ${JSON.stringify(parts)});
+      return { refused, ok: !d.querySelector('button[type=submit]').disabled, preview: d.querySelector('.send-preview').textContent };
+    })()`);
+  };
+  const submitSend = () => js(`document.querySelector('#send-dialog button[type=submit]').click()`);
+  const barText = () => js(`(() => { const b = document.querySelector('.view.active .sendbar'); return b.classList.contains('show') ? b.innerText : ''; })()`);
+  const goOn = () => js(`[...document.querySelectorAll('.view.active .sendbar button')].find(b => b.textContent === 'Continue').click()`);
+  let form = await openSend('', '2');
+  if (!form.refused || !form.ok) return fail('send form: part 9 of 5 must be refused, all parts accepted: ' + JSON.stringify(form));
+  await shot('06-send-form-parts.png');
+  await submitSend();
+  for (const next of ['next 3-4', 'next 5']) {
+    if (!(await waitFor(async () => (await barText()).includes(next)))) return fail(`pause: the bar does not say "${next}": ` + await barText());
+    await sleep(1200);   // the bar of the last part would have gone by now
+    if (!(await barText()).includes('Continue')) return fail('pause: the Continue button went away');
+    if (next === 'next 3-4') await shot('06-send-paused.png');
+    if (await uploads() !== 1) return fail('pause: the BBS has the whole file already');
+    await goOn();
+  }
+  if (!(await waitFor(async () => await uploads() === 2))) return fail('pause: BBS did not confirm\n' + (await termText()).slice(-1500));
+  form = await openSend('1-2', '');
+  await submitSend();
+  if (!(await waitFor(async () => (await termText()).includes('parts 1-2 of 5 sent')))) return fail('parts 1-2 not sent\n' + (await termText()).slice(-1500));
+  if (await uploads() !== 2) return fail('parts 1-2: more was sent');
+  form = await openSend('3-', '');
+  if (!form.preview.includes('upload test.bin 3/5')) return fail('parts 3-5: preview is ' + form.preview);
+  await submitSend();
+  if (!(await waitFor(async () => await uploads() === 3))) return fail('parts 3-5: BBS did not confirm\n' + (await termText()).slice(-1500));
+  console.log('parts OK — two at a time with Continue, and 1-2 and 3-5 as two sends');
+
   // Repair loop: damaged file -> error report sent from the card -> BBS answers with a .cor -> decoded.
   await type('R 2');
   const hasReportBtn = () => js(`[...document.querySelectorAll('.transfer button')].some(b => b.textContent === 'Send report…')`);
@@ -282,6 +322,28 @@ app.whenReady().then(async () => {
   await js(`${telnetTab}.click()`);
   if (!(await waitFor(async () => (await termText()).includes('Station Photo 2026.jpg 7PLUS'), 8000))) return fail('web UI: command typed in the browser did not reach the shared session');
   try { fs.writeFileSync(path.join(shots, '09-web.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  // a 7PLUS file from the browser, with a pause: the file box is answered here, the rest is the real page
+  await bjs(`(() => {
+    HTMLInputElement.prototype.click = function () { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(15000).fill(65)], 'web.bin')); this.files = d.files; this.dispatchEvent(new Event('change')); };
+    [...document.querySelectorAll('.view.active .toolbar button')].find(b => b.textContent.includes('Send 7PLUS')).click();
+  })()`);
+  if (!(await waitFor(() => bjs(`(document.querySelector('#send-dialog .row .note')?.textContent ?? '').includes('web.bin')`), 8000))) return fail('web UI: file not taken by the send form');
+  await bjs(`(() => {
+    const d = document.querySelector('#send-dialog');
+    for (const [name, v] of [['Lines per part', '60'], ['Pause after', '3'], ['Send parts', '']]) { const i = [...d.querySelectorAll('label')].find(l => l.firstChild.textContent === name).querySelector('input'); i.value = v; i.dispatchEvent(new Event('input')); }
+    d.querySelector('button[type=submit]').click();
+  })()`);
+  if (!(await waitFor(() => bjs(`document.querySelector('.view.active .sendbar').innerText.includes('next 4-5')`)))) return fail('web UI: no pause after 3 parts');
+  // on a phone the bar must be readable: inside the window, its text on three lines at most
+  bw.setSize(390, 800);
+  await sleep(400);
+  const bar = await bjs(`(() => { const b = document.querySelector('.view.active .sendbar'), r = b.getBoundingClientRect(), t = b.querySelector('span'); return { left: r.left, right: r.right, wide: innerWidth, lines: Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight) * 10) / 10 || t.getClientRects().length, text: t.getBoundingClientRect().width }; })()`);
+  try { fs.writeFileSync(path.join(shots, '10-web-phone-paused.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  if (bar.left < 0 || bar.right > bar.wide || bar.text < 120 || bar.lines > 3) return fail('web UI: the pause bar does not fit on a phone: ' + JSON.stringify(bar));
+  bw.setSize(1200, 800);
+  await bjs(`[...document.querySelectorAll('.view.active .sendbar button')].find(b => b.textContent === 'Continue').click()`);
+  if (!(await waitFor(async () => (await termText()).includes('Upload OK: web.bin 15000 bytes')))) return fail('web UI: the file did not arrive after Continue');
+  console.log('web send OK — a file from the browser, paused after 3 parts, then Continue');
   bw.setSize(390, 800);
   await sleep(400);
   try { fs.writeFileSync(path.join(shots, '10-web-phone.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }

@@ -287,10 +287,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .jump.show { display: block; }
 .sendbar {
   position: absolute; left: 50%; transform: translateX(-50%); top: 10px; display: none; align-items: center; gap: 10px;
-  padding: 6px 8px 6px 14px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: var(--shadow);
+  width: max-content; max-width: calc(100% - 20px);   /* without this it gets half the window, and the text one word a line */
+  padding: 6px 8px 6px 14px; border-radius: 22px; background: var(--panel-2); border: 1px solid var(--border); box-shadow: var(--shadow);
   font-size: 12.5px;
 }
 .sendbar.show { display: flex; }
+.sendbar > span { min-width: 0; overflow-wrap: anywhere; }
+.sendbar > button { flex: none; }
 .sendbar .bar { width: 160px; height: 5px; border-radius: 5px; background: var(--border); overflow: hidden; }
 .sendbar .bar > i { display: block; height: 100%; background: var(--accent); }
 
@@ -324,6 +327,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .modal label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 400; }
 .modal label.check input { width: auto; }
 .modal .note { color: var(--faint); font-size: 12px; font-weight: 400; }
+.modal .note.bad { color: var(--err); }
 .modal .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .modal .kinds button { padding: 8px 4px; font-size: 12.5px; }
 .modal .kinds button.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }

@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.48. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.49. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -85,6 +85,8 @@ phones, in `remote.ts`. `settings`, `restore-window`, `ft8-by-hand` and `speech`
    on a TNC or our own modem in `soundmodem.ts`), ARDOP or VARA (`hflinks.ts`), JS8Call (`js8api.ts`), APRS (`aprs.ts`).
 3. Data goes through YAPP (`yapp.ts`) if a transfer runs, else through `collector.ts`, which takes 7PLUS parts out.
 4. What is left is shown, logged and looked through for a login prompt.
+   Send 7PLUS (`send7plus`) goes the other way: the chosen parts (`shared/partlist.ts`), waiting for `continueSending` after
+   every `pauseEvery` parts. The `paused` event shows and hides the bar with Continue; no other file can go meanwhile.
 5. The mini BBS (`minibbs.ts`) can borrow the session to send, list, download and delete mail; typing is refused meanwhile.
 
 Every transport has the same few methods and events, so the rest does not know which one it has.
@@ -248,7 +250,7 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
 | `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
 | `mailfile.ts`, `maillist.ts`, `minibbs.ts`, `mailtext.ts` | The user's only copy of the mail; what is downloaded, **sent**, and **killed on the BBS** | `mail`, `mailfile`, `scripts/mail-test.js` |
-| `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `mail`, `yapp`, `scripts/smoke.js` |
+| `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `sendparts`, `mail`, `yapp`, `scripts/smoke.js` |
 | `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
 | `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
 | `web.ts` | The browser **and** phones, which use its calls | `remote`, `webfixes`, `scripts/web-layout-test.js` |
@@ -292,7 +294,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test`, `sessiontext.test` |
+| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test`, `sendparts.test`, `sessiontext.test` |
 | [main/transports.ts](../src/main/transports.ts) | The connections themselves: telnet, AGW and serial TNC. | `catshare`, `core`, `hflinks`, `js8api`, `kiss`, `session` | – |
 | [main/kiss.ts](../src/main/kiss.ts) | KISS connections, with one port shared by the sessions that use it. | `core`, `session` | `aprs.test`, `soundmodem.test` |
 | [main/ax25.ts](../src/main/ax25.ts) | AX.25 frames, the connected-mode link and KISS framing. | `aprs`, `kiss`, `scandetect` | `aprs.test`, `ax25-retries.test`, `ax25.test`, `fec.test`, `scanner.test`, `soundmodem.test` |
@@ -490,6 +492,7 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
 | [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
+| [shared/partlist.ts](../src/shared/partlist.ts) | Which parts of a 7PLUS file to send, as the user types them: "1-2, 5". | `session`, `app` | `sendparts.test` |
 | [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `mailfile.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
 | [shared/bandplan.ts](../src/shared/bandplan.ts) | Band plans, usual frequencies, and whether a signal is in range. | `core`, `signal`, `app`, `freedvview`, `freqbar`, `ft8view`, `rttyview` | `bandplan.test` |

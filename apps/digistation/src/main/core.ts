@@ -1736,6 +1736,8 @@ export class Core extends EventEmitter {
   disconnect(id: string) { this.need(id).close(); }
   /** Stops a file being sent. */
   stopSending(id: string) { this.need(id).stopSending(); }
+  /** Goes on with a 7PLUS file that waits after some parts. */
+  continueSending(id: string) { this.need(id).continueSending(); }
   /** Sends a line the user typed. */
   send(id: string, text: string) { this.need(id).send(text); }
 
@@ -1745,7 +1747,7 @@ export class Core extends EventEmitter {
     if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
     try {
       if (req.raw) await s.sendTextFile(req.path, req.head, req.foot);
-      else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart });
+      else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart, parts: req.parts, pauseEvery: req.pauseEvery });
     } catch (e) {
       s.notice(`Send failed: ${(e as Error).message}`, 'error');
     }

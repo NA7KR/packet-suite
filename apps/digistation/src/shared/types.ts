@@ -1179,13 +1179,21 @@ export interface SendDestination {
   at: string;
   title: string;
   linesPerPart: number;
+  /** wait for the user after this many parts; 0 or missing = send them all */
+  pauseEvery?: number;
 }
 
 /** A file that was chosen. */
 export interface PickedFile { path: string; name: string; size: number }
 
 /** A file to send, with the lines around each part. */
-export interface SendRequest { path: string; head: string; foot: string; linesPerPart: number; raw?: boolean }
+export interface SendRequest {
+  path: string; head: string; foot: string; linesPerPart: number; raw?: boolean;
+  /** which parts, like "1-2, 5" (shared/partlist.ts); empty = all */
+  parts?: string;
+  /** wait for Continue after this many parts; 0 = send them all */
+  pauseEvery?: number;
+}
 
 /** A session. */
 export interface SessionInfo {
@@ -1203,6 +1211,8 @@ export type SessionEvent =
   | { id: string; type: 'state'; state: 'connecting' | 'connected' | 'closed' }
   | { id: string; type: 'sevenplus'; text: string; state: 'receiving' | 'waiting' | 'decoded' | 'error' }
   | { id: string; type: 'sending'; done: number; total: number; label: string }
+  /** a 7PLUS file waits for Continue (on), or no longer does */
+  | { id: string; type: 'paused'; on: boolean; label: string }
   | { id: string; type: 'yapp'; dir: 'rx' | 'tx'; name: string; done: number; total: number; state: 'active' | 'done' | 'error' };
 
 /** A 7PLUS file, and which parts are here. */
@@ -1297,6 +1307,8 @@ export interface PacketApi {
   reconnect(id: string): Promise<void>;
   disconnect(id: string): Promise<void>;
   stopSending(id: string): Promise<void>;
+  /** goes on with a 7PLUS file that waits after some parts */
+  continueSending(id: string): Promise<void>;
   send(id: string, text: string): Promise<void>;
   pickFile(title: string): Promise<PickedFile | null>;
   send7plus(id: string, req: SendRequest): Promise<void>;

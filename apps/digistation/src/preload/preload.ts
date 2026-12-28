@@ -33,6 +33,7 @@ const api: PacketApi = {
   reconnect: id => ipcRenderer.invoke('session:reconnect', id),
   disconnect: id => ipcRenderer.invoke('session:disconnect', id),
   stopSending: id => ipcRenderer.invoke('session:stopSending', id),
+  continueSending: id => ipcRenderer.invoke('session:continueSending', id),
   send: (id, text) => ipcRenderer.invoke('session:send', id, text),
   pickFile: title => ipcRenderer.invoke('file:pick', title),
   fileInfo: p => ipcRenderer.invoke('file:info', p),

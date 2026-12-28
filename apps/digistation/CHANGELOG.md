@@ -1,5 +1,29 @@
 # Release notes
 
+## 0.1.49 — 2026-12-28
+
+### Added
+- **Send a 7PLUS file a few parts at a time**, for a BBS that does not take them all at once. Two new boxes in **⇡ Send 7PLUS**,
+  both off (empty) at first:
+  - **Pause after.** *On:* type a number, for example 2. DigiStation sends two parts and waits until you press **Continue**. You
+    can type to the BBS meanwhile. *Off:* empty the box, or 0. It is remembered with the destination.
+  - **Send parts.** *On:* type the parts, for example `1-2` today and `3-4` tomorrow. Choose the same file and the same *Lines
+    per part* each time. *Off:* empty the box, and all parts go.
+- If sending stops, or the link is lost, DigiStation says which parts did not go.
+
+### Fixed
+- The bar with **Stop** no longer stays over the terminal after you stop a file.
+
+### Known issues
+- Sending a few parts at a time was tested with a small test BBS, not yet with a real BBS or over a radio link. DigiStation waits
+  for you to press **Continue**, not for the BBS prompt.
+- The new Mail was tested with an FBB-NG BBS, and with stand-ins that answer like BPQ, F6FBB and JNOS, not yet with a real one of
+  those. If mail does not come in or go out on your BBS, untick **On connect** and tell us which BBS it is.
+- On a phone, through *Use this DigiStation from away*, you can look at the lists of messages, but not open, write or delete mail.
+- Choosing FT4 or FT8 right after a band, before the radio has changed, can bring the old band back. Choose the band again.
+- With Hamlib, "Radio: rigctld not connected" can stay on a keyboard mode's screen after Start although the radio works. Stop
+  and Start clears it.
+
 ## 0.1.48 — 2026-12-26
 
 ### Added

@@ -21,6 +21,7 @@
  * Purpose : The main window: sidebar, terminals, dialogs.
  */
 import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+import { parsePartList, partListText } from '../shared/partlist.js';
 import { PSK_KEYBOARD_MODES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
@@ -78,6 +79,8 @@ interface View {
   connectBtn: HTMLButtonElement;
   state: 'connecting' | 'connected' | 'closed';
   history: string[];
+  /** takes the send bar away a moment after the end */
+  barTimer?: number;
   histPos: number;
   stick: boolean;
   lastSpan: HTMLElement | null;
@@ -511,8 +514,8 @@ function onSessionEvent(e: SessionEvent) {
     case 'yapp': {
       const bar = v.sendbar;
       const pct = e.total ? Math.round((e.done / e.total) * 100) : 0;
-      if (e.state !== 'active') { setTimeout(() => bar.classList.remove('show'), e.state === 'done' ? 800 : 2500); }
-      else bar.classList.add('show');
+      if (e.state !== 'active') hideBar(v, e.state === 'done' ? 800 : 2500);
+      else showBar(v);
       const label = `YAPP ${e.dir === 'rx' ? 'receiving' : 'sending'} ${e.name} · ${fmtBytes(e.done)}${e.total ? ' of ' + fmtBytes(e.total) : ''}`;
       bar.replaceChildren(
         h('span', {}, e.state === 'error' ? `${label} · stopped` : e.state === 'done' ? `YAPP ${e.name} · done` : label),
@@ -523,8 +526,8 @@ function onSessionEvent(e: SessionEvent) {
     }
     case 'sending': {
       const bar = v.sendbar;
-      if (e.done >= e.total) { setTimeout(() => bar.classList.remove('show'), 800); }
-      else bar.classList.add('show');
+      if (e.done >= e.total) hideBar(v, 800);
+      else showBar(v);
       bar.replaceChildren(
         h('span', {}, `Sending ${e.label}`),
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.round((e.done / e.total) * 100)}%` })),
@@ -532,7 +535,28 @@ function onSessionEvent(e: SessionEvent) {
       );
       break;
     }
+    case 'paused':
+      if (!e.on) { hideBar(v, 0); break; }
+      showBar(v);
+      v.sendbar.replaceChildren(
+        h('span', {}, e.label),
+        h('button', { class: 'primary', onclick: () => api.continueSending(v.info.id) }, 'Continue'),
+        h('button', { class: 'ghost', onclick: () => api.stopSending(v.info.id) }, 'Stop'),
+      );
+      break;
   }
+}
+
+/** Shows the bar over the terminal for a file being sent or received. */
+function showBar(v: View) {
+  clearTimeout(v.barTimer);
+  v.sendbar.classList.add('show');
+}
+
+/** Takes that bar away after `ms`, unless it is needed again before that. */
+function hideBar(v: View, ms: number) {
+  clearTimeout(v.barTimer);
+  v.barTimer = window.setTimeout(() => v.sendbar.classList.remove('show'), ms);
 }
 
 function fmtBytes(n: number) {
@@ -854,6 +878,8 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const at = h('input', { placeholder: 'WW (optional)', style: 'text-transform:uppercase' }) as HTMLInputElement;
   const title = h('input', {}) as HTMLInputElement;
   const lpp = h('input', { type: 'number', min: 10, max: 512 }) as HTMLInputElement;
+  const only = h('input', { placeholder: 'all' }) as HTMLInputElement;
+  const pause = h('input', { type: 'number', min: 0, max: 999, placeholder: 'no pause' }) as HTMLInputElement;
   const preview = h('pre', { class: 'send-preview' });
   const partsNote = h('span', { class: 'note' });
   const sendBtn = h('button', { type: 'submit', class: 'primary' }, 'Send') as HTMLButtonElement;
@@ -862,7 +888,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
 
   /** Puts the destination in the boxes. */
   const fill = () => {
-    to.value = d.to; at.value = d.at; title.value = d.title; lpp.value = String(d.linesPerPart);
+    to.value = d.to; at.value = d.at; title.value = d.title; lpp.value = String(d.linesPerPart); pause.value = d.pauseEvery ? String(d.pauseEvery) : '';
     typeBox.replaceChildren(...(['SB', 'SP', 'custom'] as const).map(t => h('button', {
       type: 'button', class: d.type === t ? 'sel' : '',
       onclick: () => { read(); d.type = t; fill(); },
@@ -874,6 +900,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const read = () => {
     d.to = to.value.trim().toUpperCase(); d.at = at.value.trim().toUpperCase();
     d.title = title.value; d.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 60));
+    d.pauseEvery = Math.min(999, Math.max(0, Math.floor(Number(pause.value) || 0)));
   };
   const parts = () => file ? Math.max(1, Math.ceil(file.size / (d.linesPerPart * 62))) : 0;
   /** The lines sent before and after each part. */
@@ -885,15 +912,19 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const update = () => {
     read();
     const n = raw ? 1 : parts();
-    partsNote.textContent = raw ? 'one message' : file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : '';
+    let chosen = [1], wrong = '';
+    if (!raw && file) try { chosen = parsePartList(only.value, n); } catch (e) { wrong = (e as Error).message; }
+    only.setCustomValidity(wrong);
+    partsNote.classList.toggle('bad', !!wrong);
+    partsNote.textContent = wrong ? wrong : raw ? 'one message' : file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each${chosen.length < n ? `; sends ${partListText(chosen)}` : ''}` : '';
     const { head, foot } = headFoot();
     const name = file?.name ?? 'FILE.JPG';
-    const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: '1', Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
-    const body = raw ? `  … ${name} …` : `  … 7PLUS part 1 of ${n || '?'} …`;
+    const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: String(chosen[0]), Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
+    const body = raw ? `  … ${name} …` : `  … 7PLUS part ${chosen[0]} of ${n || '?'} …`;
     preview.textContent = `${sub(head)}\n${body}\n${sub(foot)}`.replace(/^\n/, '');
-    sendBtn.disabled = !file || (d.type !== 'custom' && !d.to);
+    sendBtn.disabled = !file || !!wrong || (d.type !== 'custom' && !d.to);
   };
-  for (const el of [to, at, title, lpp]) el.addEventListener('input', update);
+  for (const el of [to, at, title, lpp, only, pause]) el.addEventListener('input', update);
 
   /** Chooses the file. */
   const pick = async () => {
@@ -918,6 +949,8 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
       destFields,
       raw ? null : field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
       raw ? null : h('label', {}, 'Parts', partsNote),
+      raw ? null : field('Send parts', only, '', 'Empty = all. For example 1-2 now, and 3-4 later with the same lines per part'),
+      raw ? null : field('Pause after', pause, '', 'parts, then wait for Continue. Empty = no pause'),
       field('Each part is sent as', preview, 'full'),
     ),
     h('div', { class: 'actions' },
@@ -937,7 +970,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
       settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
       settings = await api.saveSettings(settings);
     }
-    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart, raw })
+    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart, raw, parts: only.value, pauseEvery: d.pauseEvery })
       .catch(err => toast(`Send 7PLUS failed: ${err.message ?? err}`, 'err'));
   });
   dlg.replaceChildren(form);
