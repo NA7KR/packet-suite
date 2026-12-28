@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.48. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.49. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -85,6 +85,8 @@ phones, in `remote.ts`. `settings`, `restore-window`, `ft8-by-hand` and `speech`
    on a TNC or our own modem in `soundmodem.ts`), ARDOP or VARA (`hflinks.ts`), JS8Call (`js8api.ts`), APRS (`aprs.ts`).
 3. Data goes through YAPP (`yapp.ts`) if a transfer runs, else through `collector.ts`, which takes 7PLUS parts out.
 4. What is left is shown, logged and looked through for a login prompt.
+   Send 7PLUS (`send7plus`) goes the other way: the chosen parts (`shared/partlist.ts`), waiting for `continueSending` after
+   every `pauseEvery` parts. The `paused` event shows and hides the bar with Continue; no other file can go meanwhile.
 5. The mini BBS (`minibbs.ts`) can borrow the session to send, list, download and delete mail; typing is refused meanwhile.
 
 Every transport has the same few methods and events, so the rest does not know which one it has.

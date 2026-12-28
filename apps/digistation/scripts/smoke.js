@@ -322,6 +322,21 @@ app.whenReady().then(async () => {
   await js(`${telnetTab}.click()`);
   if (!(await waitFor(async () => (await termText()).includes('Station Photo 2026.jpg 7PLUS'), 8000))) return fail('web UI: command typed in the browser did not reach the shared session');
   try { fs.writeFileSync(path.join(shots, '09-web.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
+  // a 7PLUS file from the browser, with a pause: the file box is answered here, the rest is the real page
+  await bjs(`(() => {
+    HTMLInputElement.prototype.click = function () { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(15000).fill(65)], 'web.bin')); this.files = d.files; this.dispatchEvent(new Event('change')); };
+    [...document.querySelectorAll('.view.active .toolbar button')].find(b => b.textContent.includes('Send 7PLUS')).click();
+  })()`);
+  if (!(await waitFor(() => bjs(`(document.querySelector('#send-dialog .row .note')?.textContent ?? '').includes('web.bin')`), 8000))) return fail('web UI: file not taken by the send form');
+  await bjs(`(() => {
+    const d = document.querySelector('#send-dialog');
+    for (const [name, v] of [['Lines per part', '60'], ['Pause after', '3'], ['Send parts', '']]) { const i = [...d.querySelectorAll('label')].find(l => l.firstChild.textContent === name).querySelector('input'); i.value = v; i.dispatchEvent(new Event('input')); }
+    d.querySelector('button[type=submit]').click();
+  })()`);
+  if (!(await waitFor(() => bjs(`document.querySelector('.view.active .sendbar').innerText.includes('next 4-5')`)))) return fail('web UI: no pause after 3 parts');
+  await bjs(`[...document.querySelectorAll('.view.active .sendbar button')].find(b => b.textContent === 'Continue').click()`);
+  if (!(await waitFor(async () => (await termText()).includes('Upload OK: web.bin 15000 bytes')))) return fail('web UI: the file did not arrive after Continue');
+  console.log('web send OK — a file from the browser, paused after 3 parts, then Continue');
   bw.setSize(390, 800);
   await sleep(400);
   try { fs.writeFileSync(path.join(shots, '10-web-phone.png'), (await bw.webContents.capturePage()).toPNG()); } catch { /* optional */ }
