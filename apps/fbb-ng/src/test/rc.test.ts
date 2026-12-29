@@ -32,9 +32,10 @@ import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { lzhufDecode } from '../lzhuf';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const PORT = 16312;
+const PORT = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbng-rc-'));
 const c: any = defaultConfig();
 c.bbs.call = 'AA1AAA'; c.bbs.hierarchy = 'AA1AAA.#TST.XX.USA.NOAM'; c.bbs.sysopCall = 'AA1AAA';

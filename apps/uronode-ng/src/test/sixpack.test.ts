@@ -35,6 +35,7 @@ import { boot } from '../main';
 import { defaultConfig, Config } from '../config';
 import { Ax25Channel } from '../channels';
 import { encodeSixpack, SixpackDecoder, SIXP_INIT, SIXP_FOUND_TNC } from '../transports/sixpack';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -120,7 +121,8 @@ function nodeConfig(call: string, alias: string, tcp: number): Config {
   return c;
 }
 
-const radio = standInRadio([41401, 41402]);
+const P1 = testPorts(), P2 = P1 + 1;
+const radio = standInRadio([P1, P2]);
 const dirs: string[] = [];
 /** A node in a folder of its own. */
 function start(cfg: Config) {
@@ -129,8 +131,8 @@ function start(cfg: Config) {
   fs.writeFileSync(path.join(d, 'uronode.json'), JSON.stringify(cfg));
   return boot(d, () => {});
 }
-const A = start(nodeConfig('TEST-1', 'AAA', 41401));
-const B = start(nodeConfig('TEST-2', 'BBB', 41402));
+const A = start(nodeConfig('TEST-1', 'AAA', P1));
+const B = start(nodeConfig('TEST-2', 'BBB', P2));
 
 after(async () => {
   await Promise.all([A.stop(), B.stop()]);
@@ -160,5 +162,5 @@ test('two nodes on 6PACK ports: TNC found, NODES both ways, a user connects over
   const st = A.node.stack.ports.get('sixp')!.status();
   assert.ok(st.rxFrames > 3 && st.txFrames > 3 && st.rxErrors === 0, JSON.stringify(st));
   assert.deepEqual(radio.counts.bad, [], 'the "radio" read every frame the nodes sent');
-  assert.match(st.detail, /6PACK TNC through 127\.0\.0\.1:41401/);
+  assert.match(st.detail, new RegExp(`6PACK TNC through 127\\.0\\.0\\.1:${P1}`));
 });

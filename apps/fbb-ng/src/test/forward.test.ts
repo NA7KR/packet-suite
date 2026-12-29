@@ -37,10 +37,11 @@ import { lzhufDecode } from '../lzhuf';
 import { bus, LogEntry } from '../bus';
 import { badAt } from '../core';
 import { sendWpUpdates } from '../housekeeping';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
 
-const PORT_A = 16301, PORT_B = 16302;
+const PORT_A = testPorts(), PORT_B = PORT_A + 1;
 
 /** A data folder with these settings. */
 function mkData(name: string, cfg: any) {

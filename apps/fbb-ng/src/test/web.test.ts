@@ -34,9 +34,11 @@ import { WebSocket } from 'ws';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
+import { checkPassword } from '@na7kr/packet-common/dist/access';
 
 process.env.FBB_QUIET = '1';
-const WEB = 18800 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const TEL = WEB + 100;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbweb-'));
 const cfg = defaultConfig();
@@ -129,7 +131,7 @@ test('telnet: a temporary password must be replaced at login; NP changes it', as
   await wait(/New password : $/); send('again-12345');
   await wait(/Repeat password : $/); send('again-12345');
   await wait(/Password changed/);
-  assert.ok(Store.checkPassword(B.bbs.store.getUser('K7TMP')!.password, 'again-12345'));
+  assert.ok(await checkPassword(B.bbs.store.getUser('K7TMP')!.password, 'again-12345'));
   s.destroy();
 });
 

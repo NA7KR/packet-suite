@@ -32,6 +32,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
 import { bucketsFor } from '../stats';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
 
@@ -48,7 +49,7 @@ test('bucket labels for each range', () => {
   assert.deepEqual(bucketsFor('years', now, 2024).keys, ['2024', '2025', '2026']);
 });
 
-const WEB = 18900 + Math.floor(Math.random() * 80);
+const WEB = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcstats-'));
 const cfg = defaultConfig();
 cfg.node.call = 'AA7AL-2';

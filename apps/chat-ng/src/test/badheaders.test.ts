@@ -29,9 +29,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.CHAT_QUIET = '1';
-const WEB = 19400 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-ng-bad-'));
 const dir = path.join(root, 'chat-ng');
 fs.mkdirSync(dir);

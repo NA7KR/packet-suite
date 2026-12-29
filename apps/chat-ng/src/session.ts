@@ -89,7 +89,7 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
   const call = first.trim().toUpperCase();
   if (!CALL_RE.test(call) || !/\d/.test(call)) { ch.writeLine('Invalid callsign'); ch.disconnect(); return; }
   ch.call = call;
-  const lock = LoginLimit.key(ip, Store.base(call));
+  const lock = LoginLimit.key(from, Store.base(call));
   if (!trusted && wrong.blocked(lock)) { ch.writeLine(LOCKED_OUT); ch.disconnect(); return; }
 
   // another chat server
@@ -125,8 +125,10 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
     ch.echo(true);
     ch.write('\n');
     if (pw === null) { ch.disconnect(); return; }
-    if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw)) {
-      wrong.fail(lock);
+    // counted before the check, for those that come during it
+    const may = !wrong.blocked(lock);
+    if (may) wrong.fail(lock);
+    if (!may || !await server.store.signIn(base, u.password, pw)) {
       await new Promise(r => setTimeout(r, 1500));
       ch.writeLine('Invalid password');
       bus.warn('login', `wrong password for ${base} from ${ip}`);

@@ -33,6 +33,7 @@ import crypto from 'node:crypto';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.CHAT_QUIET = '1';
 process.env.PACKET_SUITE_NO_APPLY = '1';
@@ -43,7 +44,7 @@ const uroCfg = require(path.resolve(__dirname, '..', '..', '..', 'uronode-ng', '
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const uroStore = require(path.resolve(__dirname, '..', '..', '..', 'uronode-ng', 'dist', 'store'));
 
-const base = 18300 + Math.floor(Math.random() * 50) * 10;
+const base = testPorts();
 const P = { chat: base, chatWeb: base + 1, node: base + 2, nodeWeb: base + 3, axudp: base + 4 };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-console-'));
 for (const d of ['chat-ng', 'uronode-ng', 'packet-suite']) fs.mkdirSync(path.join(root, d));

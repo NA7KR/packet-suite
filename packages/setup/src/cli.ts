@@ -38,6 +38,7 @@ import crypto from 'node:crypto';
 import { SharedAccounts } from '@na7kr/packet-common/dist/accounts';
 import { APPS, AppKey, Answers, buildConfigs, check, defaultAnswers, mergeInto, aliasStem, normalize } from './configs';
 import { apply, ensureSuiteDir } from './apply';
+import { hashPasswordSync } from '@na7kr/packet-common/dist/access';
 
 const HELP = `packet-suite-setup: ask once (call, name, locator, which apps, SSIDs, aliases), write all the apps' settings.
 
@@ -190,9 +191,7 @@ function sysopAccount(o: Opts, a: Answers, fresh = false): string {
     // fresh: --new-password, a sysop who can't sign in any more gets a new starting password
     if (!acct?.password || fresh) {
       const pw = crypto.randomBytes(9).toString('base64url');
-      const salt = crypto.randomBytes(16);
-      const hash = `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
-      sa.setPassword(a.call, hash, true, 'setup', false);
+      sa.setPassword(a.call, hashPasswordSync(pw), true, 'setup', false);
       pwFile = path.join(o.dataRoot, 'packet-suite', 'INITIAL-SYSOP-PASSWORD.txt');
       fs.writeFileSync(pwFile, `Sysop sign-in for every app's web console and telnet:\n  callsign: ${a.call}\n  password: ${pw}\nYou'll be asked to choose your own at the first sign-in. Then delete this file.\n`, { mode: 0o600 });
     }

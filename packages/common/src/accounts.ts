@@ -39,6 +39,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { enabledApps } from './suite';
+import { hashPassword } from './access';
 
 /** The apps an account can be used for. */
 export type AppName = 'bbs' | 'cluster' | 'node' | 'chat';
@@ -48,7 +49,7 @@ export const APP_LABELS: Record<AppName, string> = { bbs: 'BBS', cluster: 'DX cl
 /** One callsign with its password and the apps it may use. */
 export interface Account {
   call: string;
-  /** scrypt$salt$hash, or '' */
+  /** from hashPassword() in access.ts, or '' */
   password: string;
   mustChange: boolean;
   apps: AppName[];
@@ -218,9 +219,8 @@ export class SharedAccounts {
    *   GET    /api/accounts               → { enabled, app, labels, accounts }
    *   POST   /api/accounts               { call, apps?, password?, clearPassword? }
    *   DELETE /api/accounts/<call>
-   * hash: the app's own password hashing (scrypt, the same in all of them).
    */
-  static api(shared: SharedAccounts | null, app: AppName, method: string, seg: string[], body: any, by: string, hash: (pw: string) => string): { code: number; body: unknown } {
+  static async api(shared: SharedAccounts | null, app: AppName, method: string, seg: string[], body: any, by: string): Promise<{ code: number; body: unknown }> {
     if (!shared) return { code: 200, body: { enabled: false, app, labels: APP_LABELS, accounts: [] } };
     if (method === 'GET') return { code: 200, body: { enabled: true, app, labels: APP_LABELS, file: shared.file, links: shared.links(), accounts: shared.publicList() } };
     if (method === 'POST' && seg[1] === 'links') {
@@ -241,7 +241,7 @@ export class SharedAccounts {
         const pw = String(body.password);
         if (pw.length < 6) return { code: 400, body: { error: 'Passwords are at least 6 characters.' } };
         // someone else's password from the sysop is temporary: they choose their own at the next sign-in
-        shared.setPassword(call, hash(pw), call !== baseOf(by), by, false);
+        shared.setPassword(call, await hashPassword(pw), call !== baseOf(by), by, false);
       }
       if (Array.isArray(body.apps)) shared.setApps(call, body.apps, by);
       if (!shared.get(call)) shared.setApps(call, [], by);

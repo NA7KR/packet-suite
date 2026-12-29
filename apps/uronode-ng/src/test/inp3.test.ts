@@ -34,6 +34,7 @@ import { boot } from '../main';
 import { defaultConfig, Config } from '../config';
 import { Channel } from '../channel';
 import { encodeRif, parseRif, INP3_HORIZON } from '../netrom/netrom';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -105,9 +106,10 @@ function start(cfg: Config) {
   return boot(d, () => {});
 }
 
-const A = start(nodeConfig('TEST-1', 'AAA', 41301, [['TEST-2', 41302]]));
-const B = start(nodeConfig('TEST-2', 'BBB', 41302, [['TEST-1', 41301], ['TEST-3', 41303]]));
-const C = start(nodeConfig('TEST-3', 'CCC', 41303, [['TEST-2', 41302]]));
+const P1 = testPorts(), P2 = P1 + 1, P3 = P1 + 2;
+const A = start(nodeConfig('TEST-1', 'AAA', P1, [['TEST-2', P2]]));
+const B = start(nodeConfig('TEST-2', 'BBB', P2, [['TEST-1', P1], ['TEST-3', P3]]));
+const C = start(nodeConfig('TEST-3', 'CCC', P3, [['TEST-2', P2]]));
 let cRunning = true;
 
 after(async () => {

@@ -34,6 +34,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
 import { parseMail, header, replyText, decodeWords } from '../email/mime';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
 
@@ -93,7 +94,7 @@ const imap = net.createServer(sock => {
   });
 });
 
-const SMTP_PORT = 16425, IMAP_PORT = 16143;
+const SMTP_PORT = testPorts(), IMAP_PORT = SMTP_PORT + 1;
 smtp.listen(SMTP_PORT, '127.0.0.1');
 imap.listen(IMAP_PORT, '127.0.0.1');
 

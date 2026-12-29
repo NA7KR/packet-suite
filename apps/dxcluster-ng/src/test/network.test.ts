@@ -32,10 +32,11 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
 
-const BASE = 17300 + Math.floor(Math.random() * 500);
+const BASE = testPorts();
 const dirs: string[] = [];
 
 /** A whole node on its own port and in its own data folder. */

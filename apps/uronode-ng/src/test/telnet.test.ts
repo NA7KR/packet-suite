@@ -30,13 +30,16 @@ import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
+
+const PORT = testPorts();
 
 process.env.URO_QUIET = '1';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-tn-'));
 const c = defaultConfig();
 c.node.call = 'TEST-5'; c.node.alias = 'TTT'; c.node.sysopCall = 'TEST';
-c.telnet.bind = '127.0.0.1'; c.telnet.port = 41203; c.web.enabled = false; c.ports = [];
+c.telnet.bind = '127.0.0.1'; c.telnet.port = PORT; c.web.enabled = false; c.ports = [];
 fs.writeFileSync(path.join(dir, 'uronode.json'), JSON.stringify(c));
 const N = boot(dir, () => {});
 N.node.store.updateUser('TEST', { password: Store.hashPassword('right-pass'), sysop: true });
@@ -47,7 +50,7 @@ after(async () => { await N.stop(); fs.rmSync(dir, { recursive: true, force: tru
 /** One telnet visit: type these lines, and give back everything the node said up to `waitFor`. */
 async function session(lines: string[], waitFor: RegExp): Promise<string> {
   return new Promise((resolve, reject) => {
-    const s = net.connect(41203, '127.0.0.1');
+    const s = net.connect(PORT, '127.0.0.1');
     let out = '';
     const t = setTimeout(() => { s.destroy(); reject(new Error(`timeout; got: ${out}`)); }, 10000);
     let i = 0;

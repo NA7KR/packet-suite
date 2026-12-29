@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SharedAccounts } from './accounts';
+import { hashPasswordSync, signIn } from '@na7kr/packet-common/dist/access';
 
 /** Where a user may connect to from the node. */
 export interface Perms { rf: boolean; netrom: boolean; telnetLocal: boolean; telnetInternet: boolean }
@@ -161,18 +162,14 @@ export class Store {
   deleteUser(call: string) { this.users.delete(Store.base(call)); this.dirty.add('users'); }
 
   /** What is stored of a password: scrypt with a new salt. */
-  static hashPassword(pw: string): string {
-    const salt = crypto.randomBytes(16);
-    return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
-  }
+  static hashPassword(pw: string): string { return hashPasswordSync(pw); }
 
-  /** Is it the right one? No password stored means no. */
-  static checkPassword(stored: string, pw: string): boolean {
-    const [kind, salt, hash] = stored.split('$');
-    if (kind !== 'scrypt' || !salt || !hash) return false;
-    const want = Buffer.from(hash, 'hex');
-    const got = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), want.length);
-    return crypto.timingSafeEqual(got, want);
+  /**
+   * Is this the user's password? Gives what is kept for them now, '' when it is wrong. An old one that is too easy to
+   * guess is kept again, stronger.
+   */
+  signIn(call: string, stored: string, pw: string): Promise<string> {
+    return signIn(stored, pw, () => this.getUser(call)?.password, password => { this.updateUser(call, { password, mustChange: this.getUser(call)?.mustChange }); });
   }
 
   // ---------------------------------------------------------------- last logins

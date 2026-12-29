@@ -97,7 +97,7 @@ function makensis() {
     fs.rmSync(path.join(stage, 'app', 'apps', d, 'dist', 'test'), { recursive: true, force: true });
     fs.rmSync(path.join(stage, 'app', 'apps', d, 'dist', 'desktop'), { recursive: true, force: true });
   }
-  fs.rmSync(path.join(stage, 'app', 'packages', 'setup', 'dist', 'test'), { recursive: true, force: true });
+  for (const d of ['common', 'setup']) fs.rmSync(path.join(stage, 'app', 'packages', d, 'dist', 'test'), { recursive: true, force: true });
   // runtime modules only; workspace packages become real folders (no junctions inside an installer)
   run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts', '--install-links'], { cwd: path.join(stage, 'app'), env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: '1' } });
   fs.rmSync(path.join(stage, 'app', 'package-lock.json'));

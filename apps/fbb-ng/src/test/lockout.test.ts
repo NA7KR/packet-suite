@@ -35,9 +35,10 @@ import crypto from 'node:crypto';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { SharedAccounts } from '../accounts';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const WEB = 19000 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const TEL = WEB + 100;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbblock-'));
 const acctFile = path.join(dir, 'accounts', 'accounts.db');

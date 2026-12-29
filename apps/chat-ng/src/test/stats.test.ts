@@ -32,9 +32,10 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
 import type { Member } from '../chat';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.CHAT_QUIET = '1';
-const WEB = 18500 + Math.floor(Math.random() * 80);
+const WEB = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatstats-'));
 const cfg: any = defaultConfig();
 cfg.chat.call = 'AA7CH-4'; cfg.chat.alias = 'TSTCHT'; cfg.chat.sysopCall = 'AA7CH';

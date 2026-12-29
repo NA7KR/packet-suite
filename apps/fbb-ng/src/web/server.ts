@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
+import { checkPassword, hashPassword, LoginLimit, coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
 import { Bbs, badAt, baseCall, SOFTWARE, VERSION, wireText } from '../core';
 import { SharedAccounts } from '../accounts';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
@@ -80,7 +80,8 @@ export class WebConsole {
   private suiteHub: SuiteHub | null = null;
   /** Made when it is first needed. */
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.bbs.conf.dataDir, 'bbs')); }
-  private fails = new Map<string, { n: number; until: number }>();
+  /** Wrong sign-ins, by address. */
+  private fails = new LoginLimit();
   private wss: WebSocketServer;
   private server: http.Server;
   private pages: { id: number; call: string; text: string; ts: number }[] = [];
@@ -328,24 +329,27 @@ export class WebConsole {
 
     if (p === '/api/login' && m === 'POST') {
       const ip = this.clientIp(req);
-      const f = this.fails.get(ip);
-      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+      if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const lb = await this.body(req);
       // a one-time pass from another packet app's page (the switcher): signed in there, allowed here
       const handed = lb.handoff ? this.bbs.store.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
       const call = handed ?? lb.call, password = lb.password;
       const u = this.bbs.store.getUser(baseCall(String(call ?? '').trim()));
+      let kept = u?.password ?? '';
       await new Promise(r => setTimeout(r, 300));
+      // look again, and count this one before the check and not after: many can be sent at the same time
+      if (handed === null) {
+        if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+        this.fails.fail(ip);
+      }
       // any user with a password may sign in (BBSs and excluded users may not; a sysop always may); sysops get the console
-      if (!u || !u.password || u.excluded || (u.is_bbs && !u.is_sysop) || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
-        const c = (f?.n ?? 0) + 1;
-        this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
+      if (!u || !u.password || u.excluded || (u.is_bbs && !u.is_sysop) || !(handed !== null || (kept = await this.bbs.store.signIn(u.call, kept, String(password ?? ''))))) {
         bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
         return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
-      this.fails.delete(ip);
+      this.fails.ok(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
-      const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change, pw: u.password };
+      const sess: Sess = { call: u.call, expires: Date.now() + 12 * 3600_000, sysop: !!u.is_sysop, mustChange: !!u.must_change, pw: kept };
       this.sessions.set(tok, sess);
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sess.sysop ? ' (sysop)' : ''}`);
       this.bbs.stats?.login(u.call, 'web');
@@ -361,11 +365,14 @@ export class WebConsole {
     if (p === '/api/password' && m === 'POST') {
       const b = await this.body(req);
       const u = this.bbs.store.getUser(sess.call);
-      if (!u?.password || !Store.checkPassword(u.password, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
+      const was = u?.password ?? '';
+      if (!was || !await checkPassword(was, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
       const pw = String(b.new ?? '');
       if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
-      if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
-      this.bbs.store.updateUser(sess.call, { password: Store.hashPassword(pw), must_change: 0 });
+      if (await checkPassword(was, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
+      const password = await hashPassword(pw);
+      if (this.bbs.store.getUser(sess.call)?.password !== was) return this.json(res, 409, { error: 'Your password was changed somewhere else just now. Please try again.' });
+      this.bbs.store.updateUser(sess.call, { password, must_change: 0 });
       // this browser stays signed in, others have to sign in again
       if (sess.pw !== undefined) sess.pw = this.bbs.store.getUser(sess.call)?.password ?? '';
       sess.mustChange = false;
@@ -465,7 +472,7 @@ export class WebConsole {
     // ---------------- shared accounts with DXCluster-NG and URONode-NG (one password, which apps each call may use)
     if (p.startsWith('/api/accounts')) {
       const seg = p.split('/').filter(Boolean).slice(1);
-      const r = SharedAccounts.api(this.bbs.store.shared, 'bbs', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      const r = await SharedAccounts.api(this.bbs.store.shared, 'bbs', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call);
       if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
       return this.json(res, r.code, r.body);
     }
@@ -596,7 +603,7 @@ export class WebConsole {
         for (const k of ['page_lines', 'expert', 'show_headers', 'is_sysop', 'is_bbs', 'excluded']) if (b[k] !== undefined) f[k] = Number(b[k]) || 0;
         if (b.password) {
           // a password the sysop sets is temporary unless they untick it: the user chooses their own at next sign-in
-          f.password = Store.hashPassword(String(b.password));
+          f.password = await hashPassword(String(b.password));
           f.must_change = b.must_change === false ? 0 : 1;
           bus.info('web', `${sess.call} set a ${f.must_change ? 'temporary ' : ''}password for ${call}`);
         }

@@ -33,9 +33,10 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
 import { bus } from '../bus';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const WEB = 18600 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbstats-'));
 const cfg = defaultConfig();
 cfg.bbs.call = 'AA7WB';

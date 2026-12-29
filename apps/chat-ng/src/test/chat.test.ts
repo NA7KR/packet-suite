@@ -31,9 +31,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.CHAT_QUIET = '1';
-const PA = 17601, PB = 17602, PBPQ = 17603;
+const PA = testPorts(), PB = PA + 1, PBPQ = PA + 2;
 
 /** A data folder with these settings. */
 function mkData(name: string, cfg: any) {

@@ -155,8 +155,10 @@ export async function runInbound(node: Cluster, ch: Channel, addr: string, prese
     ch.echo(true);
     ch.writeLine();
     if (pw === null) { ch.disconnect(); return; }
-    if (wrong.blocked(lock) || !Store.checkPassword(existing.password, pw.trim())) {
-      wrong.fail(lock);
+    // counted before the check, for those that come during it
+    const may = !wrong.blocked(lock);
+    if (may) wrong.fail(lock);
+    if (!may || !await node.store.signIn(call, existing.password, pw.trim())) {
       bus.warn('login', `wrong password for ${call} from ${addr}`);
       await new Promise(r => setTimeout(r, 1500));
       ch.writeLine('Sorry, wrong password.');

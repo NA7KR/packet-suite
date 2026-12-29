@@ -33,6 +33,7 @@ import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -63,8 +64,8 @@ function fakeVara(cmdPort: number) {
   return { f, say, until, close: () => { c.close(); d.close(); f.cmd?.destroy(); f.data?.destroy(); } };
 }
 
-const VPORT = 41300 + Math.floor(Math.random() * 50) * 2;
-const TPORT = 41250;
+const VPORT = testPorts();
+const TPORT = VPORT + 2;
 const V = fakeVara(VPORT);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-vara-'));
 const c = defaultConfig();

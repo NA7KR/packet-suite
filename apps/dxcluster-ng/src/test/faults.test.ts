@@ -34,10 +34,11 @@ import { NodeLink } from '../links';
 import { parsePc, pc } from '../protocol';
 import { RbnFeed } from '../rbn';
 import { AgwEngine, Ax25Channel, agwTiming } from '../transports/agw';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcfaults-'));
-const TEL = 18100 + Math.floor(Math.random() * 400);
+const TEL = testPorts();
 const cfg = defaultConfig();
 cfg.node.call = 'N0CALL-2'; cfg.node.sysopCall = 'N0CALL';
 cfg.telnet = { enabled: true, bind: '127.0.0.1', port: TEL, allowNewUsers: true, requirePassword: false };

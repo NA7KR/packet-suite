@@ -30,9 +30,10 @@ import { WebSocket } from 'ws';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const WEB = 18900 + Math.floor(Math.random() * 45), TEL = WEB + 50;
+const WEB = testPorts(), TEL = WEB + 1;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fbb-ng-signin-'));
 const dir = path.join(root, 'fbb-ng');
 fs.mkdirSync(dir);
@@ -136,6 +137,21 @@ test('telnet: after five wrong passwords the right one does not work either, for
   await t.wait(/Too many wrong passwords/);
   t.close();
   await login('K7OTH', 'right-pass', /K7OTH|Name/);
+});
+
+test('telnet: of many wrong passwords sent at the same moment only five are checked', async () => {
+  const st = store();
+  st.ensureUser('K7BUR'); st.updateUser('K7BUR', { password: Store.hashPassword('right-pass') });
+  const lines = await Promise.all(Array.from({ length: 12 }, tel));
+  let checked = 0;
+  const real = st.signIn;
+  st.signIn = function (...a: unknown[]) { checked++; return real.apply(st, a); };
+  try {
+    await Promise.all(lines.map(async t => { await t.wait(/Callsign : $/); t.send('K7BUR'); await t.wait(/Password : $/); }));
+    for (const t of lines) t.send('wrong');
+    await Promise.all(lines.map(t => t.wait(/Invalid password/)));
+    assert.equal(checked, 5);
+  } finally { st.signIn = real; for (const t of lines) t.close(); }
 });
 
 test('files beside the web folder are not sent', async () => {
