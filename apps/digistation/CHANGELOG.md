@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.50 — 2026-12-29
 
 ### Added
 - **A file that is too big for 7PLUS** is now said to be so before you press Send, and the form helps: *Use … lines per part* when that is
@@ -20,6 +20,7 @@
 - Downloading many compressed messages at once no longer holds up the program and the receive audio while they are saved.
 - A saved password that can no longer be read is now named in the program's log.
 - **Web page:** the **Tune** button and the transmit level slider did nothing while you moved it; both work now.
+- **Web sign-in:** the lock after five wrong passwords now also holds when many are sent at the same moment.
 - Small clean-ups in the web interface's sign-in and error pages.
 
 ## 0.1.49 — 2026-12-28

@@ -115,6 +115,43 @@ test('the web page can use Tune and the level slider', async () => {
   assert.deepEqual(did, [true, 0.4, false]);
 });
 
+/** Signs in with the headers sent first and the password held back until `go`; gives the answer's status. */
+async function held(port: number, body: string) {
+  const s = net.connect(port, '127.0.0.1');
+  await new Promise<void>(r => s.once('connect', () => r()));
+  s.write(`POST /login HTTP/1.1\r\nHost: x\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`);
+  let got = '';
+  s.on('data', d => { got += d.toString('latin1'); });
+  const status = new Promise<number>(r => s.on('close', () => r(Number(got.slice(9, 12)))));
+  return { go: () => { s.write(body); return status; } };
+}
+
+test('wrong passwords sent together count one by one, and lock the address', async () => {
+  const web = new WebServer(new EventEmitter() as unknown as Core, folder);
+  await web.apply();
+  assert.equal(web.error, undefined);
+  const port = getSettings().web!.port, WRONG = 'user=K7ME&pass=x', RIGHT = 'user=K7ME&pass=example-pass-1';
+  const { fails } = web as unknown as { fails: Map<string, unknown> };
+  const together = async (bodies: string[]) => {
+    const all = await Promise.all(bodies.map(b => held(port, b)));
+    await new Promise(r => setTimeout(r, 300));   // all of them wait for their password now
+    return Promise.all(all.map(x => x.go()));
+  };
+  try {
+    const codes = await together(Array.from({ length: 50 }, () => WRONG));
+    assert.equal(codes.filter(c => c === 401).length, 5, 'no more than five are checked');
+    assert.equal(codes.filter(c => c === 429).length, 45);
+    assert.deepEqual(await together([RIGHT]), [429], 'locked, also for the right password');
+
+    fails.clear();
+    assert.deepEqual(await together([WRONG]), [401]);
+    assert.deepEqual(await together([RIGHT]), [303]);
+    assert.equal(fails.size, 0, 'a right one starts the count again');
+    for (let i = 0; i < 4; i++) await together([WRONG]);
+    assert.deepEqual(await together([RIGHT]), [303], 'the fifth try, right: in');
+  } finally { await web.stop(); }
+});
+
 test('a secret that cannot be read here is named in the log, once and without its value', async () => {
   await save({ profiles: [bbs('x', 'example-pass-2')] });
   box.readable = false;

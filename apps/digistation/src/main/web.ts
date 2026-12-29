@@ -207,15 +207,18 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
   private async login(req: http.IncomingMessage, res: http.ServerResponse) {
     this.sweep();
     const ip = this.ip(req);
-    const f = this.fails.get(ip);
-    if (f && f.until > Date.now()) return this.loginPage(res, 'Too many attempts. Try again in a few minutes.', 429);
+    const locked = () => (this.fails.get(ip)?.until ?? 0) > Date.now();
+    const refuse = () => this.loginPage(res, 'Too many attempts. Try again in a few minutes.', 429);
+    if (locked()) return refuse();
     const body = await readBody(req, 4096).catch(() => Buffer.alloc(0));
     const form = new URLSearchParams(body.toString('utf8'));
+    // Others may have been tried while this one came in, so the count is read again, and this try is counted before the
+    // password is checked. No await between here and the check: tries sent together would all see the same count.
+    if (locked()) return refuse();
+    const now = Date.now(), f = this.fails.get(ip), fresh = !f || now - f.first > FAIL_MS;
+    const n = fresh ? 1 : f.n + 1;
+    this.fails.set(ip, { n, first: fresh ? now : f.first, until: n >= 5 ? now + FAIL_MS : 0 });
     if (!checkWebLogin(form.get('user') ?? '', form.get('pass') ?? '')) {
-      const now = Date.now();
-      const fresh = !f || now - f.first > FAIL_MS;
-      const n = fresh ? 1 : f!.n + 1;
-      this.fails.set(ip, { n, first: fresh ? now : f!.first, until: n >= 5 ? now + FAIL_MS : 0 });
       await new Promise(r => setTimeout(r, 600)); // slow down guessing
       return this.loginPage(res, 'Wrong callsign or password.', 401);
     }

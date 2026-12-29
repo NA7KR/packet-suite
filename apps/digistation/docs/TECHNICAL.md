@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.49. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.50. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -557,6 +557,7 @@ are screens in `src/renderer`.
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
 | [scripts/settings-test.js](../scripts/settings-test.js) | The Settings window: every option can be reached and is saved. |
+| [scripts/send-toobig-test.js](../scripts/send-toobig-test.js) | Send 7PLUS with a file that is too big: the warning, more lines per part, the zip and its pieces. |
 | [scripts/secrets-test.js](../scripts/secrets-test.js) | Saved passwords with the system's real key store, also those of older versions. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
