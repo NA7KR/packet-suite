@@ -143,43 +143,121 @@ export function getSettings(): Settings {
   };
 }
 
+// ------------------------------------------------------------ secrets
+//
+// Electron encrypts and decrypts them only with calls that must be waited for. They are asked for in many places that
+// can't wait, so all of them are decrypted once at the start (openSecrets), and new ones are encrypted before the save
+// (sealSecrets). In clear they are only in memory, in the main process.
+
+/** a secret as settings.json has it: encrypted, or plain where the system has no keyring */
+type Sealed = { enc?: string; plain?: string };
+/** encrypted (as stored) → in clear */
+const opened = new Map<string, string>();
+/** new secrets, ready to be saved */
+const sealed = new Map<string, Sealed>();
+/** a key for remote access, made and encrypted before it is needed */
+let spareKey = '';
+let encrypted: boolean | undefined;
+/** what could not be decrypted, said once each: some secrets are asked for again and again */
+const unreadable = new Set<string>();
+const why = new Map<string, string>();
+
+/** Encrypts one text; null when the system has no keyring. */
+async function encrypt(text: string): Promise<Buffer | null> {
+  if (!await safeStorage.isAsyncEncryptionAvailable()) return null;
+  const b = await safeStorage.encryptStringAsync(text);
+  // on Linux without a keyring Electron "encrypts" with a key that everybody knows, and marks that v10
+  return process.platform === 'linux' && b.subarray(0, 3).toString('latin1') === 'v10' ? null : b;
+}
+
+/** Whether passwords and keys are really stored encrypted here. On Linux without a keyring they are not. Known after openSecrets. */
+export function secretsEncrypted(): boolean { return encrypted ?? process.platform !== 'linux'; }
+
+/** Decrypts the stored secrets, for the calls below. At the start, when Electron is ready. One that can't be read is named when it is asked for. */
+export async function openSecrets(): Promise<void> {
+  const s = load(), l = s.logging, a = s.scanAi as StoredAi | undefined, r = s.remote as StoredRemote | undefined;
+  opened.clear();
+  try { encrypted = !!await encrypt('test'); } catch { encrypted = false; }
+  await Promise.all([...s.profiles.map(p => p.loginPassEnc), l?.wrlKeyEnc, l?.lotwPassEnc, l?.hrdLogPassEnc, a?.keyEnc, r?.keyEnc].map(async enc => {
+    if (!enc) return;
+    try { opened.set(enc, (await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'))).result); } catch (e) { why.set(enc, (e as Error).message); }
+  }));
+}
+
+/** Encrypts the new passwords and keys in settings that are about to be saved. A locked keyring gets `wait` ms to be unlocked. */
+export async function sealSecrets(next: Settings, wait = 60_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('Nothing is saved: the system\'s keyring does not answer. Unlock it and save again.')), wait); });
+  try { await Promise.race([sealAll(next), late]); } finally { clearTimeout(timer); }
+}
+/** The work of sealSecrets. */
+async function sealAll(next: Settings): Promise<void> {
+  const l = next.logging, r = load().remote as StoredRemote | undefined;
+  // saveSettings makes a key when there is none, or when an unreadable one is replaced by turning remote access off and on
+  const needKey = !!next.remote?.enabled && (!r?.enabled || !(r.keyEnc || r.keyPlain));
+  if (needKey && !spareKey) spareKey = randomBytes(32).toString('hex');
+  for (const text of [...next.profiles.map(p => p.loginPassword), l?.hrdLogPassword, l?.lotwPassword, l?.wrlKey?.trim(), next.scanAi?.key?.trim(), needKey ? spareKey : undefined]) {
+    if (!text) continue;
+    const b = await encrypt(text), enc = b?.toString('base64');
+    encrypted = !!enc;
+    if (enc) opened.set(enc, text);
+    sealed.set(text, enc ? { enc } : { plain: text });
+  }
+}
+/** A new secret as it is stored. sealSecrets has been given it before. */
+function seal(text: string): Sealed {
+  const s = sealed.get(text);
+  if (!s) throw new Error('settings: a new password has to go through sealSecrets');
+  return s;
+}
+
+/** A stored secret in clear, or undefined when it can't be read here (settings from another computer or user). The log says which. */
+function unlock(what: string, enc: string): string | undefined {
+  const text = opened.get(enc);
+  if (text === undefined && !unreadable.has(what)) {
+    console.error(`settings: ${what} is saved but can't be decrypted (${why.get(enc) ?? 'the keyring has not answered yet'}). Type it again in Settings.`);
+    unreadable.add(what);
+  }
+  return text;
+}
+
 /** The station's key for the introduction server and what its password is checked against (never given to the windows). */
 export function remoteSecret(): { key?: string; password?: StoredPassword } {
   const r = load().remote as StoredRemote | undefined;
   let key = r?.keyPlain;
-  if (r?.keyEnc) { try { key = safeStorage.decryptString(Buffer.from(r.keyEnc, 'base64')); } catch { key = undefined; } }
+  if (r?.keyEnc) key = unlock('the remote access key', r.keyEnc);
   return { key, password: r?.password };
 }
 
 /** The AI's API key, for asking about the mode scanner's clips (never given to the windows). */
 export function aiSecret(): string | undefined {
   const a = load().scanAi as StoredAi | undefined;
-  if (a?.keyEnc) { try { return safeStorage.decryptString(Buffer.from(a.keyEnc, 'base64')); } catch { return undefined; } }
+  if (a?.keyEnc) return unlock('the AI key', a.keyEnc);
   return a?.keyPlain;
 }
 
 /** The World Radio League API key, for sending QSOs (never given to the windows). */
 export function wrlSecret(): string | undefined {
   const l = load().logging;
-  if (l?.wrlKeyEnc) { try { return safeStorage.decryptString(Buffer.from(l.wrlKeyEnc, 'base64')); } catch { return undefined; } }
+  if (l?.wrlKeyEnc) return unlock('the World Radio League key', l.wrlKeyEnc);
   return l?.wrlKeyPlain;
 }
 
 /** The LoTW website password, for downloading the user's log (never given to the windows). */
 export function lotwSecret(): string | undefined {
   const l = load().logging;
-  if (l?.lotwPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.lotwPassEnc, 'base64')); } catch { return undefined; } }
+  if (l?.lotwPassEnc) return unlock('the LoTW password', l.lotwPassEnc);
   return l?.lotwPassPlain;
 }
 
 /** HRD Logbook's MySQL password (never given to the windows). */
 export function hrdLogSecret(): string | undefined {
   const l = load().logging;
-  if (l?.hrdLogPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.hrdLogPassEnc, 'base64')); } catch { return undefined; } }
+  if (l?.hrdLogPassEnc) return unlock('the HRD Logbook password', l.hrdLogPassEnc);
   return l?.hrdLogPassPlain;
 }
 
-/** Saves settings from the user interface. Secrets come in only when changed; an absent one keeps the stored one. */
+/** Saves settings. Secrets come in only when changed, and through sealSecrets first; an absent one keeps the stored one. */
 export function saveSettings(next: Settings): Settings {
   const old = load();
   const profiles: StoredProfile[] = next.profiles.map(p => {
@@ -187,8 +265,7 @@ export function saveSettings(next: Settings): Settings {
     const { loginPassword, hasPassword, ...rest } = p;
     const stored: StoredProfile = { ...rest };
     if (loginPassword) {
-      if (safeStorage.isEncryptionAvailable()) stored.loginPassEnc = safeStorage.encryptString(loginPassword).toString('base64');
-      else stored.loginPassPlain = loginPassword;
+      ({ enc: stored.loginPassEnc, plain: stored.loginPassPlain } = seal(loginPassword));
     } else if (hasPassword && prev) {
       stored.loginPassEnc = prev.loginPassEnc;
       stored.loginPassPlain = prev.loginPassPlain;
@@ -211,22 +288,19 @@ export function saveSettings(next: Settings): Settings {
     const { wrlKey, hasWrlKey, lotwPassword, hasLotwPassword, hrdLogPassword, hasHrdLogPassword, ...l } = next.logging;
     logging = { ...l };
     if (hrdLogPassword) {
-      if (safeStorage.isEncryptionAvailable()) logging.hrdLogPassEnc = safeStorage.encryptString(hrdLogPassword).toString('base64');
-      else logging.hrdLogPassPlain = hrdLogPassword;
+      ({ enc: logging.hrdLogPassEnc, plain: logging.hrdLogPassPlain } = seal(hrdLogPassword));
     } else if (hasHrdLogPassword !== false && old.logging) {
       logging.hrdLogPassEnc = old.logging.hrdLogPassEnc;
       logging.hrdLogPassPlain = old.logging.hrdLogPassPlain;
     }
     if (lotwPassword) {
-      if (safeStorage.isEncryptionAvailable()) logging.lotwPassEnc = safeStorage.encryptString(lotwPassword).toString('base64');
-      else logging.lotwPassPlain = lotwPassword;
+      ({ enc: logging.lotwPassEnc, plain: logging.lotwPassPlain } = seal(lotwPassword));
     } else if (hasLotwPassword !== false && old.logging) {
       logging.lotwPassEnc = old.logging.lotwPassEnc;
       logging.lotwPassPlain = old.logging.lotwPassPlain;
     }
     if (wrlKey) {
-      if (safeStorage.isEncryptionAvailable()) logging.wrlKeyEnc = safeStorage.encryptString(wrlKey.trim()).toString('base64');
-      else logging.wrlKeyPlain = wrlKey.trim();
+      ({ enc: logging.wrlKeyEnc, plain: logging.wrlKeyPlain } = seal(wrlKey.trim()));
     } else if (hasWrlKey !== false && old.logging) {
       logging.wrlKeyEnc = old.logging.wrlKeyEnc;
       logging.wrlKeyPlain = old.logging.wrlKeyPlain;
@@ -239,8 +313,7 @@ export function saveSettings(next: Settings): Settings {
     scanAi = { ...a, provider: (['claude', 'openai'] as const).find(p => p === a.provider) ?? 'off' };
     const was = old.scanAi as StoredAi | undefined;
     if (key) {
-      if (safeStorage.isEncryptionAvailable()) scanAi.keyEnc = safeStorage.encryptString(key.trim()).toString('base64');
-      else scanAi.keyPlain = key.trim();
+      ({ enc: scanAi.keyEnc, plain: scanAi.keyPlain } = seal(key.trim()));
     } else if (hasKey !== false && was) {
       scanAi.keyEnc = was.keyEnc;
       scanAi.keyPlain = was.keyPlain;
@@ -254,8 +327,8 @@ export function saveSettings(next: Settings): Settings {
     // turned off and on again: a key that can't be read here (settings from another computer or user) gives way to a new one
     if (remote.enabled && !was?.enabled && remote.keyEnc && !remoteSecret().key) remote.keyEnc = undefined;
     if (remote.enabled && !remote.keyEnc && !remote.keyPlain) {
-      const key = randomBytes(32).toString('hex');
-      if (safeStorage.isEncryptionAvailable()) remote.keyEnc = safeStorage.encryptString(key).toString('base64'); else remote.keyPlain = key;
+      ({ enc: remote.keyEnc, plain: remote.keyPlain } = seal(spareKey));
+      spareKey = '';
     }
   }
   // window places and the waterfall's palettes have their own calls; the renderer's copy may be older
@@ -282,9 +355,7 @@ export function setPalettes(raw: unknown): OwnPalette[] {
 export function profileSecret(id: string): string | undefined {
   const p = load().profiles.find(x => x.id === id);
   if (!p) return undefined;
-  if (p.loginPassEnc) {
-    try { return safeStorage.decryptString(Buffer.from(p.loginPassEnc, 'base64')); } catch { return undefined; }
-  }
+  if (p.loginPassEnc) return unlock(`the password of "${p.name}"`, p.loginPassEnc);
   return p.loginPassPlain;
 }
 

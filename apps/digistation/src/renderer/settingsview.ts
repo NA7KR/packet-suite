@@ -29,7 +29,7 @@
 import type { AiSettings, PacketApi, Settings, HighlightStyle, DataFilesStatus, DataFileKind, ClockStatus, LotwLogStatus } from '../shared/types';
 import { MODE_FAMILIES } from '../shared/types.js';
 import { COUNTRIES } from '../shared/bandplan.js';
-import { h, $, toast, setRow as row, setBlock as block, setSection as section, setMore as more, setWhen as when, Attrs, PLATFORM_NAMES } from './ui.js';
+import { h, $, toast, setRow as row, setBlock as block, setSection as section, setMore as more, setWhen as when, keptHow, Attrs, PLATFORM_NAMES } from './ui.js';
 import { remoteSection } from './remoteview.js';
 
 /** the Settings page shown last, opened again next time */
@@ -451,7 +451,7 @@ export async function editSettings(api: PacketApi, settings: Settings, saved: (s
     section('World Radio League',
       row('Log to World Radio League', wrlOn),
       when(wrlOn, () => wrlOn.checked,
-        row('API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'In World Radio League: Integrations → Developer API → create a key. Stored encrypted on this computer', 'long'),
+        row('API key', h('div', { class: 'row' }, wrlKey, wrlTestBtn), 'In World Radio League: Integrations → Developer API → create a key. ' + keptHow(info), 'long'),
         more('Advanced', row('Logbook id', wrlBook, 'Only if you have several logbooks and none is the default', 'long')))),
     section('Worked before: HRD Logbook',
       row('Read my HRD Logbook', hrdLogOn, 'Every 10 seconds, so the decode list knows a QSO made minutes ago. DigiStation only reads it'),
@@ -461,14 +461,14 @@ export async function editSettings(api: PacketApi, settings: Settings, saved: (s
           row('Logbook file', h('div', { class: 'row' }, hrdLogFile, hrdLogFindBtn), 'Empty: the newest one HRD has under %APPDATA%\\HRDLLC', 'long'), hrdLogFiles),
         when(hrdLogKind, () => hrdLogKind.value === 'mysql',
           row('MySQL server', hrdLogHost), row('Port', hrdLogPort), row('Database', hrdLogDb), row('User', hrdLogUser),
-          row('Password', hrdLogPass, 'Stored encrypted on this computer')),
+          row('Password', hrdLogPass, keptHow(info))),
         more('Advanced', row('Table', hrdLogTable, 'Empty: found by itself (TABLE_HRD_CONTACTS_V01)', 'long')),
         block(h('div', { class: 'data-file' }, hrdLogTestBtn, hrdLogLine)))),
     section('Worked before: LoTW',
       row('Use my LoTW log', lotwLogOn, 'For worked and confirmed in the decode list. The first download is the whole log and can take a long time; after that only what is new'),
       when(lotwLogOn, () => lotwLogOn.checked,
         row('LoTW user name', lotwUser),
-        row('LoTW password', lotwPass, 'Your LoTW website login. Stored encrypted on this computer; sent only to lotw.arrl.org'),
+        row('LoTW password', lotwPass, `Your LoTW website login, sent only to lotw.arrl.org. ${keptHow(info)}`),
         row('Check LoTW every (minutes)', lotwEvery, '15 at least, to spare ARRL\'s server'),
         block(h('div', { class: 'data-file' }, lotwLogBtn, lotwLogLine)))),
   ];
@@ -496,7 +496,7 @@ export async function editSettings(api: PacketApi, settings: Settings, saved: (s
       when(aiProv, () => aiProv.value === 'openai', aiUrlField),
       when(aiProv, () => aiProv.value !== 'off',
         row('Model', aiModel, 'It has to read pictures', 'long'),
-        row('API key', aiKey, 'From the service\'s own site (Claude: the Claude Console → API keys). A local model may need none. Stored encrypted on this computer', 'long'))),
+        row('API key', aiKey, 'From the service\'s own site (Claude: the Claude Console → API keys). A local model may need none. ' + keptHow(info), 'long'))),
   ];
 
   // Reporting: PSK Reporter and the WSJT-X UDP server (WSJT-X's Settings → Reporting)
@@ -556,6 +556,13 @@ export async function editSettings(api: PacketApi, settings: Settings, saved: (s
   const webPass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: w.hasPassword ? '•••••• (saved — type to change)' : 'required to turn it on' }) as HTMLInputElement;
   const webCert = h('input', { value: w.certPath ?? '', placeholder: 'optional: certificate .pem' }) as HTMLInputElement;
   const webKey = h('input', { value: w.keyPath ?? '', placeholder: 'optional: private key .pem' }) as HTMLInputElement;
+  // plain HTTP on the whole network: said beside the switch, not only under HTTPS
+  const webOpen = h('div', { class: 'set-block' }, h('div', { class: 'note err-note' }, 'Without HTTPS, anyone on the same network could read the password and then control your station. '
+    + 'Use it only on your own LAN or VPN, never on a public Wi-Fi or through a port opened to the internet. For those, fill in HTTPS below.'));
+  /** Shows the warning while all interfaces are on and the certificate or its key is missing. */
+  const webWarn = () => { webOpen.hidden = !webAll.checked || !!(webCert.value.trim() && webKey.value.trim()); };
+  for (const el of [webAll, webCert, webKey]) for (const ev of ['input', 'change']) el.addEventListener(ev, webWarn);
+  webWarn();
   const webStatus = info.webUrls.length
     ? h('div', { class: 'note web-urls' }, 'Running at ', ...info.webUrls.flatMap((u, i) => [i ? ' · ' : '', h('code', {}, u)]))
     : info.webError ? h('div', { class: 'note err-note' }, `Web interface not running: ${info.webError}`) : null;
@@ -568,7 +575,7 @@ export async function editSettings(api: PacketApi, settings: Settings, saved: (s
       webStatus && block(webStatus),
       when(webOn, () => webOn.checked,
         row('Port', webPort),
-        row('Listen on all network interfaces', webAll, 'Off: this computer only'),
+        row('Listen on all network interfaces', webAll, 'Off: this computer only'), webOpen,
         row('Callsign to sign in with', webUser),
         row('Password', webPass, 'Stored as a salted hash'),
         more('HTTPS', note('Leave both empty for plain HTTP, which is fine on your own LAN or VPN.'), row('HTTPS certificate', webCert, '', 'long'), row('HTTPS key', webKey, '', 'long'))))];

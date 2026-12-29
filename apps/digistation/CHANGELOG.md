@@ -1,5 +1,28 @@
 # Release notes
 
+## 0.1.50 — 2026-12-29
+
+### Added
+- **A file that is too big for 7PLUS** is now said to be so before you press Send, and the form helps: *Use … lines per part* when that is
+  enough, or **Zip it, split if needed**. The zip goes in files like `photo.zip.001` and `photo.zip.002`, all of them one after the other
+  or one at a time. The other station opens the first with 7-Zip.
+- **⇡ Send 7PLUS** shows how much there is to send and very roughly how long it takes.
+
+### Changed
+- **Passwords on Linux:** without a keyring (GNOME Keyring or KWallet) DigiStation cannot encrypt passwords and keys. The settings now
+  say so beside each field, instead of "Stored encrypted".
+- **Web access:** a warning shows when it is open to the whole network without HTTPS.
+- Passwords and keys are encrypted with Electron's newer calls. Those you have saved stay as they are. On Linux a
+  locked keyring no longer holds up the whole program.
+- DigiStation's window can only use files you chose, those in the data folder and those on the 7PLUS list.
+
+### Fixed
+- Downloading many compressed messages at once no longer holds up the program and the receive audio while they are saved.
+- A saved password that can no longer be read is now named in the program's log.
+- **Web page:** the **Tune** button and the transmit level slider did nothing while you moved it; both work now.
+- **Web sign-in:** the lock after five wrong passwords now also holds when many are sent at the same moment.
+- Small clean-ups in the web interface's sign-in and error pages.
+
 ## 0.1.49 — 2026-12-28
 
 ### Added

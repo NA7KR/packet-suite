@@ -10,7 +10,7 @@ It was called *Packet Terminal* until 2026-11-18. On first start it moves the ol
 
 ## Connections
 
-- **Telnet** to BBSes and nodes (BPQ, JNOS, FBB, LinFBB …), with optional auto-login (password stored encrypted).
+- **Telnet** to BBSes and nodes (BPQ, JNOS, FBB, LinFBB …), with optional auto-login (password stored encrypted where the system offers it).
 - **AGW**: connected sessions through Direwolf, UZ7HO SoundModem, BPQ's AGW port or AGW Packet Engine, digipeaters included.
 - **KISS**: the app runs AX.25 itself (connect, windowed I-frames, acks, retries, disconnect) over a serial KISS TNC
   (with optional init commands for TNCs that boot in command mode) or Direwolf/SoundModem's KISS TCP port.
@@ -583,7 +583,7 @@ you click Ask. The AI can be:
   (https://generativelanguage.googleapis.com/v1beta/openai), or a model on your own computer (Ollama
   http://localhost:11434/v1, LM Studio http://localhost:1234/v1). Set the model; it has to read pictures.
 
-The key is stored encrypted on this computer. The service may charge for each question, on your own account.
+The key is stored encrypted where the system offers it. The service may charge for each question, on your own account.
 
 ## Usual frequencies and your country
 
@@ -682,7 +682,7 @@ set every first box at once.
 
 Every QSO goes to `Documents/DigiStation/Logs/digistation.adi`; optionally also to **HRD Logbook** (its QSO
 Forwarding, UDP) and **World Radio League** (its Developer API: `api.worldradioleague.com/v1/contacts`, key stored
-encrypted).
+encrypted where the system offers it).
 
 ## DX cluster windows
 
@@ -757,6 +757,16 @@ order, over different sessions, or across restarts; two files with the same 7PLU
   *Pause after* is remembered with the destination, so look at it before the next file. *Send parts* starts empty each time.
   To send the rest on another day, choose the same file and the same lines per part. **Stop** ends a pause without sending
   the rest, and the terminal says which parts did not go.
+- **A file that is too big.** 7PLUS allows 255 parts, so the most one file can have depends on the lines per part: 948,600 bytes with
+  60 lines, 8,094,720 with 512. The send form says when a file is over it, and offers:
+  - **Use … lines per part**, when more lines are enough. The messages get longer; not every BBS takes long ones.
+  - **Zip it, split if needed.** The file is zipped. If the zip is still too big it is cut in files that fit: `photo.zip.001`,
+    `photo.zip.002` … *Files to send* sends all of them one after the other, or only one. They stay in `7plus/outgoing`.
+
+  The other station needs all the files in one folder. 7-Zip opens the one that ends in `.001` and takes the rest; without 7-Zip,
+  `copy /b photo.zip.001+photo.zip.002 photo.zip` on Windows or `cat photo.zip.* > photo.zip` on Linux makes the zip. Pictures (JPG)
+  and videos hardly get smaller in a zip.
+- The form also shows how much there is to send and very roughly how long it takes.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
 
 The 7PLUS format is by Axel Bauda, DG1BBQ. DigiStation's codec (`src/main/codec7plus.ts`, shared with the NA7KR
@@ -773,7 +783,8 @@ screens to any browser (phones included), sharing the sessions open in the app, 
 
 - Needs a password; stored as a salted scrypt hash. Wrong passwords are slowed down and locked out after 5 tries.
 - Listens on this computer only unless "all network interfaces" is ticked. Cross-site requests are refused.
-- Plain HTTP by default (fine on your LAN or VPN); give a certificate and key for HTTPS.
+- Plain HTTP by default (fine on your own LAN or VPN, not on a public Wi-Fi or through a port opened to the internet); give a
+  certificate and key for HTTPS.
 - In the browser, choosing a file uploads it, and "Show file" downloads it.
 
 ## Remote access
@@ -819,7 +830,8 @@ Open **Settings** (the gear). The pages are in groups on the left; on a phone yo
 **Search settings** looks through the names and help of all options, also those folded away or switched off. Options few
 people need are folded under **Advanced** and the like, and what depends on a switch shows once it is on. **Save**
 writes all pages (a field that needs fixing is brought in sight), **Cancel** none. Passwords and API keys are stored
-encrypted where the system offers it. In the web interface Remote access, Web access, the data folder, the paths to jt9
+encrypted where the system offers it. On Linux that needs a keyring (GNOME Keyring or KWallet); without one they are saved as
+plain text in `settings.json`, which only your user can read, and the settings say so beside the field. In the web interface Remote access, Web access, the data folder, the paths to jt9
 and rigctld and the system time service are managed only from the desktop app on the station.
 
 ### Station → General

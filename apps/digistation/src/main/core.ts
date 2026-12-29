@@ -48,7 +48,7 @@ import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
 import { AutoAlc } from './autoalc';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
-import { getSettings, saveSettings, setPalettes, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
+import { getSettings, saveSettings, sealSecrets, setPalettes, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
 import { downloadLotwLog, qsoMode, readAdifQsos } from './lotwlog';
 import { B4Index } from './b4index';
 import { HrdLog, findHrdSqlite, type HrdLogConfig } from './hrdlog';
@@ -57,6 +57,7 @@ import { askAi } from './scanai';
 import { askClaude } from './scanclaude';
 import { SevenPlusStore, uniquePath } from './collector';
 import { Session } from './session';
+import { pack7plus } from './pack7plus';
 import { encode7plus, isCorrection, parseErrReport, makeCorrection, dosName, ErrReport } from './sevenplus';
 import { serialModule } from './transports';
 import { wantReason } from './maillist';
@@ -1535,8 +1536,14 @@ export class Core extends EventEmitter {
   /** The settings, for the user interface. */
   getSettings(): Settings { return getSettings(); }
 
-  /** Saves the settings and restarts only what they changed. */
-  saveSettings(s: Settings): Settings {
+  /** Saves the settings from a window or a browser: new passwords in them are encrypted first. */
+  async saveSettings(s: Settings): Promise<Settings> {
+    await sealSecrets(s);
+    return this.saveNow(s);
+  }
+
+  /** Saves the settings and restarts only what they changed. Without new passwords: those go through saveSettings. */
+  private saveNow(s: Settings): Settings {
     const prev = getSettings();
     // Auto ALC moves the level while a window may hold an older copy of the settings: only the slider may change it then
     if (s.ft8 && s.ft8.autoAlc && prev.ft8?.autoAlc && s.ft8.txLevel !== prev.ft8.txLevel && s.ft8.txLevel !== this.userLevel) s = { ...s, ft8: { ...s.ft8, txLevel: prev.ft8.txLevel } };
@@ -1645,7 +1652,7 @@ export class Core extends EventEmitter {
     const p = s.profiles.find(x => x.id === profileId);
     if (!p) throw new Error('Unknown connection');
     p.mailAuto = on;
-    this.saveSettings(s);
+    this.saveNow(s);
     for (const e of this.entries.values()) if (e.session.profile.id === profileId) e.session.profile.mailAuto = on;
   }
 
@@ -1747,11 +1754,14 @@ export class Core extends EventEmitter {
     if (!s.connected) { s.notice('Not connected — connect first, then send.', 'warn'); return; }
     try {
       if (req.raw) await s.sendTextFile(req.path, req.head, req.foot);
-      else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart, parts: req.parts, pauseEvery: req.pauseEvery });
+      else await s.send7plus(req.path, { head: req.head, foot: req.foot, linesPerPart: req.linesPerPart, parts: req.parts, pauseEvery: req.pauseEvery, more: req.more });
     } catch (e) {
       s.notice(`Send failed: ${(e as Error).message}`, 'error');
     }
   }
+
+  /** Zips a file that is too big for 7PLUS, split when it has to be; the files go in 7plus/outgoing. */
+  pack7plus(file: string, linesPerPart: number) { return pack7plus(file, linesPerPart, dirs.outgoing()); }
 
   /** Sends a file with YAPP. Errors go to the terminal, not to the caller. */
   async sendYapp(id: string, filePath: string) {

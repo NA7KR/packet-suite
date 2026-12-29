@@ -38,6 +38,7 @@ const api: PacketApi = {
   pickFile: title => ipcRenderer.invoke('file:pick', title),
   fileInfo: p => ipcRenderer.invoke('file:info', p),
   send7plus: (id, req) => ipcRenderer.invoke('session:send7plus', id, req),
+  pack7plus: (p, lines) => ipcRenderer.invoke('7plus:pack', p, lines),
   sendYapp: (id, p) => ipcRenderer.invoke('session:sendYapp', id, p),
   encode7plusToFiles: () => ipcRenderer.invoke('7plus:encodeToFiles'),
   decode7plusFiles: () => ipcRenderer.invoke('7plus:decodeFiles'),

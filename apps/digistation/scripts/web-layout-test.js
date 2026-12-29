@@ -73,6 +73,7 @@ async function run() {
   // the theme is the app's, whatever the browser's own is
   nativeTheme.themeSource = 'light';
   await load();
+  is('Tune and the level slider are answered', await js("await packet.setTxGain(0.2); await packet.tune(false); const said = new Promise(r => packet.onRadio(e => { if (e.type === 'notice') r(e.text); })); await packet.tune(true); return Promise.race([said, w(3000)])"), 'Tune needs radio control (Settings → Radio).');
   is('dark in Settings, a light browser: dark', await bg(), 'rgb(11, 17, 32)');
   await js(`const s = await packet.getSettings(); await packet.saveSettings({ ...s, theme: 'light' });`);
   nativeTheme.themeSource = 'dark';

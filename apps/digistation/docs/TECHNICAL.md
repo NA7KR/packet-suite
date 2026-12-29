@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.49. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.50. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -185,8 +185,9 @@ talk directly. `remoteauth.ts` checks password, device pass or code at the stati
 ## Settings and files on disk
 
 `settings.json` is in Electron's user-data folder. `settings.ts` is the only file that reads or writes it. A new setting
-needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). Secrets are stored encrypted where the
-system offers it, and are never sent to a window. Window places and imported palettes are written by their own calls
+needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). A new secret also has to be in `openSecrets` and
+`sealSecrets` there: Electron's calls for them must be waited for, so they are decrypted at the start and encrypted before a save. Secrets are stored encrypted where the
+system offers it (`secretsEncrypted`; not on Linux without a keyring, and the screens then say so with `keptHow`), and are never sent to a window. Window places and imported palettes are written by their own calls
 (`setWindowBounds`, `setPalettes`); `saveSettings` keeps the stored ones, because a screen's copy may be old. How the waterfall is
 shown is not in this file: each device keeps it (`localStorage`, `digistation-waterfall-ft8` and `-keyboard`). `web-settings-guard.ts` keeps the web interface from changing paths and
 certificates.
@@ -281,7 +282,8 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [main/main.ts](../src/main/main.ts) | Starts the Electron app: windows, menus, IPC handlers and the hidden audio window. | – | – |
 | [main/core.ts](../src/main/core.ts) | The heart of the main process: owns every engine and is the one API behind window, web and phone. | `main`, `remote`, `web` | `remotetx.test`, `tunecarrier.test` |
-| [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test`, `tunecarrier.test` |
+| [main/settings.ts](../src/main/settings.ts) | Reads, checks and writes settings.json, with the defaults and the encrypted secrets. | `clusterwin`, `core`, `main`, `nativecluster`, `remote`, `session`, `web` | `remotetx.test`, `web-signin.test`, `tunecarrier.test` |
+| [main/paths.ts](../src/main/paths.ts) | Which files a window or a browser may name. | `main`, `web` | `paths.test` |
 | [main/settings-load.ts](../src/main/settings-load.ts) | Parses settings.json over the defaults and says whether it was damaged. | `settings` | `settings-load.test` |
 | [main/safefile.ts](../src/main/safefile.ts) | Saves a file in one step, also when a virus scanner holds it. | `nativecluster`, `remoteauth`, `settings` | `safefile.test` |
 | [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
@@ -306,6 +308,7 @@ are screens in `src/renderer`.
 | [main/yapp.ts](../src/main/yapp.ts) | YAPP file transfer, both ways. | `session` | `yapp-repeat.test`, `yapp-size.test`, `yapp.test` |
 | [main/collector.ts](../src/main/collector.ts) | Picks 7PLUS parts out of a connection's text. | `core`, `minibbs`, `session` | `mail.test`, `sevenplus.test` |
 | [main/sevenplus.ts](../src/main/sevenplus.ts) | 7PLUS files: joining parts, error reports and corrections. | `collector`, `core`, `session` | `mail.test`, `sevenplus.test` |
+| [main/pack7plus.ts](../src/main/pack7plus.ts) | Zips a file that is too big for 7PLUS, and splits the zip when it still is. | `core` | `pack7plus.test` |
 | [main/codec7plus.ts](../src/main/codec7plus.ts) | Hands on the shared 7PLUS codec (packages/common). | `sevenplus` | – |
 | [main/lzhuf.ts](../src/main/lzhuf.ts) | Hands on the shared LZHUF compression (packages/common). | `minibbs` | `mail.test` |
 
@@ -416,7 +419,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/web.ts](../src/main/web.ts) | The web interface: sign-in, pages, files and the API over a WebSocket. | `main`, `remote` | – |
+| [main/web.ts](../src/main/web.ts) | The web interface: sign-in, pages, files and the API over a WebSocket. | `main`, `remote` | `web-signin.test`, `apinames.test` |
 | [main/web-settings-guard.ts](../src/main/web-settings-guard.ts) | Says which changes of the web interface's settings may not come from the web. | `web` | `web-settings-guard.test` |
 | [main/http-cookie.ts](../src/main/http-cookie.ts) | Reads a cookie. | `web` | `http-cookie.test` |
 | [main/remote.ts](../src/main/remote.ts) | Remote access: phones, what they may do, and stopping when one is lost. | `main` | `remote.test`, `remotetx.test` |
@@ -492,6 +495,7 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
 | [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
+| [shared/fit7plus.ts](../src/shared/fit7plus.ts) | Whether a file fits in 7PLUS, and how much there is to send. | `pack7plus`, `app` | `pack7plus.test` |
 | [shared/partlist.ts](../src/shared/partlist.ts) | Which parts of a 7PLUS file to send, as the user types them: "1-2, 5". | `session`, `app` | `sendparts.test` |
 | [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `mailfile.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
@@ -553,6 +557,8 @@ are screens in `src/renderer`.
 | [scripts/link-test.js](../scripts/link-test.js) | Web links on a computer with no browser. |
 | [scripts/sidebar-test.js](../scripts/sidebar-test.js) | The sidebar in a short window. |
 | [scripts/settings-test.js](../scripts/settings-test.js) | The Settings window: every option can be reached and is saved. |
+| [scripts/send-toobig-test.js](../scripts/send-toobig-test.js) | Send 7PLUS with a file that is too big: the warning, more lines per part, the zip and its pieces. |
+| [scripts/secrets-test.js](../scripts/secrets-test.js) | Saved passwords with the system's real key store, also those of older versions. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
 | [scripts/mail-test.js](../scripts/mail-test.js) | The Mail window: everything offline, and the Outbox, deletes and new mail at the next connect. |

@@ -42,13 +42,16 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import type { MailDraft, MailFolder } from '../shared/types';
-import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
+import { insideData } from './paths';
+import { checkWebLogin, dirs, getSettings, secretsEncrypted, webConfig } from './settings';
 import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
 import { parseCookie } from './http-cookie';
 
 const SESSION_MS = 12 * 3600_000;
+/** wrong passwords are counted for this long, and too many lock an address out for as long */
+const FAIL_MS = 600_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 
 const TYPES: Record<string, string> = {
@@ -194,18 +197,28 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 <button class="primary" type="submit">Sign in</button></form></body></html>`);
   }
 
+  /** Forgets sign-ins that have run out and old wrong tries, so that neither list grows for ever. A lockout stays to its end. */
+  private sweep(now = Date.now()) {
+    for (const [t, exp] of this.tokens) if (exp < now) this.tokens.delete(t);
+    for (const [ip, f] of this.fails) if (f.until < now && now - f.first > FAIL_MS) this.fails.delete(ip);
+  }
+
   /** Checks a sign-in; too many wrong ones lock that address out for a while. */
   private async login(req: http.IncomingMessage, res: http.ServerResponse) {
+    this.sweep();
     const ip = this.ip(req);
-    const f = this.fails.get(ip);
-    if (f && f.until > Date.now()) return this.loginPage(res, 'Too many attempts. Try again in a few minutes.', 429);
+    const locked = () => (this.fails.get(ip)?.until ?? 0) > Date.now();
+    const refuse = () => this.loginPage(res, 'Too many attempts. Try again in a few minutes.', 429);
+    if (locked()) return refuse();
     const body = await readBody(req, 4096).catch(() => Buffer.alloc(0));
     const form = new URLSearchParams(body.toString('utf8'));
+    // Others may have been tried while this one came in, so the count is read again, and this try is counted before the
+    // password is checked. No await between here and the check: tries sent together would all see the same count.
+    if (locked()) return refuse();
+    const now = Date.now(), f = this.fails.get(ip), fresh = !f || now - f.first > FAIL_MS;
+    const n = fresh ? 1 : f.n + 1;
+    this.fails.set(ip, { n, first: fresh ? now : f.first, until: n >= 5 ? now + FAIL_MS : 0 });
     if (!checkWebLogin(form.get('user') ?? '', form.get('pass') ?? '')) {
-      const now = Date.now();
-      const fresh = !f || now - f.first > 600_000;
-      const n = fresh ? 1 : f!.n + 1;
-      this.fails.set(ip, { n, first: fresh ? now : f!.first, until: n >= 5 ? now + 600_000 : 0 });
       await new Promise(r => setTimeout(r, 600)); // slow down guessing
       return this.loginPage(res, 'Wrong callsign or password.', 401);
     }
@@ -254,8 +267,10 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       if (/^\/flags\/[a-z-]+\.svg$/.test(p)) return this.static(res, p.slice(7), path.join(this.rendererDir, 'flags'));
       res.writeHead(404); res.end('Not found');
     } catch (e) {
-      if (!res.headersSent) res.writeHead(500);
-      res.end((e as Error).message);
+      // the details (paths, module names) stay here
+      console.error(`web: ${req.method} ${(req.url ?? '').split('?')[0]}: ${(e as Error).stack ?? e}`);
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('DigiStation could not do that.');
     }
   }
 
@@ -376,9 +391,12 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'send': return c.send(str(0), str(1));
       case 'send7plus': {
         const req = a[1] as Parameters<Core['send7plus']>[1];
-        if (!insideData(req.path)) throw new Error('File not available');
+        if (![req.path, ...(req.more ?? [])].every(insideData)) throw new Error('File not available');
         return c.send7plus(str(0), req);
       }
+      case 'pack7plus':
+        if (!insideData(str(0))) throw new Error('File not available');
+        return c.pack7plus(str(0), Number(a[1]));
       case 'sendYapp':
         if (!insideData(str(1))) throw new Error('File not available');
         return c.sendYapp(str(0), str(1));
@@ -425,6 +443,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'alarmTest': return c.alarmTest((a[0] ?? {}) as Parameters<Core['alarmTest']>[0]);
       case 'alarmSilence': return c.alarmSilence();
       case 'rigTune': return c.rigTune((a[0] ?? {}) as Parameters<Core['rigTune']>[0]);
+      case 'tune': return c.tuneCarrier(!!a[0]);
+      case 'setTxGain': return c.setTxGain(Number(a[0]));
       case 'freedvTalk': return c.freedvTalk(!!a[0]);
       case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);
       case 'rttySend': return c.rttySend(str(0));
@@ -457,7 +477,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'mailOutbox': return c.mailOutbox(ids(0), a[1] === 'arrived' ? 'arrived' : 'again');
       case 'mailSync': return c.mailSync(str(0));
       case 'mailSetAuto': return c.mailSetAuto(str(0), !!a[1]);
-      case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
+      case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls, secretsPlain: !secretsEncrypted() };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }
   }
@@ -468,19 +488,6 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
 };
-
-/** Resolve p and return it only if it is inside the data folder. */
-function insideData(p: string): string | null {
-  if (!p) return null;
-  try {
-    const root = fs.realpathSync(dirs.data());
-    const real = fs.realpathSync(p);
-    const rel = path.relative(root, real);
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? real : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The request's body, or an error when it is larger than `max`. */
 function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {

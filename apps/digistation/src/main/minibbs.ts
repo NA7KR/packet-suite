@@ -255,9 +255,9 @@ export class MiniBbs extends EventEmitter {
           st.compressed = true;
           const r = parseRc(raw);
           wire += raw.length;
+          this.keep(st, r.messages.map(m => ({ num: m.num, type: m.ts[0], from: m.from, to: m.to, at: m.at, subject: m.title, bid: m.bid, date: m.created, text: m.text.replace(/\s+$/, '') + '\n', compressed: true })));
           for (const m of r.messages) {
             plain += Buffer.byteLength(m.text, 'latin1');
-            this.keep(st, { num: m.num, type: m.ts[0], from: m.from, to: m.to, at: m.at, subject: m.title, bid: m.bid, date: m.created, text: m.text.replace(/\s+$/, '') + '\n', compressed: true });
             this.feed7plus(s, m.text);
             got++;
           }
@@ -279,7 +279,7 @@ export class MiniBbs extends EventEmitter {
             continue;
           }
           wire += raw.length; plain += raw.length;
-          this.keep(st, { num: n, type: r.ts[0], from: r.from, to: r.to, at: r.at, subject: r.subject, date: listDate(r.date, r.seen), text, compressed: false });
+          this.keep(st, [{ num: n, type: r.ts[0], from: r.from, to: r.to, at: r.at, subject: r.subject, date: listDate(r.date, r.seen), text, compressed: false }]);
           this.feed7plus(s, text);
           got++;
           this.store.save(st);
@@ -299,11 +299,11 @@ export class MiniBbs extends EventEmitter {
     }
   }
 
-  /** Puts a downloaded message in its folder; it is not picked any more. */
-  private keep(st: MailState, m: NewMail) {
-    const id = this.store.add(st.profileId, m);
-    st.got[m.num] = { id, read: false, compressed: m.compressed };
-    st.picks = st.picks.filter(n => n !== m.num);
+  /** Puts downloaded messages in their folders; they are not picked any more. */
+  private keep(st: MailState, list: NewMail[]) {
+    const ids = this.store.addAll(st.profileId, list);
+    list.forEach((m, i) => { st.got[m.num] = { id: ids[i], read: false, compressed: m.compressed }; });
+    st.picks = st.picks.filter(n => !list.some(m => m.num === n));
   }
 
   /** 7PLUS parts and correction files inside downloaded mail go to the collector, like on screen. */

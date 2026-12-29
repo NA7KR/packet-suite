@@ -274,6 +274,9 @@ export class MailStore {
     });
   }
 
+  /** Keeps several messages that came together, written to the disk once: each write on its own can hold up the audio. Gives their ids. */
+  addAll(profileId: string, list: NewMail[]): number[] { return this.all(() => list.map(m => this.add(profileId, m))); }
+
   /** The BBS has answered for a message that was to be killed there: no longer waiting. */
   killDone(profileId: string, num: number) { this.d.prepare('UPDATE copies SET kill = 0 WHERE profile = ? AND num = ?').run(profileId, num); }
   /** The messages waiting to be killed on this BBS. */

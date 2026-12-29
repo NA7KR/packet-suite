@@ -486,16 +486,29 @@ export class Session {
   /**
    * Encodes a file and sends its parts, or only the ones in `parts`, with a head and foot line around each if wanted.
    * With `pauseEvery` it waits for Continue after that many: some BBSs take only a few messages at a time.
+   * The files in `more` follow, all their parts; after a stop none of them is begun.
    */
-  async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number } = {}) {
+  async send7plus(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number; more?: string[] } = {}) {
     if (!this.transport) { this.sys('Not connected.', 'warn'); return; }
     if (this.sending || this.sending7plus) { this.sys('Already sending, wait for it to finish.', 'warn'); return; }
     this.sending7plus = true;
-    try { await this.sendParts(filePath, opts); } finally { this.sending7plus = false; }
+    const files = [filePath, ...(opts.more ?? [])];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        // the count of parts sent begins again with each file, so the wait between two files is made here
+        if (i && opts.pauseEvery && !(await this.pause(`${i} of ${files.length} files sent, next ${path.basename(files[i])}`))) { this.unsent(files.slice(i)); return; }
+        if (!(await this.sendParts(files[i], files.length > 1 ? { ...opts, parts: '' } : opts))) { this.unsent(files.slice(i + 1)); return; }
+      }
+    } finally { this.sending7plus = false; }
   }
 
-  /** The work of send7plus. */
-  private async sendParts(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number }) {
+  /** Says which files of several were not begun. */
+  private unsent(files: string[]) {
+    if (files.length) this.sys(`Not sent at all: ${files.map(f => path.basename(f)).join(', ')}. They are in ${path.dirname(files[0])}.`, 'warn');
+  }
+
+  /** The work of send7plus for one file: false when it was stopped. */
+  private async sendParts(filePath: string, opts: { head?: string; foot?: string; linesPerPart?: number; parts?: string; pauseEvery?: number }): Promise<boolean> {
     const s = this.settings();
     const data = fs.readFileSync(filePath);
     const stat = fs.statSync(filePath);
@@ -515,7 +528,7 @@ export class Session {
         const next = todo.slice(n, n + every);
         const label = `${name}: ${n} of ${todo.length} parts sent, next ${partListText(next)}`;
         this.sys(`${label}. Press Continue when the BBS is ready.`);
-        if (!(await this.pause(label))) { stopped(todo.slice(n)); return; }
+        if (!(await this.pause(label))) { stopped(todo.slice(n)); return false; }
       }
       const vars: Record<string, string> = {
         O: name, N: part.fileName.toUpperCase(), P: String(part.part), Q: String(part.parts), C: s.mycall,
@@ -526,9 +539,10 @@ export class Session {
       if (head.length && head[head.length - 1] === '') head.pop();
       if (foot.length && foot[foot.length - 1] === '') foot.pop();
       await this.sendBulk([...head, ...part.lines, ...foot], `${name} part ${part.part}/${part.parts}`);
-      if (this.cancelSend || !this.transport) { stopped(todo.slice(n)); return; }
+      if (this.cancelSend || !this.transport) { stopped(todo.slice(n)); return false; }
     }
     this.sys(some ? `✔ ${name}: part${todo.length > 1 ? 's' : ''} ${partListText(todo)} of ${total} sent.` : `✔ ${name} sent.`);
+    return true;
   }
 
   /** Send a text file (a 7PLUS .err or .cor) as one message, line by line. */
