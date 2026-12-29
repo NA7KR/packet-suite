@@ -26,6 +26,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { SharedAccounts } from './accounts';
+import { hashPasswordSync, signIn } from '@na7kr/packet-common/dist/access';
 
 /** Private, bulletin or NTS traffic. */
 export type MsgType = 'P' | 'B' | 'T';
@@ -362,18 +363,14 @@ export class Store {
   deleteUser(call: string) { this.db.prepare(`DELETE FROM users WHERE call = ?`).run(call.toUpperCase()); }
 
   /** What is stored instead of a password: scrypt with its own salt. The other apps read the same form. */
-  static hashPassword(pw: string): string {
-    const salt = crypto.randomBytes(16);
-    const h = crypto.scryptSync(pw, salt, 32);
-    return `scrypt$${salt.toString('hex')}$${h.toString('hex')}`;
-  }
+  static hashPassword(pw: string): string { return hashPasswordSync(pw); }
 
-  /** Is this the password? */
-  static checkPassword(stored: string, pw: string): boolean {
-    const [kind, salt, hash] = stored.split('$');
-    if (kind !== 'scrypt' || !salt || !hash) return false;
-    const h = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 32);
-    return crypto.timingSafeEqual(h, Buffer.from(hash, 'hex'));
+  /**
+   * Is this the user's password? Gives what is kept for them now, '' when it is wrong. An old one that is too easy to
+   * guess is kept again, stronger.
+   */
+  signIn(call: string, stored: string, pw: string): Promise<string> {
+    return signIn(stored, pw, () => this.getUser(call)?.password, password => { this.updateUser(call, { password, must_change: this.getUser(call)?.must_change }); });
   }
 
   // ------------------------------------------------------------ white pages

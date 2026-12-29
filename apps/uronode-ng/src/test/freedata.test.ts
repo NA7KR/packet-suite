@@ -32,6 +32,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -71,7 +72,7 @@ function fakeFreedata(cmdPort: number) {
   return { f, say, air, until, close: () => { c.close(); d.close(); f.cmd?.destroy(); f.data?.destroy(); } };
 }
 
-const FPORT = 41400 + Math.floor(Math.random() * 50) * 2;
+const FPORT = testPorts();
 const F = fakeFreedata(FPORT);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-fd-'));
 const c = defaultConfig();

@@ -34,6 +34,7 @@ import { spotCountries, cleanCountries, countryMatch, countryList } from '../cou
 import { compile } from '../filter';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 cty.load(path.join(__dirname, '..', '..', 'data-default', 'cty.dat'));
 
@@ -111,7 +112,7 @@ test('telnet by_dxcc agrees with the web filter for skimmer spotters', () => {
 // ---------------------------------------------------------------- the web API
 
 process.env.DXC_QUIET = '1';
-const PORT = 18990 + Math.floor(Math.random() * 9);
+const PORT = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcctyf-'));
 const cfg = defaultConfig();
 cfg.node.call = 'AA7WB-2';

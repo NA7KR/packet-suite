@@ -18,9 +18,72 @@
  */
 /*
  * Part of : Shared code
- * Purpose : Wrong passwords lock an address out for a while, and secrets in the settings do not go to the browser.
+ * Purpose : Checking a password, wrong ones lock an address out for a while, and secrets in the settings do not go to
+ *           the browser.
  */
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, o: crypto.ScryptOptions) => Promise<Buffer>;
+
+/**
+ * How much work a password costs, for us and for somebody who tries to guess it from a stolen file. To make it stronger,
+ * raise N (twice as much each time): old passwords stay good and are kept again with the new cost at the next sign-in.
+ * Versions up to 0.1.35 can only read passwords with the cost 16384,8,1.
+ */
+export const COST = { N: 16384, r: 8, p: 1 };
+
+/** The cost for scrypt, with the memory it needs. */
+const options = (c: typeof COST): crypto.ScryptOptions => ({ ...c, maxmem: 256 * c.N * c.r });
+/** What is kept: scrypt$salt$hash$N,r,p */
+const form = (salt: Buffer, hash: Buffer) => `scrypt$${salt.toString('hex')}$${hash.toString('hex')}$${COST.N},${COST.r},${COST.p}`;
+
+/** What is kept in place of a password, with a new salt. The program goes on meanwhile. */
+export async function hashPassword(pw: string): Promise<string> {
+  const salt = crypto.randomBytes(16);
+  return form(salt, await scrypt(pw, salt, 32, options(COST)));
+}
+
+/** The same, but everything waits for it (some 40 ms): for the start of a program and the command line. */
+export function hashPasswordSync(pw: string): string {
+  const salt = crypto.randomBytes(16);
+  return form(salt, crypto.scryptSync(pw, salt, 32, options(COST)));
+}
+
+/** Take a kept password apart; null when it is none. Without a cost it is from 0.1.35 or before: 16384,8,1. */
+function parse(stored: string): { salt: Buffer; hash: Buffer; cost: typeof COST } | null {
+  const [kind, salt, hash, cost = '16384,8,1'] = String(stored ?? '').split('$');
+  const c = /^(\d{1,7}),(\d{1,2}),(\d{1,2})$/.exec(cost);
+  if (kind !== 'scrypt' || !salt || !/^([0-9a-f]{2}){16,64}$/i.test(hash ?? '') || !c) return null;
+  const [N, r, p] = c.slice(1).map(Number);
+  // N must be a power of two; the upper limits keep a damaged entry from taking all the memory
+  if (N < 2 || (N & (N - 1)) !== 0 || N > 1 << 20 || r < 1 || r > 16 || p < 1 || p > 16) return null;
+  return { salt: Buffer.from(salt, 'hex'), hash: Buffer.from(hash, 'hex'), cost: { N, r, p } };
+}
+
+/**
+ * Is this the password? `stored` is what hashPassword() gave. The work (some 40 ms) is done beside the program, so links
+ * and other users do not wait for it. Because of that others can get in between: count the try with LoginLimit.fail()
+ * before asking, and take it back with ok().
+ */
+export async function checkPassword(stored: string, pw: string): Promise<boolean> {
+  const k = parse(stored);
+  return !!k && crypto.timingSafeEqual(await scrypt(pw, k.salt, k.hash.length, options(k.cost)), k.hash);
+}
+
+/**
+ * The check at a sign-in. Gives what is kept for the user now, '' when the password is wrong. One that was kept with less
+ * work than COST is kept again with `save`, unless it was changed meanwhile (`now` reads what is kept).
+ */
+export async function signIn(stored: string, pw: string, now: () => string | undefined, save: (hash: string) => void): Promise<string> {
+  if (!await checkPassword(stored, pw)) return '';
+  const c = parse(stored)!.cost;
+  if (c.N * c.r * c.p >= COST.N * COST.r * COST.p) return stored;
+  const hash = await hashPassword(pw);
+  if (now() !== stored) return stored;
+  save(hash);
+  return now() ?? hash;
+}
 
 /** Counts wrong passwords and says when it is enough. One for each program is right: all its logins share it. */
 export class LoginLimit {
@@ -31,6 +94,7 @@ export class LoginLimit {
   /**
    * What to count by: the address. People who come through the node on this computer, or on the radio, all have the
    * same one, so there the callsign counts too; one of them must not lock out the others.
+   * `addr` is the address with its port: taking the port off twice would cut the end off an IPv6 address.
    */
   static key(addr: string, call: string, telnet = true): string {
     const ip = hostOf(addr);

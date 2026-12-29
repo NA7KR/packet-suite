@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defaultConfig } from '../config';
 import { hrdFrame, hrdUnframe } from '../transports/ptt';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 /** Wait. */
 export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -44,7 +45,7 @@ export class FakeRig {
   tx = false;
   mute: string[] = [];
   refuse: string[] = [];
-  port = 0;
+  readonly port = testPorts();
   private srv: net.Server | null = null;
   private socks = new Set<net.Socket>();
 
@@ -54,7 +55,6 @@ export class FakeRig {
   async up() {
     this.srv = net.createServer(s => this.accept(s));
     await new Promise<void>(r => this.srv!.listen(this.port, '127.0.0.1', () => r()));
-    this.port = (this.srv.address() as net.AddressInfo).port;
   }
   /** Every connection breaks. */
   drop() { for (const s of this.socks) s.destroy(); }
@@ -92,7 +92,7 @@ export class FakeRig {
 
 /** VARA: a command port and the data port after it. It says OK to everything. */
 export class FakeVara {
-  port = 41500 + Math.floor(Math.random() * 500) * 2;
+  port = testPorts();
   private cmd: net.Socket | null = null;
   private socks: net.Socket[] = [];
   private srv: net.Server[] = [];

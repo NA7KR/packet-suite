@@ -34,6 +34,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
 import { bucketsFor } from '@na7kr/packet-common/dist/stats';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -45,7 +46,7 @@ test('bucket labels for each range', () => {
   assert.deepEqual(bucketsFor('years', now, 2025).keys, ['2025', '2026']);
 });
 
-const WEB = 18700 + Math.floor(Math.random() * 80);
+const WEB = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-stats-'));
 const c = defaultConfig();
 c.node.call = 'TEST-3'; c.node.alias = 'TST'; c.node.sysopCall = 'TEST';

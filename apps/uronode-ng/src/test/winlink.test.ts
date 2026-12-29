@@ -37,6 +37,7 @@ import { defaultConfig, Config } from '../config';
 import { Channel } from '../channel';
 import { Ax25Channel } from '../channels';
 import { boot } from '../main';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 /** A station at the gateway: push() is what it sends, all() what it gets. */
 class Pipe extends Channel {
@@ -167,8 +168,9 @@ test('an AX.25 station connects to the gateway call on another node and reaches 
     fs.writeFileSync(path.join(d, 'uronode.json'), JSON.stringify(c));
     return boot(d, () => {});
   };
-  const G = mk('TEST-3', 41201, 'TEST-4', 41202, true);
-  const U = mk('TEST-4', 41202, 'TEST-3', 41201, false);
+  const P1 = testPorts(), P2 = P1 + 1;
+  const G = mk('TEST-3', P1, 'TEST-4', P2, true);
+  const U = mk('TEST-4', P2, 'TEST-3', P1, false);
   t.after(async () => { await Promise.all([G.stop(), U.stop()]); cms.srv.close(); });
   await until(() => G.node.stack.ports.get('udp')!.up && U.node.stack.ports.get('udp')!.up, 5000, 'ports');
   const link = await U.node.stack.connect('udp', 'W1AW-7', 'TEST-10');

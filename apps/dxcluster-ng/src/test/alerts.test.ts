@@ -36,6 +36,7 @@ import { Store } from '../db';
 import { spotMode } from '../mode';
 import { callMatches, WatchService } from '../watch';
 import { cty } from '../prefix';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
 cty.load(path.join(__dirname, '..', '..', 'data-default', 'cty.dat'));
@@ -87,7 +88,7 @@ const web = http.createServer((req, res) => {
   req.on('data', d => { b += d; });
   req.on('end', () => { posts.push({ url: req.url ?? '', body: b, title: req.headers.title as string }); res.end('ok'); });
 });
-const SMTP = 18700 + Math.floor(Math.random() * 50), HOOK = SMTP + 60, WEB = SMTP + 120;
+const SMTP = testPorts(), HOOK = SMTP + 1, WEB = SMTP + 2;
 smtp.listen(SMTP, '127.0.0.1');
 web.listen(HOOK, '127.0.0.1');
 

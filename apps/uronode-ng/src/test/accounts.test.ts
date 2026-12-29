@@ -28,10 +28,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { SharedAccounts } from '../accounts';
 import { Store } from '../store';
+import { checkPassword } from '@na7kr/packet-common/dist/access';
 
 process.env.URO_QUIET = '1';
 
-test('one password for all apps, and which apps each call may use', () => {
+test('one password for all apps, and which apps each call may use', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-acc-'));
   const file = path.join(dir, 'accounts.db');
   const bbs = new SharedAccounts(file, 'bbs');
@@ -46,28 +47,28 @@ test('one password for all apps, and which apps each call may use', () => {
   assert.equal(node.getUser('W1AW'), undefined);
 
   // the node gets ticked from the BBS page: the node now sees the account, with must-change
-  SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'W1AW', apps: ['bbs', 'node'] }, 'N0SYS', Store.hashPassword);
+  await SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'W1AW', apps: ['bbs', 'node'] }, 'N0SYS');
   const u = node.getUser('W1AW')!;
-  assert.ok(Store.checkPassword(u.password, 'first-pw'));
+  assert.ok(await checkPassword(u.password, 'first-pw'));
   assert.equal(u.mustChange, true);
 
   // the user changes their password on the node: the BBS has it too
   node.updateUser('W1AW', { password: Store.hashPassword('second-pw'), mustChange: false });
-  assert.ok(Store.checkPassword(bbs.get('W1AW')!.password, 'second-pw'));
+  assert.ok(await checkPassword(bbs.get('W1AW')!.password, 'second-pw'));
   assert.equal(bbs.get('W1AW')!.mustChange, false);
 
   // a node-only user is not on the BBS
-  SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'K1ABC', apps: ['node'], password: 'node-only' }, 'N0SYS', Store.hashPassword);
+  await SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'K1ABC', apps: ['node'], password: 'node-only' }, 'N0SYS');
   assert.equal(bbs.mayUse('K1ABC'), false);
-  assert.ok(Store.checkPassword(node.getUser('K1ABC')!.password, 'node-only'));
+  assert.ok(await checkPassword(node.getUser('K1ABC')!.password, 'node-only'));
   assert.equal(bbs.passwordFor('K1ABC').password, '');
 
   // a sysop cannot untick their own app
-  const r = SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'N0SYS', apps: ['node'] }, 'N0SYS', Store.hashPassword);
+  const r = await SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'N0SYS', apps: ['node'] }, 'N0SYS');
   assert.equal(r.code, 400);
 
   // taking the node away stops node sign-ins
-  SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'W1AW', apps: ['bbs'] }, 'N0SYS', Store.hashPassword);
+  await SharedAccounts.api(bbs, 'bbs', 'POST', ['accounts'], { call: 'W1AW', apps: ['bbs'] }, 'N0SYS');
   assert.equal(node.getUser('W1AW')!.password, '');
 
   node.close(); bbs.close();

@@ -29,6 +29,7 @@ import { SharedAccounts, baseOf } from './accounts';
 import { bandOf } from './bands';
 import { spotMode } from './mode';
 import { cty } from './prefix';
+import { hashPasswordSync, signIn } from '@na7kr/packet-common/dist/access';
 
 /** U user, S DXSpider node, R AR-Cluster, C CLX, L CC Cluster, A AK1A/other node, W web */
 export type UserSort = 'U' | 'S' | 'R' | 'C' | 'L' | 'A';
@@ -276,18 +277,14 @@ export class Store {
   }
 
   /** What is kept in place of the password: scrypt with its own salt. */
-  static hashPassword(pw: string): string {
-    const salt = crypto.randomBytes(16);
-    return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(pw, salt, 32).toString('hex')}`;
-  }
+  static hashPassword(pw: string): string { return hashPasswordSync(pw); }
 
-  /** Is this the password? Compared in constant time. */
-  static checkPassword(stored: string, pw: string): boolean {
-    const [kind, salt, hash] = stored.split('$');
-    if (kind !== 'scrypt' || !salt || !hash) return false;
-    const want = Buffer.from(hash, 'hex');
-    const got = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), want.length);
-    return crypto.timingSafeEqual(got, want);
+  /**
+   * Is this the user's password? Gives what is kept for them now, '' when it is wrong. An old one that is too easy to
+   * guess is kept again, stronger.
+   */
+  signIn(call: string, stored: string, pw: string): Promise<string> {
+    return signIn(stored, pw, () => this.getUser(call)?.password, password => { this.updateUser(call, { password, must_change: this.getUser(call)?.must_change }); });
   }
 
   // ------------------------------------------------------------ spots

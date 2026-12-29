@@ -116,7 +116,7 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
         bus.warn('login', `${s.call} has no password (telnet ${s.from})`);
         return false;
       }
-      const lock = LoginLimit.key(ip, Store.base(s.call));
+      const lock = LoginLimit.key(s.from, Store.base(s.call));
       if (wrong.blocked(lock)) { s.say(LOCKED_OUT); return false; }
       ch.write('Password: ');
       ch.echo(false);
@@ -124,8 +124,10 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
       ch.echo(true);
       ch.write('\n');
       if (pw === null) return false;
-      if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw)) {
-        wrong.fail(lock);
+      // counted before the check, for those that come during it
+      const may = !wrong.blocked(lock);
+      if (may) wrong.fail(lock);
+      if (!may || !await node.store.signIn(s.call, u.password, pw)) {
         await new Promise(r => setTimeout(r, 1500));
         s.say('Invalid or incorrect password...');
         bus.warn('login', `wrong password for ${s.call} from ${s.from}`);

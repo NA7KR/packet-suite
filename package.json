@@ -1,7 +1,7 @@
 {
   "name": "packet-suite",
   "private": true,
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "NA7KR packet suite: FBB-NG (BBS), URONode-NG (node), DXCluster-NG (DX cluster) and Chat-NG (chat)",
   "workspaces": [
     "packages/common",
@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "build": "npm run build -w @na7kr/packet-common && npm run build -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
-    "test": "npm run build -w @na7kr/packet-common && npm test -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
+    "test": "npm test -w @na7kr/packet-common && npm test -w @na7kr/packet-setup -w fbb-ng -w uronode-ng -w dxcluster-ng -w chat-ng",
     "digistation:install": "npm --prefix apps/digistation ci && node apps/digistation/node_modules/electron/install.js",
     "digistation:build": "npm --prefix apps/digistation run build",
     "digistation:test": "npm --prefix apps/digistation test",

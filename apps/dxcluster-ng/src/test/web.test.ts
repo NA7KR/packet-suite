@@ -31,9 +31,11 @@ import path from 'node:path';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../db';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
+import { checkPassword } from '@na7kr/packet-common/dist/access';
 
 process.env.DXC_QUIET = '1';
-const PORT = 18900 + Math.floor(Math.random() * 90);
+const PORT = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcweb-'));
 const cfg = defaultConfig();
 cfg.node.call = 'AA7WB-2';
@@ -79,7 +81,7 @@ test('users sign in, change a temporary password, and only reach their own pages
   assert.equal((await u.call('POST', '/api/password', { old: 'temp-1234', new: 'short' })).status, 400);
   assert.equal((await u.call('POST', '/api/password', { old: 'temp-1234', new: 'my-own-pass' })).status, 200);
   assert.equal(N.node.store.getUser('K7NEW')!.must_change, 0);
-  assert.ok(Store.checkPassword(N.node.store.getUser('K7NEW')!.password, 'my-own-pass'));
+  assert.ok(await checkPassword(N.node.store.getUser('K7NEW')!.password, 'my-own-pass'));
 
   // now a normal user: spots, account and posting yes; sysop pages no
   assert.equal((await u.call('GET', '/api/spots')).status, 200);
