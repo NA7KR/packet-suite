@@ -116,6 +116,7 @@ const api: PacketApi = {
   continueSending: id => call('continueSending', id),
   send: (id, text) => call('send', id, text),
   send7plus: (id, req) => call('send7plus', id, req),
+  pack7plus: (p, lines) => call('pack7plus', p, lines),
   sendYapp: (id, p) => call('sendYapp', id, p),
   fileInfo: p => call('fileInfo', p),
   transfers: () => call('transfers'),

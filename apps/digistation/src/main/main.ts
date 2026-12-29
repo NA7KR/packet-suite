@@ -260,6 +260,7 @@ ipcMain.handle('session:send', (_e, id: string, text: string) => core.send(id, t
 ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => core.send7plus(id, req));
 ipcMain.handle('session:sendYapp', (_e, id: string, p: string) => core.sendYapp(id, p));
 ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(p));
+ipcMain.handle('7plus:pack', (_e, p: string, lines: number) => core.pack7plus(p, lines));
 ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
 ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));

@@ -328,6 +328,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .modal label.check input { width: auto; }
 .modal .note { color: var(--faint); font-size: 12px; font-weight: 400; }
 .modal .note.bad { color: var(--err); }
+.send-fit { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--err); border-radius: 8px; font-size: 13px; }
+.send-fit .row { flex-wrap: wrap; }
+#send-dialog [hidden] { display: none; }
 .modal .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .modal .kinds button { padding: 8px 4px; font-size: 12.5px; }
 .modal .kinds button.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }

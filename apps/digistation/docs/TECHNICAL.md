@@ -306,6 +306,7 @@ are screens in `src/renderer`.
 | [main/yapp.ts](../src/main/yapp.ts) | YAPP file transfer, both ways. | `session` | `yapp-repeat.test`, `yapp-size.test`, `yapp.test` |
 | [main/collector.ts](../src/main/collector.ts) | Picks 7PLUS parts out of a connection's text. | `core`, `minibbs`, `session` | `mail.test`, `sevenplus.test` |
 | [main/sevenplus.ts](../src/main/sevenplus.ts) | 7PLUS files: joining parts, error reports and corrections. | `collector`, `core`, `session` | `mail.test`, `sevenplus.test` |
+| [main/pack7plus.ts](../src/main/pack7plus.ts) | Zips a file that is too big for 7PLUS, and splits the zip when it still is. | `core` | `pack7plus.test` |
 | [main/codec7plus.ts](../src/main/codec7plus.ts) | Hands on the shared 7PLUS codec (packages/common). | `sevenplus` | – |
 | [main/lzhuf.ts](../src/main/lzhuf.ts) | Hands on the shared LZHUF compression (packages/common). | `minibbs` | `mail.test` |
 
@@ -492,6 +493,7 @@ are screens in `src/renderer`.
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
 | [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
+| [shared/fit7plus.ts](../src/shared/fit7plus.ts) | Whether a file fits in 7PLUS, and how much there is to send. | `pack7plus`, `app` | `pack7plus.test` |
 | [shared/partlist.ts](../src/shared/partlist.ts) | Which parts of a 7PLUS file to send, as the user types them: "1-2, 5". | `session`, `app` | `sendparts.test` |
 | [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `mailfile.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
