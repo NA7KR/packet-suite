@@ -20,6 +20,18 @@ The newest release is first. Each release lists what's new, what was fixed, and 
 - Every test has ports of its own, so all apps can be tested at the same time. GitHub runs all tests on Linux and Windows for each
   pull request. `npm test` now also tests `packages/common`.
 
+### Tested with
+- All suite tests on Windows and Debian: shared code 8, setup 22, FBB-NG 109, URONode-NG 136 (6 of them only on Windows),
+  DXCluster-NG 52, Chat-NG 26.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated, passwords from before still good, cluster and chat
+  links, mail each way, a password changed in one app and used in the others, on the web and over telnet.
+- On both: 60 wrong passwords at the same moment on each web page: five are checked, then the address is locked out, and the right
+  password works again after 10 minutes. The same with 12 at a time on each telnet port, up to the lock-out.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.35.
+
+### Known issues
+- The telnet lock-out for IPv6 was tested on Debian only.
+
 ## 0.1.35 — pre-release beta — 2026-12-24
 
 ### Added
