@@ -22,6 +22,7 @@
  */
 import type { AppInfo, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
 import { parsePartList, partListText } from '../shared/partlist.js';
+import { MAX_LINES, MAX_PARTS, RATES, charsToSend, linesToFit, mostBytes, partCount, roughTime } from '../shared/fit7plus.js';
 import { PSK_KEYBOARD_MODES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
 
@@ -873,6 +874,8 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const d: SendDestination = { ...(recents.find(r => !raw || r.type === 'SP') ?? recents[0] ?? { type: 'SP', to: settings.mycall, at: '', title: '7+ %O %P/%Q', linesPerPart: 60 }) };
   if (raw) { d.type = 'SP'; d.title = '%N'; }
   let file: PickedFile | null = rawFile ?? null;
+  /** the zip made from it when it was too big, in one or more files */
+  let pieces: PickedFile[] = [];
 
   const fileLabel = h('span', { class: 'note' }, 'No file chosen');
   const typeBox = h('div', { class: 'kinds three' });
@@ -884,6 +887,13 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   const pause = h('input', { type: 'number', min: 0, max: 999, placeholder: 'no pause' }) as HTMLInputElement;
   const preview = h('pre', { class: 'send-preview' });
   const partsNote = h('span', { class: 'note' });
+  const allNote = h('span', { class: 'note' });
+  const fitText = h('span', {});
+  const linesBtn = h('button', { type: 'button', onclick: () => { lpp.value = String(linesToFit(file!.size)); update(); } }) as HTMLButtonElement;
+  const zipBtn = h('button', { type: 'button', onclick: () => void zipIt() }, 'Zip it, split if needed') as HTMLButtonElement;
+  const fitBox = h('div', { class: 'full send-fit' }, fitText, h('div', { class: 'row' }, linesBtn, zipBtn));
+  const which = h('select', { onchange: () => { only.value = ''; update(); } }) as HTMLSelectElement;
+  const whichField = field('Files to send', which, 'full', 'The other station needs all of them: 7-Zip opens the one that ends in .001 and takes the rest');
   const sendBtn = h('button', { type: 'submit', class: 'primary' }, 'Send') as HTMLButtonElement;
   const destFields = h('div', { class: 'dest full' },
     field('To', to), field('@ BBS', at), field('Title', title, 'full', '%O file name · %P part · %Q of parts'));
@@ -904,7 +914,30 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
     d.title = title.value; d.linesPerPart = Math.min(512, Math.max(10, Number(lpp.value) || 60));
     d.pauseEvery = Math.min(999, Math.max(0, Math.floor(Number(pause.value) || 0)));
   };
-  const parts = () => file ? Math.max(1, Math.ceil(file.size / (d.linesPerPart * 62))) : 0;
+  /** What goes: the file, or the zip made from it (all its files, or the one chosen). */
+  const going = () => !file ? [] : !pieces.length ? [file] : which.value ? [pieces[Number(which.value) - 1]] : pieces;
+  /** Zips the file; the pieces take its place. */
+  const zipIt = async () => {
+    const was = file!;
+    read();
+    zipBtn.disabled = true; zipBtn.textContent = 'Zipping…';
+    try {
+      const made = await api.pack7plus(was.path, d.linesPerPart);
+      if (file === was) {
+        pieces = made;
+        which.replaceChildren(h('option', { value: '' }, `All ${made.length}, one after the other`), ...made.map((p, i) => h('option', { value: i + 1 }, `Only ${p.name}`)));
+        only.value = '';
+      }
+    } catch (e) { toast(`Zip failed: ${(e as Error).message}`, 'err'); }
+    zipBtn.disabled = false; zipBtn.textContent = 'Zip it, split if needed';
+    update();
+  };
+  /** The file's name and size, and what was made from it. */
+  const showFile = () => {
+    const bytes = (n: number) => `${n.toLocaleString()} bytes`;
+    fileLabel.textContent = !file ? 'No file chosen' : `${file.name} · ${bytes(file.size)}`
+      + (pieces.length ? ` → ${pieces.length === 1 ? pieces[0].name : `zip in ${pieces.length} files`} · ${bytes(pieces.reduce((a, p) => a + p.size, 0))}` : '');
+  };
   /** The lines sent before and after each part. */
   const headFoot = () => {
     if (d.type === 'custom') return { head: settings.sevenPlusHead, foot: settings.sevenPlusFoot };
@@ -913,14 +946,30 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   /** Shows how many parts it makes and what the BBS will get. */
   const update = () => {
     read();
-    const n = raw ? 1 : parts();
+    const list = going(), now = list[0], n = raw ? 1 : now ? partCount(now.size, d.linesPerPart) : 0;
     let chosen = [1], wrong = '';
-    if (!raw && file) try { chosen = parsePartList(only.value, n); } catch (e) { wrong = (e as Error).message; }
-    only.setCustomValidity(wrong);
+    const tooBig = !raw && list.some(f => partCount(f.size, d.linesPerPart) > MAX_PARTS);
+    showFile();
+    whichField.hidden = pieces.length < 2;
+    only.disabled = list.length > 1;
+    fitBox.hidden = !tooBig;
+    if (tooBig) {
+      const more = pieces.length ? null : linesToFit(file!.size);
+      fitText.textContent = more || pieces.length ? `Too big with ${d.linesPerPart} lines per part: 7PLUS allows ${MAX_PARTS} parts, this makes ${partCount(Math.max(...list.map(f => f.size)), d.linesPerPart)}.`
+        : `Too big for 7PLUS, which carries ${mostBytes(MAX_LINES).toLocaleString()} bytes at most. It can go zipped, in more files if needed. YAPP (⇡ YAPP) sends it whole, if the BBS has it.`;
+      linesBtn.hidden = !more;
+      linesBtn.textContent = `Use ${more} lines per part`;
+      wrong = 'too many parts';
+    }
+    if (!raw && now && !tooBig) try { chosen = parsePartList(only.value, n); } catch (e) { wrong = (e as Error).message; }
+    only.setCustomValidity(tooBig ? '' : wrong);
     partsNote.classList.toggle('bad', !!wrong);
-    partsNote.textContent = wrong ? wrong : raw ? 'one message' : file ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each${chosen.length < n ? `; sends ${partListText(chosen)}` : ''}` : '';
+    partsNote.textContent = wrong ? wrong : raw ? 'one message' : list.length > 1 ? `${list.reduce((a, f) => a + partCount(f.size, d.linesPerPart), 0)} parts in ${list.length} files, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each` : now ? `${n} part${n > 1 ? 's' : ''}, about ${Math.round(d.linesPerPart * 69 / 1024 * 10) / 10} KB each${chosen.length < n ? `; sends ${partListText(chosen)}` : ''}` : '';
     const { head, foot } = headFoot();
-    const name = file?.name ?? 'FILE.JPG';
+    // the parts chosen of one file count for their share
+    const chars = list.reduce((a, f) => a + charsToSend(f.size, d.linesPerPart, head.length + foot.length + 2), 0) * (list.length === 1 && n ? chosen.length / n : 1);
+    allNote.textContent = raw || !now || wrong ? '' : `About ${chars < 1e6 ? `${Math.ceil(chars / 1000)} KB` : `${(chars / 1e6).toFixed(1)} MB`} to send. Very roughly ${RATES.map(r => `${roughTime(chars / r.cps)} at ${r.name}`).join(', ')}; much less over the internet.`;
+    const name = now?.name ?? 'FILE.JPG';
     const sub = (s: string) => s.replace(/%([ONPQC%])/g, (_, k) => ({ O: name, N: name.toUpperCase(), P: String(chosen[0]), Q: String(n || 1), C: settings.mycall, '%': '%' } as Record<string, string>)[k]);
     const body = raw ? `  … ${name} …` : `  … 7PLUS part ${chosen[0]} of ${n || '?'} …`;
     preview.textContent = `${sub(head)}\n${body}\n${sub(foot)}`.replace(/^\n/, '');
@@ -931,14 +980,13 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   /** Chooses the file. */
   const pick = async () => {
     const f = await api.pickFile('Send file as 7PLUS');
-    if (f) { file = f; fileLabel.textContent = `${f.name} · ${f.size.toLocaleString()} bytes`; update(); }
+    if (f) { file = f; pieces = []; which.replaceChildren(); update(); }
   };
 
   const recentRow = recents.length ? h('div', { class: 'recents full' },
     h('span', { class: 'note' }, 'Recent:'),
     ...recents.map(r => h('button', { type: 'button', class: 'chip', onclick: () => { Object.assign(d, r); if (raw) d.title = '%N'; fill(); } }, destLabel(r)))) : null;
 
-  if (file) fileLabel.textContent = `${file.name} · ${file.size.toLocaleString()} bytes`;
   const form = h('form', { method: 'dialog' },
     h('h2', {}, raw ? `Send ${file!.name}` : 'Send file as 7PLUS'),
     h('div', { class: 'body' },
@@ -946,11 +994,14 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
       raw ? h('div', { class: 'full note' }, file!.name.toLowerCase().endsWith('.err')
         ? 'Send this to the station that sent the file. Their 7PLUS makes a correction (.cor) from it; when that arrives, it is applied automatically.'
         : 'This correction file repairs the other station\'s copy. Send it to whoever sent you the error report.') : null,
+      raw ? null : fitBox,
+      raw ? null : whichField,
       recentRow,
       field('Send as', typeBox, 'full'),
       destFields,
       raw ? null : field('Lines per part', lpp, '', '60 ≈ 4 KB messages'),
       raw ? null : h('label', {}, 'Parts', partsNote),
+      raw ? null : h('div', { class: 'full' }, allNote),
       raw ? null : field('Send parts', only, '', 'Empty = all. For example 1-2 now, and 3-4 later with the same lines per part'),
       raw ? null : field('Pause after', pause, '', 'parts, then wait for Continue. Empty = no pause'),
       field('Each part is sent as', preview, 'full'),
@@ -962,7 +1013,8 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     read();
-    if (!file) return;
+    const list = going();
+    if (!list.length) return;
     const { head, foot } = headFoot();
     dlg.close();
     if (!raw) {
@@ -972,7 +1024,7 @@ async function openSendDialog(sessionId: string, rawFile?: PickedFile) {
       settings.recentSends = [dest, ...recents.filter(r => key(r) !== key(dest))].slice(0, 8);
       settings = await api.saveSettings(settings);
     }
-    api.send7plus(sessionId, { path: file.path, head, foot, linesPerPart: d.linesPerPart, raw, parts: only.value, pauseEvery: d.pauseEvery })
+    api.send7plus(sessionId, { path: list[0].path, more: list.slice(1).map(f => f.path), head, foot, linesPerPart: d.linesPerPart, raw, parts: only.value, pauseEvery: d.pauseEvery })
       .catch(err => toast(`Send 7PLUS failed: ${err.message ?? err}`, 'err'));
   });
   dlg.replaceChildren(form);

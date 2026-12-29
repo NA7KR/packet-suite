@@ -387,9 +387,12 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'send': return c.send(str(0), str(1));
       case 'send7plus': {
         const req = a[1] as Parameters<Core['send7plus']>[1];
-        if (!insideData(req.path)) throw new Error('File not available');
+        if (![req.path, ...(req.more ?? [])].every(insideData)) throw new Error('File not available');
         return c.send7plus(str(0), req);
       }
+      case 'pack7plus':
+        if (!insideData(str(0))) throw new Error('File not available');
+        return c.pack7plus(str(0), Number(a[1]));
       case 'sendYapp':
         if (!insideData(str(1))) throw new Error('File not available');
         return c.sendYapp(str(0), str(1));

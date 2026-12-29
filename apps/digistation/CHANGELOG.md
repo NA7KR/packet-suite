@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **A file that is too big for 7PLUS** is now said to be so before you press Send, and the form helps: *Use … lines per part* when that is
+  enough, or **Zip it, split if needed**. The zip goes in files like `photo.zip.001` and `photo.zip.002`, all of them one after the other
+  or one at a time. The other station opens the first with 7-Zip.
+- **⇡ Send 7PLUS** shows how much there is to send and very roughly how long it takes.
+
 ### Changed
 - **Passwords on Linux:** without a keyring (GNOME Keyring or KWallet) DigiStation cannot encrypt passwords and keys. The settings now
   say so beside each field, instead of "Stored encrypted".

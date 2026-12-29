@@ -757,6 +757,16 @@ order, over different sessions, or across restarts; two files with the same 7PLU
   *Pause after* is remembered with the destination, so look at it before the next file. *Send parts* starts empty each time.
   To send the rest on another day, choose the same file and the same lines per part. **Stop** ends a pause without sending
   the rest, and the terminal says which parts did not go.
+- **A file that is too big.** 7PLUS allows 255 parts, so the most one file can have depends on the lines per part: 948,600 bytes with
+  60 lines, 8,094,720 with 512. The send form says when a file is over it, and offers:
+  - **Use … lines per part**, when more lines are enough. The messages get longer; not every BBS takes long ones.
+  - **Zip it, split if needed.** The file is zipped. If the zip is still too big it is cut in files that fit: `photo.zip.001`,
+    `photo.zip.002` … *Files to send* sends all of them one after the other, or only one. They stay in `7plus/outgoing`.
+
+  The other station needs all the files in one folder. 7-Zip opens the one that ends in `.001` and takes the rest; without 7-Zip,
+  `copy /b photo.zip.001+photo.zip.002 photo.zip` on Windows or `cat photo.zip.* > photo.zip` on Linux makes the zip. Pictures (JPG)
+  and videos hardly get smaller in a zip.
+- The form also shows how much there is to send and very roughly how long it takes.
 - BBS paging prompts in the middle of a part stay visible, so you can answer them.
 
 The 7PLUS format is by Axel Bauda, DG1BBQ. DigiStation's codec (`src/main/codec7plus.ts`, shared with the NA7KR

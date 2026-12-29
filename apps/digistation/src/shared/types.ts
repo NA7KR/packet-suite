@@ -1189,6 +1189,8 @@ export interface PickedFile { path: string; name: string; size: number }
 /** A file to send, with the lines around each part. */
 export interface SendRequest {
   path: string; head: string; foot: string; linesPerPart: number; raw?: boolean;
+  /** files that follow it, sent the same way: the other pieces of a split zip. All parts of each go */
+  more?: string[];
   /** which parts, like "1-2, 5" (shared/partlist.ts); empty = all */
   parts?: string;
   /** wait for Continue after this many parts; 0 = send them all */
@@ -1314,6 +1316,8 @@ export interface PacketApi {
   send(id: string, text: string): Promise<void>;
   pickFile(title: string): Promise<PickedFile | null>;
   send7plus(id: string, req: SendRequest): Promise<void>;
+  /** zips a file that is too big for 7PLUS, split in files that fit with this many lines per part */
+  pack7plus(path: string, linesPerPart: number): Promise<PickedFile[]>;
   /** send a file with YAPP over a session (start the upload on the BBS first) */
   sendYapp(id: string, path: string): Promise<void>;
   encode7plusToFiles(): Promise<string | null>;
