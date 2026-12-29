@@ -31,7 +31,7 @@ import path from 'node:path';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-tunecarrier-'));
 test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-const electron = { app: { getPath: () => folder, getVersion: () => '0' }, safeStorage: { isEncryptionAvailable: () => false } };
+const electron = { app: { getPath: () => folder, getVersion: () => '0' }, safeStorage: {} };
 const loader = Module as unknown as { _load(name: string, ...a: unknown[]): unknown }, load = loader._load;
 loader._load = function (name, ...a) { return name === 'electron' ? electron : load.call(this, name, ...a); };
 /* eslint-disable @typescript-eslint/no-require-imports */

@@ -36,7 +36,7 @@ test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
 let readable = true;
 const electron = {
   app: { getPath: () => folder, getVersion: () => '0', commandLine: { appendSwitch() { /* nothing */ } } }, ipcMain: { on() { /* nothing */ } }, BrowserWindow: class {},
-  safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from('enc' + s), decryptString: (b: Buffer) => { if (!readable) throw new Error('another computer'); return b.toString().slice(3); } },
+  safeStorage: { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => Buffer.from('enc' + s), decryptStringAsync: async (b: Buffer) => { if (!readable) throw new Error('another computer'); return { result: b.toString().slice(3), shouldReEncrypt: false }; } },
 };
 const loader = Module as unknown as { _load(name: string, ...a: unknown[]): unknown }, load = loader._load;
 loader._load = function (name, ...a) { return name === 'electron' ? electron : load.call(this, name, ...a); };
@@ -44,7 +44,7 @@ loader._load = function (name, ...a) { return name === 'electron' ? electron : l
 const { Remote, Pulse, refusal, ON_AIR, NOT_AS_FOX } = require('../main/remote') as typeof import('../main/remote');
 const { Core } = require('../main/core') as typeof import('../main/core');
 const { Ft8Tx } = require('../main/ft8tx') as typeof import('../main/ft8tx');
-const { getSettings, remoteSecret, saveSettings } = require('../main/settings') as typeof import('../main/settings');
+const { getSettings, openSecrets, remoteSecret, saveSettings, sealSecrets } = require('../main/settings') as typeof import('../main/settings');
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 /** a station with FT8 as it is and a keyboard mode that is only a flag, and a phone (1) in control */
@@ -135,18 +135,21 @@ test('remote tx: Fox and Hound stay at the station', () => {
   }
 });
 
-test('remote: a station key that can\'t be read is made anew by turning it off and on, and only then', () => {
-  const set = (p: object) => saveSettings({ ...getSettings(), remote: { ...getSettings().remote, ...p } });
-  set({ enabled: true });
+test('remote: a station key that can\'t be read is made anew by turning it off and on, and only then', async () => {
+  const set = async (p: object) => { const s = { ...getSettings(), remote: { ...getSettings().remote, ...p } }; await sealSecrets(s); saveSettings(s); };
+  /** DigiStation starts again, here or on another computer. */
+  const restart = (here: boolean) => { readable = here; return openSecrets(); };
+  await set({ enabled: true });
   const first = remoteSecret().key;
   assert.match(first ?? '', /^[0-9a-f]{64}$/);
-  set({ enabled: false }); set({ enabled: true });
+  await set({ enabled: false }); await set({ enabled: true });
   assert.equal(remoteSecret().key, first, 'one that can be read stays');
-  readable = false;
-  set({ control: true });
-  readable = true; assert.equal(remoteSecret().key, first, 'saving something else leaves it alone'); readable = false;
-  set({ enabled: false }); set({ enabled: true });
-  readable = true;
+  await restart(false);
+  assert.equal(remoteSecret().key, undefined);
+  await set({ control: true });
+  await restart(true); assert.equal(remoteSecret().key, first, 'saving something else leaves it alone'); await restart(false);
+  await set({ enabled: false }); await set({ enabled: true });
+  await restart(true);
   assert.match(remoteSecret().key ?? '', /^[0-9a-f]{64}$/);
   assert.notEqual(remoteSecret().key, first);
 });

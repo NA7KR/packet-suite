@@ -12,10 +12,14 @@
 - **Passwords on Linux:** without a keyring (GNOME Keyring or KWallet) DigiStation cannot encrypt passwords and keys. The settings now
   say so beside each field, instead of "Stored encrypted".
 - **Web access:** a warning shows when it is open to the whole network without HTTPS.
+- Passwords and keys are encrypted with Electron's newer calls. Those you have saved stay as they are. On Linux a
+  locked keyring no longer holds up the whole program.
+- DigiStation's window can only use files you chose, those in the data folder and those on the 7PLUS list.
 
 ### Fixed
 - Downloading many compressed messages at once no longer holds up the program and the receive audio while they are saved.
 - A saved password that can no longer be read is now named in the program's log.
+- **Web page:** the **Tune** button and the transmit level slider did nothing while you moved it; both work now.
 - Small clean-ups in the web interface's sign-in and error pages.
 
 ## 0.1.49 — 2026-12-28

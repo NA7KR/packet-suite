@@ -34,19 +34,20 @@ import type { Core } from '../main/core';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-websignin-'));
 test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-const box = { on: true, backend: 'gnome_libsecret' };
+/** what the system's key store does: the mark on what it encrypts, and whether it can read it again */
+const box = { mark: 'v11', readable: true, locked: false };
 const electron = {
   app: { getPath: () => folder, getVersion: () => '0' },
   safeStorage: {
-    isEncryptionAvailable: () => box.on, getSelectedStorageBackend: () => box.backend, encryptString: (s: string) => Buffer.from('enc' + s),
-    decryptString: () => { throw new Error('another computer'); },
+    isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s: string) => { if (box.locked) await new Promise(() => undefined); return Buffer.from(box.mark + s); },
+    decryptStringAsync: async (b: Buffer) => { if (!box.readable) throw new Error('another computer'); return { result: b.toString().slice(3), shouldReEncrypt: false }; },
   },
 };
 const loader = Module as unknown as { _load(name: string, ...a: unknown[]): unknown }, load = loader._load;
 loader._load = function (name, ...a) { return name === 'electron' ? electron : load.call(this, name, ...a); };
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { WebServer } = require('../main/web') as typeof import('../main/web');
-const { getSettings, profileSecret, saveSettings, secretsEncrypted } = require('../main/settings') as typeof import('../main/settings');
+const { aiSecret, getSettings, hrdLogSecret, lotwSecret, openSecrets, profileSecret, saveSettings, sealSecrets, secretsEncrypted, wrlSecret } = require('../main/settings') as typeof import('../main/settings');
 
 /** What is written to the log while f runs. */
 async function logged(f: () => unknown) {
@@ -84,18 +85,67 @@ test('old sign-ins and wrong tries are forgotten; an error page tells nothing ab
   } finally { await web.stop(); }
 });
 
+const bbs = (id: string, loginPassword?: string) => ({ id, name: 'My BBS', kind: 'telnet' as const, host: 'h', port: 23, eol: 'CR' as const, charset: 'latin1' as const, loginPassword });
+/** Saves as the Settings window does. */
+async function save(p: Partial<ReturnType<typeof getSettings>>) { const s = { ...getSettings(), ...p }; await sealSecrets(s); return saveSettings(s); }
+
+test('every secret is saved encrypted, and read again after a restart; the same one twice too', async () => {
+  await save({
+    profiles: [bbs('a', 'example-pass-3'), bbs('b', 'example-pass-3')], scanAi: { provider: 'claude', key: ' example-key-4 ' } as never,
+    logging: { wrlKey: 'example-key-5 ', lotwPassword: 'example-pass-6', hrdLogPassword: 'example-pass-7' } as never,
+  });
+  const all = () => [profileSecret('a'), profileSecret('b'), aiSecret(), wrlSecret(), lotwSecret(), hrdLogSecret()];
+  const want = ['example-pass-3', 'example-pass-3', 'example-key-4', 'example-key-5', 'example-pass-6', 'example-pass-7'];
+  assert.deepEqual(all(), want);
+  await openSecrets();
+  assert.deepEqual(all(), want);
+  const file = fs.readFileSync(path.join(folder, 'settings.json'), 'utf8');
+  assert.doesNotMatch(file, /example-|Plain/);
+  assert.doesNotMatch(JSON.stringify(getSettings()), /example-|Enc"/, 'a window never gets them');
+  await save({ fontSize: 15 });
+  assert.deepEqual(all(), want, 'saving something else keeps them');
+  assert.throws(() => saveSettings({ ...getSettings(), profiles: [bbs('a', 'never-sealed')] }), /sealSecrets/);
+  await save({ logging: undefined, scanAi: undefined });
+});
+
+test('the web page can use Tune and the level slider', async () => {
+  const did: unknown[] = [];
+  const web = new WebServer(Object.assign(new EventEmitter(), { tuneCarrier: async (on: boolean) => { did.push(on); }, setTxGain: (g: number) => { did.push(g); } }) as unknown as Core, folder);
+  await web.call('tune', [true]); await web.call('setTxGain', [0.4]); await web.call('tune', [false]);
+  assert.deepEqual(did, [true, 0.4, false]);
+});
+
 test('a secret that cannot be read here is named in the log, once and without its value', async () => {
-  const p = { id: 'x', name: 'My BBS', kind: 'telnet' as const, host: 'h', port: 23, eol: 'CR' as const, charset: 'latin1' as const, loginPassword: 'example-pass-2' };
-  saveSettings({ ...getSettings(), profiles: [p] });
+  await save({ profiles: [bbs('x', 'example-pass-2')] });
+  box.readable = false;
+  await openSecrets();   // started again, on another computer
+  box.readable = true;
   const log = await logged(() => { assert.equal(profileSecret('x'), undefined); assert.equal(profileSecret('x'), undefined); });
   assert.equal(log.length, 1);
   assert.match(log[0], /My BBS/);
   assert.doesNotMatch(log[0], /example-pass-2/);
 });
 
-test('secrets count as encrypted only with a real key store', t => {
+test('a locked keyring: a new password is refused after a while, other settings are saved', async () => {
+  box.locked = true;
+  try {
+    await assert.rejects(sealSecrets({ ...getSettings(), profiles: [bbs('x', 'example-pass-9')] }, 50), /keyring does not answer/);
+    assert.equal((await save({ fontSize: 17 })).fontSize, 17);
+  } finally { box.locked = false; }
+});
+
+test('without a keyring on Linux secrets are saved as plain text, and DigiStation says so', async t => {
   const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  t.after(() => Object.defineProperty(process, 'platform', real));
-  const at = (platform: string, on: boolean, backend: string) => { Object.defineProperty(process, 'platform', { ...real, value: platform }); Object.assign(box, { on, backend }); return secretsEncrypted(); };
-  assert.deepEqual([at('linux', true, 'gnome_libsecret'), at('linux', true, 'basic_text'), at('linux', false, 'basic_text'), at('win32', true, 'basic_text')], [true, false, false, true]);
+  t.after(() => { Object.defineProperty(process, 'platform', real); box.mark = 'v11'; });
+  const at = async (platform: string, mark: string) => {
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    box.mark = mark;
+    await openSecrets();
+    await save({ profiles: [bbs('x', 'example-pass-8')] });
+    assert.equal(profileSecret('x'), 'example-pass-8');
+    const plain = fs.readFileSync(path.join(folder, 'settings.json'), 'utf8').includes('"loginPassPlain": "example-pass-8"');
+    assert.equal(secretsEncrypted(), !plain);
+    return plain;
+  };
+  assert.deepEqual([await at('linux', 'v11'), await at('linux', 'v10'), await at('win32', 'v10')], [false, true, false]);
 });

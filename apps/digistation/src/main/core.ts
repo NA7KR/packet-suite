@@ -48,7 +48,7 @@ import { SwrMeter } from './swr';
 import { SwrAlarm } from './alarm';
 import { AutoAlc } from './autoalc';
 import { adifRecord, bandOf, sendAdifUdp, logForm } from './adif';
-import { getSettings, saveSettings, setPalettes, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
+import { getSettings, saveSettings, sealSecrets, setPalettes, profileSecret, dirs, wrlSecret, aiSecret, lotwSecret, hrdLogSecret } from './settings';
 import { downloadLotwLog, qsoMode, readAdifQsos } from './lotwlog';
 import { B4Index } from './b4index';
 import { HrdLog, findHrdSqlite, type HrdLogConfig } from './hrdlog';
@@ -1536,8 +1536,14 @@ export class Core extends EventEmitter {
   /** The settings, for the user interface. */
   getSettings(): Settings { return getSettings(); }
 
-  /** Saves the settings and restarts only what they changed. */
-  saveSettings(s: Settings): Settings {
+  /** Saves the settings from a window or a browser: new passwords in them are encrypted first. */
+  async saveSettings(s: Settings): Promise<Settings> {
+    await sealSecrets(s);
+    return this.saveNow(s);
+  }
+
+  /** Saves the settings and restarts only what they changed. Without new passwords: those go through saveSettings. */
+  private saveNow(s: Settings): Settings {
     const prev = getSettings();
     // Auto ALC moves the level while a window may hold an older copy of the settings: only the slider may change it then
     if (s.ft8 && s.ft8.autoAlc && prev.ft8?.autoAlc && s.ft8.txLevel !== prev.ft8.txLevel && s.ft8.txLevel !== this.userLevel) s = { ...s, ft8: { ...s.ft8, txLevel: prev.ft8.txLevel } };
@@ -1646,7 +1652,7 @@ export class Core extends EventEmitter {
     const p = s.profiles.find(x => x.id === profileId);
     if (!p) throw new Error('Unknown connection');
     p.mailAuto = on;
-    this.saveSettings(s);
+    this.saveNow(s);
     for (const e of this.entries.values()) if (e.session.profile.id === profileId) e.session.profile.mailAuto = on;
   }
 

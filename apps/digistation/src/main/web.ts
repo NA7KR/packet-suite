@@ -42,6 +42,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import type { MailDraft, MailFolder } from '../shared/types';
+import { insideData } from './paths';
 import { checkWebLogin, dirs, getSettings, secretsEncrypted, webConfig } from './settings';
 import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
@@ -439,6 +440,8 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'alarmTest': return c.alarmTest((a[0] ?? {}) as Parameters<Core['alarmTest']>[0]);
       case 'alarmSilence': return c.alarmSilence();
       case 'rigTune': return c.rigTune((a[0] ?? {}) as Parameters<Core['rigTune']>[0]);
+      case 'tune': return c.tuneCarrier(!!a[0]);
+      case 'setTxGain': return c.setTxGain(Number(a[0]));
       case 'freedvTalk': return c.freedvTalk(!!a[0]);
       case 'rttySet': return c.rttySet((a[0] ?? {}) as Parameters<Core['rttySet']>[0]);
       case 'rttySend': return c.rttySend(str(0));
@@ -482,19 +485,6 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
 };
-
-/** Resolve p and return it only if it is inside the data folder. */
-function insideData(p: string): string | null {
-  if (!p) return null;
-  try {
-    const root = fs.realpathSync(dirs.data());
-    const real = fs.realpathSync(p);
-    const rel = path.relative(root, real);
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? real : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The request's body, or an error when it is larger than `max`. */
 function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {

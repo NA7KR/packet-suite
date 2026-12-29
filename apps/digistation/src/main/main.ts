@@ -25,7 +25,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
 import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailDraft, MailFolder, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
-import { dirs, secretsEncrypted, takeSettingsWarning } from './settings';
+import { checkFile, choose } from './paths';
+import { dirs, openSecrets, secretsEncrypted, takeSettingsWarning } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
@@ -242,7 +243,9 @@ function createWindow() {
 async function openOne(title: string, filters?: Electron.FileFilter[]) {
   if (!win) return null;
   const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters });
-  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+  if (r.canceled || !r.filePaths[0]) return null;
+  choose(r.filePaths[0]);
+  return r.filePaths[0];
 }
 
 ipcMain.handle('settings:get', () => core.getSettings());
@@ -257,10 +260,12 @@ ipcMain.handle('session:disconnect', (_e, id: string) => core.disconnect(id));
 ipcMain.handle('session:stopSending', (_e, id: string) => core.stopSending(id));
 ipcMain.handle('session:continueSending', (_e, id: string) => core.continueSending(id));
 ipcMain.handle('session:send', (_e, id: string, text: string) => core.send(id, text));
-ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => core.send7plus(id, req));
-ipcMain.handle('session:sendYapp', (_e, id: string, p: string) => core.sendYapp(id, p));
-ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(p));
-ipcMain.handle('7plus:pack', (_e, p: string, lines: number) => core.pack7plus(p, lines));
+ipcMain.handle('session:send7plus', (_e, id: string, req: SendRequest) => { [req.path, ...(req.more ?? [])].forEach(f => checkFile(f)); return core.send7plus(id, req); });
+ipcMain.handle('session:sendYapp', (_e, id: string, p: string) => core.sendYapp(id, checkFile(p)));
+/** the files on the 7PLUS list */
+const listed = () => core.transfers().flatMap(t => [t.savedPath, t.errPath]);
+ipcMain.handle('file:info', (_e, p: string) => core.fileInfo(checkFile(p, listed())));
+ipcMain.handle('7plus:pack', (_e, p: string, lines: number) => core.pack7plus(checkFile(p), lines));
 ipcMain.handle('7plus:list', () => core.transfers());
 ipcMain.handle('7plus:clear', () => core.clearTransfers());
 ipcMain.handle('7plus:remove', (_e, key: string) => core.removeTransfer(key));
@@ -321,7 +326,7 @@ ipcMain.handle('open:folder', (_e, which: keyof typeof dirs) => {
   fs.mkdirSync(d, { recursive: true });
   shell.openPath(d);
 });
-ipcMain.handle('open:file', (_e, p: string) => shell.showItemInFolder(p));
+ipcMain.handle('open:file', (_e, p: string) => shell.showItemInFolder(checkFile(p, listed())));
 
 ipcMain.handle('choose:dataDir', async () => {
   if (!win) return null;
@@ -396,6 +401,10 @@ app.whenReady().then(async () => {
     e.preventDefault();
     cb(d.deviceList.find(x => BLYNC_VENDORS.includes(x.vendorId))?.deviceId);
   });
+  // passwords first, as whatever connects needs them. A keyring that asks the user something may take long: the window opens
+  // meanwhile, and remote access starts when its key is there
+  const opened = openSecrets();
+  await Promise.race([opened, new Promise(r => setTimeout(r, 5000))]);
   core.rescan();
   core.update.start();
   core.files.start();
@@ -403,7 +412,7 @@ app.whenReady().then(async () => {
   createWindow();
   const settingsWarning = takeSettingsWarning();
   if (settingsWarning) dialog.showErrorBox('DigiStation settings', settingsWarning);
-  remote.apply();
+  void opened.then(() => { if (win) remote.apply(); });
   void core.applyCatShare();
   await web.apply().catch(() => { /* reported in appInfo */ });
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
