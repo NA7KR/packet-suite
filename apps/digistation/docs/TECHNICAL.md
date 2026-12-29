@@ -186,7 +186,7 @@ talk directly. `remoteauth.ts` checks password, device pass or code at the stati
 
 `settings.json` is in Electron's user-data folder. `settings.ts` is the only file that reads or writes it. A new setting
 needs its type in `shared/types.ts` and a default in `settings.ts` (or it is optional). Secrets are stored encrypted where the
-system offers it, and are never sent to a window. Window places and imported palettes are written by their own calls
+system offers it (`secretsEncrypted`; not on Linux without a keyring, and the screens then say so with `keptHow`), and are never sent to a window. Window places and imported palettes are written by their own calls
 (`setWindowBounds`, `setPalettes`); `saveSettings` keeps the stored ones, because a screen's copy may be old. How the waterfall is
 shown is not in this file: each device keeps it (`localStorage`, `digistation-waterfall-ft8` and `-keyboard`). `web-settings-guard.ts` keeps the web interface from changing paths and
 certificates.

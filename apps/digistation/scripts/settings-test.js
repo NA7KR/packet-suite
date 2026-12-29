@@ -144,6 +144,14 @@ app.whenReady().then(async () => {
 
   await open();
   await shot('general');
+  const warned = () => js("return !![...d.querySelectorAll('.err-note')].find(e => e.textContent.startsWith('Without HTTPS'))?.checkVisibility()");
+  await set(['Web access', 'Use DigiStation from a web', true]);
+  const warn = [await warned()];
+  for (const o of [['Listen on all', true], ['HTTPS certificate', '/c.pem'], ['HTTPS key', '/k.pem'], ['HTTPS key', ''], ['Listen on all', false]]) {
+    await set(['Web access', ...o]); warn.push(await warned());
+    if (o[1] === true) await shot('web-warning');
+  }
+  is('open to the network without HTTPS: a warning', warn, [false, true, true, false, true, false]);
   for (const o of ALL) await set(o);
   at = 'saving all';
   const first = await save();

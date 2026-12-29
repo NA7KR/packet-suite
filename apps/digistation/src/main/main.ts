@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { session } from 'electron';
 import type { AlarmCmd, AlarmResult, SwrAlarmSettings, AppInfo, AudioDevices, DigiMode, Ft8TxCommand, MailDraft, MailFolder, MailRules, RemoteCommand, SendRequest, Settings } from '../shared/types';
-import { dirs, takeSettingsWarning } from './settings';
+import { dirs, secretsEncrypted, takeSettingsWarning } from './settings';
 import type { Found } from './scanner';
 import { BLYNC_VENDORS } from '../shared/blynclight';
 import { appVersion } from './update';
@@ -383,7 +383,7 @@ ipcMain.handle('mail:sync', (_e, p: string) => core.mailSync(p));
 ipcMain.handle('mail:auto', (_e, p: string, on: boolean) => core.mailSetAuto(p, on));
 
 ipcMain.handle('app:info',(): AppInfo => ({
-  version: appVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error,
+  version: appVersion(), platform: process.platform, dataDir: dirs.data(), webUrls: web.urls, webError: web.error, secretsPlain: !secretsEncrypted(),
   versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, arch: process.arch,
 }));
 

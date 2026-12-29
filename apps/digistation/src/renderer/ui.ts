@@ -67,6 +67,11 @@ export function setRow(name: string, control: HTMLElement, help = '', cls = ''):
     h('span', { class: 'set-text' }, h('span', { class: 'set-name' }, name), help ? h('span', { class: 'note' }, help) : null), control);
 }
 
+/** What to say beside a password or key: how it is stored on this computer. */
+export const keptHow = (info: { secretsPlain?: boolean } | null) => info?.secretsPlain
+  ? 'Saved as plain text: this computer has no keyring (GNOME Keyring or KWallet) to encrypt it with'
+  : 'Stored encrypted on this computer';
+
 /** Text or buttons between the options of Settings, as wide as the page. */
 export const setBlock = (...kids: (Node | string | null)[]) => h('div', { class: 'set-block' }, ...kids);
 

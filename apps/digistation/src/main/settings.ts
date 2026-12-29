@@ -143,39 +143,55 @@ export function getSettings(): Settings {
   };
 }
 
+/** Whether passwords and keys are really stored encrypted here. On Linux without a keyring they are not. */
+export function secretsEncrypted(): boolean {
+  return safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text');
+}
+
+/** what could not be decrypted, said once each: some secrets are asked for again and again */
+const unreadable = new Set<string>();
+/** A stored secret in clear, or undefined when it can't be read here (settings from another computer or user). The log says which. */
+function unlock(what: string, enc: string): string | undefined {
+  try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); } catch (e) {
+    if (!unreadable.has(what)) console.error(`settings: ${what} is saved but can't be decrypted (${(e as Error).message}). Type it again in Settings.`);
+    unreadable.add(what);
+    return undefined;
+  }
+}
+
 /** The station's key for the introduction server and what its password is checked against (never given to the windows). */
 export function remoteSecret(): { key?: string; password?: StoredPassword } {
   const r = load().remote as StoredRemote | undefined;
   let key = r?.keyPlain;
-  if (r?.keyEnc) { try { key = safeStorage.decryptString(Buffer.from(r.keyEnc, 'base64')); } catch { key = undefined; } }
+  if (r?.keyEnc) key = unlock('the remote access key', r.keyEnc);
   return { key, password: r?.password };
 }
 
 /** The AI's API key, for asking about the mode scanner's clips (never given to the windows). */
 export function aiSecret(): string | undefined {
   const a = load().scanAi as StoredAi | undefined;
-  if (a?.keyEnc) { try { return safeStorage.decryptString(Buffer.from(a.keyEnc, 'base64')); } catch { return undefined; } }
+  if (a?.keyEnc) return unlock('the AI key', a.keyEnc);
   return a?.keyPlain;
 }
 
 /** The World Radio League API key, for sending QSOs (never given to the windows). */
 export function wrlSecret(): string | undefined {
   const l = load().logging;
-  if (l?.wrlKeyEnc) { try { return safeStorage.decryptString(Buffer.from(l.wrlKeyEnc, 'base64')); } catch { return undefined; } }
+  if (l?.wrlKeyEnc) return unlock('the World Radio League key', l.wrlKeyEnc);
   return l?.wrlKeyPlain;
 }
 
 /** The LoTW website password, for downloading the user's log (never given to the windows). */
 export function lotwSecret(): string | undefined {
   const l = load().logging;
-  if (l?.lotwPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.lotwPassEnc, 'base64')); } catch { return undefined; } }
+  if (l?.lotwPassEnc) return unlock('the LoTW password', l.lotwPassEnc);
   return l?.lotwPassPlain;
 }
 
 /** HRD Logbook's MySQL password (never given to the windows). */
 export function hrdLogSecret(): string | undefined {
   const l = load().logging;
-  if (l?.hrdLogPassEnc) { try { return safeStorage.decryptString(Buffer.from(l.hrdLogPassEnc, 'base64')); } catch { return undefined; } }
+  if (l?.hrdLogPassEnc) return unlock('the HRD Logbook password', l.hrdLogPassEnc);
   return l?.hrdLogPassPlain;
 }
 
@@ -282,9 +298,7 @@ export function setPalettes(raw: unknown): OwnPalette[] {
 export function profileSecret(id: string): string | undefined {
   const p = load().profiles.find(x => x.id === id);
   if (!p) return undefined;
-  if (p.loginPassEnc) {
-    try { return safeStorage.decryptString(Buffer.from(p.loginPassEnc, 'base64')); } catch { return undefined; }
-  }
+  if (p.loginPassEnc) return unlock(`the password of "${p.name}"`, p.loginPassEnc);
   return p.loginPassPlain;
 }
 

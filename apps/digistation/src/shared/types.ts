@@ -1283,6 +1283,8 @@ export interface AppInfo {
   /** addresses the web interface answers on, when it is running */
   webUrls: string[];
   webError?: string;
+  /** passwords and keys are saved as plain text here: the system has no keyring to encrypt them with */
+  secretsPlain?: boolean;
   /** Electron, Chromium and Node versions (desktop app only) */
   versions?: { electron: string; chrome: string; node: string };
   /** CPU architecture, e.g. x64 (desktop app only) */

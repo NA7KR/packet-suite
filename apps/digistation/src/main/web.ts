@@ -42,13 +42,15 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Core } from './core';
 import type { MailDraft, MailFolder } from '../shared/types';
-import { checkWebLogin, dirs, getSettings, webConfig } from './settings';
+import { checkWebLogin, dirs, getSettings, secretsEncrypted, webConfig } from './settings';
 import { guardWebSettings } from './web-settings-guard';
 import { themedCss } from '../shared/theme';
 import { appVersion } from './update';
 import { parseCookie } from './http-cookie';
 
 const SESSION_MS = 12 * 3600_000;
+/** wrong passwords are counted for this long, and too many lock an address out for as long */
+const FAIL_MS = 600_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 
 const TYPES: Record<string, string> = {
@@ -194,8 +196,15 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
 <button class="primary" type="submit">Sign in</button></form></body></html>`);
   }
 
+  /** Forgets sign-ins that have run out and old wrong tries, so that neither list grows for ever. A lockout stays to its end. */
+  private sweep(now = Date.now()) {
+    for (const [t, exp] of this.tokens) if (exp < now) this.tokens.delete(t);
+    for (const [ip, f] of this.fails) if (f.until < now && now - f.first > FAIL_MS) this.fails.delete(ip);
+  }
+
   /** Checks a sign-in; too many wrong ones lock that address out for a while. */
   private async login(req: http.IncomingMessage, res: http.ServerResponse) {
+    this.sweep();
     const ip = this.ip(req);
     const f = this.fails.get(ip);
     if (f && f.until > Date.now()) return this.loginPage(res, 'Too many attempts. Try again in a few minutes.', 429);
@@ -203,9 +212,9 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
     const form = new URLSearchParams(body.toString('utf8'));
     if (!checkWebLogin(form.get('user') ?? '', form.get('pass') ?? '')) {
       const now = Date.now();
-      const fresh = !f || now - f.first > 600_000;
+      const fresh = !f || now - f.first > FAIL_MS;
       const n = fresh ? 1 : f!.n + 1;
-      this.fails.set(ip, { n, first: fresh ? now : f!.first, until: n >= 5 ? now + 600_000 : 0 });
+      this.fails.set(ip, { n, first: fresh ? now : f!.first, until: n >= 5 ? now + FAIL_MS : 0 });
       await new Promise(r => setTimeout(r, 600)); // slow down guessing
       return this.loginPage(res, 'Wrong callsign or password.', 401);
     }
@@ -254,8 +263,10 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       if (/^\/flags\/[a-z-]+\.svg$/.test(p)) return this.static(res, p.slice(7), path.join(this.rendererDir, 'flags'));
       res.writeHead(404); res.end('Not found');
     } catch (e) {
-      if (!res.headersSent) res.writeHead(500);
-      res.end((e as Error).message);
+      // the details (paths, module names) stay here
+      console.error(`web: ${req.method} ${(req.url ?? '').split('?')[0]}: ${(e as Error).stack ?? e}`);
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('DigiStation could not do that.');
     }
   }
 
@@ -457,7 +468,7 @@ ${msg ? `<div class="login-msg">${esc(msg)}</div>` : ''}
       case 'mailOutbox': return c.mailOutbox(ids(0), a[1] === 'arrived' ? 'arrived' : 'again');
       case 'mailSync': return c.mailSync(str(0));
       case 'mailSetAuto': return c.mailSetAuto(str(0), !!a[1]);
-      case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls };
+      case 'appInfo': return { version: appVersion(), platform: 'web', dataDir: dirs.data(), webUrls: this.urls, secretsPlain: !secretsEncrypted() };
       default: throw new Error(`Not available in the web interface: ${m}`);
     }
   }

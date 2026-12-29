@@ -20,7 +20,7 @@
  * Part of : User interface – Main window
  * Purpose : The main window: sidebar, terminals, dialogs.
  */
-import type { KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+import type { AppInfo, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
 import { parsePartList, partListText } from '../shared/partlist.js';
 import { PSK_KEYBOARD_MODES, orderedModes } from '../shared/types.js';
 // In a browser, web-api.js (loaded first) provides window.packet; in the desktop app the preload does.
@@ -29,7 +29,7 @@ declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
 
 import { leaveTune } from './txbar.js';
-import { h, $, toast, field, Attrs, PLATFORM_NAMES } from './ui.js';
+import { h, $, toast, field, keptHow, Attrs, PLATFORM_NAMES } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
 import { createFreeDvView } from './freedvview.js';
@@ -63,6 +63,8 @@ function profileSub(p: Profile) {
 // ---------------------------------------------------------------- state
 
 let settings: Settings;
+/** the program's facts, once they have come */
+let appFacts: AppInfo | null = null;
 const transfers = new Map<string, TransferStatus>();
 
 /** A terminal tab: its elements, typed history and scroll state. */
@@ -726,7 +728,7 @@ async function editProfile(existing?: Profile) {
     if (p.kind === 'telnet') {
       kids.push(
         field('Login', inp('loginUser', { placeholder: 'callsign (optional)' }), '', 'Sent when the BBS asks for user/callsign'),
-        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'optional', value: '' }), '', 'Stored encrypted on this computer'),
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'optional', value: '' }), '', keptHow(appFacts)),
       );
     }
     if (p.kind === 'agw') {
@@ -755,7 +757,7 @@ async function editProfile(existing?: Profile) {
         field(view === 'console' ? 'Web address' : 'Web address (to share the watch list)', inp('webUrl', { placeholder: 'https://dxcluster.na7kr.radio/', required: view === 'console' }), 'full',
           view === 'console' ? 'The DXCluster-NG web page' : 'Optional: a DXCluster-NG\'s web page. Your watch list here and there is kept the same, both ways.'),
         field('Callsign', inp('loginUser', { placeholder: 'your call', style: 'text-transform:uppercase' })),
-        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'cluster web password', value: '' }), '', 'Your DXCluster-NG password, stored encrypted on this computer'));
+        field('Password', inp('loginPassword', { type: 'password', placeholder: p.hasPassword ? '•••••• (saved)' : 'cluster web password', value: '' }), '', 'Your DXCluster-NG password. ' + keptHow(appFacts)));
     }
     if (p.kind !== 'monitor' && p.kind !== 'dxcluster') {
       const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
@@ -1149,7 +1151,7 @@ async function boot() {
   $('#mycall').onclick = () => openSettings();
   $('#open-about').onclick = () => void showAbout();
   $('#app-version').onclick = () => void showAbout();
-  void api.appInfo().then(i => { if (i.version) $('#app-version').textContent = 'v' + i.version; else $('#app-version').remove(); }).catch(() => $('#app-version').remove());
+  void api.appInfo().then(i => { appFacts = i; if (i.version) $('#app-version').textContent = 'v' + i.version; else $('#app-version').remove(); }).catch(() => $('#app-version').remove());
   $('#open-downloads').onclick = () => api.openFolder('downloads');
   $('#decode-files').onclick = async () => {
     try {

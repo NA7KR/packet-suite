@@ -93,15 +93,17 @@ test('what BBSs say: who they are, and what became of a message', () => {
   assert.deepEqual(a('this text was refused\r/EX\rMsg #5 saved.\r>'), ['sent', 5, ''], 'an echo of the message does not count');
 });
 
+/** A message as FBB-NG sends it after an RC line: compressed, in B1 blocks. */
+const block = (title: string, text: string) => {
+  const comp = lzhufEncode(Buffer.from(text, 'latin1'), 1);
+  const parts: Buffer[] = [Buffer.from([1, title.length + 3]), Buffer.from(title, 'latin1'), Buffer.from([0, 0x30, 0])];
+  let sum = 0;
+  for (let i = 0; i < comp.length; i += 250) { const b = comp.subarray(i, i + 250); for (const x of b) sum = (sum + x) & 0xff; parts.push(Buffer.from([2, b.length & 0xff]), b); }
+  parts.push(Buffer.from([4, (-sum) & 0xff]));
+  return Buffer.concat(parts);
+};
+
 test('RC output: lines and B1 blocks decode; NONE and END', () => {
-  const block = (title: string, text: string) => {
-    const comp = lzhufEncode(Buffer.from(text, 'latin1'), 1);
-    const parts: Buffer[] = [Buffer.from([1, title.length + 3]), Buffer.from(title, 'latin1'), Buffer.from([0, 0x30, 0])];
-    let sum = 0;
-    for (let i = 0; i < comp.length; i += 250) { const b = comp.subarray(i, i + 250); for (const x of b) sum = (sum + x) & 0xff; parts.push(Buffer.from([2, b.length & 0xff]), b); }
-    parts.push(Buffer.from([4, (-sum) & 0xff]));
-    return Buffer.concat(parts);
-  };
   const raw = Buffer.concat([
     Buffer.from('junk before\r#RC# 10 PN K7EK K7ME - 10_TEST 1795000000000 21\r', 'latin1'), block('Hi', 'R:261123/1200Z @:TEST\r\n\r\nHello \xff there\r\n'),
     Buffer.from('#RC# 11 NONE\r#RC# END\r(11) TEST BBS >\r', 'latin1'),
@@ -114,6 +116,48 @@ test('RC output: lines and B1 blocks decode; NONE and END', () => {
   assert.match(r.messages[0].text, /Hello \xff there/);
   const bad = Buffer.from(raw); bad[bad.indexOf(4, 60) + 1] ^= 1;
   assert.throws(() => parseRc(bad), /checksum/);
+});
+
+test('compressed mail that comes together is written once, not once for each message', async () => {
+  const telnet = (b: Buffer) => Buffer.from(b.toString('latin1').replace(/\xff/g, '\xff\xff'), 'latin1');   // as a telnet server sends it
+  const COUNT = 20, rows = Array.from({ length: COUNT }, (_, i) => `${i + 1} PN 10 K7ME K7EK 23-Nov m${i + 1}`).join('\r');
+  const srv = net.createServer(sock => {
+    sock.on('error', () => undefined);
+    sock.write('[FBBNG-0.1.35-B12FHMRX$]\rde N0BBS>\r');
+    let buf = '';
+    sock.on('data', d => {
+      buf += d.toString('latin1');
+      for (let e = /\r\n|\r|\n/.exec(buf); e; e = /\r\n|\r|\n/.exec(buf)) {
+        const l = buf.slice(0, e.index); buf = buf.slice(e.index + e[0].length);
+        if (l.startsWith('L')) sock.write(rows + '\rde N0BBS>\r');
+        else if (l.startsWith('RC ')) {
+          for (const n of l.slice(3).split(' ')) sock.write(telnet(Buffer.concat([Buffer.from(`#RC# ${n} PN K7EK K7ME - ${n}_TEST 1795000000000 21\r`, 'latin1'), block('m' + n, `R:261123/1200Z @:TEST\r\n\r\ntext ${n}\r\n`)])));
+          sock.write('#RC# END\rde N0BBS>\r');
+        } else sock.write('de N0BBS>\r');
+      }
+    });
+  });
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ds-rc-'));
+  const settings = { mycall: 'K7ME', auto7plus: false, logSessions: false } as unknown as Settings;
+  const profile: Profile = { id: 'p', name: 'N0BBS', kind: 'telnet', host: '127.0.0.1', port: (srv.address() as net.AddressInfo).port, eol: 'CR', charset: 'latin1' };
+  const sp = new SevenPlusStore(() => tmp, () => tmp);
+  const store = new MailStore(() => path.join(tmp, 'Mail'), () => 'K7ME');
+  store.get('p');
+  const s = new Session('s', profile, () => settings, sp, () => undefined, () => undefined, () => tmp);
+  // every write to the disk that has messages in it
+  const db = (store as unknown as { db: { exec(q: string): void } }).db, exec = db.exec.bind(db);
+  let had = 0, writes = 0;
+  db.exec = q => { exec(q); if (q !== 'COMMIT') return; const n = store.list('inbox').length; if (n > had) writes++; had = n; };
+  try {
+    s.start();
+    for (let i = 0; i < 100 && !/N0BBS>/.test(s.greetingText()); i++) await new Promise(r => setTimeout(r, 50));
+    await new MiniBbs(store, sp, () => 'K7ME').run(s, 'user');
+    assert.equal(store.list('inbox').length, COUNT);
+    assert.equal(writes, 1);
+    assert.deepEqual(toDownload(store.get('p'), 'K7ME'), [], 'nothing is fetched twice');
+    assert.match(store.peek(store.list('inbox').find(x => x.subject === 'm7')!.id)!.text, /text 7/);
+  } finally { s.dispose(); srv.close(); store.close(); }
 });
 
 test('answers to K: killed, missing, refused, or not understood', () => {
