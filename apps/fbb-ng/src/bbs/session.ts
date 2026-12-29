@@ -238,7 +238,7 @@ class Session {
         return false;
       }
       if (stored || partner?.password) {
-        const lock = LoginLimit.key(from, call);
+        const lock = LoginLimit.key((ch as any).remote ?? '', call);
         if (wrong.blocked(lock)) { this.w(LOCKED_OUT); return false; }
         ch.echo(false);
         const pw = await this.ask('Password : ', 60_000);

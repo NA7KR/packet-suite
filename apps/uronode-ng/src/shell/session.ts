@@ -116,7 +116,7 @@ async function login(s: Session, presetCall?: string): Promise<boolean> {
         bus.warn('login', `${s.call} has no password (telnet ${s.from})`);
         return false;
       }
-      const lock = LoginLimit.key(ip, Store.base(s.call));
+      const lock = LoginLimit.key(s.from, Store.base(s.call));
       if (wrong.blocked(lock)) { s.say(LOCKED_OUT); return false; }
       ch.write('Password: ');
       ch.echo(false);

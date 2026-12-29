@@ -33,6 +33,7 @@ import type { Node } from '../node';
 import { SOFTWARE, VERSION } from '../node';
 import { Store, User } from '../store';
 import { SharedAccounts } from '../accounts';
+import { checkPassword, LoginLimit } from '@na7kr/packet-common/dist/access';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { bus } from '../bus';
 import { Channel } from '../channel';
@@ -78,7 +79,8 @@ export class WebConsole {
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.dataDir, 'node')); }
   private wss: WebSocketServer;
   private server: http.Server;
-  private fails = new Map<string, { n: number; until: number }>();
+  /** Wrong sign-ins, by address. */
+  private fails = new LoginLimit();
   private wsSess = new WeakMap<WebSocket, Sess>();
   /** the rights each live connection was opened with */
   private wsRights = new WeakMap<WebSocket, boolean>();
@@ -327,21 +329,23 @@ export class WebConsole {
 
     if (p === '/api/login' && m === 'POST') {
       const ip = this.clientIp(req);
-      const f = this.fails.get(ip);
-      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+      if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const lb = await this.body(req);
       // a one-time pass from another packet app's page (the switcher): signed in there, allowed here
       const handed = lb.handoff ? st.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
       const call = handed ?? lb.call, password = lb.password;
       const u = st.getUser(String(call ?? '').trim());
       await new Promise(r => setTimeout(r, 300));
-      if (!u || !u.password || u.lockout || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
-        const c = (f?.n ?? 0) + 1;
-        this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
+      // look again, and count this one before the check and not after: many can be sent at the same time
+      if (handed === null) {
+        if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+        this.fails.fail(ip);
+      }
+      if (!u || !u.password || u.lockout || !(handed !== null || await checkPassword(u.password, String(password ?? '')))) {
         bus.warn('web', `failed web sign-in for ${String(call).slice(0, 12)} from ${ip}`);
         return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
-      this.fails.delete(ip);
+      this.fails.ok(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const sysop = u.sysop || u.call === Store.base(n.sysop);
       this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange, pw: u.password });

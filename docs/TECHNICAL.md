@@ -160,7 +160,8 @@ connection, also through a BPQ or packet node.
 - **Shared accounts** (`packages/common/src/accounts.ts`): one small database with one password per callsign for all apps.
   The menu at the top left gives a one-time pass for another app, valid for one minute.
 - **Wrong passwords and secrets** (`packages/common/src/access.ts`): `LoginLimit` locks an address out for 10 minutes after five
-  wrong passwords on telnet. `coverSecrets()` covers passwords in the settings before they go to a browser, and
+  wrong passwords, on telnet and on the web page. The web page counts a try before `checkPassword()`, which does its work beside
+  the program, so tries sent together count too. `coverSecrets()` covers passwords in the settings before they go to a browser, and
   `uncoverSecrets()` puts them back when the page saves. A new secret in the settings must be covered there.
 - **A web sign-in** is checked against the user at each request (`stillGood()` in every `web/server.ts`), and live
   connections every 5 seconds: a lock-out, a new password or a lost sysop right works at once.

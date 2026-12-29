@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## Unreleased
+
+### Fixed
+- **Web sign-in, all four apps:** the lock-out after five wrong passwords now also holds for passwords that are sent at the same
+  time. Before, any number sent together was checked.
+- Checking a password on the web page no longer stops the program for a moment; many tries at once could hold up the links.
+- FBB-NG, URONode-NG and Chat-NG over telnet: IPv6 stations with nearly the same address no longer share one lock-out.
+
 ## 0.1.35 — pre-release beta — 2026-12-24
 
 ### Added

@@ -89,7 +89,7 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
   const call = first.trim().toUpperCase();
   if (!CALL_RE.test(call) || !/\d/.test(call)) { ch.writeLine('Invalid callsign'); ch.disconnect(); return; }
   ch.call = call;
-  const lock = LoginLimit.key(ip, Store.base(call));
+  const lock = LoginLimit.key(from, Store.base(call));
   if (!trusted && wrong.blocked(lock)) { ch.writeLine(LOCKED_OUT); ch.disconnect(); return; }
 
   // another chat server

@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
+import { checkPassword, LoginLimit, coverSecrets, uncoverSecrets, StaleSettings } from '@na7kr/packet-common/dist/access';
 import type { Cluster } from '../node';
 import { SharedAccounts } from '../accounts';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
@@ -90,7 +90,8 @@ export class WebConsole {
   private get suite() { return (this.suiteHub ??= new SuiteHub(this.extra.dataDir, 'cluster')); }
   private wss: WebSocketServer;
   private server: http.Server;
-  private fails = new Map<string, { n: number; until: number }>();
+  /** Wrong sign-ins, by address. */
+  private fails = new LoginLimit();
   private pcLog: { ts: number; link: string; dir: string; line: string }[] = [];
 
   /** Set up the server and the web socket; listen() starts it. */
@@ -383,23 +384,25 @@ export class WebConsole {
 
     if (p === '/api/login' && m === 'POST') {
       const ip = this.clientIp(req);
-      const f = this.fails.get(ip);
-      if (f && f.until > Date.now()) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+      if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
       const lb = await this.body(req);
       // a one-time pass from another packet app's page (the switcher): signed in there, allowed here
       const handed = lb.handoff ? st.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
       const call = handed ?? lb.call, password = lb.password;
       const u = st.getUser(String(call ?? '').trim());
       await new Promise(r => setTimeout(r, 300));
+      // look again, and count this one before the check and not after: many can be sent at the same time
+      if (handed === null) {
+        if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
+        this.fails.fail(ip);
+      }
       // any user with a password may sign in; what they can do depends on their privilege
       if (u && st.shared && !st.shared.mayUse(u.call) && st.shared.get(u.call)?.password) bus.warn('web', `${u.call}'s shared account does not include the DX cluster`);
-      if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !(handed !== null || Store.checkPassword(u.password, String(password ?? '')))) {
-        const c = (f?.n ?? 0) + 1;
-        this.fails.set(ip, { n: c, until: c >= 5 ? Date.now() + 600_000 : 0 });
+      if (!u || !u.password || u.lockout || NODE_SORTS.has(u.sort) || !(handed !== null || await checkPassword(u.password, String(password ?? '')))) {
         bus.warn('web', `failed web sign-in for ${call} from ${ip}`);
         return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
-      this.fails.delete(ip);
+      this.fails.ok(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const mustChange = !!u.must_change;
       this.sessions.set(tok, { call: u.call, priv: u.priv, expires: Date.now() + 12 * 3600_000, mustChange, pw: u.password });

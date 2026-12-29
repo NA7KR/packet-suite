@@ -18,9 +18,25 @@
  */
 /*
  * Part of : Shared code
- * Purpose : Wrong passwords lock an address out for a while, and secrets in the settings do not go to the browser.
+ * Purpose : Checking a password, wrong ones lock an address out for a while, and secrets in the settings do not go to
+ *           the browser.
  */
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+
+/**
+ * Is this the password? `stored` is scrypt$salt$hash, as all the apps keep it. The work (some 40 ms) is done beside the
+ * program, so links and other users do not wait for it. Because of that others can get in between: count the try with
+ * LoginLimit.fail() before asking, and take it back with ok().
+ */
+export async function checkPassword(stored: string, pw: string): Promise<boolean> {
+  const [kind, salt, hash] = String(stored ?? '').split('$');
+  if (kind !== 'scrypt' || !salt || !hash) return false;
+  const want = Buffer.from(hash, 'hex');
+  return crypto.timingSafeEqual(await scrypt(pw, Buffer.from(salt, 'hex'), want.length), want);
+}
 
 /** Counts wrong passwords and says when it is enough. One for each program is right: all its logins share it. */
 export class LoginLimit {
@@ -31,6 +47,7 @@ export class LoginLimit {
   /**
    * What to count by: the address. People who come through the node on this computer, or on the radio, all have the
    * same one, so there the callsign counts too; one of them must not lock out the others.
+   * `addr` is the address with its port: taking the port off twice would cut the end off an IPv6 address.
    */
   static key(addr: string, call: string, telnet = true): string {
     const ip = hostOf(addr);
