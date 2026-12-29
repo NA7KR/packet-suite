@@ -30,7 +30,7 @@ import { Bbs, badAt, baseCall, isCallsign, originBbs, SOFTWARE, VERSION, wireTex
 import type { Channel } from '../channel';
 import { Store, User, Message, MsgType } from '../db';
 import { bus } from '../bus';
-import { LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
+import { checkPassword, hashPassword, LoginLimit, LOCKED_OUT, hostOf } from '@na7kr/packet-common/dist/access';
 import { LIST_HEADER, listLine, readHeader, fmtAge, fullDate } from './format';
 import { yappReceive, yappSend } from './yapp';
 import { HELP, helpFor } from './help';
@@ -245,10 +245,11 @@ class Session {
         ch.echo(true);
         this.w('');
         if (pw === null) return false;
-        // asked again: others may have tried from there in the meantime
-        const ok = !wrong.blocked(lock) && ((stored && Store.checkPassword(stored, pw.trim())) || (partner?.password && pw.trim() === partner.password));
+        // asked again: others may have tried from there in the meantime. Counted before the check, for those that come during it
+        const may = !wrong.blocked(lock);
+        if (may) wrong.fail(lock);
+        const ok = may && ((stored && await this.store.signIn(call, stored, pw.trim())) || (partner?.password && pw.trim() === partner.password));
         if (!ok) {
-          wrong.fail(lock);
           bus.warn('telnet', `bad password for ${call} from ${(ch as any).remote ?? ''}`);
           await new Promise(r => setTimeout(r, 2000));
           this.w('Invalid password.');
@@ -269,8 +270,8 @@ class Session {
             ch.echo(true);
             this.w('');
             if (p1 === null || p2 === null) return false;
-            if (p1.trim().length >= 6 && p1.trim() === p2.trim() && !Store.checkPassword(stored, p1.trim())) {
-              this.store.updateUser(call, { password: Store.hashPassword(p1.trim()), must_change: 0 });
+            if (p1.trim().length >= 6 && p1.trim() === p2.trim() && !await checkPassword(stored, p1.trim())) {
+              this.store.updateUser(call, { password: await hashPassword(p1.trim()), must_change: 0 });
               this.w('Password changed.');
               break;
             }
@@ -299,7 +300,7 @@ class Session {
       if (p1.trim().length < 6 || p1.trim() !== p2.trim()) { this.w('Passwords must match and be at least 6 characters.'); continue; }
       ch.call = c;
       this.user = this.store.ensureUser(call).user;
-      this.store.updateUser(call, { password: Store.hashPassword(p1.trim()) });
+      this.store.updateUser(call, { password: await hashPassword(p1.trim()) });
       this.ownPassword = true;
       return true;
     }
@@ -521,14 +522,14 @@ class Session {
         const old = await this.ask('Current password : ', 120_000);
         this.w('');
         if (old === null) return;
-        if (!Store.checkPassword(u.password, old.trim())) { this.w('That is not your password.'); return; }
+        if (!await checkPassword(u.password, old.trim())) { this.w('That is not your password.'); return; }
       }
       const p1 = await this.ask('New password : ', 120_000);
       const p2 = p1 !== null ? await this.ask('\nRepeat password : ', 120_000) : null;
       this.w('');
       if (p1 === null || p2 === null) return;
       if (p1.trim().length < 6 || p1.trim() !== p2.trim()) { this.w('Passwords must match and be at least 6 characters. Not changed.'); return; }
-      this.store.updateUser(u.call, { password: Store.hashPassword(p1.trim()), must_change: 0 });
+      this.store.updateUser(u.call, { password: await hashPassword(p1.trim()), must_change: 0 });
       this.w('Password changed.');
     } finally { this.ch.echo(true); }
   }
@@ -909,7 +910,7 @@ class Session {
       if (a === '+sysop') f.is_sysop = 1; else if (a === '-sysop') f.is_sysop = 0;
       else if (a === '+bbs') f.is_bbs = 1; else if (a === '-bbs') f.is_bbs = 0;
       else if (a === '+excl') f.excluded = 1; else if (a === '-excl') f.excluded = 0;
-      else if (a === 'pw' && args[i + 1]) { f.password = Store.hashPassword(args[++i]); f.must_change = 1; } // temporary: they choose their own at next login
+      else if (a === 'pw' && args[i + 1]) { f.password = await hashPassword(args[++i]); f.must_change = 1; } // temporary: they choose their own at next login
     }
     this.store.updateUser(call, f);
     const u = { ...user, ...f };

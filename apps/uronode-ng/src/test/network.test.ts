@@ -35,6 +35,7 @@ import { Channel } from '../channel';
 import { Ax25Channel } from '../channels';
 import { bus } from '../bus';
 import { NetRom, NrCircuit } from '../netrom/netrom';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -77,8 +78,9 @@ function start(cfg: Config) {
   return boot(d, () => {});
 }
 
-const A = start(nodeConfig('TEST-1', 'AAA', 41101, 'TEST-2', 41102));
-const B = start(nodeConfig('TEST-2', 'BBB', 41102, 'TEST-1', 41101));
+const P1 = testPorts(), P2 = P1 + 1;
+const A = start(nodeConfig('TEST-1', 'AAA', P1, 'TEST-2', P2));
+const B = start(nodeConfig('TEST-2', 'BBB', P2, 'TEST-1', P1));
 
 after(async () => {
   await Promise.all([A.stop(), B.stop()]);

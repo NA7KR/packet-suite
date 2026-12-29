@@ -31,9 +31,10 @@ import { defaultConfig } from '../config';
 import { Channel } from '../channel';
 import { fbbExchange, mblSend } from '../forward/fbb';
 import { AgwEngine, Ax25Channel, agwTiming } from '../transports/agw';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const TEL = 19400 + Math.floor(Math.random() * 90);
+const TEL = testPorts();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbfaults-'));
 const cfg: any = defaultConfig();
 cfg.bbs.call = 'N0CALL';

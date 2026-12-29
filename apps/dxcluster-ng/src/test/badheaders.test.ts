@@ -29,9 +29,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
-const WEB = 19300 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcluster-ng-bad-'));
 const dir = path.join(root, 'dxcluster-ng');
 fs.mkdirSync(dir);

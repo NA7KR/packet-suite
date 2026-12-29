@@ -160,9 +160,12 @@ connection, also through a BPQ or packet node.
 - **Shared accounts** (`packages/common/src/accounts.ts`): one small database with one password per callsign for all apps.
   The menu at the top left gives a one-time pass for another app, valid for one minute.
 - **Wrong passwords and secrets** (`packages/common/src/access.ts`): `LoginLimit` locks an address out for 10 minutes after five
-  wrong passwords, on telnet and on the web page. The web page counts a try before `checkPassword()`, which does its work beside
-  the program, so tries sent together count too. `coverSecrets()` covers passwords in the settings before they go to a browser, and
+  wrong passwords, on telnet and on the web page. Count a try with `fail()` **before** `signIn()` or `checkPassword()`: they do their
+  work beside the program, so tries sent together must count too. `coverSecrets()` covers passwords in the settings before they go to a browser, and
   `uncoverSecrets()` puts them back when the page saves. A new secret in the settings must be covered there.
+- **Stored passwords** are `scrypt$salt$hash$N,r,p`. Without the last part it is from 0.1.35 or before, and means 16384,8,1. To make
+  them stronger raise `COST` in `access.ts`: each password is stored again at the next sign-in, which signs that user out of
+  their other browsers. **Versions up to 0.1.35 cannot read a password with another cost**, so all apps must be updated together.
 - **A web sign-in** is checked against the user at each request (`stillGood()` in every `web/server.ts`), and live
   connections every 5 seconds: a lock-out, a new password or a lost sysop right works at once.
 
@@ -239,7 +242,7 @@ The names in the last column are test files; run the whole `npm test` before a p
 |---|---|---|
 | `packages/common/src/*` | All four apps; `lzhuf.ts` and `sevenplus.ts` DigiStation too | the whole `npm test`, and `npm run digistation:test` |
 | `packages/common/src/accounts.ts` | Signing in, everywhere | URONode-NG `accounts`, FBB-NG `lockout`, Chat-NG `suite` |
-| `packages/common/src/access.ts` | Telnet logins of all apps; saving the settings | `signin` in all apps |
+| `packages/common/src/access.ts` | Every sign-in, web and telnet; stored passwords; saving the settings | common `access`; `signin` and `loginburst` in all apps |
 | `packages/common/src/suite.ts`, `suitehub.ts`, `packages/setup` | Settings, upgrades of stations that already run | setup `setup` and `suite`, Chat-NG `suite`; then an update on a test computer |
 | `packages/common/src/stats.ts` | Three Stats pages, the MySQL tables, Grafana | `stats` in all apps, then look at the dashboard |
 | `packages/common/web/*` | The same page in all four apps | open it in each app, in light and dark |
@@ -269,7 +272,9 @@ The names in the last column are test files; run the whole `npm test` before a p
 - One app: `npm test -w fbb-ng`. One file, after a build: `node --test --test-force-exit apps/fbb-ng/dist/test/forward.test.js`.
 - To save time, build `packages/common` first and run the workspaces side by side, **but not Chat-NG with URONode-NG**:
   Chat-NG's `suite` test starts the built URONode-NG, and fails while that is being rebuilt. Run Chat-NG last.
-- The tests start whole servers on free ports with their own data folders. Stand-ins play VARA, ARDOP, a PK-232, HRD, a mail
+- `.github/workflows/test.yml` does the same on Linux and Windows for each pull request.
+- The tests start whole servers with their own data folders. Ports come from `testPorts()` (`packages/common/src/test/ports.ts`),
+  ten in a row for each caller; never write a port number in a test. Stand-ins play VARA, ARDOP, a PK-232, HRD, a mail
   server and a BPQ chat. They cannot show how the real ones behave.
 
 ## Every file
@@ -320,6 +325,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/forward.test.ts](../apps/fbb-ng/src/test/forward.test.ts) | Tests | Two whole BBSs that forward to each other, and a telnet user. | – | – |
 | [src/test/linelimit.test.ts](../apps/fbb-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
 | [src/test/lockout.test.ts](../apps/fbb-ng/src/test/lockout.test.ts) | Tests | A sysop and a BBS with the same callsign. | – | – |
+| [src/test/loginburst.test.ts](../apps/fbb-ng/src/test/loginburst.test.ts) | Tests | Wrong passwords sent at the same moment count one by one. | – | – |
 | [src/test/lzhuf.test.ts](../apps/fbb-ng/src/test/lzhuf.test.ts) | Tests | Compression against files made by the real FBB. | – | – |
 | [src/test/rc.test.ts](../apps/fbb-ng/src/test/rc.test.ts) | Tests | Reading compressed, and BBSs that come in through a node. | – | – |
 | [src/test/sevenplus.test.ts](../apps/fbb-ng/src/test/sevenplus.test.ts) | Tests | 7PLUS against files made by the real program, the collector and the mail servers. | – | – |
@@ -377,6 +383,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/keyedstop.test.ts](../apps/uronode-ng/src/test/keyedstop.test.ts) | Tests | The radio goes back to receive when the node is stopped on Windows, and at the next start after a crash. | – | – |
 | [src/test/linelimit.test.ts](../apps/uronode-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
 | [src/test/linklog.test.ts](../apps/uronode-ng/src/test/linklog.test.ts) | Tests | Which link closes are worth a line in the log. | – | – |
+| [src/test/loginburst.test.ts](../apps/uronode-ng/src/test/loginburst.test.ts) | Tests | Wrong passwords sent at the same moment count one by one. | – | – |
 | [src/test/network.test.ts](../apps/uronode-ng/src/test/network.test.ts) | Tests | Two whole nodes linked by AXUDP: NODES, users, NET/ROM, applications. | – | – |
 | [src/test/pk232.test.ts](../apps/uronode-ng/src/test/pk232.test.ts) | Tests | The Pactor port against a stand-in PK-232. | – | – |
 | [src/test/ptt.test.ts](../apps/uronode-ng/src/test/ptt.test.ts) | Tests | Keying the radio through HRD and rigctld, with the safety cut-off. | – | – |
@@ -444,6 +451,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/countries.test.ts](../apps/dxcluster-ng/src/test/countries.test.ts) | Tests | The country filters. | – | – |
 | [src/test/ctyupdate.test.ts](../apps/dxcluster-ng/src/test/ctyupdate.test.ts) | Tests | Updating the country file. | – | – |
 | [src/test/linelimit.test.ts](../apps/dxcluster-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
+| [src/test/loginburst.test.ts](../apps/dxcluster-ng/src/test/loginburst.test.ts) | Tests | Wrong passwords sent at the same moment count one by one. | – | – |
 | [src/test/network.test.ts](../apps/dxcluster-ng/src/test/network.test.ts) | Tests | Two whole nodes linked over telnet, with a user on each. | – | – |
 | [src/test/stats.test.ts](../apps/dxcluster-ng/src/test/stats.test.ts) | Tests | The Stats page. | – | – |
 | [src/test/units.test.ts](../apps/dxcluster-ng/src/test/units.test.ts) | Tests | The small parts: countries, filters, bands, PC lines, dates, locators and commands. | – | – |
@@ -484,6 +492,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/test/signin.test.ts](../apps/chat-ng/src/test/signin.test.ts) | Tests | Who gets in, how long, and what the settings page may show. | – | – |
 | [src/test/chat.test.ts](../apps/chat-ng/src/test/chat.test.ts) | Tests | Two whole chat servers that are linked, and a stand-in BPQ chat server. | – | – |
 | [src/test/linelimit.test.ts](../apps/chat-ng/src/test/linelimit.test.ts) | Tests | A line that never ends does not fill the memory. | – | – |
+| [src/test/loginburst.test.ts](../apps/chat-ng/src/test/loginburst.test.ts) | Tests | Wrong passwords sent at the same moment count one by one. | – | – |
 | [src/test/stats.test.ts](../apps/chat-ng/src/test/stats.test.ts) | Tests | The Stats page. | – | – |
 | [src/test/suite.test.ts](../apps/chat-ng/src/test/suite.test.ts) | Tests | The Settings screen: one app reaching another with the suite key. | – | – |
 | [src/test/terminal.test.ts](../apps/chat-ng/src/test/terminal.test.ts) | Tests | The Terminal page. | – | – |
@@ -497,6 +506,7 @@ one. They do not show a file that is started as a program or loaded by a web pag
 
 | File | Part | What it does | Used by | Tests |
 |---|---|---|---|---|
+| [src/access.ts](../packages/common/src/access.ts) | Shared code | Passwords, the lock-out after wrong ones, and keeping secrets out of the browser. | `accounts`, `setup cli`, the sign-in code of all apps | `access`; `signin`, `loginburst` in all apps |
 | [src/accounts.ts](../packages/common/src/accounts.ts) | Shared code | One password per callsign for all the apps, in one small database. | `chat-ng accounts`, `dxcluster-ng accounts`, `fbb-ng accounts`, `uronode-ng accounts`, `setup cli` | `setup setup` |
 | [src/lzhuf.ts](../packages/common/src/lzhuf.ts) | Shared code | LZHUF compression. FBB-NG and DigiStation both use this copy. | `fbb-ng lzhuf` | – |
 | [src/sevenplus.ts](../packages/common/src/sevenplus.ts) | Shared code | 7PLUS files. FBB-NG and DigiStation both use this copy. | `fbb-ng codec` | – |
@@ -505,6 +515,8 @@ one. They do not show a file that is started as a program or loaded by a web pag
 | [src/stopfile.ts](../packages/common/src/stopfile.ts) | Shared code | Asks an app on Windows to stop by itself, before force is used. | `shell`, `chat-ng main`, `dxcluster-ng main`, `fbb-ng main`, `uronode-ng main` | `uronode-ng keyedstop` |
 | [src/suite.ts](../packages/common/src/suite.ts) | Shared code | What the apps of a station have in common, and how it gets into each app's settings file. | `accounts`, `suitehub`, `setup apply`, `setup configs` | – |
 | [src/suitehub.ts](../packages/common/src/suitehub.ts) | Shared code | The server side of the Settings screen, and how the apps on one computer reach each other. | `chat-ng server`, `dxcluster-ng server`, `fbb-ng server`, `uronode-ng server` | – |
+| [src/test/access.test.ts](../packages/common/src/test/access.test.ts) | Tests | Passwords, the lock-out, and the ports for tests. | – | – |
+| [src/test/ports.ts](../packages/common/src/test/ports.ts) | Tests | Gives every test ports that no other test uses. | the tests of all apps | `access` |
 | [web/accounts.js](../packages/common/web/accounts.js) | Shared web pages | The shared accounts card, and the menu to the other apps. | – | – |
 | [web/stats.css](../packages/common/web/stats.css) | Shared web pages | The look of the Stats pages. | – | – |
 | [web/stats.js](../packages/common/web/stats.js) | Shared web pages | The parts the Stats pages are made of: charts, tables and the buttons for the range. | – | – |

@@ -33,7 +33,7 @@ import type { Node } from '../node';
 import { SOFTWARE, VERSION } from '../node';
 import { Store, User } from '../store';
 import { SharedAccounts } from '../accounts';
-import { checkPassword, LoginLimit } from '@na7kr/packet-common/dist/access';
+import { checkPassword, hashPassword, LoginLimit } from '@na7kr/packet-common/dist/access';
 import { SuiteHub, suiteCaller } from '@na7kr/packet-common/dist/suitehub';
 import { bus } from '../bus';
 import { Channel } from '../channel';
@@ -335,20 +335,21 @@ export class WebConsole {
       const handed = lb.handoff ? st.shared?.takeHandoff(String(lb.handoff)) ?? null : null;
       const call = handed ?? lb.call, password = lb.password;
       const u = st.getUser(String(call ?? '').trim());
+      let kept = u?.password ?? '';
       await new Promise(r => setTimeout(r, 300));
       // look again, and count this one before the check and not after: many can be sent at the same time
       if (handed === null) {
         if (this.fails.blocked(ip)) return this.json(res, 429, { error: 'Too many attempts; try again in a few minutes.' });
         this.fails.fail(ip);
       }
-      if (!u || !u.password || u.lockout || !(handed !== null || await checkPassword(u.password, String(password ?? '')))) {
+      if (!u || !u.password || u.lockout || !(handed !== null || (kept = await st.signIn(u.call, kept, String(password ?? ''))))) {
         bus.warn('web', `failed web sign-in for ${String(call).slice(0, 12)} from ${ip}`);
         return this.json(res, 401, { error: 'Wrong callsign or password. (No password yet? Ask the sysop for one.)' });
       }
       this.fails.ok(ip);
       const tok = crypto.randomBytes(24).toString('base64url');
       const sysop = u.sysop || u.call === Store.base(n.sysop);
-      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange, pw: u.password });
+      this.sessions.set(tok, { call: u.call, sysop, expires: Date.now() + 12 * 3600_000, mustChange: !!u.mustChange, pw: kept });
       bus.info('web', `${u.call} signed in to the web page from ${ip}${sysop ? ' (sysop)' : ''}`);
       n.stats?.login(u.call, 'web', ip);
       return this.json(res, 200, { call: u.call, sysop, mustChange: !!u.mustChange },
@@ -369,11 +370,14 @@ export class WebConsole {
     if (p === '/api/password' && m === 'POST') {
       const b = await this.body(req);
       const u = st.getUser(sess.call);
-      if (!u?.password || !Store.checkPassword(u.password, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
+      const was = u?.password ?? '';
+      if (!was || !await checkPassword(was, String(b.old ?? ''))) return this.json(res, 400, { error: 'Your current password is not right.' });
       const pw = String(b.new ?? '');
       if (pw.length < 6) return this.json(res, 400, { error: 'Choose a password of at least 6 characters.' });
-      if (Store.checkPassword(u.password, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
-      st.updateUser(sess.call, { password: Store.hashPassword(pw), mustChange: false });
+      if (await checkPassword(was, pw)) return this.json(res, 400, { error: 'Choose a password different from the old one.' });
+      const password = await hashPassword(pw);
+      if (st.getUser(sess.call)?.password !== was) return this.json(res, 409, { error: 'Your password was changed somewhere else just now. Please try again.' });
+      st.updateUser(sess.call, { password, mustChange: false });
       st.flush();
       // this browser stays signed in, others have to sign in again
       if (sess.pw !== undefined) sess.pw = this.node.store.getUser(sess.call)?.password ?? '';
@@ -441,7 +445,7 @@ export class WebConsole {
 
     // ---------------- shared accounts with FBB-NG and DXCluster-NG (one password, which apps each call may use)
     if (seg[0] === 'accounts') {
-      const r = SharedAccounts.api(st.shared, 'node', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call, Store.hashPassword);
+      const r = await SharedAccounts.api(st.shared, 'node', m, seg, m === 'POST' ? await this.body(req) : {}, sess.call);
       if (m !== 'GET' && r.code === 200) bus.info('web', `${sess.call} changed shared account ${seg[1] ?? ''}`.trim());
       return this.json(res, r.code, r.body);
     }
@@ -516,7 +520,7 @@ export class WebConsole {
           const pw = String(b.password);
           if (!pw) { f.password = ''; f.mustChange = false; }
           else if (pw.length < 6) return this.json(res, 400, { error: 'Passwords are at least 6 characters.' });
-          else { f.password = Store.hashPassword(pw); f.mustChange = u.call !== sess.call; }
+          else { f.password = await hashPassword(pw); f.mustChange = u.call !== sess.call; }
         }
         st.updateUser(call, f);
         st.flush();

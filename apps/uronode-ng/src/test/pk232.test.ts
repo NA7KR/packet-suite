@@ -33,6 +33,7 @@ import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
 import { aeaFrame } from '../transports/pk232';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -97,8 +98,8 @@ function fakePk(port: number) {
   return { f, close: () => { srv.close(); f.sock?.destroy(); } };
 }
 
-const PPORT = 43200 + Math.floor(Math.random() * 100);
-const TPORT = 43150;
+const PPORT = testPorts();
+const TPORT = PPORT + 1;
 const P = fakePk(PPORT);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-pk232-'));
 const c = defaultConfig();

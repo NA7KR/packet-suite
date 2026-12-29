@@ -5,7 +5,8 @@
   "description": "Code shared by FBB-NG, URONode-NG, DXCluster-NG and Chat-NG: shared accounts, the accounts web page, the Stats page and its MySQL archive, the desktop shell",
   "main": "dist/accounts.js",
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json"
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-force-exit \"dist/test/*.test.js\""
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

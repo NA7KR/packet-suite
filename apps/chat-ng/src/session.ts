@@ -125,8 +125,10 @@ export async function runTelnet(server: ChatServer, ch: Channel, from: string): 
     ch.echo(true);
     ch.write('\n');
     if (pw === null) { ch.disconnect(); return; }
-    if (wrong.blocked(lock) || !Store.checkPassword(u.password, pw)) {
-      wrong.fail(lock);
+    // counted before the check, for those that come during it
+    const may = !wrong.blocked(lock);
+    if (may) wrong.fail(lock);
+    if (!may || !await server.store.signIn(base, u.password, pw)) {
       await new Promise(r => setTimeout(r, 1500));
       ch.writeLine('Invalid password');
       bus.warn('login', `wrong password for ${base} from ${ip}`);

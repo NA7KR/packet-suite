@@ -9,6 +9,16 @@ The newest release is first. Each release lists what's new, what was fixed, and 
   time. Before, any number sent together was checked.
 - Checking a password on the web page no longer stops the program for a moment; many tries at once could hold up the links.
 - FBB-NG, URONode-NG and Chat-NG over telnet: IPv6 stations with nearly the same address no longer share one lock-out.
+- **Changing or setting a password** (web page, telnet, NP, EU, SET/PASSWORD) and signing in over telnet no longer stop the program
+  for a moment either.
+
+### Changed
+- Passwords are now stored together with how hard they are to guess from a stolen file. That lets a later version make them
+  stronger without anybody choosing a new one. Your passwords stay as they are, and version 0.1.35 can still read new ones.
+
+### For developers
+- Every test has ports of its own, so all apps can be tested at the same time. GitHub runs all tests on Linux and Windows for each
+  pull request. `npm test` now also tests `packages/common`.
 
 ## 0.1.35 — pre-release beta — 2026-12-24
 

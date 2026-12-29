@@ -32,6 +32,7 @@ import net from 'node:net';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -83,9 +84,9 @@ function fakeModem(cmdPort: number, framed: boolean, version: string) {
   return { f, say, send, close: () => { c.close(); d.close(); f.cmd?.destroy(); f.data?.destroy(); } };
 }
 
-const APORT = 42500 + Math.floor(Math.random() * 50) * 2;
-const VPORT = APORT + 200;
-const TPORT = 42450;
+const APORT = testPorts();
+const VPORT = APORT + 2;
+const TPORT = APORT + 4;
 const A = fakeModem(APORT, true, 'ardopcf_1.0.4.1.3');
 const V = fakeModem(VPORT, false, 'VARA HF v4.8.9');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uro-ardop-'));

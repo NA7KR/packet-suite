@@ -25,14 +25,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import http from 'node:http';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
-import { checkPassword, LoginLimit } from '@na7kr/packet-common/dist/access';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.DXC_QUIET = '1';
-const WEB = 19800 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dxcluster-ng-burst-'));
 const dir = path.join(root, 'dxcluster-ng');
 fs.mkdirSync(dir);
@@ -68,22 +67,4 @@ test('wrong passwords sent together are locked out like those sent one by one', 
   assert.equal(all.filter(c => c === 401).length, 5, 'only five are checked');
   assert.equal(all.filter(c => c === 429).length, 35, 'the others are refused');
   assert.equal(await signIn(right()), 429, 'locked, for the right one too');
-});
-
-test('checking a password leaves the program running, and only the right one passes', async () => {
-  const salt = Buffer.alloc(16, 7);
-  const stored = `scrypt$${salt.toString('hex')}$${crypto.scryptSync('right-pass', salt, 32).toString('hex')}`;
-  let done = false;
-  const p = checkPassword(stored, 'right-pass').then(ok => { done = true; return ok; });
-  await new Promise(r => setImmediate(r));
-  assert.equal(done, false, 'other work goes on meanwhile');
-  assert.equal(await p, true);
-  assert.equal(await checkPassword(stored, 'wrong-pass'), false);
-  for (const bad of ['', 'scrypt$', 'scrypt$00$', 'plain$00$00']) assert.equal(await checkPassword(bad, ''), false, bad);
-});
-
-test('two IPv6 stations do not share a lock-out', () => {
-  assert.equal(LoginLimit.key('2001:db8::1:4711', 'k1a'), '2001:db8::1');
-  assert.equal(LoginLimit.key('2001:db8::2:4711', 'k1a'), '2001:db8::2');
-  assert.equal(LoginLimit.key('::1:4711', 'k1a'), '::1|K1A');
 });

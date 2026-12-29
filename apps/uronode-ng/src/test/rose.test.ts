@@ -34,6 +34,7 @@ import { defaultConfig, Config } from '../config';
 import { Channel } from '../channel';
 import type { Ax25Link } from '../ax25/link';
 import { PID_ROSE, Reassembler, buildCallRequest, normAddress, readCallRequest, readHeader } from '../rose/packet';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
 
@@ -60,6 +61,7 @@ async function until(fn: () => boolean, ms = 8000, what = 'condition') {
   while (!fn()) { if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 15)); }
 }
 
+const PORT = testPorts();
 const ADDR_A = '3100503001', ADDR_B = '3100503002';
 /** Settings for node 1 or node 2. */
 function config(n: 1 | 2): Config {
@@ -67,8 +69,8 @@ function config(n: 1 | 2): Config {
   const c = defaultConfig();
   c.node.call = `RTEST${n}-1`; c.node.alias = n === 1 ? 'RAA' : 'RBB'; c.node.sysopCall = `RTEST${n}`;
   c.telnet.enabled = false; c.web.enabled = false; c.netrom.enabled = false;
-  c.ports = [{ ...c.ports[0], udpPort: 41160 + n, udpBind: '127.0.0.1', frack: 2, quality: 0, nodesBroadcast: false,
-    peers: [{ call: `RTEST${o}-9`, host: '127.0.0.1', port: 41160 + o, broadcast: true, enabled: true }] }];
+  c.ports = [{ ...c.ports[0], udpPort: PORT + n, udpBind: '127.0.0.1', frack: 2, quality: 0, nodesBroadcast: false,
+    peers: [{ call: `RTEST${o}-9`, host: '127.0.0.1', port: PORT + o, broadcast: true, enabled: true }] }];
   c.rose = {
     enabled: true, call: `RTEST${n}-9`, address: n === 1 ? ADDR_A : ADDR_B, users: true,
     neighbours: [{ enabled: true, call: `RTEST${o}-9`, port: 'udp', digis: [] }, { enabled: true, call: 'BARE-9', port: 'udp', digis: [] }],

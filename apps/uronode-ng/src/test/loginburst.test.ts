@@ -28,9 +28,10 @@ import path from 'node:path';
 import http from 'node:http';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.URO_QUIET = '1';
-const WEB = 19700 + Math.floor(Math.random() * 90);
+const WEB = testPorts();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uronode-ng-burst-'));
 const dir = path.join(root, 'uronode-ng');
 fs.mkdirSync(dir);

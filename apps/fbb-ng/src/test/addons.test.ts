@@ -35,9 +35,10 @@ import { defaultConfig } from '../config';
 import { verdict, makeChallenge, checkAnswer } from '../bbs/access';
 import { ruleMatches } from '../msgfilter';
 import { parseTle, passes, locatorToLatLon, tleOk, catalogNumber } from '../satellites';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
-const PORT = 16311;
+const PORT = testPorts();
 
 const ISS = 'ISS (ZARYA)\n1 25544U 98067A   19156.50900463  .00003075  00000-0  59442-4 0  9992\n2 25544  51.6433  59.2583 0008217  16.4489 347.6017 15.51174618173442';
 const ISS_EPOCH = Date.UTC(2019, 0, 1) + (156.50900463 - 1) * 86400_000;

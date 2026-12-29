@@ -33,9 +33,10 @@ import { WebSocket } from 'ws';
 import { boot } from '../main';
 import { defaultConfig } from '../config';
 import { Store } from '../store';
+import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.CHAT_QUIET = '1';
-const WEB = 17690 + Math.floor(Math.random() * 9), TEL = 17680 + Math.floor(Math.random() * 9);
+const WEB = testPorts(), TEL = WEB + 1;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatng-term-'));
 const cfg: any = defaultConfig();
 cfg.chat.call = 'AA1AA-4'; cfg.chat.alias = 'ACHAT'; cfg.chat.sysopCall = 'AA1AA';
