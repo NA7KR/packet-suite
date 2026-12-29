@@ -2,7 +2,7 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
-## Unreleased
+## 0.1.36 — pre-release beta — 2026-12-29
 
 ### Fixed
 - **Web sign-in, all four apps:** the lock-out after five wrong passwords now also holds for passwords that are sent at the same
