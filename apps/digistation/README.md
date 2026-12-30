@@ -721,7 +721,13 @@ the Outbox as *perhaps sent*: look on the BBS, then choose *Send again* or *It a
 Long lines are split at 79 characters, and letters the BBS's character set does not have become `?`.
 
 **Deleting.** Deleting from the Inbox also deletes the message on the BBS, the next time you connect. Deleting from another folder
-only deletes it here. Ctrl or Shift and a click mark several messages, and the Del key deletes them.
+only deletes it here. Ctrl or Shift and a click mark several messages, and the Del key deletes them. **Select all** (or Ctrl+A in
+the list) marks the whole folder, also what a long list does not show; then press **Delete**. In *Deleted*, **Put back** takes
+all the marked ones back.
+
+**Copying text.** Mark it with the mouse in a terminal, a mail or the BBS list, then Ctrl+C, or right-click and **Copy**. Ctrl+A
+after a click in a mail or terminal marks all of that text. Pasting in a terminal puts the text in the line you type in; it is not
+sent until you press Enter.
 
 **Send / Receive** sends, deletes and downloads now, and connects first if needed. **On connect** (on unless you switch it off)
 does the same each time you connect to that BBS yourself. With it off, only the Outbox and your deletes are done. If you go to the

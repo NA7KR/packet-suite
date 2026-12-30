@@ -289,6 +289,7 @@ are screens in `src/renderer`.
 | [main/migrate.ts](../src/main/migrate.ts) | Takes over the settings of the program's former name. | `core`, `main` | – |
 | [main/update.ts](../src/main/update.ts) | Looks whether a newer version is out, and only says so. | `core`, `main`, `web` | – |
 | [main/links.ts](../src/main/links.ts) | Opens web links, also on a computer with no browser. | `clusterwin`, `main` | – |
+| [main/textmenu.ts](../src/main/textmenu.ts) | The right-click menu for text: Cut, Copy, Paste and Select all. | `main` | – |
 | [main/clock.ts](../src/main/clock.ts) | Checks the computer's clock over NTP and sets up the system's time service. | `core` | `clock.test` |
 | [main/datafiles.ts](../src/main/datafiles.ts) | Downloads and checks the country file, the LoTW user list and the county list. | `core` | `datafiles.test` |
 
@@ -464,6 +465,7 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [renderer/mailview.ts](../src/renderer/mailview.ts) | The Mail window. | `app` | – |
+| [renderer/copytext.ts](../src/renderer/copytext.ts) | Marking and pasting text: Ctrl+A in a text box, and pasting in a terminal. | `app`, `cluster`, `mailview` | – |
 
 ### User interface – DX cluster
 
@@ -494,6 +496,7 @@ are screens in `src/renderer`.
 | File | What it does | Used by | Tests |
 |---|---|---|---|
 | [shared/types.ts](../src/shared/types.ts) | The types of settings, events and the API. | almost every file | almost every test |
+| [shared/textboxes.ts](../src/shared/textboxes.ts) | Which boxes hold text to read and copy, for the keys and for the right-click menu. | `textmenu`, `copytext` | – |
 | [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
 | [shared/fit7plus.ts](../src/shared/fit7plus.ts) | Whether a file fits in 7PLUS, and how much there is to send. | `pack7plus`, `app` | `pack7plus.test` |
 | [shared/partlist.ts](../src/shared/partlist.ts) | Which parts of a 7PLUS file to send, as the user types them: "1-2, 5". | `session`, `app` | `sendparts.test` |
@@ -561,6 +564,7 @@ are screens in `src/renderer`.
 | [scripts/secrets-test.js](../scripts/secrets-test.js) | Saved passwords with the system's real key store, also those of older versions. |
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
+| [scripts/copy-delete-test.js](../scripts/copy-delete-test.js) | Marking and copying text with the mouse and the keys, and deleting a long list of bulletins. |
 | [scripts/mail-test.js](../scripts/mail-test.js) | The Mail window: everything offline, and the Outbox, deletes and new mail at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |

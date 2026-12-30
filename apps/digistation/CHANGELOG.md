@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Right-click menu** with Cut, Copy, Paste and Select all, wherever there is text: terminals, mail, the keyboard modes, the cluster
+  window and every box you type in.
+- **Mail: Select all**, a button and Ctrl+A in the list, then **Delete**. That is how to clear a long list of bulletins.
+- **Mail: Put back** for several messages at once.
+
+### Changed
+- Deleting the whole Inbox at once asks first, because it is also deleted on the BBS.
+
+### Fixed
+- **Mail:** *Empty Deleted* left messages behind when there were more than 2000. The list now says how many there really are.
+- **Mail:** after you delete the open message the next one opens, and the Del key goes on with it.
+- **Mail:** Ctrl+click and then Shift+click marks what is between the two.
+- **BBS list:** marking text in a line you have here opened the message, and new mail coming in took the mark away.
+- Ctrl+A in a mail or terminal marked everything in the window; now only that text.
+- Ctrl+V after marking text in a terminal did nothing; now the text goes in the line you type in.
+
 ## 0.1.50 — 2026-12-29
 
 ### Added
