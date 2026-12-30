@@ -36,6 +36,7 @@ import { Remote } from './remote';
 import { migrateFromPacketTerminal } from './migrate';
 import { setupClusterWindows } from './clusterwin';
 import { openLink, closeInAppWindows } from './links';
+import { setupTextMenu } from './textmenu';
 import { setupNativeClusters } from './nativecluster';
 
 // Only one DigiStation at a time: a second copy would fight over the radio, the ports and the settings file (two
@@ -44,6 +45,7 @@ import { setupNativeClusters } from './nativecluster';
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 migrateFromPacketTerminal();
+setupTextMenu();
 
 let win: BrowserWindow | null = null;
 app.on('second-instance', () => {

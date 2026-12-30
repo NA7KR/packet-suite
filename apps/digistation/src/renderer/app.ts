@@ -30,6 +30,7 @@ declare global { interface Window { packet: PacketApi } }
 const api = window.packet;
 
 import { leaveTune } from './txbar.js';
+import { markBoxes, pasteTo } from './copytext.js';
 import { h, $, toast, field, keptHow, Attrs, PLATFORM_NAMES } from './ui.js';
 import { createFt8View } from './ft8view.js';
 import { createRttyView } from './rttyview.js';
@@ -265,6 +266,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
     v.stick = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
     if (v.stick) jump.classList.remove('show');
   });
+  pasteTo(term, input);
   input.addEventListener('keydown', e => onKey(v, e));
   input.addEventListener('input', () => autosize(input));
 
@@ -1221,6 +1223,7 @@ async function boot() {
   };
   window.addEventListener('unhandledrejection', e => toast(String((e.reason as Error)?.message ?? e.reason), 'err'));
 
+  markBoxes();
   document.addEventListener('keydown', e => {
     if (e.ctrlKey && e.key === 'Tab' && views.size > 1) {
       e.preventDefault();

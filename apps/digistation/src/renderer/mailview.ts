@@ -28,6 +28,7 @@ import type { MailBoxes, MailDraft, MailFolder, MailHead, MailRow, MailView, Pac
 import { homeBbs, splitMail, SUBJECT_MAX } from '../shared/mailtext.js';
 import { listedRows, type MailFilter } from '../shared/mailrows.js';
 import { h, toast } from './ui.js';
+import { hasMark } from './copytext.js';
 
 /** What the left column has: the folders, and the BBS's own list. */
 type Place = MailFolder | 'list';
@@ -61,6 +62,10 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   /** the message in the reader, and those marked in the list */
   let shown: number | null = null;
   let picked = new Set<number>();
+  /** where a Shift+click starts from: the message clicked last */
+  let anchor: number | null = null;
+  /** how many the folder has, when all of it was marked: more than the list shows when it is long. 0: not all */
+  let whole = 0;
   let busyWith = '';
 
   const status = h('span', { class: 'mail-status' });
@@ -84,7 +89,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   const bbsBox = h('div', { class: 'mail-bbs' });
   const main = h('div', { class: 'mail-main' }, nav, h('div', { class: 'mail-mid' }, listTools, listBox), reader, bbsBox);
   const fileNote = h('div', { class: 'mail-foot' });
-  const searchBox = h('input', { type: 'search', placeholder: 'Search callsign, subject, text…', oninput: () => { search = searchBox.value; void refresh(); } }) as HTMLInputElement;
+  const searchBox = h('input', { type: 'search', placeholder: 'Search callsign, subject, text…', oninput: () => { search = searchBox.value; mark([]); void refresh(); } }) as HTMLInputElement;
 
   // ---------------------------------------------------------------- folders
 
@@ -101,7 +106,8 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
 
   /** Another folder. */
   function go(p: Place) {
-    place = p; shown = null; picked = new Set(); search = searchBox.value = '';
+    getSelection()?.removeAllRanges();   // a mark left in the BBS list would keep the old list there
+    place = p; shown = anchor = null; mark([]); search = searchBox.value = '';
     main.classList.remove('reading');
     void refresh();
   }
@@ -111,29 +117,68 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   /** What the marked messages are, or the one that is open. */
   const chosen = () => (picked.size ? [...picked] : shown === null ? [] : [shown]);
 
-  /** Deletes messages. For good only after a question. */
-  async function remove(ids: number[]) {
+  /** Marks these messages in the list, and no others. */
+  function mark(ids: number[]) { picked = new Set(ids); whole = 0; }
+
+  /** Marks everything in the folder, or everything the search found. */
+  function markAll() {
+    mark(rows.map(r => r.id));
+    if (!search && place !== 'list') whole = boxes.counts[place].total;
+    drawList();
+    listBox.focus();
+  }
+
+  /**
+   * Does something with messages, and with `all` also with those a long folder has beyond the list: again and again, until
+   * nothing new comes or as many are done as there were.
+   */
+  async function each(ids: number[], all: number, fn: (ids: number[]) => Promise<void>) {
+    const p = place, done = new Set(ids);
+    await fn(ids);
+    while (p !== 'list' && done.size < all) {
+      const more = (await api.mailList(p, '')).map(m => m.id).filter(id => !done.has(id)).slice(0, all - done.size);
+      if (!more.length) return;
+      for (const id of more) done.add(id);
+      await fn(more);
+    }
+  }
+
+  /** Deletes messages; `all`: everything in the folder, this many. For good, or the whole Inbox, only after a question. */
+  async function remove(ids: number[], all = 0) {
     if (!ids.length) return;
-    if (place === 'deleted' && !confirm(`Delete ${ids.length === 1 ? "this message" : ids.length + " messages"} for good? This can't be undone.`)) return;
-    // the next one opens, as in Outlook
+    const n = Math.max(ids.length, all);
+    if (place === 'deleted' && !confirm(`Delete ${n === 1 ? "this message" : n + " messages"} for good? This can't be undone.`)) return;
+    if (place === 'inbox' && n > 1 && n >= rows.length && !confirm(`Delete all ${n} messages? They are also deleted on the BBS the next time you connect.`)) return;
+    // the next one opens, as in Outlook; not on a phone, where the list is hidden behind the message
     const at = rows.findIndex(r => r.id === ids[0]);
     const rest = rows.filter(r => !ids.includes(r.id));
-    const next = shown !== null && ids.includes(shown) && ids.length === 1 && place !== 'outbox' && !main.classList.contains('reading') ? rest[Math.min(at, rest.length - 1)]?.id ?? null : null;
-    try { await api.mailDelete(ids); } catch (e) { err(e); return; }
-    picked = new Set(); shown = next;
+    const next = shown !== null && ids.includes(shown) && ids.length === 1 && place !== 'outbox' && listBox.offsetParent ? rest[Math.min(at, rest.length - 1)]?.id ?? null : null;
+    try { await each(ids, all, x => api.mailDelete(x)); } catch (e) { err(e); void refresh(); return; }
+    mark([]); shown = anchor = next;
     main.classList.remove('reading');
     await refresh();
     if (next !== null) await read(next);
+    listBox.focus();   // the button that was pressed is gone; the keys go on in the list
+  }
+
+  /** Puts messages back in the folders they were deleted from. */
+  async function putBack(ids: number[], all = 0) {
+    await each(ids, all, x => api.mailRestore(x));
+    mark([]); shown = null;
+    main.classList.remove('reading');
+    await refresh();
   }
 
   /** Draws the messages of the folder. */
   function drawList() {
     const out = place === 'sent' || place === 'outbox' || place === 'drafts';
-    const many = bbs.length > 1;
+    const many = bbs.length > 1, total = search || place === 'list' ? rows.length : Math.max(rows.length, boxes.counts[place].total);
     listTools.replaceChildren(searchBox,
-      picked.size > 1 ? h('button', { type: 'button', class: 'danger', onclick: () => void remove([...picked]) }, `Delete ${picked.size}`) : '',
-      place === 'deleted' && rows.length && !search ? h('button', { type: 'button', onclick: () => void remove(rows.map(r => r.id)) }, 'Empty Deleted') : '',
-      h('span', { class: 'note' }, `${rows.length}${rows.length >= 2000 ? "+" : ""} ${rows.length === 1 ? "message" : "messages"}`));
+      rows.length > 1 && picked.size < rows.length ? h('button', { type: 'button', title: 'Marks all of them (Ctrl+A)', onclick: markAll }, 'Select all') : '',
+      picked.size > 1 ? h('button', { type: 'button', class: 'danger', onclick: () => void remove([...picked], whole) }, `Delete ${whole || picked.size}`) : '',
+      place === 'deleted' && picked.size > 1 ? h('button', { type: 'button', title: 'Back to the folders they were deleted from', onclick: () => { putBack([...picked], whole).catch(err); } }, `Put back ${whole || picked.size}`) : '',
+      place === 'deleted' && rows.length && !search ? h('button', { type: 'button', onclick: () => void remove(rows.map(r => r.id), total) }, 'Empty Deleted') : '',
+      h('span', { class: 'note' }, total > rows.length ? `newest ${rows.length} of ${total} messages` : `${rows.length}${search && rows.length >= 2000 ? "+" : ""} ${rows.length === 1 ? "message" : "messages"}`));
     listBox.replaceChildren(...(rows.length ? rows.map(r => h('div', {
       class: `mail-item ${r.read ? "" : "unread"} ${r.id === shown ? "open" : ""} ${picked.has(r.id) ? "sel" : ""}`, 'data-id': r.id,
       onclick: (e: Event) => click(r, e as MouseEvent), ondblclick: () => { if (place === 'drafts') void edit(r.id); },
@@ -149,21 +194,22 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   function click(r: MailHead, e: MouseEvent) {
     listBox.focus();
     if (e.ctrlKey || e.metaKey) {
+      whole = 0; anchor = r.id;
       if (!picked.size && shown !== null) picked.add(shown);
       if (picked.has(r.id)) picked.delete(r.id); else picked.add(r.id);
       drawList();
-    } else if (e.shiftKey && shown !== null) {
-      const a = rows.findIndex(x => x.id === shown), b = rows.findIndex(x => x.id === r.id);
-      picked = new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(x => x.id));
+    } else if (e.shiftKey && rows.some(x => x.id === anchor)) {
+      const a = rows.findIndex(x => x.id === anchor), b = rows.findIndex(x => x.id === r.id);
+      mark(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(x => x.id));
       drawList();
-    } else { picked = new Set(); void read(r.id); }
+    } else { const had = picked.size; mark([]); if (had) drawList(); void read(r.id); }
   }
 
   /** Opens a message in the reader. */
   async function read(id: number) {
     const m = await api.mailOpen(id);
     if (!m) { toast('That message is not here any more.', 'err'); void refresh(); return; }
-    shown = id;
+    shown = anchor = id;
     main.classList.add('reading');
     drawReader(m.head, m.text);
     for (const x of listBox.querySelectorAll<HTMLElement>('.mail-item')) {
@@ -186,7 +232,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
       acts.push(b('Edit', () => edit(m.id), 'Takes it out of the Outbox while you change it'));
       if (m.state !== 'queued' && m.state !== 'sending') acts.push(b('Send again', () => api.mailOutbox([m.id], 'again'), 'Goes out the next time you connect, or with Send / Receive'));
       if (m.state === 'unsure') acts.push(b('It arrived', () => api.mailOutbox([m.id], 'arrived'), 'The BBS has it: move it to Sent'));
-    } else if (m.folder === 'deleted') acts.push(b('Put back', async () => { await api.mailRestore([m.id]); shown = null; main.classList.remove('reading'); await refresh(); }, 'Back to its folder, and not deleted on the BBS if that has not happened yet'));
+    } else if (m.folder === 'deleted') acts.push(b('Put back', () => putBack([m.id]), 'Back to its folder, and not deleted on the BBS if that has not happened yet'));
     else {
       if (!mine) acts.push(b('↩ Reply', () => compose({ profileId: m.profileId, to: m.from + (home ? '@' + home : ''), subject: /^re:/i.test(m.subject) ? m.subject : 'Re: ' + m.subject, text: '' }, { from: m.from, body }), '', 'primary'));
       acts.push(b('↪ Forward', () => compose({ profileId: m.profileId, to: '', subject: 'Fw: ' + m.subject, text: `\n\n--- From ${m.from} to ${m.to}, ${when(m.date, true)} ---\n${body}` })));
@@ -324,7 +370,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
       h('div', { class: 'mail-table' }, h('table', {}, h('thead', {}, h('tr', {}, ...['', 'Msg#', 'TS', 'Size', 'To', '@', 'From', 'Date', 'Subject', ''].map(t => h('th', {}, t)))),
         h('tbody', {}, ...bbsRows(v).slice(0, 500).map(x => {
           const at = v.got[x.num]?.id;
-          return h('tr', { class: at ? 'got click' : '', onclick: at ? () => { void show(at); } : undefined }, h('td', {}, tick(x)), h('td', { class: 'num' }, String(x.num)), h('td', {}, x.ts), h('td', { class: 'num' }, String(x.size)),
+          return h('tr', { class: at ? 'got click' : '', onclick: at ? () => { if (!hasMark(bbsBox)) void show(at); } : undefined }, h('td', {}, tick(x)), h('td', { class: 'num' }, String(x.num)), h('td', {}, x.ts), h('td', { class: 'num' }, String(x.size)),
             h('td', { class: 'call' }, x.to), h('td', { class: 'call' }, x.at), h('td', { class: 'call' }, x.from), h('td', {}, x.date), h('td', { class: 'subj' }, x.subject), h('td', {}, note(x)));
         })))));
   }
@@ -339,6 +385,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   /** Another BBS in the box at the top. */
   async function bbsChanged() {
     const p = bbsNow();
+    getSelection()?.removeAllRanges();
     auto.disabled = !p; auto.checked = !!p && p.mailAuto !== false;
     if (place === 'list') await refresh();
   }
@@ -346,6 +393,8 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   // ---------------------------------------------------------------- the window
 
   let asked = 0;
+  /** the BBS list was not drawn again because text in it is marked */
+  let late = false;
   /** Reads the folder again and draws it. An answer that comes after a newer question is not drawn. */
   async function refresh() {
     const n = ++asked, p = place;
@@ -354,14 +403,17 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
     boxes = b; rows = l; view = v;
     main.classList.toggle('bbs-list', p === 'list');
     drawNav();
+    if (p === 'list' && hasMark(bbsBox)) { late = true; return; }   // not while the user marks text to copy
     if (p === 'list') { const typing = document.activeElement === searchBox; drawBbs(); if (typing) searchBox.focus(); return; }
-    picked = new Set([...picked].filter(id => l.some(r => r.id === id)));
+    const here = new Set(l.map(r => r.id));
+    picked = new Set([...picked].filter(id => here.has(id)));
+    if (whole && b.counts[p].total !== whole) whole = 0;   // something came or went: only what the user saw stays marked
     const typing = document.activeElement === searchBox, top = listBox.scrollTop;
     drawList();
     listBox.scrollTop = top;
     if (typing) searchBox.focus();
     const open = l.find(r => r.id === shown);
-    if (!open) { shown = null; main.classList.remove('reading'); drawReader(null); } else if (p === 'outbox') { const m = await api.mailOpen(open.id); if (m && n === asked) drawReader(m.head, m.text); }
+    if (!open) { shown = null; main.classList.remove('reading'); drawReader(null); } else if (p === 'outbox' && !hasMark(reader)) { const m = await api.mailOpen(open.id); if (m && n === asked) drawReader(m.head, m.text); }
   }
 
   const dlg = h('dialog', { class: 'modal mail-dialog' },
@@ -372,10 +424,13 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
         h('button', { type: 'button', onclick: () => shut() }, 'Close'))),
     h('div', { class: 'mail-sub' }, status), main, fileNote) as HTMLDialogElement;
   listBox.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); if (rows.length) markAll(); return; }
     const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    if (d) { e.preventDefault(); const r = rows[rows.findIndex(x => x.id === shown) + d]; if (r) { picked = new Set(); void read(r.id); } } else if (e.key === 'Delete') { e.preventDefault(); void remove(chosen()); }
+    if (d) { e.preventDefault(); const r = rows[rows.findIndex(x => x.id === shown) + d]; if (r) { const had = picked.size; mark([]); if (had) drawList(); void read(r.id); } } else if (e.key === 'Delete') { e.preventDefault(); void remove(chosen(), whole); }
   });
-  const shut = () => { if (!dlg.isConnected) return; if (current?.shut === shut) current = null; dlg.close(); dlg.remove(); };
+  const unmarked = () => { if (late && !hasMark(bbsBox)) { late = false; void refresh(); } };
+  document.addEventListener('selectionchange', unmarked);
+  const shut = () => { if (!dlg.isConnected) return; document.removeEventListener('selectionchange', unmarked); if (current?.shut === shut) current = null; dlg.close(); dlg.remove(); };
   dlg.addEventListener('close', shut);
   document.body.append(dlg);
   current = { shut, event: e => {

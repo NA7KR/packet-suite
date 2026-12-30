@@ -25,6 +25,7 @@
  * tunes the radio. The data comes from the main process (nativecluster.ts) through window.dxc.
  */
 import { countryFilterOk, cleanCountryList, countryFilterLabel, searchCountries } from '../shared/countryfilter.js';
+import { markBoxes, pasteTo } from './copytext.js';
 
 /** A spot, as main/dxc/index.ts sends it. */
 interface Spot {
@@ -415,10 +416,11 @@ function viewWatch(view: HTMLElement) {
 
 /** The Terminal page: the cluster's own text, and a line for commands. */
 function viewTerminal(view: HTMLElement) {
-  const term = h('pre', { class: 'term', style: { minHeight: '50vh', maxHeight: '68vh', overflow: 'auto', margin: '0', whiteSpace: 'pre-wrap' } }, S.text);
+  const term = h('pre', { class: 'term', tabindex: 0, style: { minHeight: '50vh', maxHeight: '68vh', overflow: 'auto', margin: '0', whiteSpace: 'pre-wrap' } }, S.text);
   const input = h('input', { placeholder: 'Cluster command, e.g. sh/dx 20, sh/wwv, set/name …', autocomplete: 'off', spellcheck: false }) as HTMLInputElement;
   const send = guard(async () => { const v = input.value.trim(); if (!v) return; input.value = ''; await dxc.send(v); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void send(); } });
+  pasteTo(term, input);
   S.live.text = t => {
     const stick = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
     term.append(t);
@@ -466,6 +468,7 @@ function applyTheme(t: string) {
 
 /** Starts the window. */
 async function boot() {
+  markBoxes();
   try { applyTheme(localStorage.getItem('dxc-theme') || 'dark'); } catch { applyTheme('dark'); }
   $('#theme-btn').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
   $('#reconnect-btn').addEventListener('click', guard(() => dxc.reconnect()));
