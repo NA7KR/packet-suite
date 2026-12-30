@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.51 — 2026-12-30
 
 ### Added
 - **Right-click menu** with Cut, Copy, Paste and Select all, wherever there is text: terminals, mail, the keyboard modes, the cluster
