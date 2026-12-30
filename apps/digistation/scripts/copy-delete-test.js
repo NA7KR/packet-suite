@@ -202,6 +202,20 @@ app.whenReady().then(async () => {
   await clickRow(2, 'control'); await clickRow(6, 'shift'); await key('Delete');
   check('Ctrl+click, then Shift+click: 5 deleted', n - await total('bulletins') === 5, n - await total('bulletins'));
   await shot('bulletins');
+
+  const find = async q => { await js(`(() => { const i = document.querySelector('.mail-tools input[type=search]'); i.value = ${S(q)}; i.dispatchEvent(new Event('input')); })()`); await sleep(500); };
+  const tool = re => js(`(() => { const b = [...document.querySelectorAll('.mail-tools button')].find(b => ${re}.test(b.textContent)); b?.click(); return b?.textContent ?? ''; })()`);
+  n = await total('bulletins');
+  await tool(/^Select all/); await find('Bulletin 12');
+  const hits = await count();
+  check('a new search after Select all: nothing is marked', (await js("document.querySelectorAll('.mail-item.sel').length")) === 0 && !(await tool(/^Delete/)));
+  await sleep(500);
+  check('a new search after Select all: nothing is deleted', (await total('bulletins')) === n, n - await total('bulletins'));
+  await tool(/^Select all/); await shot('search-select-all');
+  const label = await tool(/^Delete/); await sleep(700);
+  check('search, Select all, Delete: only what was found', hits > 100 && label === 'Delete ' + hits && n - await total('bulletins') === hits && (await count()) === 0, label + ', deleted ' + (n - await total('bulletins')) + ' of ' + n);
+  await find('');
+  check('the others are still there', (await total('bulletins')) === n - hits && (await count()) > 0, await total('bulletins'));
   n = await total('bulletins');
   await clickRow(0); await key('A', 'control');
   await shot('select-all');

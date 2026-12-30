@@ -89,7 +89,7 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
   const bbsBox = h('div', { class: 'mail-bbs' });
   const main = h('div', { class: 'mail-main' }, nav, h('div', { class: 'mail-mid' }, listTools, listBox), reader, bbsBox);
   const fileNote = h('div', { class: 'mail-foot' });
-  const searchBox = h('input', { type: 'search', placeholder: 'Search callsign, subject, text…', oninput: () => { search = searchBox.value; void refresh(); } }) as HTMLInputElement;
+  const searchBox = h('input', { type: 'search', placeholder: 'Search callsign, subject, text…', oninput: () => { search = searchBox.value; mark([]); void refresh(); } }) as HTMLInputElement;
 
   // ---------------------------------------------------------------- folders
 

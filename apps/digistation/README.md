@@ -722,7 +722,8 @@ Long lines are split at 79 characters, and letters the BBS's character set does 
 
 **Deleting.** Deleting from the Inbox also deletes the message on the BBS, the next time you connect. Deleting from another folder
 only deletes it here. Ctrl or Shift and a click mark several messages, and the Del key deletes them. **Select all** (or Ctrl+A in
-the list) marks the whole folder, also what a long list does not show; then press **Delete**. In *Deleted*, **Put back** takes
+the list) marks the whole folder, also what a long list does not show; then press **Delete**. After a
+search it marks only what was found. In *Deleted*, **Put back** takes
 all the marked ones back.
 
 **Copying text.** Mark it with the mouse in a terminal, a mail or the BBS list, then Ctrl+C, or right-click and **Copy**. Ctrl+A

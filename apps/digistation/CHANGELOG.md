@@ -6,6 +6,7 @@
 - **Right-click menu** with Cut, Copy, Paste and Select all, wherever there is text: terminals, mail, the keyboard modes, the cluster
   window and every box you type in.
 - **Mail: Select all**, a button and Ctrl+A in the list, then **Delete**. That is how to clear a long list of bulletins.
+  After a search it marks only what was found.
 - **Mail: Put back** for several messages at once.
 
 ### Changed
