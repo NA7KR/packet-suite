@@ -39,7 +39,7 @@ import { checkPassword } from '@na7kr/packet-common/dist/access';
 
 process.env.FBB_QUIET = '1';
 const WEB = testPorts();
-const TEL = WEB + 100;
+const TEL = WEB + 1;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbbweb-'));
 const cfg = defaultConfig();
 cfg.bbs.call = 'AA7WB';

@@ -39,7 +39,7 @@ import { testPorts } from '@na7kr/packet-common/dist/test/ports';
 
 process.env.FBB_QUIET = '1';
 const WEB = testPorts();
-const TEL = WEB + 100;
+const TEL = WEB + 1;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbblock-'));
 const acctFile = path.join(dir, 'accounts', 'accounts.db');
 
