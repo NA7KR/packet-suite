@@ -197,7 +197,8 @@ test('MBL: a message the partner finds too long is not marked as sent', async ()
 function picky(refuses: Set<string>, has: Set<string>) {
   let props: string[] = [];
   return new Fake('W1AW', (l, ch) => {
-    const fa = /(?:^|[^A-Z])(F[AB] [PBT] .*)$/.exec(l);
+    // right behind the data of the message before, whose last byte (the checksum) can be any character, also a letter
+    const fa = /(F[AB] [PBT] .*)$/.exec(l);
     if (fa) props.push(fa[1].split(' ')[5]);
     else if (/F>/.test(l)) {
       const now = props; props = [];
