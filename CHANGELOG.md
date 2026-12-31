@@ -2,6 +2,14 @@
 
 The newest release is first. Each release lists what's new, what was fixed, and what is still known not to work.
 
+## 0.1.37 — pre-release beta — 2027-01-01
+
+Nothing changes in how the programs work. If you have 0.1.36, there is no hurry to update.
+
+### For developers
+- Two faults in the FBB-NG tests are fixed. They made the automatic tests on GitHub fail now and then: one depended on the
+  time of day, the other could reach the BBS of another test.
+
 ## 0.1.36 — pre-release beta — 2026-12-29
 
 ### Fixed
