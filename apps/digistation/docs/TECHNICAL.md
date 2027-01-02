@@ -7,7 +7,7 @@ What each part of the code does, where it is, and what else a change can break. 
 **Before a change:** find the file in [Every file](#every-file), look at *Used by* and *Tests*, then read
 [If you change this, check that](#if-you-change-this-check-that) and the [safety rules](#safety-rules).
 
-Written for version 0.1.51. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
+Written for version 0.1.52. *Used by* was read from the `import` lines, so it does not show links through IPC, events or
 a file that is started as a process or worker. To check a file again: `git grep "/name'" -- src`.
 
 ## Contents
@@ -84,7 +84,8 @@ phones, in `remote.ts`. `settings`, `restore-window`, `ft8-by-hand` and `speech`
 2. The session makes the transport for its kind: telnet, AGW or serial (`transports.ts`), KISS (`kiss.ts` with `ax25.ts`,
    on a TNC or our own modem in `soundmodem.ts`), ARDOP or VARA (`hflinks.ts`), JS8Call (`js8api.ts`), APRS (`aprs.ts`).
 3. Data goes through YAPP (`yapp.ts`) if a transfer runs, else through `collector.ts`, which takes 7PLUS parts out.
-4. What is left is shown, logged and looked through for a login prompt.
+4. What is left is turned into letters with the connection's character set (`shared/codepage.ts`: Latin-1, CP437, CP850, UTF-8),
+   then shown, logged and looked through for a login prompt. What is typed goes out in the same character set.
    Send 7PLUS (`send7plus`) goes the other way: the chosen parts (`shared/partlist.ts`), waiting for `continueSending` after
    every `pauseEvery` parts. The `paused` event shows and hides the bar with Continue; no other file can go meanwhile.
 5. The mini BBS (`minibbs.ts`) can borrow the session to send, list, download and delete mail; typing is refused meanwhile.
@@ -154,6 +155,9 @@ HRD bridge, while a mode is running.
   - **Tables**: `messages` (all folders; `was` is the folder it was deleted from, `state` is for the Outbox), `copies` (which number a
     message has on which BBS; `kill` = to be killed there; `msg` NULL = deleted here for good, so not fetched again), `bbs` (each
     BBS's list, rules and ticks as JSON) and `meta` (which old files were copied in).
+  - **Character set**: a downloaded message is kept as its bytes came, one character per byte. The Mail window turns them into
+    letters when it shows the message (`guessCharset()`, or what the user chose there); never store the result. Drafts and the
+    Outbox hold real letters. Subjects are not converted.
   - **Deleting**: from the Inbox sets `kill`. The next connect sends `K n` for each, also without "On connect". `kill` is
     cleared only when `killAnswer()` understood the BBS's answer, so a node prompt or a lost link loses nothing. Bulletins, sent
     mail and other people's mail are never killed. If a number belongs to another message now (the BBS counts from 1 again),
@@ -251,7 +255,8 @@ These keep a transmitter from staying on, or a stranger from using it. Do not we
 | `soundmodem.ts` | Packet and APRS; its `Decimator` also feeds FT8 and the keyboard modes | `soundmodem`, `fec`, `aprs` |
 | `collector.ts`, `sevenplus.ts` | 7PLUS from the terminal **and** from mail | `sevenplus`, `mail`, `scripts/compat-7plus.sh` |
 | `mailfile.ts`, `maillist.ts`, `minibbs.ts`, `mailtext.ts` | The user's only copy of the mail; what is downloaded, **sent**, and **killed on the BBS** | `mail`, `mailfile`, `scripts/mail-test.js` |
-| `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `sendparts`, `mail`, `yapp`, `scripts/smoke.js` |
+| `codepage.ts` | Text shown and sent in the terminal and in mail | `codepage`, `sessiontext`, `mail`, `mailfile`, `scripts/codepage-test.js` |
+| `session.ts` | Terminal, login, YAPP and the mini BBS | `sessiontext`, `codepage`, `sendparts`, `mail`, `yapp`, `scripts/smoke.js` |
 | `adif.ts` | The log, HRD, World Radio League, UDP, worked before | `adif`, `reporting`, `wrl`, `lotwlog` |
 | `country.ts`, `dxc/` | Flags, wanted countries, cluster filters | `country`, `dxc`, `countryfilter`, `county` |
 | `web.ts` | The browser **and** phones, which use its calls | `remote`, `webfixes`, `scripts/web-layout-test.js` |
@@ -297,7 +302,7 @@ are screens in `src/renderer`.
 
 | File | What it does | Used by | Tests |
 |---|---|---|---|
-| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `mail.test`, `sendparts.test`, `sessiontext.test` |
+| [main/session.ts](../src/main/session.ts) | One terminal tab: connection, login, text, 7PLUS, YAPP and log file. | `core`, `minibbs` | `codepage.test`, `mail.test`, `sendparts.test`, `sessiontext.test` |
 | [main/transports.ts](../src/main/transports.ts) | The connections themselves: telnet, AGW and serial TNC. | `catshare`, `core`, `hflinks`, `js8api`, `kiss`, `session` | – |
 | [main/kiss.ts](../src/main/kiss.ts) | KISS connections, with one port shared by the sessions that use it. | `core`, `session` | `aprs.test`, `soundmodem.test` |
 | [main/ax25.ts](../src/main/ax25.ts) | AX.25 frames, the connected-mode link and KISS framing. | `aprs`, `kiss`, `scandetect` | `aprs.test`, `ax25-retries.test`, `ax25.test`, `fec.test`, `scanner.test`, `soundmodem.test` |
@@ -500,7 +505,8 @@ are screens in `src/renderer`.
 | [shared/mailrows.ts](../src/shared/mailrows.ts) | Which messages the BBS list in the Mail window shows: gone ones are left out. | `mailview` | `mail.test` |
 | [shared/fit7plus.ts](../src/shared/fit7plus.ts) | Whether a file fits in 7PLUS, and how much there is to send. | `pack7plus`, `app` | `pack7plus.test` |
 | [shared/partlist.ts](../src/shared/partlist.ts) | Which parts of a 7PLUS file to send, as the user types them: "1-2, 5". | `session`, `app` | `sendparts.test` |
-| [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `mailfile.test` |
+| [shared/mailtext.ts](../src/shared/mailtext.ts) | What a mail text and address need before they are shown, answered or sent. | `mailfile`, `maillist`, `minibbs`, `mailview` | `codepage.test`, `mailfile.test` |
+| [shared/codepage.ts](../src/shared/codepage.ts) | The character sets a BBS may use, and finding a message's own. | `session`, `mailtext`, `types`, `app`, `mailview` | `codepage.test` |
 | [shared/modes.ts](../src/shared/modes.ts) | What each WSJT-X mode needs: periods, decoder and frequencies. | `core`, `country`, `ft8`, `ft8tx`, `remote`, `tune`, `ft8view`, `shared/bandplan` | `bandplan.test`, `foxhound.test`, `ft8tx.test`, `modes.test` |
 | [shared/bandplan.ts](../src/shared/bandplan.ts) | Band plans, usual frequencies, and whether a signal is in range. | `core`, `signal`, `app`, `freedvview`, `freqbar`, `ft8view`, `rttyview` | `bandplan.test` |
 | [shared/bands.ts](../src/shared/bands.ts) | Band names, and reading a frequency that was typed. | `adif`, `freqbar`, `ft8view` | `bandplan.test` |
@@ -565,6 +571,7 @@ are screens in `src/renderer`.
 | [scripts/web-layout-test.js](../scripts/web-layout-test.js) | The web interface's layout. |
 | [scripts/waterfall-test.js](../scripts/waterfall-test.js) | The waterfall and its controls. |
 | [scripts/copy-delete-test.js](../scripts/copy-delete-test.js) | Marking and copying text with the mouse and the keys, and deleting a long list of bulletins. |
+| [scripts/codepage-test.js](../scripts/codepage-test.js) | DOS line drawings in the mail reader and the terminal. |
 | [scripts/mail-test.js](../scripts/mail-test.js) | The Mail window: everything offline, and the Outbox, deletes and new mail at the next connect. |
 | [scripts/yapp-test.js](../scripts/yapp-test.js) | YAPP against a real BBS. |
 | [scripts/radio-share-test.js](../scripts/radio-share-test.js) | Radio sharing and the SWR meter. |

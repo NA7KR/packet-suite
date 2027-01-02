@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.1.52 — 2027-01-02
 
 ### Added
 - **Line drawings and DOS letters (code pages 437 and 850).** Circuit diagrams and boxes in bulletins show as lines instead of
@@ -10,6 +10,9 @@
 ### Changed
 - The character set *Latin-1 / CP437* is now called *Latin-1*: that is what it always was. For a BBS that uses line drawings
   choose CP437 or CP850.
+
+### Known issues
+- Subjects are not converted: an accented letter in a subject can still look wrong.
 
 ## 0.1.51 — 2026-12-30
 
