@@ -10,6 +10,13 @@ Nothing changes in how the programs work. If you have 0.1.36, there is no hurry 
 - Two faults in the FBB-NG tests are fixed. They made the automatic tests on GitHub fail now and then: one depended on the
   time of day, the other could reach the BBS of another test.
 
+### Tested with
+- All suite tests on Windows and Debian: shared code 8, setup 22, FBB-NG 109, URONode-NG 136 (6 of them only on Windows),
+  DXCluster-NG 52, Chat-NG 26.
+- Two linked test stations (Debian 13 .deb and Windows 11 setup .exe): updated from 0.1.36, sign-in on all web pages, node,
+  cluster and chat links, mail each way.
+- Clean Debian 13 and Windows 11 machines: fresh install and update from 0.1.36.
+
 ## 0.1.36 — pre-release beta — 2026-12-29
 
 ### Fixed
