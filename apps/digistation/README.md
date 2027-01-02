@@ -726,6 +726,10 @@ the list) marks the whole folder, also what a long list does not show; then pres
 search it marks only what was found. In *Deleted*, **Put back** takes
 all the marked ones back.
 
+**Line drawings and accented letters.** Older bulletins often use the DOS code pages 437 or 850, for example for circuit diagrams.
+Mail finds the character set by itself. If letters or lines still look wrong, choose another one in the box above the message. For the
+terminal, set **Character set** in the connection's settings to CP437 or CP850, then connect again.
+
 **Copying text.** Mark it with the mouse in a terminal, a mail or the BBS list, then Ctrl+C, or right-click and **Copy**. Ctrl+A
 after a click in a mail or terminal marks all of that text. Pasting in a terminal puts the text in the line you type in; it is not
 sent until you press Enter.

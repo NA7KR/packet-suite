@@ -837,6 +837,10 @@ body.login-page, body.files-page { overflow: auto; }
 .mail-who { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .mail-who button { margin-left: 8px; padding: 1px 8px; font-size: 12px; }
 .mail-reader pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono); }
+/* DOS line drawings: lines close together so that they join, and never wrapped */
+.mail-reader pre.drawing { white-space: pre; overflow-x: auto; line-height: 1.17; }
+.term.drawing { line-height: 1.17; }
+.mail-who select { width: auto; margin-left: 8px; padding: 1px 6px; font-size: 12px; }
 .mail-warn { padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 16%, transparent); font-size: 13px; }
 .mail-foot { display: flex; gap: 12px; align-items: center; padding: 6px 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
 .mail-foot > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

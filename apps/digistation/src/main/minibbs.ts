@@ -146,7 +146,7 @@ export class MiniBbs extends EventEmitter {
    * the rest waits too.
    */
   private async sendOne(s: Session, st: MailState, m: { id: number; to: string; at: string; subject: string; text: string }): Promise<boolean> {
-    const utf8 = s.profile.charset === 'utf8';
+    const charset = s.profile.charset;
     const say = (b: Buffer) => b.toString('latin1').split(/[\r\n]+/).map(l => l.trim()).filter(l => l && !/>$/.test(l)).slice(-3).join(' ').slice(0, 200);
     if (!this.store.startSending(m.id)) return true;   // taken back meanwhile
     let textOut = false;
@@ -163,12 +163,12 @@ export class MiniBbs extends EventEmitter {
         return true;
       }
       // the BBS now asks for the text, in its own words and language: anything that is not its command prompt
-      const title = await this.command(s, wireLine(m.subject, utf8), { quietMs: 1200, until: t => !atPrompt(t) });
+      const title = await this.command(s, wireLine(m.subject, charset), { quietMs: 1200, until: t => !atPrompt(t) });
       const next = title.subarray(-200).toString('latin1');
       if (atPrompt(next) && !/\/ex\b|ctrl|\^z/i.test(next)) { this.store.notSent(m.id, 'failed', `The BBS did not take the subject: ${say(title)}`); return true; }
       textOut = true;
       s.tap = () => undefined;   // a BBS that echoes would fill the terminal with it
-      if (!(await s.writeLines(wireLines(m.text, utf8)))) throw new Error('link closed');
+      if (!(await s.writeLines(wireLines(m.text, charset)))) throw new Error('link closed');
       const a = sendAnswer((await this.command(s, '/EX', { quietMs: 1200 })).toString('latin1'));
       if (a.ok === 'sent') this.store.sent(m.id, a.num, a.bid);
       else if (a.ok === 'refused') this.store.notSent(m.id, 'failed', `The BBS did not take it: ${a.said}`);
