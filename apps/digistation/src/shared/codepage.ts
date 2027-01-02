@@ -23,7 +23,9 @@
  * Received text is kept as it came, one character per byte ("latin1" string), and turned into real letters here. So a
  * message that was downloaded earlier can be shown in any character set.
  */
+/** A character set a connection or a message can have. */
 export type Charset = 'latin1' | 'cp437' | 'cp850' | 'utf8';
+/** All of them, with the names the user sees. */
 export const CHARSETS: [Charset, string][] = [['latin1', 'Latin-1 (Western Europe)'], ['cp437', 'CP437 (DOS, line drawings)'], ['cp850', 'CP850 (DOS, Western Europe)'], ['utf8', 'UTF-8']];
 
 /** Bytes 0x80 to 0xFF. The lower 128 are ASCII in both. */
