@@ -1,5 +1,16 @@
 # Release notes
 
+## Unreleased
+
+### Added
+- **Line drawings and DOS letters (code pages 437 and 850).** Circuit diagrams and boxes in bulletins show as lines instead of
+  `ÄÄÄ³`. Mail finds the character set by itself, also for messages you already have, and a box above the message changes it.
+- **Character set** of a connection has CP437 and CP850, for the terminal and for what you send.
+
+### Changed
+- The character set *Latin-1 / CP437* is now called *Latin-1*: that is what it always was. For a BBS that uses line drawings
+  choose CP437 or CP850.
+
 ## 0.1.51 — 2026-12-30
 
 ### Added

@@ -23,6 +23,7 @@
  * Types shared by the main process, preload and renderer.
  */
 import type { OwnPalette } from './waterfall';
+import type { Charset } from './codepage';
 
 /** The kinds of connection. A new one is also needed in session.ts and in app.ts's dialog. */
 export type ConnKind = 'telnet' | 'agw' | 'kiss' | 'serial' | 'monitor' | 'dxcluster' | 'aprs' | 'js8' | 'ardop' | 'vara';
@@ -74,7 +75,7 @@ export interface Profile {
   monitorVia?: 'agw' | 'kiss';
   // common
   eol: 'CR' | 'CRLF' | 'LF';
-  charset: 'latin1' | 'utf8';
+  charset: Charset;
   lineDelayMs?: number;
   /** mail: send, list and download each time this connection is made; unset = yes if a BBS answers */
   mailAuto?: boolean;

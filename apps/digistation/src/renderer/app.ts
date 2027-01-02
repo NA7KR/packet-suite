@@ -21,6 +21,7 @@
  * Purpose : The main window: sidebar, terminals, dialogs.
  */
 import type { AppInfo, KeyboardMode, PacketApi, Profile, SessionEvent, SessionInfo, Settings, TransferStatus, ConnKind, SendDestination, PickedFile } from '../shared/types';
+import { CHARSETS } from '../shared/codepage.js';
 import { parsePartList, partListText } from '../shared/partlist.js';
 import { MAX_LINES, MAX_PARTS, RATES, charsToSend, linesToFit, mostBytes, partCount, roughTime } from '../shared/fit7plus.js';
 import { PSK_KEYBOARD_MODES, orderedModes } from '../shared/types.js';
@@ -233,7 +234,7 @@ function createView(info: SessionInfo, profile: Profile, activateIt = true) {
     dot, h('span', {}, info.title),
     h('button', { class: 'close', title: 'Close', onclick: (e: Event) => { e.stopPropagation(); closeView(info.id); } }, '×'));
 
-  const term = h('div', { class: 'term', tabindex: 0 });
+  const term = h('div', { class: profile.charset === 'cp437' || profile.charset === 'cp850' ? 'term drawing' : 'term', tabindex: 0 });
   const jump = h('button', { class: 'jump', onclick: () => { v.stick = true; term.scrollTop = term.scrollHeight; jump.classList.remove('show'); } }, '↓ New output');
   const sendbar = h('div', { class: 'sendbar' });
   const input = h('textarea', {
@@ -764,8 +765,7 @@ async function editProfile(existing?: Profile) {
     }
     if (p.kind !== 'monitor' && p.kind !== 'dxcluster') {
       const eol = h('select', {}, ...(['CR', 'CRLF', 'LF'] as const).map(x => h('option', { value: x, selected: p.eol === x }, x)));
-      const cs = h('select', {}, h('option', { value: 'latin1', selected: p.charset === 'latin1' }, 'Latin-1 / CP437 (classic BBS)'),
-        h('option', { value: 'utf8', selected: p.charset === 'utf8' }, 'UTF-8'));
+      const cs = h('select', {}, ...CHARSETS.map(([value, label]) => h('option', { value, selected: p.charset === value }, label)));
       inputs['eol'] = eol as HTMLSelectElement;
       inputs['charset'] = cs as HTMLSelectElement;
       kids.push(field('Line ending', eol), field('Character set', cs),

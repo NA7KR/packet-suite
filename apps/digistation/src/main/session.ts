@@ -26,6 +26,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Profile, SessionEvent, Settings } from '../shared/types';
 import { AgwTransport, SerialTransport, TelnetTransport, Transport } from './transports';
 import { SevenPlusStream, SevenPlusStore, PartEvent, ProgressEvent } from './collector';
+import { decodeBytes, encodeBytes } from '../shared/codepage';
 import { encode7plus } from './sevenplus';
 import { parsePartList, partListText } from '../shared/partlist';
 import { Js8Transport } from './js8api';
@@ -137,7 +138,7 @@ export class Session {
    * between packets waits for its other half.
    */
   private decodeText(latin1: string) {
-    let t = this.escape + (this.profile.charset === 'utf8' ? this.utf8.write(Buffer.from(latin1, 'latin1')) : latin1);
+    let t = this.escape + (this.profile.charset === 'utf8' ? this.utf8.write(Buffer.from(latin1, 'latin1')) : decodeBytes(latin1, this.profile.charset));
     this.escape = /\x1b(\[[0-9;?]{0,30})?$/.exec(t)?.[0] ?? '';
     if (this.escape) t = t.slice(0, -this.escape.length);
     return t
@@ -348,8 +349,7 @@ export class Session {
 
   /** Sends text in the connection's character set. */
   private writeRaw(text: string) {
-    const enc = this.profile.charset === 'utf8' ? 'utf8' : 'latin1';
-    this.transport?.write(Buffer.from(text, enc));
+    this.transport?.write(Buffer.from(encodeBytes(text, this.profile.charset), 'latin1'));
   }
 
   /** Sends what the user typed, line by line. Refused while the mini BBS uses the connection. */
@@ -381,7 +381,7 @@ export class Session {
           this.emit({ id: this.id, type: 'paused', on: false, label });   // takes the bar with Stop away
           return;
         }
-        const buf = Buffer.from(lines[i] + eol, latin1 ? 'latin1' : this.profile.charset === 'utf8' ? 'utf8' : 'latin1');
+        const buf = Buffer.from(latin1 ? lines[i] + eol : encodeBytes(lines[i] + eol, this.profile.charset), 'latin1');
         this.transport.write(buf);
         while (this.transport && this.transport.queued() > 2048 && !this.cancelSend) await sleep(150);
         if (delay) await sleep(delay);

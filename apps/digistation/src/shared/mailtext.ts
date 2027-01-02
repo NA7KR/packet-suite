@@ -23,6 +23,7 @@
  * No files and no connection here: the main process and the Mail window use the same rules.
  */
 import type { MailDraft } from './types';
+import { canSend, type Charset } from './codepage.js';
 
 /** A callsign without its SSID, for comparing. */
 export const baseCall = (c: string) => c.toUpperCase().replace(/-\d+$/, '');
@@ -73,20 +74,20 @@ export function checkDraft(d: MailDraft): void {
 const FOLD: Record<string, string> = { '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-', '\u2026': '...', '\u20ac': 'EUR', '\u00a0': ' ' };
 
 /** One line of text without control characters, and without what the connection's character set cannot send. */
-export function wireLine(s: string, utf8: boolean): string {
+export function wireLine(s: string, charset: Charset): string {
   // eslint-disable-next-line no-control-regex
   const t = s.replace(/\t/g, '    ').replace(/[\x00-\x1f\x7f]/g, '');
-  return utf8 ? t : [...t].map(c => FOLD[c] ?? (c.codePointAt(0)! < 256 ? c : '?')).join('');
+  return charset === 'utf8' ? t : [...t].map(c => FOLD[c] ?? (canSend(c, charset) ? c : '?')).join('');
 }
 
 /**
  * A message's text as the lines that go to the BBS: at most 79 characters, as packet stations expect. A line that would
  * end or cancel the message on the BBS ("/EX") gets a dot in front, or the rest would be taken for commands.
  */
-export function wireLines(text: string, utf8 = false): string[] {
+export function wireLines(text: string, charset: Charset = 'latin1'): string[] {
   const out: string[] = [];
   for (const raw of text.replace(/\r\n?/g, '\n').replace(/\s+$/, '').split('\n')) {
-    let l = wireLine(raw, utf8).replace(/\s+$/, '');
+    let l = wireLine(raw, charset).replace(/\s+$/, '');
     while (l.length > 79) {
       const cut = l.lastIndexOf(' ', 79);
       out.push(l.slice(0, cut > 20 ? cut : 79).trimEnd());

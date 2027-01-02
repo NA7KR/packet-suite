@@ -27,6 +27,7 @@
 import type { MailBoxes, MailDraft, MailFolder, MailHead, MailRow, MailView, PacketApi, Profile } from '../shared/types';
 import { homeBbs, splitMail, SUBJECT_MAX } from '../shared/mailtext.js';
 import { listedRows, type MailFilter } from '../shared/mailrows.js';
+import { CHARSETS, decodeBytes, guessCharset, hasHighBytes, hasLineDrawing, type Charset } from '../shared/codepage.js';
 import { h, toast } from './ui.js';
 import { hasMark } from './copytext.js';
 
@@ -219,12 +220,16 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
     }
   }
 
-  /** The right side: what can be done with the message, who and when, and the text. */
-  function drawReader(m: MailHead | null, text = '') {
+  /** The right side: what can be done with the message, who and when, and the text. `as` is the character set the user chose. */
+  function drawReader(m: MailHead | null, raw = '', as: Charset | 'auto' = 'auto') {
     if (!m) { reader.replaceChildren(h('div', { class: 'mail-none' }, 'Choose a message to read it.')); return; }
-    const { head, body } = splitMail(text);
     const b = (label: string, fn: () => unknown, title = '', cls = '') => h('button', { type: 'button', class: cls, title, onclick: () => { void (async () => fn())().catch(err); } }, label);
     const mine = m.from === mycall.toUpperCase().replace(/-\d+$/, '');
+    // what was written here has real letters already; what came from a BBS is as the bytes came
+    const written = m.folder === 'drafts' || m.folder === 'outbox', high = !written && hasHighBytes(raw);
+    const guess = guessCharset(raw, mine ? 'latin1' : bbs.find(p => p.id === m.profileId)?.charset);
+    const text = high ? decodeBytes(raw, as === 'auto' ? guess : as) : raw;
+    const { head, body } = splitMail(text);
     const home = homeBbs(body);
     const acts: HTMLElement[] = [];
     if (m.folder === 'drafts') acts.push(b('Edit', () => edit(m.id), '', 'primary'));
@@ -239,13 +244,16 @@ export async function openMail(api: PacketApi, bbs: Profile[], profileId: string
       if (m.folder !== 'sent') acts.push(b('Mark unread', async () => { await api.mailMark([m.id], false); shown = null; main.classList.remove('reading'); drawReader(null); }));
     }
     acts.push(b(m.folder === 'deleted' ? 'Delete for good' : 'Delete', () => remove([m.id]), m.folder === 'inbox' ? 'Moves it to Deleted, and deletes it on the BBS the next time you connect' : '', 'danger'));
-    const pre = h('pre', {}, body);
+    const pre = h('pre', { class: high && hasLineDrawing(raw) ? 'drawing' : '' }, body);
+    const sets = high ? h('select', { title: 'The character set of this message. Change it if letters or line drawings look wrong.', onchange: (e: Event) => drawReader(m, raw, (e.target as HTMLSelectElement).value as Charset | 'auto') },
+      h('option', { value: 'auto', selected: as === 'auto' }, `Auto: ${guess === 'utf8' ? 'UTF-8' : guess === 'latin1' ? 'Latin-1' : guess.toUpperCase()}`),
+      ...CHARSETS.map(([value, label]) => h('option', { value, selected: as === value }, label))) : '';
     reader.replaceChildren(
       h('div', { class: 'reader-bar' }, b('←', () => { main.classList.remove('reading'); }, 'Back to the list', 'back'), ...acts),
       m.error ? h('div', { class: 'mail-warn' }, m.error + (m.state === 'unsure' ? ' Look on the BBS before you send it again, or it may arrive twice.' : '')) : '',
       h('h3', {}, m.subject || '(no subject)'),
       h('div', { class: 'mail-who' }, h('b', {}, m.from), ' to ', h('b', {}, m.to + (m.at ? '@' + m.at : '')), h('span', { class: 'muted' }, ` · ${when(m.date, true)}${m.bbs ? " · " + m.bbs : ""}`),
-        head ? h('button', { type: 'button', class: 'ghost', title: 'The lines the BBS puts above the message', onclick: () => { pre.textContent = pre.textContent === body ? text : body; } }, 'Header') : ''),
+        head ? h('button', { type: 'button', class: 'ghost', title: 'The lines the BBS puts above the message', onclick: () => { pre.textContent = pre.textContent === body ? text : body; } }, 'Header') : '', sets),
       pre);
     reader.scrollTop = 0;
   }
